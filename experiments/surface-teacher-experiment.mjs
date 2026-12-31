@@ -45,6 +45,13 @@ export function surfaceTeacherExperiment({id,title,createSource,label,sourceURL,
   const cameraFrame=()=>{camera.updateMatrixWorld(true);return {viewProjection:new THREE.Matrix4().multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse).elements,position:camera.getWorldPosition(new THREE.Vector3()).toArray()};};
   const gpuFailure=event=>{failure=event.error?.message??String(event.error);showStatus();};
   const replaceGeometry=()=>{
+   // A live sheet can already own the indexed geometry. Its exact clipped
+   // tracer faces are only needed when a trace is actually requested.
+   if(liveAppearance?.geometry){
+    if(root.geometry!==liveAppearance.geometry){root.geometry.dispose();root.geometry=liveAppearance.geometry;}
+    geometryKey='';sceneKey='';
+    return;
+   }
    const positions=new Float32Array(source.triangles.flatMap(t=>[...t.a,...t.b,...t.c]));
    const geometry=new THREE.BufferGeometry();geometry.setAttribute('position',new THREE.BufferAttribute(positions,3));let start=0;for(let i=1;i<=source.triangles.length;i++){if(i===source.triangles.length||source.triangles[i].materialIndex!==source.triangles[start].materialIndex){geometry.addGroup(start*3,(i-start)*3,source.triangles[start].materialIndex);start=i;}}liveAppearance?.attachAttributes(geometry,source);geometry.computeVertexNormals();geometry.computeBoundingSphere();const old=root.geometry;root.geometry=geometry;old.dispose();geometryKey='';sceneKey='';if(asset){host.scene.refreshPresentation(asset);void prepareNavigationGeometry(root);}
   };
@@ -64,7 +71,7 @@ export function surfaceTeacherExperiment({id,title,createSource,label,sourceURL,
    root.updateWorldMatrix(true,false);
    const lights=sweepLight && !configuration.studioLights?sweepLight(configuration.keyAngle,root):nativeLights();
    const materials=sourceMaterials.map((m,i)=>({color:m.color.toArray(),roughness:m.roughness,metalness:m.metalness,...(source.materials?.[i]?.grain?{grain:source.materials[i].grain}:{})}));
-   const geometry=JSON.stringify([root.matrixWorld.elements,materials,root.visible]);
+   const geometry=JSON.stringify([root.matrixWorld.elements,materials,root.visible,liveAppearance?.revision]);
    const next=JSON.stringify([root.matrixWorld.elements,materials,lights,root.visible]);
    if(geometry!==geometryKey){
     const v=p=>new THREE.Vector3(...p).applyMatrix4(root.matrixWorld).toArray();

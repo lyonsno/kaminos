@@ -1,0 +1,91 @@
+import {directTerms} from './spray-fit-material.mjs';
+
+// Store four neurons in a vector. Emit literal matrix blocks so the learned
+// materials do not need a texture, a ray query or a second render pass.
+const number=x=>Math.fround(x).toExponential(8);
+const vec=row=>'vec4<f32>('+row.map(number).join(',')+')';
+export function networkBody(net,size){
+  const {weights,bias}=net;
+  let code='';
+  const dimensions=[size,24,24,6],names=['x','hidden','b','c'];
+  for(let i=0;i<3;i++){
+    const w=weights[i],b=bias[i],n=dimensions[i],m=dimensions[i+1];
+    if(w?.length!==n||b?.length!==m||!b.every(Number.isFinite)||
+        !w.every(row=>row.length===m&&row.every(Number.isFinite)))throw Error('Damaged blue network');
+    if(i===2){
+      for(const [k,name] of ['wholeRGB','residualRGB'].entries()){
+        const terms=[0,1,2].map(channel=>{
+          const j=k*3+channel,terms=[number(b[j])];
+          for(let a=0;a<n;a+=4)terms.push('dot(b'+a/4+','+vec(w.slice(a,a+4).map(r=>r[j]))+')');
+          return terms.join('+');
+        });
+        code+='let '+name+'=vec3<f32>('+terms.join(',')+');\n';
+      }
+      break;
+    }
+    for(let j=0;j<m;j+=4){
+      let sum=vec(b.slice(j,j+4));
+      for(let a=0;a<n;a+=4){
+        const matrix=w.slice(a,a+4).map(row=>vec(row.slice(j,j+4))).join(',');
+        sum+='+mat4x4<f32>('+matrix+')*'+names[i]+a/4;
+      }
+      code+='let '+names[i+1]+j/4+'=max(vec4<f32>(0.),'+sum+');\n';
+    }
+  }
+  return code;
+}
+
+// Input order mirrors tools/blue-labels.mjs. The two heads are trained
+// together. A mode change is a uniform update, including during a pull.
+export function blueShader(pair,compact,materials){
+  const physical=directTerms(materials);
+  if(!Array.isArray(compact)||compact.length!==28||!compact.every(row=>row.length===3&&row.every(Number.isFinite)))
+    throw Error('Invalid compact fit');
+  const choose='return 0.035*sinh(max(vec3<f32>(0.),select(residualRGB+encoded,wholeRGB,controls.w>0.5)));';
+  return `fn bluePaint(normal:vec3<f32>,eye:vec3<f32>,facet:vec3<f32>,controls:vec4<f32>,film:vec3<f32>,address:vec2<f32>,nearBend:vec4<f32>,farBend:vec4<f32>)->vec3<f32>{
+    let a=radians(controls.x);let b=radians(controls.y);
+    let center=vec3<f32>(cos(a)*cos(b),sin(b),sin(a)*cos(b));
+    let across=vec3<f32>(-sin(a),0.,cos(a));
+    let v=normalize(eye);
+    let n=normalize(normal);
+    let material=select(i32(round(film.z)),select(select(1,0,film.y<=0.),2,film.x>0.),film.z<0.);
+    let transmission=select(0.,exp(-max(0.,film.x)),material==2 && film.z<0.);
+    ${physical.setup}
+    // The earlier linear fit uses the original interpolated normal for its basis.
+    let axis=select(shade,n,controls.z<0.5);
+    var bands=vec4<f32>(0.);
+    var diffuse=0.;
+    for(var i=0;i<7;i++){
+      let l=normalize(center+across*(f32(i)-3.)*.10);
+      let sum=v+l;
+      ${physical.light}
+      let amount=saturate(dot(axis,l))/7.;
+      let peak=saturate(dot(axis,sum/max(length(sum),1e-8)));
+      bands+=amount*pow(vec4<f32>(peak),vec4<f32>(8.,32.,128.,512.));
+      diffuse+=amount;
+    }
+    if(controls.z<0.5){
+      let w=array<vec3<f32>,28>(${compact.map(row=>'vec3<f32>('+row.map(number).join(',')+')').join(',')});
+      let f=array<f32,7>(1.,saturate(dot(n,v)),diffuse,bands.x,bands.y,bands.z,bands.w);
+      var rgb=direct;
+      for(var j=0;j<7;j++){rgb+=f[j]*(w[material*7+j]+transmission*w[21+j]);}
+      return max(rgb,vec3<f32>(0.));
+    }
+    let encoded=asinh(direct/.035);
+    let x0=vec4<f32>(shade,g.x);
+    let x1=vec4<f32>(g.yz,v.xy);
+    let x2=vec4<f32>(v.z,center);
+    let x3=vec4<f32>(select(0.,1.,material==0),select(0.,1.,material==1),select(0.,1.,material==2),transmission);
+    let x4=vec4<f32>(2.*address-1.,nv,diffuse);
+    let x5=bands;
+    let x6=vec4<f32>(encoded/5.,dot(v,center));
+    if(controls.z<1.5){
+      ${networkBody(pair.local,28)}
+      ${choose}
+    }
+    let x7=nearBend;
+    let x8=farBend;
+    ${networkBody(pair.deformation,36)}
+    ${choose}
+  }`;
+}

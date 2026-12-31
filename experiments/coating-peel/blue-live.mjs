@@ -1,0 +1,86 @@
+import * as T from '../../lib/three.webgpu.js';
+import {makeCoupon,materials} from './spray-display.mjs';
+import {recipe} from './spray-cure.mjs';
+import {referenceSource} from './spray-reference.mjs';
+import {neighborhood} from './blue-panel.mjs';
+import {blueShader} from './blue-networks.mjs';
+
+function disposeCoupon(coupon){
+  const mats=new Set();
+  coupon.root.traverse(o=>{o.geometry?.dispose();if(o.material)mats.add(o.material);});
+  for(const m of mats)m.dispose();
+}
+
+export function blueLive(panel,pair,blue){
+  const finishes=materials.map((m,i)=>({...m,color:new T.Color('#'+blue.colors[i]).toArray()}));
+  const {TSL}=T;
+  const settings=TSL.uniform(new T.Vector4());
+  const material=new T.MeshBasicNodeMaterial({side:T.DoubleSide});
+  material.lights=false;material.name='Paint · blue enamel';
+  const world=TSL.positionWorld;
+  const facet=TSL.cross(TSL.dFdx(world),TSL.dFdy(world));
+  const normal=TSL.varying(TSL.modelNormalMatrix.mul(TSL.normalGeometry).normalize());
+  material.colorNode=TSL.wgslFn(blueShader(pair,blue.residual,finishes))(
+    normal,TSL.cameraPosition.sub(world),facet,settings,TSL.attribute('film','vec3'),TSL.uv(),
+    TSL.attribute('bendA','vec4'),TSL.attribute('bendB','vec4'));
+  const geometry=new T.BufferGeometry();
+  let coupon,pose,history,revision=-1,root;
+  // Keep picking and rasterization on a single indexed coupon. The material
+  // switches at interpolated primer and steel boundaries in the fragment.
+  function refresh(){
+    const {mode,load,peak,azimuth,elevation,whole}=panel.state;
+    settings.value.set(azimuth,elevation,{hybrid:0,local:1,deformation:2,teacher:0}[mode],Number(whole));
+    if(panel.revision===revision)return;
+    const shape=load+'/'+peak,changed=shape!==pose;
+    if(changed){
+      history=panel.history();
+      const next=makeCoupon(panel.sheet,{lights:null},history);
+      if(coupon)disposeCoupon(coupon);
+      coupon=next;pose=shape;
+    }else coupon.refresh();
+    const parts=[coupon.top,...coupon.sides,coupon.bottom].map(o=>o.geometry);
+    if(!geometry.index){
+      const count=parts.reduce((n,g)=>n+g.attributes.position.count,0);
+      for(const [name,size] of Object.entries({position:3,normal:3,uv:2,film:3,bendA:4,bendB:4}))
+        geometry.setAttribute(name,new T.BufferAttribute(new Float32Array(size*count),size).setUsage(T.DynamicDrawUsage));
+      const index=[];let offset=0;
+      for(const g of parts){
+        for(const id of g.index.array)index.push(id+offset);
+        offset+=g.attributes.position.count;
+      }
+      geometry.setIndex(index);
+      geometry.addGroup(0,index.length,0);
+    }
+    const attrs=geometry.attributes;
+    let offset=0;
+    parts.forEach((g,k)=>{
+      const {uv,coatBalance,steelBalance}=g.attributes;
+      for(const name of ['position','normal','uv']){
+        const attr=attrs[name];attr.array.set(g.attributes[name].array,offset*attr.itemSize);
+      }
+      for(let i=0;i<uv.count;i++){
+        const j=i+offset;
+        if(k===0)attrs.film.setXYZ(j,coatBalance.getX(i)/recipe.pigmentLength,steelBalance.getX(i),-1);
+        else attrs.film.setXYZ(j,0,0,k===4?0:k-1);
+        if(changed){
+          const b=neighborhood(history,uv.getX(i),uv.getY(i));
+          attrs.bendA.setXYZW(j,b[0],b[1],b[2],b[3]);attrs.bendB.setXYZW(j,b[4],b[5],b[6],b[7]);
+        }
+      }
+      offset+=uv.count;
+    });
+    for(const attr of Object.values(attrs))attr.needsUpdate=true;
+    geometry.computeBoundingBox();geometry.computeBoundingSphere();
+    revision=panel.revision;
+  }
+  refresh();
+  return {
+    geometry,material,refresh,get root(){return root;},get revision(){return revision;},
+    mountComparisonDisplay(frame){root=frame.root;},
+    get top(){return coupon.top;},
+    get occluders(){return [...coupon.sides,coupon.bottom];},
+    source:{schema:'kaminos.spray-reference.v1',materials:finishes,config:{long:true},
+      get triangles(){return referenceSource(panel.sheet,{long:true},finishes,history).triangles;}},
+    dispose(){disposeCoupon(coupon);geometry.dispose();material.dispose();}
+  };
+}

@@ -1,7 +1,7 @@
 import {BufferAttribute,MeshBasicNodeMaterial,DoubleSide,TSL,Vector2} from '../../lib/three.webgpu.js';
 
 // Same seven terms as the offline fit, averaged across the far-field studio strip.
-function directTerms(materials){
+export function directTerms(materials){
   if(materials.length!==3 || materials.some(m=>m.color?.length!==3 || ![...m.color,m.metalness,m.roughness].every(Number.isFinite)))throw Error('Expected steel, primer, enamel finishes');
   return {
     setup:`let colors=array<vec3<f32>,3>(${materials.map(m=>'vec3<f32>('+m.color.join(',')+')').join(',')});

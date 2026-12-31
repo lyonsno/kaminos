@@ -275,3 +275,13 @@ test('a failed or restored departure does not disable later edits',()=>twoTabs(a
  assert.equal(reload().last().inputs.removed,9);
  assert.equal(reload().read(visited()).inputs.removed,8);
 }));
+
+test('one blue panel retains a scored peel, its light and material across a Paint return',async()=>{
+ const {history,reload}=await bench();
+ const id='paint-neural',inputs={mode:'local',azimuth:34,elevation:47,strokes:[{points:[[3,2],[4,3]],depth:42}],peak:.95,load:.78,view:{fov:36}};
+ const panel=history.save(id,inputs);
+ const next={...inputs,mode:'deformation'};
+ history.save(id,next,panel.key);
+ assert.deepEqual(reload().last().inputs,next);
+ assert.equal(reload().all().length,1);
+});

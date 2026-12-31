@@ -1,7 +1,8 @@
 // Each working panel belongs to its Workbench origin. A named setup gets a
 // fresh key. A return points at one record, even after visiting other studies.
 const hand='enamel-hand-peel', fit='coating-field-live';
-const titles=new Map([[hand,'Hand peel'],[fit,'Trained enamel']]);
+const blue='paint-neural';
+const titles=new Map([[blue,'Blue enamel'],[hand,'Hand peel'],[fit,'Trained enamel']]);
 const prefix='kaminos.paint.panel.v1.';
 const keyPattern=/^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 // OrbitControls reconstructs position every frame, even at rest. Ignore
@@ -108,6 +109,7 @@ export function installPaintBench({root,document,open,controls}){
    <div class="paint-title"><strong>Paint</strong><span></span></div>
    <button type="button" data-paint="return">← Return to my panel</button>
    <div class="paint-studies"><button type="button" data-paint="peel">Hand peel</button><button type="button" data-paint="compare">Compare fits</button></div>
+   <button type="button" data-paint="neural">Blue enamel · four materials</button>
    <button type="button" data-paint="blue" title="Visit the scored-loop teacher here, then return to this panel">Scored blue · teacher <span>↔</span></button>
    <select aria-label="Saved Paint panels"></select>
   </div><div role="status"></div>`;
@@ -126,11 +128,11 @@ export function installPaintBench({root,document,open,controls}){
   body.hidden=!current;button('resume').hidden=!!current;
   if(!current)return;
   const panels=records().all();
-  node.querySelector('.paint-title span').textContent=current.id===hand?'Weathered panel':'Separate trained panel';
+  node.querySelector('.paint-title span').textContent=current.id===blue?'Blue enamel':current.id===hand?'Weathered panel':'Separate trained panel';
   const back=returnKey(panels);
   button('return').hidden=!back;
   button('return').textContent=current.id===hand?'← Previous hand panel':'← Return to my panel';
-  for(const [name,id] of [['peel',hand],['compare',fit]])button(name).setAttribute('aria-pressed',String(current.id===id));
+  for(const [name,id] of [['peel',hand],['compare',fit],['neural',blue]])button(name).setAttribute('aria-pressed',String(current.id===id));
   menu.replaceChildren(new Option('Saved panels · '+panels.length,''));
   for(const p of panels){
    const time=new Date(p.time).toLocaleTimeString();
@@ -172,6 +174,7 @@ export function installPaintBench({root,document,open,controls}){
   busy=true;node.setAttribute('aria-busy','true');
   try{
    status.textContent='';
+   if(action==='neural')return await open(blue,{});
    if(action==='peel')return await open(hand,{});
    if(action==='compare')return await open(fit,{mode:'compare'});
    if(action==='return'){

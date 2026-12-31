@@ -1,0 +1,126 @@
+// Generate one linear-light dataset for both Paint networks. Run in Greenroom.
+// node tools/blue-labels.mjs <new-output-directory>
+import fs from 'node:fs';
+import path from 'node:path';
+import assert from 'node:assert/strict';
+import {withKaminosGpu} from './shader-herder.mjs';
+import {SurfaceTeacher} from '../surface-teacher.mjs';
+import {sprayTrainingQuery} from './spray-training.mjs';
+import {deposit,cure,width,length} from '../experiments/coating-peel/spray-cure.mjs';
+import {bluePanel,neighborhood} from '../experiments/coating-peel/blue-panel.mjs';
+import {referenceSource} from '../experiments/coating-peel/spray-reference.mjs';
+import {stripLights} from '../experiments/coating-peel/spray-display.mjs';
+import {Color} from '../lib/three.core.js';
+import {materials} from '../experiments/coating-peel/spray-display.mjs';
+export const palettes={teal:[0x71868c,0xb9633f,0x166f6a],blue:[0xbcc5c9,0xd7ad71,0x173a81]};
+export function finish(key){ materials.forEach((m,i)=>m.color=new Color(palettes[key][i]).toArray()); }
+export const dot=(a,b)=>a.reduce((s,x,i)=>s+x*b[i],0);
+export const norm=a=>a.map(x=>x/Math.hypot(...a));
+const cross=(a,b)=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]];
+const sub=(a,b)=>a.map((n,i)=>n-b[i]);
+export function contact(tri,bary,v){
+ let g=norm(cross(sub(tri.b,tri.a),sub(tri.c,tri.a)));
+ if(dot(g,v)<0)g=g.map(x=>-x);
+ let n=norm([0,1,2].map(k=>tri.finish.reduce((s,c,i)=>s+bary[i]*c.normal[k],0)));
+ if(dot(n,g)<0)n=n.map(x=>-x);
+ if(dot(n,v)<=0)n=g;
+ const layer=tri.materialIndex,m=materials[layer],t=tri.coating?Math.exp(-Math.max(0,dot(tri.coating.opticalDepth,bary))):0;
+ const c=m.color.map((x,i)=>x+(materials[1].color[i]-x)*t);
+ return {n,g,c,t,layer,v,rough:m.roughness,metal:m.metalness};
+}
+export function direct(q,lights){
+ const {n,g,c,rough:r,metal:m,v}=q, a2=Math.max(.02,r*r)**2;
+ const nv=dot(n,v),rgb=[0,0,0];
+ const G=x=>2*x/Math.max(x+Math.sqrt(a2+(1-a2)*x*x),1e-8);
+ for(const light of lights){
+  const l=norm(light.position),nl=dot(n,l); if(nv<=0||nl<=0||dot(g,l)<=0)continue;
+  const h=norm(l.map((x,j)=>x+v[j])),nh=Math.max(0,dot(n,h)),vh=Math.max(0,dot(v,h));
+  const D=a2/(Math.PI*(nh*nh*(a2-1)+1)**2),s=D*G(nl)*G(nv)/Math.max(4*nl*nv,1e-8);
+  for(let j=0;j<3;j++){const f0=.04+(c[j]-.04)*m,f=f0+(1-f0)*(1-vh)**5;
+   rgb[j]+=(c[j]*(1-m)*(1-f)/Math.PI+f*s)*nl*light.color[j];}
+ }
+ return rgb;
+}
+export function basis(q,lights){
+ const x=[1,Math.max(0,dot(q.n,q.v)),0,0,0,0,0];
+ for(const l of lights){const nl=Math.max(0,dot(q.n,l.position))/lights.length,h=norm(l.position.map((p,j)=>p+q.v[j])),p=Math.min(1,Math.max(0,dot(q.n,h)));
+  x[2]+=nl;for(const [i,k] of [8,32,128,512].entries())x[i+3]+=nl*p**k;}
+ return x;
+}
+
+const out=process.argv[2];
+fs.mkdirSync(out);
+const write=(file,data)=>fs.writeFileSync(path.join(out,file),JSON.stringify(data));
+const fit=JSON.parse(fs.readFileSync(new URL('../experiments/coating-peel/held-spray-fit.json',import.meta.url)));
+finish('blue');
+assert.equal(fit.seed,34);
+const slashes=[{points:[[.14,1.4],[6.27,1.83]],depth:30},{points:[[.24,4.3],[6.12,3.15]],depth:52}];
+const crossCut=[{points:[[3,.15],[4.4,5]],depth:64},{points:[[1,3.7],[5.9,2.6]],depth:38}];
+const cases=[[0,0,[]],[.68,.68,slashes],[.78,.78,[]],[.92,.92,crossCut],[.78,1,slashes],[.55,.87,crossCut],
+ [.78,.89,fit.strokes,true],[.78,.95,fit.strokes,true]];
+const counts=[],samples=24;
+let seed=12312026,frame=0;
+const random=()=>{seed=(Math.imul(1664525,seed)+1013904223)>>>0;return seed/2**32;};
+const log=x=>Math.asinh(x/.035);
+const fd=fs.openSync(path.join(out,'samples.jsonl'),'wx');
+const wet=deposit(34);
+await withKaminosGpu(async({device})=>{
+ for(const [index,[load,peak,strokes,held=false]] of cases.entries()){
+  const panel=bluePanel(cure(wet,'long'),{strokes,load,peak}),history=panel.history();
+  const source=referenceSource(panel.sheet,{long:true},materials,history);
+  const teacher=new SurfaceTeacher(device,{...source,environment:.15,bounces:4,lights:stripLights(18,42)});
+  const count={load,peak,held,rows:0,proposals:{},layers:[0,0,0]};counts.push(count);
+  try{
+   const groups=[[],[],[],[]];
+   for(const t of source.triangles){
+    const [a,b,c]=t.rest;
+    const area=(b[0]-a[0])*(c[2]-a[2])-(c[0]-a[0])*(b[2]-a[2]);
+    const group=Math.abs(area)<1e-10||area>0?3:t.materialIndex;
+    groups[group].push(t.a.map((v,i)=>(v+t.b[i]+t.c[i])/3));
+   }
+   const choose=g=>g[Math.floor(random()*g.length)];
+   for(let i=0;i<(held?6:48);i++){
+    // Share one strip across a chart-stratified batch. One actual primary
+    // hit proposes its light via the 95/5 half-difference/BSDF sampler.
+    let view,angles,proposal;
+    if(held||i%4===0){
+     view=held?norm([-1.85,1.35,-1.43]):norm([-2+random(),.65+random(),-1.9+random()]);
+     angles=held?[18,27+i*5]:[5+random()*36,22+random()*38];proposal='near fold';
+    }else{
+     const query=await sprayTrainingQuery(teacher,choose(groups[2]),random);
+     if(!query){count.missedGuide=(count.missedGuide??0)+1;continue;}
+     ({view,angles,source:proposal}=query.shot);
+    }
+    count.proposals[proposal]=(count.proposals[proposal]??0)+1;
+    const lights=stripLights(...angles);teacher.setLights(lights);
+    const targets=groups.flatMap((g,k)=>g.length?Array.from({length:[24,24,144,16][k]},()=>choose(g)):[]);
+    const rays=targets.map(p=>({origin:p.map((x,j)=>x+view[j]*2),direction:view.map(x=>-x)}));
+    const hits=await teacher.firstHits(rays);
+    const results=await teacher.evaluate(rays.flatMap(ray=>Array(samples).fill(ray)),{sample:frame++});
+    assert.equal(results.length,rays.length*samples);
+    const rows=[];
+    for(const [j,h] of hits.entries()){
+     if(!h?.rest)continue;
+     const tri=source.triangles[h.triangleIndex],q=contact(tri,h.barycentric,view);
+     const u=h.rest[0]/width,v=h.rest[2]/length,light=lights[3].position;
+     const rgb=[0,0,0];
+     for(let k=0;k<samples;k++){
+      const r=results[j*samples+k];assert.equal(r[3],1);
+      for(let c=0;c<3;c++)rgb[c]+=r[c]/samples;
+     }
+     const directRGB=direct(q,lights);
+     const x=[...q.n,...q.g,...view,...light,...[0,1,2].map(m=>+(m===q.layer)),q.t,2*u-1,2*v-1,
+       ...basis(q,lights).slice(1),...directRGB.map(x=>log(x)/5),dot(view,light)];
+     const support=tri.finish.map(f=>neighborhood(history,...f.uv));
+     const bend=support[0].map((_,k)=>support.reduce((s,p,t)=>s+h.barycentric[t]*p[k],0));
+     assert.equal(x.length,28);assert.ok([...x,...bend,...rgb].every(Number.isFinite));
+     rows.push([index,...x,...bend,...rgb]);count.rows++;count.layers[q.layer]++;
+    }
+    fs.writeSync(fd,rows.map(row=>JSON.stringify(row)+'\n').join(''));
+   }
+   assert.ok(count.rows>0);
+   write('panels.json',{seed:34,loop:fit.loopSHA,samples,counts});console.log(count);
+  }finally{teacher.dispose();}
+ }
+},{onEvidence:e=>write('device.json',e)});
+fs.closeSync(fd);
