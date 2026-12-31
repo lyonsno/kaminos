@@ -1,10 +1,11 @@
-import {readReferenceImage} from '../models/flux3-klein/reference-image.js';
+import {readReferenceImage,referenceImageSource} from '../models/flux3-klein/reference-image.js';
 // Text -> image in the Authoring workspace with Klein on the Kaminos shared
 // device. The image is saved to the image inbox and becomes the selected source, so the
 // existing Prepare -> SF3D path turns a prompt into a mesh while the kiln keeps rendering.
 // The model lives in models/flux2-klein; this module only composes it into the host.
 
 import {imageModel,KLEIN_TRANSFORMERS,kleinRotateViews} from './authoring-image-models.mjs';
+import {createImagePreparation} from './authoring-image-preparation.mjs';
 export {KLEIN_AUTHORING_ROUTE_ID,KLEIN_PUBLISHED_WEIGHTS,AUTHORING_IMAGE_MODELS,KLEIN_TRANSFORMERS,authoringImageWeightRoot,kleinRotateViews} from './authoring-image-models.mjs';
 // Weights this server already holds on disk are not copied into the browser's cache. Decided per address: the local
 // rotation transformer can run beside a hosted encoder and decoder.
@@ -79,7 +80,7 @@ const errorIdentity=value=>({name:typeof value?.name==='string'?value.name:'Erro
 export function createKleinAuthoringImageGeneration({context,deliver,weights,
   kit=()=>import('../webgpu-inference-kit/src/core.js'),
   createPipeline=createAuthoringImagePipeline,
-  prepareReference=readReferenceImage,
+  prepareReference=readReferenceImage,isolateReference=createImagePreparation(),
   encodePng=encodeCanvasPng,changed=()=>{},blocked=()=>null,appHost=null,clock=()=>performance.now(),
   retainOutputPixels=true,isRetryableOutputError=()=>true}){
   // appHost (src/app-gpu-host.mjs): borrow the page's session and run on its one foreground
@@ -189,6 +190,19 @@ export function createKleinAuthoringImageGeneration({context,deliver,weights,
     });
     signal.throwIfAborted();
   }
+  // The rotation transformer carries background into the turned views, so a turn reads the object cut out of it.
+  // The provenance still names the supplied image as the input.
+  async function isolate(entry,signal){
+    const source=referenceImageSource(entry);
+    let result;
+    try{result=await isolateReference({...entry,source},{signal});}
+    catch(error){
+      if(signal.aborted)throw error;
+      throw Error(`The background could not be removed: ${errorIdentity(error).message}. Turn off Remove background first to use the picture as it is.`,{cause:error});
+    }
+    const {original,prepared,route,model}=result;
+    return {source,sha256:original.sha256,background:{removed:true,route,source:prepared.source,sha256:prepared.sha256,...(model?{model}:{})}};
+  }
   // Both transformers share a schema, config, bundle names and byte lengths, so either loads at the other's address
   // without an error. Only the adapter record in the manifest tells them apart.
   function admitTransformer(resource,transformerUrl,transformer){
@@ -265,7 +279,7 @@ export function createKleinAuthoringImageGeneration({context,deliver,weights,
     },
     // Automation may retain its own result without selecting or preparing it in the editor.
     // Caller persistence has its own lifetime; it cannot hold the next GPU operation.
-    async run({prompt,seed,size=512,level='4-bit',aspect='square',model='flux2',transformer='standard',reference=null,promptExpansion=null,deliver:persist=deliver,signal:commandSignal=null}){
+    async run({prompt,seed,size=512,level='4-bit',aspect='square',model='flux2',transformer='standard',reference=null,removeBackground=true,promptExpansion=null,deliver:persist=deliver,signal:commandSignal=null}){
       if(heldError)throw heldError;
       commandSignal?.throwIfAborted();
       if(active)throw Error('Image generation is already running');
@@ -302,7 +316,15 @@ export function createKleinAuthoringImageGeneration({context,deliver,weights,
       commandSignal?.addEventListener('abort',cancelCommand,{once:true});
       if(commandSignal?.aborted)cancelCommand();
       try{
-        if(reference&&!reference.rgb){set({stage:'Reading reference image',progress:'Reading the selected reference image…'});reference=await prepareReference(reference,{signal:abort.signal,maxArea:model==='flux2'?1024*1024:4096*4096});}
+        if(reference&&!reference.rgb){
+          const maxArea=model==='flux2'?1024*1024:4096*4096,isolating=rotate&&removeBackground;
+          if(isolating)set({stage:'Removing background',progress:'Cutting the object out of its background…'});
+          const cutout=isolating?await isolate(reference,abort.signal):null;
+          set({stage:'Reading reference image',progress:'Reading the selected reference image…'});
+          const read=await prepareReference(cutout?{...reference,source:cutout.background.source}:reference,{signal:abort.signal,maxArea});
+          if(cutout&&read.provenance.sha256!==cutout.background.sha256)throw Error('The cut-out image changed before it was read');
+          reference=rotate?{...read,provenance:{...read.provenance,...(cutout??{background:{removed:false}})}}:read;
+        }
         abort.signal.throwIfAborted();
         // Resolved before anything is unloaded: a missing rotation package leaves the loaded transformer in place.
         const rotateUrl=rotate?await weights(model,'rotate'):null;
@@ -379,7 +401,7 @@ export function createKleinAuthoringImageGeneration({context,deliver,weights,
         const provenance={schema:'kaminos.image-generation.v1',route:routeId,model:spec.name,prompt:text,seed,width:image.width,height:image.height,weights:base,aspect,weightsLevel:level,transformer:transformerUrl,timings:image.timings,elapsed:timing(),...(image.sampling?{completion:structuredClone(image.sampling)}:{}),...(promptExpansion?{promptExpansion:structuredClone(promptExpansion)}:{})};
         if(reference)provenance.reference=structuredClone(reference.provenance);
         if(pipeline.ditManifest?.source)provenance.source=structuredClone(pipeline.ditManifest.source);
-        if(rotate)provenance.rotation={schema:'kaminos.turned-views.v1',views:kleinRotateViews(image.width,image.height)};
+        if(rotate)provenance.rotation={schema:'kaminos.turned-views.v1',backgroundRemoved:!!reference.provenance.background?.removed,views:kleinRotateViews(image.width,image.height)};
         if(model==='flux3')Object.assign(provenance,{sampling:structuredClone(pipeline.sampling),source:structuredClone(pipeline.ditManifest.source),...(pipeline.ditManifest.lora?{lora:structuredClone(pipeline.ditManifest.lora)}:{})});
         if(output){
           Object.assign(output,{provenance,preview:retainOutputPixels?{rgba:image.rgba,width:image.width,height:image.height,kind:'final',runId}:null,pending:true});

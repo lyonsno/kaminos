@@ -31,6 +31,10 @@ test('a turned grid is shown raw with the facing asked for in each cell, even wh
 test('an ordinary image still shows its cut-out',()=>{
   assert.equal(generationImageView({selected:grid,preparedSource:'/grid-cutout.png',showSegmented:true}).source,'/grid-cutout.png');
 });
+test('the caption says when the background was removed before turning',()=>{
+  const label=backgroundRemoved=>generationImageView({selected:grid,rotation:{...rotation,backgroundRemoved}}).label;
+  assert.match(label(true),/background was removed/i);assert.doesNotMatch(label(false),/background/i);
+});
 test('a turned grid is recognized with or without an image history',()=>{
   const made={...grid,provenance:{rotation}};
   assert.equal(shownRotation({selected:made}),rotation,'a page without history');

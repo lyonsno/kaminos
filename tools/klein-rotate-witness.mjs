@@ -2,6 +2,7 @@
 //   node tools/klein-rotate-witness.mjs --origin URL --out DIR --chrome PATH --reference-source /api/read?… --plan runs.json
 // The plan lists runs in order: {label, transformer:'rotate'|'standard', prompt, seed, size}. All use the reference
 // unless a run sets "reference": false. Each run keeps its PNG, provenance and the transformer files it fetched.
+// A turn cuts the object out of its background first unless a run sets "removeBackground": false.
 // "controls": true makes the run through the Generate panel, as a person would, and saves the finished page beside it.
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
@@ -25,6 +26,7 @@ async function generateWithControls(request,reference){
   if(reference){if(!assets.imageHistory.read().entries.some(e=>e.source===reference.source))assets.select(reference);assets.imageHistory.useReference(reference.source);}
   set('asset-image-transformer',request.transformer);
   if(request.transformer==='standard')set('asset-use-reference',!!reference);
+  if(request.transformer==='rotate')set('asset-turn-background',request.removeBackground!==false);
   if(by('asset-prompt').value!==request.prompt)set('asset-prompt',request.prompt,'input');
   set('asset-image-size',String(request.size));set('asset-seed',String(request.seed),'input');
   const before=assets.images.read().results.length;by('asset-text-run').click();
@@ -50,6 +52,11 @@ export function validateRotateRun(run,{reference,manifests,previous}){
   assert.ok(output.distinctRgb>1,'a nonblank image');
   if(request.reference!==false)assert.equal(p.reference?.sha256,reference.sha256,'the supplied image was the reference');
   else assert.equal(p.reference,undefined);
+  if(request.transformer==='rotate'){
+    const removed=request.removeBackground!==false;
+    assert.equal(p.reference.background?.removed,removed,'the background was handled as requested');
+    if(removed)assert.ok(p.reference.background.sha256,'the turn names the cut-out it read');
+  }
   const fetched=Object.values(DIRECTORY).filter(dir=>run.transformerFiles.some(file=>file.startsWith(`${dir}/`)&&/\.bin(\.gz)?$/.test(file)));
   // A swap must read the requested weights and no others; an unchanged transformer must read none.
   assert.deepEqual(fetched,request.transformer===previous?[]:[directory],'weight files read by this run');
@@ -113,7 +120,7 @@ async function main(){
       const result=await browser.evaluate(`(async()=>{
         window.rotateFetches.length=0;
         const entry=await ${request.controls?`(${generateWithControls})(${JSON.stringify(request)},${JSON.stringify(reference)})`
-          :`window.kaminosAssets.images.run(${JSON.stringify({prompt:request.prompt,seed:request.seed,size:request.size,transformer:request.transformer,reference})})`};
+          :`window.kaminosAssets.images.run(${JSON.stringify({prompt:request.prompt,seed:request.seed,size:request.size,transformer:request.transformer,removeBackground:request.removeBackground!==false,reference})})`};
         if(!entry?.source)throw Error('No saved image: '+JSON.stringify(window.kaminosAssets.images.read().error));
         const blob=await (await fetch(entry.source)).blob(),bitmap=await createImageBitmap(blob),canvas=new OffscreenCanvas(bitmap.width,bitmap.height),ctx=canvas.getContext('2d');
         ctx.drawImage(bitmap,0,0);const px=ctx.getImageData(0,0,bitmap.width,bitmap.height).data,colors=new Set();for(let i=0;i<px.length;i+=4)colors.add((px[i]<<16)|(px[i+1]<<8)|px[i+2]);

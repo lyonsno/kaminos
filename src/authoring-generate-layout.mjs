@@ -6,7 +6,7 @@ import {installImageZoom} from './authoring-image-zoom.mjs';
 import {assetSource,assetWithheld} from './authoring-assets.mjs';
 
 // A turned grid is always shown as generated: a cut-out would treat its four views as one object.
-const rotationLabel=rotation=>`Four generated views, as generated. Asked for: ${rotation.views.map(v=>v.facing).join(', ')} (left to right, top to bottom)`;
+const rotationLabel=rotation=>`Four generated views, as generated. Asked for: ${rotation.views.map(v=>v.facing).join(', ')} (left to right, top to bottom)${rotation.backgroundRemoved?'. The background was removed first':''}`;
 
 // How the shown image was made, when it is a grid of turned views. The history keeps this for an image whose
 // selection does not carry it yet; a page without a history has only the selection.

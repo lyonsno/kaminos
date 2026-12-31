@@ -8,9 +8,9 @@ const LORA={file:'rot8.safetensors',sha256:'72de',scale:1.15};
 const PNG=Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=='),c=>c.charCodeAt(0));
 const reference={width:32,height:32,rgb:new Float32Array(32*32*3),provenance:{source:'/orb.png',sha256:'orb-digest'}};
 
-function harness({manifests={},swapFails=0,rotateRoot='/klein-rotate-weights/dit-rotate',weightRoot='/klein-weights'}={}){
+function harness({manifests={},swapFails=0,rotateRoot='/klein-rotate-weights/dit-rotate',weightRoot='/klein-weights',cutout={}}={}){
  const served={[`${weightRoot}/dit`]:{source:SOURCE},'/klein-weights/dit-q3':{source:SOURCE},'/klein-rotate-weights/dit-rotate':{source:{...SOURCE,lora:LORA}},...manifests};
- const loads=[],swaps=[],swapOptions=[],used=[],delivered=[];let failures=swapFails;
+ const loads=[],swaps=[],swapOptions=[],used=[],delivered=[],isolated=[],read=[];let failures=swapFails;
  const session={registerRoute:async({routeId})=>({routeId,runtime:{},enqueue:({jobId,execute})=>({completion:execute({jobId}).then(output=>({status:'succeeded',output}),error=>({status:'failed',failure:{name:error.name,message:error.message}}))}),drain:async()=>{}}),unregisterRoute(){},close:async()=>{}};
  const service=module.createKleinAuthoringImageGeneration({
   context:()=>({sharedGpu:{device:{features:new Set(['shader-f16']),queue:{}}},prototype:{foregroundGpuContext(){}},host:{runForegroundFrame:run=>run()},handoff:{owner:()=>null,install(){},activate:async()=>{},release:async()=>{},has:()=>false}}),
@@ -24,8 +24,11 @@ function harness({manifests={},swapFails=0,rotateRoot='/klein-rotate-weights/dit
     destroy:async()=>{}};
    return pipeline;},
   encodePng:async()=>new Blob([PNG]),
+  isolateReference:async input=>{isolated.push(input.source);if(cutout instanceof Error)throw cutout;
+   return{original:{source:input.source,sha256:'orb-digest'},prepared:{source:'/orb-cutout.png',sha256:'cutout-digest'},route:'rembg-u2net-cpu',model:{name:'u2net',sha256:'u2'},...cutout};},
+  prepareReference:async entry=>{read.push(entry.source);return{...reference,provenance:{source:entry.source,name:entry.name,sha256:entry.source==='/orb-cutout.png'?'cutout-digest':'orb-digest',alphaBackground:'white'}};},
   deliver:async(file,provenance)=>{delivered.push({file,provenance});return{source:`/saved/${file.name}`,name:file.name};}});
- return{service,loads,swaps,swapOptions,used,delivered};
+ return{service,loads,swaps,swapOptions,used,delivered,isolated,read};
 }
 const turn={prompt:'turn the orb',seed:1,transformer:'rotate',reference};
 
@@ -127,4 +130,35 @@ test('locally served weights are never copied to the browser cache, whichever pa
  const h=harness({weightRoot:hosted});
  await h.service.run({prompt:'lantern',seed:1});await h.service.run(turn);await h.service.run({prompt:'lantern',seed:2});
  assert.deepEqual(h.swapOptions.map(o=>o.cacheWeights),[false,true]);
+});
+
+const orb={kind:'image',name:'orb.png',source:'/orb.png'};
+test('a turn reads the object cut out of its background and still names the supplied image as its input',async()=>{
+ const h=harness();await h.service.run({...turn,reference:orb});
+ assert.deepEqual(h.isolated,['/orb.png']);assert.deepEqual(h.read,['/orb-cutout.png']);
+ const {reference:used}=h.delivered[0].provenance;
+ assert.equal(h.delivered[0].provenance.rotation.backgroundRemoved,true);
+ assert.equal(used.source,'/orb.png');assert.equal(used.sha256,'orb-digest');
+ assert.deepEqual(used.background,{removed:true,route:'rembg-u2net-cpu',source:'/orb-cutout.png',sha256:'cutout-digest',model:{name:'u2net',sha256:'u2'}});
+});
+test('a turn can use the picture as supplied, and an ordinary edit always does',async()=>{
+ const h=harness();
+ await h.service.run({...turn,reference:orb,removeBackground:false});await h.service.run({prompt:'make it blue',seed:3,reference:orb});
+ assert.deepEqual(h.isolated,[]);assert.deepEqual(h.read,['/orb.png','/orb.png']);
+ assert.deepEqual(h.delivered[0].provenance.reference.background,{removed:false});assert.equal(h.delivered[0].provenance.rotation.backgroundRemoved,false);
+ assert.equal('background' in h.delivered[1].provenance.reference,false);
+});
+test('a failed background removal stops the turn instead of using the picture as supplied',async()=>{
+ const h=harness({cutout:Error('no foreground found')});
+ await assert.rejects(h.service.run({...turn,reference:orb}),/background.*no foreground found/i);
+ assert.deepEqual(h.read,[]);assert.deepEqual(h.loads,[]);
+});
+test('a cut-out whose bytes are not the ones reported is refused',async()=>{
+ const h=harness({cutout:{prepared:{source:'/orb-cutout.png',sha256:'another-digest'}}});
+ await assert.rejects(h.service.run({...turn,reference:orb}),/cut-out/i);assert.deepEqual(h.used,[]);
+});
+test('a withheld image is not sent for background removal',async()=>{
+ const h=harness();
+ await assert.rejects(h.service.run({...turn,reference:{...orb,visibility:{status:'withheld'}}}),/available source image/);
+ assert.deepEqual(h.isolated,[]);
 });

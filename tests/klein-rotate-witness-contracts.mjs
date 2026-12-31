@@ -4,7 +4,7 @@ import {validateRotateRun,validateRotatePanel} from '../tools/klein-rotate-witne
 const lora={sha256:'72de'},manifests={rotate:{source:{repo:'k',lora}},standard:{source:{repo:'k'}}},reference={sha256:'orb'};
 const DIR={rotate:'/klein-rotate-weights/dit-rotate',standard:'/klein-weights/dit'};
 const run=(transformer,change={})=>({request:{transformer,prompt:'p',seed:1,size:512},output:{width:512,height:512,distinctRgb:900},transformerFiles:[`${DIR[transformer]}/manifest.json`,`${DIR[transformer]}/globals.bin`],
-  provenance:{transformer:DIR[transformer],source:manifests[transformer].source,prompt:'p',seed:1,reference:{sha256:'orb'},...(transformer==='rotate'?{rotation:{}}:{})},...change});
+  provenance:{transformer:DIR[transformer],source:manifests[transformer].source,prompt:'p',seed:1,reference:{sha256:'orb',...(transformer==='rotate'?{background:{removed:true,sha256:'cut'}}:{})},...(transformer==='rotate'?{rotation:{}}:{})},...change});
 const check=(value,previous=null)=>validateRotateRun(value,{reference,manifests,previous});
 test('a turn, a second turn and a following ordinary edit are accepted',()=>{
   check(run('rotate'));check(run('rotate',{transformerFiles:[]}),'rotate');check(run('standard'),'rotate');
@@ -35,4 +35,13 @@ test('a turn made in the panel must be shown raw beside its input under the four
   assert.throws(()=>check({input:'/other.png'}),/made from/);
   assert.throws(()=>check({label:'Original images'}),/facings/);
   assert.throws(()=>check({label:label.replace(', back (',' (')}),/facings/);
+});
+test('a turn must record the cut-out it read, unless the plan asks for the picture as supplied',()=>{
+  const using=background=>({...run('rotate').provenance,reference:{sha256:'orb',background}});
+  assert.throws(()=>check(run('rotate',{provenance:using(undefined)})),/background/);
+  assert.throws(()=>check(run('rotate',{provenance:using({removed:false})})),/background/);
+  assert.throws(()=>check(run('rotate',{provenance:using({removed:true})})),/cut-out/);
+  const supplied={...run('rotate').request,removeBackground:false};
+  check(run('rotate',{request:supplied,provenance:using({removed:false})}));
+  assert.throws(()=>check(run('rotate',{request:supplied})),/background/);
 });

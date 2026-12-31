@@ -32,10 +32,13 @@ export async function referenceRgbCooperative(rgba,{width,signal,targetDutyMs=12
  }
  return out;
 }
+export function referenceImageSource(entry){
+ if(entry?.kind!=='image'||entry?.visibility?.status==='withheld')throw Error('Choose an available source image for reference conditioning');
+ return entry.source||`/api/read?${new URLSearchParams({root:entry.root_id||entry.root,path:entry.path})}`;
+}
 export async function readReferenceImage(entry,{signal,maxArea,targetDutyMs,now,yieldToBrowser}={}){
  signal?.throwIfAborted();
- if(entry?.kind!=='image'||entry?.visibility?.status==='withheld')throw Error('Choose an available source image for reference conditioning');
- const source=entry.source||`/api/read?${new URLSearchParams({root:entry.root_id||entry.root,path:entry.path})}`;
+ const source=referenceImageSource(entry);
  const response=await fetch(source,{signal});if(!response.ok)throw Error(`Reference image: ${response.status}`);
  const blob=await response.blob();signal?.throwIfAborted();
  const bytes=await blob.arrayBuffer();signal?.throwIfAborted();
