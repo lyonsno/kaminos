@@ -10,7 +10,7 @@ import {sprayTrainingQuery} from './spray-training.mjs';
 import {deposit,cure,width,length} from '../experiments/coating-peel/spray-cure.mjs';
 import {bluePanel,sheetField,sheetChannels,atAddress,patchField,directionalInputs,stations,spacing} from '../experiments/coating-peel/blue-panel.mjs';
 import {referenceSource} from '../experiments/coating-peel/spray-reference.mjs';
-import {rays as lipRays,profile,radius} from '../experiments/coating-peel/strip-return.mjs';
+import {rays as lipRays,profile,radius,sources} from '../experiments/coating-peel/strip-return.mjs';
 import {stripLights,makeCoupon} from '../experiments/coating-peel/spray-display.mjs';
 import {Color} from '../lib/three.core.js';
 import {materials} from '../experiments/coating-peel/spray-display.mjs';
@@ -85,7 +85,17 @@ if(directional){
   [track(32,t=>[2.1+3.7*t,1.2+3*t+.65*Math.cos(12*t)]),track(28,t=>[4.8+.55*Math.sin(7*t),4.9-4.5*t])],
   [1.4,2.1,3.3].map((z,i)=>track(24+6*i,t=>[.4+5.6*t,z+1.2*t+.4*Math.sin(11*t+i)]))
  ];
+ // Cut the receiving side too. The same eye rays previously struck flat
+ // enamel on every scuff. Vary the wall position, rake and groove depth
+ // independently of the distant scuff. No paths from the loop are reused.
+ const grooves=[
+  track(28,t=>[1.86,.2+2*t]),
+  track(30,t=>[2.02-.19*t,.25+2*t]),
+  track(32,t=>[1.89+.04*Math.sin(6*t),.1+2.2*t]),
+  track(30,t=>[1.84+.15*t,.35+1.7*t])
+ ];
  for(const [k,strokes] of scuffs.entries()){
+  strokes.push(grooves[k]);
   cuts.set(strokes,'scuff-'+k);
   for(const peak of [.78,.86,.92,.98,1])cases.push([.78,peak,strokes]);
  }
@@ -148,7 +158,13 @@ await withKaminosGpu(async({device})=>{
      rays=band?registeredRays:targets.map(p=>({origin:p.map((x,j)=>x+view[j]*2),direction:view.map(x=>-x)}));
     }
     const hits=await teacher.firstHits(rays);
-    const results=await teacher.evaluate(rays.flatMap(ray=>Array(samples).fill(ray)),{sample:focused?10000+index*transition.length+i:frame++});
+    const expanded=rays.flatMap(ray=>Array(samples).fill(ray));
+    const sample=focused?10000+index*transition.length+i:frame++;
+    const results=await teacher.evaluate(expanded,{sample});
+    // Replay the identical path seeds for coverage accounting only. Keep
+    // first-hit geometry, probe features and the full RGB target unchanged.
+    const bounce=focused?sources(await teacher.secondLight(expanded,{sample})):null;
+    const coverage={angles,rows:0,tilted:0,lit:0};
     assert.equal(results.length,rays.length*samples);
     const rows=[];
     for(const [j,h] of hits.entries()){
@@ -162,6 +178,14 @@ await withKaminosGpu(async({device})=>{
       const r=results[j*samples+k];assert.equal(r[3],1);
       for(let c=0;c<3;c++)rgb[c]+=r[c]/samples;
      }
+     if(bounce&&q.n[1]<.98){
+      coverage.tilted++;
+      // As in strip-return, the far half starts at 3.2 mm. Count a
+      // contribution of at least .01 linear luminance per camera ray.
+      let far=0;
+      for(let k=j*samples;k<(j+1)*samples;k++)if(bounce.x[k]>=width/2)far+=bounce.energy[k];
+      if(far/samples>=.01)coverage.lit++;
+     }
      const directRGB=direct(q,lights);
      const x=[...q.n,...q.g,...view,...light,...[0,1,2].map(m=>+(m===q.layer)),q.t,2*u-1,2*v-1,
        ...basis(q,lights).slice(1),...directRGB.map(x=>log(x)/5),dot(view,light)];
@@ -171,7 +195,11 @@ await withKaminosGpu(async({device})=>{
      assert.ok(extra.every(Number.isFinite));
      rows.push([index,...x,...bend,...extra,...rgb]);count.rows++;count.layers[q.layer]++;
     }
-    if(focused)count.transitionRows+=rows.length;
+    if(focused){
+     count.transitionRows+=rows.length;
+     coverage.rows=rows.length;
+     (count.returns??=[]).push(coverage);
+    }
     if(band)count.bands.push({angles,start:count.rows-rows.length,length:profile.length,radius});
     fs.writeSync(fd,rows.map(row=>JSON.stringify(row)+'\n').join(''));
    }

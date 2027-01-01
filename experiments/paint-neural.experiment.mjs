@@ -17,7 +17,7 @@ const views={
 const clamp=(v,min,max)=>Math.max(min,Math.min(max,v));
 // Pin the exact trained response to this probe encoding and the open-scuff run.
 // The previous straight-cut fit has the same input width, seed and geometry.
-const directionalSHA='24255b7d1eb080ee1c6f39e815bfa573f8156de8db55ce6490d19e403b4e50f1';
+const directionalSHA='e28c9fc4a381fdffcf7ab83f659bb55038509a54d269ff4a631f67057ce34ee1';
 async function json(name){
   const r=await fetch(new URL('./coating-peel/'+name,import.meta.url));
   if(!r.ok)throw Error('Missing Paint data · '+name+' ('+r.status+')');
@@ -300,7 +300,7 @@ function controls(root,document,read,{configure,frame,cuts}){
       s.mode==='hybrid'?'Direct light + linear correction':
       s.training==='saved-spray-at-0.78'?
       'Trained at 0.78 peak and load · '+(s.load===.78&&s.peak===.78?'training pose':'unseen pose'):
-      s.training==='directional-peels'?'9 poses · 8 patches · loop held out · '+Math.round(100*s.lipRows/s.rows)+'% of samples on the lip':
+      s.training==='directional-peels'?'9 poses · 8 patches · loop held out · '+Math.round(100*s.lipRows/s.rows)+'% sampled in lip view':
       'Six poses · loop held out';
     const neural=['local','deformation','directional'].includes(s.mode);
     for(const b of heads.children)b.disabled=!neural;

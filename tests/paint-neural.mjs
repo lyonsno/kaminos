@@ -257,6 +257,23 @@ test('directional training holds out the loop and both histories across the stri
  const curved=net.training.filter(q=>q.cut.startsWith('scuff-'));
  assert.ok(curved.length>0,'The only scores in training are deep straight crossings');
  assert.ok(curved.every(q=>q.strokes.every(s=>s.depth<=36&&s.points.length>=3)));
+ // The camera strip alone can land entirely on intact enamel. Require
+ // training examples where a tilted score actually receives the far return.
+ for(const q of curved){
+  assert.ok(q.returns?.length===net.transition.length,'Missing second-light evidence on '+q.cut);
+  assert.equal(q.returns.reduce((n,b)=>n+b.rows,0),q.transitionRows);
+  for(const [i,b] of q.returns.entries()){
+   assert.deepEqual(b.angles,net.transition[i]);
+   assert.ok(0<=b.lit&&b.lit<=b.tilted&&b.tilted<=b.rows);
+  }
+ }
+ for(const peak of [.86,.92,.98]){
+  for(const lamp of [41,44,47,49]){
+   const group=curved.filter(q=>q.peak===peak).flatMap(q=>q.returns)
+    .filter(b=>b.angles[0]===18&&b.angles[1]===lamp);
+   assert.ok(group.filter(b=>b.lit>0).length>=2,'No varied receiving grooves at '+peak+' / '+lamp);
+  }
+ }
  for(const q of net.training){
   assert.ok(!q.held && q.cut!=='loop' && ![.89,.95].includes(q.peak));
   assert.ok(q.transitionRows>0);
