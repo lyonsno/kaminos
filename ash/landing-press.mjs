@@ -67,7 +67,7 @@ export function measureLandingPress(touched,neighbors,geometry,pitch,repose,pack
     edits.get(cell)[part]=result;
     for(const {bank,i,j} of cell.sources){
       if(loads.has(bank))continue;
-      loads.set(bank,{cell:neighbors(i,j),live:{total:0,cut:0},bed:{total:0,cut:0},top:-Infinity});
+      loads.set(bank,{cell:neighbors(i,j),live:{total:0,cut:0,load:0},bed:{total:0,cut:0,load:0},top:-Infinity});
       for(let z=j-1;z<=j+1;z++)for(let x=i-1;x<=i+1;x++){
         const sheet=neighbors(x,z);
         if(sheet?.nearby)sheets.add(sheet);
@@ -97,6 +97,9 @@ export function measureLandingPress(touched,neighbors,geometry,pitch,repose,pack
             load[layer].total+=total*share;
             if(cut>0){
               load[layer].cut+=cut*share;
+              // A cut on the shoulder belongs to the contributing bank,
+              // but its pressure comes from the sole at the cut.
+              load[layer].load+=cut*share*(result.rates?.[k]??0);
               load.top=Math.max(load.top,result.cutTop);
               const sources=(result.imprint.support??=[])[k]??=new Set();
               sources.add(bank);
@@ -127,8 +130,8 @@ export function measureLandingPress(touched,neighbors,geometry,pitch,repose,pack
     if(!oldCut && !freshCut)continue;
     // Closed pore volume follows the layer supplying the cut. A remote
     // loose trace cannot absorb the load on an already compacted bed.
-    const old=pack(cell,fixed,oldCut,bank.bedClosed);
-    const fresh=pack(cell,bank.live,freshCut,bank.liveClosed);
+    const old=pack(cell,fixed,oldCut,bank.bedClosed,bed.cut ? Math.min(1,bed.load/bed.cut) : 0);
+    const fresh=pack(cell,bank.live,freshCut,bank.liveClosed,live.cut ? Math.min(1,live.load/live.cut) : 0);
     bank.fixed=fixed-oldCut;
     if(fixed && !bank.fixed){
       // A distant fresh deposit may still be growing in this bank.

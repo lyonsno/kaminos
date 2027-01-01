@@ -186,5 +186,5 @@ export function shoeSweep(map,from,to,yaw,yawStep=0) {
   });
   const level=translation && !dy && !yawStep ? {work:translation/rubDistance,
     x:(dx*dx-dz*dz)/translation**2,z:2*dx*dz/translation**2} : null;
-  return {floorSkin,level,radius:map.radius,minY:Math.min(from[1],to[1])+minY,maxY:Math.max(from[1],to[1])+map.maxY,height,soleOffsetAt};
+  return {floorSkin,level,map,yaw,radius:map.radius,minY:Math.min(from[1],to[1])+minY,maxY:Math.max(from[1],to[1])+map.maxY,height,soleOffsetAt};
 }

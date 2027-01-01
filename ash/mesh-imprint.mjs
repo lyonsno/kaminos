@@ -15,7 +15,7 @@ const rubbed = new Float64Array(depths.length);
 const contactMask = new Uint16Array(skinSide**2);
 const travelScratch={doses:new Float64Array(16*skinSide**2),mean:new Float64Array(skinSide**2),intervals:[]};
 
-export function pressCell(sweep,x,z,pitch,base,thickness,previous,quad=null,detailFloor=true,partition) {
+export function pressCell(sweep,x,z,pitch,base,thickness,previous,quad=null,detailFloor=true,partition,packingRate) {
   const n=imprintSide, count=n*n, old=previous?.imprint;
   const low=quad?.faces ? Math.min(...quad.faces.flat().map(p=>p.base)) : quad ? Math.min(...quad.bare) : base;
   const high=quad ? quad.highestTop : base+thickness+(old?.peak ?? 0);
@@ -29,7 +29,8 @@ export function pressCell(sweep,x,z,pitch,base,thickness,previous,quad=null,deta
   // each touched sample's cut elevation until more ash covers the mark.
   const ceilings=quad ? new Float64Array(count).fill(Infinity) : null;
   let refilledCuts;
-  let representedDepth=0;
+  let representedDepth=0,loading=0;
+  const rates=packingRate && quad?.faces ? new Float64Array(count) : null;
   for (let j=0;j<n;j++) for (let i=0;i<n;i++) {
     const k=j*n+i, u=(i+.5)/n, v=(j+.5)/n;
     let depth=Math.max(0,thickness+(old ? old.relief[k]*gain : 0));
@@ -99,6 +100,13 @@ export function pressCell(sweep,x,z,pitch,base,thickness,previous,quad=null,deta
       }
     }
     if (cut>0) {
+      // A bridge above a gap applies no load. Weight each intersected
+      // part of the sole by the volume it actually cuts.
+      if(packingRate){
+        const rate=packingRate(sx,sz,base,pitch);
+        loading+=rate*cut;
+        if(rates)rates[k]=rate;
+      }
       cutTop=Math.max(cutTop,top);
       cutMask|=1<<k;
     }
@@ -115,6 +123,7 @@ export function pressCell(sweep,x,z,pitch,base,thickness,previous,quad=null,deta
   if(floor && !skin)skin=old?.skin??clearFloorSkin;
   // The tapered display shell represents all the bulk held by the cell.
   // Debit the fraction actually intersected, including between probe centres.
+  const rate=removed ? Math.min(1,loading/removed) : 0;
   const scale=quad && representedDepth>0 ? count*thickness/representedDepth : 1;
   removed=Math.min(count*thickness,removed*scale);
   const mean=Math.max(0,thickness-removed/count);
@@ -131,8 +140,8 @@ export function pressCell(sweep,x,z,pitch,base,thickness,previous,quad=null,deta
   if (refilledCuts) imprint.refilledCuts=refilledCuts;
   if (ceilings) Object.assign(imprint,{ceilings,referenceThickness:mean,
     envelopeOffset:Math.max(0,quad.envelope-mean)});
-  const split=floor && removed>0 ? partition?.(removed/count*(pitch*pitch))??{removed:1,material:1}
+  const split=floor && removed>0 ? partition?.(removed/count*(pitch*pitch),rate)??{removed:1,material:1}
     : {removed:0,material:0};
   const footprint=floor ? cutFootprint(cuts,x,z,previous,contactMask,depths,mean,rubbed,surface,split,travel) : undefined;
-  return {mean,removed:removed/count,cutTop,imprint,cutMask,surface,footprint};
+  return {mean,removed:removed/count,rate,rates,cutTop,imprint,cutMask,surface,footprint};
 }

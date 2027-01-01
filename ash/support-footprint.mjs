@@ -523,16 +523,15 @@ export function createFootprintSurface({id, pitch, minX, minZ, width, depth, sam
         }
         const pieces=quad.parts??[quad];
         for(let part=0;part<pieces.length;part++){
-          const result=pressCell(sweep,cell.x,cell.z,pitch,cell.y,cell.thickness,exposedMark(cell,part),pieces[part]);
+          const result=pressCell(sweep,cell.x,cell.z,pitch,cell.y,cell.thickness,exposedMark(cell,part),pieces[part],false,null,packingRate);
           if(result)touched.push({cell,part,result});
         }
       }
       // Every collision in the stroke samples the same pre-contact surface.
-      const pack=(cell,depth,cut,closed)=>{
+      const pack=(cell,depth,cut,closed,rate)=>{
         if(!packingRate || !cut)return {collapsed:0,carried:0};
         const area=cellArea(cell);
-        return partitionCut(depth*area,cut*area,closed/(depth*area),poreFraction,
-          packingRate(cell.x,cell.z,cell.y,pitch));
+        return partitionCut(depth*area,cut*area,closed/(depth*area),poreFraction,rate);
       };
       const debits=measuredContour ? measureLandingPress(touched,neighbors,geometry,pitch,ashRepose,pack)
         : new Map(touched.map(({cell,result})=>[cell,result]));
@@ -542,7 +541,7 @@ export function createFootprintSurface({id, pitch, minX, minZ, width, depth, sam
         const cleared=measuredContour && cell.banks.every(bank=>bank.weight===0);
         const cutDepth=cleared ? cell.thickness : Math.min(cell.thickness,result.removed);
         const volume=cutDepth*cellArea(cell);
-        const part=measuredContour ? result : pack(cell,cell.thickness,cutDepth,cell.closed);
+        const part=measuredContour ? result : pack(cell,cell.thickness,cutDepth,cell.closed,result.rate);
         if(cleared)part.carried=cell.closed+part.collapsed;
         change(cell,-cutDepth,cleared ? -cell.closed : part.collapsed-part.carried,true);
         compacted+=part.collapsed;

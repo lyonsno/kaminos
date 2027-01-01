@@ -1,6 +1,7 @@
 import {partitionCut,strokePackingRate} from './packing.mjs';
 import {landFootprint,mixFootprints,transferSlumps} from './scrape-transfer.mjs';
 import {releaseScrapeLips} from './scrape-lips.mjs';
+import {shoeSweep} from './mesh-underside.mjs';
 import {pressCell} from './mesh-imprint.mjs';
 import {createFloorHistory} from './floor-surface-history.mjs';
 import {createFootprintSurface, pipeFootprintDepth} from './support-footprint.mjs';
@@ -86,6 +87,7 @@ export function createFlumpf({
   let airborne = [];
   let settledVolume = 0;
   let slopeWork = new Set();
+  let stroke;
   let slumpedVolume = 0;
   let railShedVolume = 0;
   let footprintShedVolume = 0;
@@ -138,6 +140,7 @@ export function createFlumpf({
     if (support === 'rail' && (Math.abs(u) >= railU || Math.abs(v) >= railV || level !== depth)) {
       throw Error('Ash contact lies outside the pipe support');
     }
+    stroke=undefined;
     addAt(support, u, v, volume, level, tiles);
   }
 
@@ -227,6 +230,7 @@ export function createFlumpf({
   function depositColumn(x, z, volume, ceiling = Infinity, floorLevel = depth) {
     if (!Number.isFinite(volume) || volume<=0 || !Number.isInteger(floorLevel) || floorLevel<0 || floorLevel>depth)
       throw Error('Invalid ash deposit');
+    stroke=undefined;
     const hit = column(x, z, ceiling);
     if (hit.support === 'footprint') {
       const parcel={volume,floorLevel};
@@ -257,6 +261,20 @@ export function createFlumpf({
     const tiles = [];
     const displaced = new Map();
     const landingLevel = shoe ? depth : Math.max(depth - 1, 0);
+    // Until time advances, consecutive observations of a straight, level
+    // slide describe ONE floor cut. Only remeasure overlapping cells, with
+    // their pre-contact stock, and route the union through its actual lips.
+    // A change of sole, pose or heading starts a new physical stroke.
+    const level=shoe?.level;
+    const continuing=stroke && level && shoe.map===stroke.map && shoe.yaw===stroke.yaw &&
+      from.every((v,k)=>Math.abs(stroke.end[k]-v)<1e-12) &&
+      level.x*stroke.x+level.z*stroke.z>0 &&
+      Math.abs(level.x*stroke.z-level.z*stroke.x)<1e-10 &&
+      (from[0]-stroke.start[0])*(to[0]-from[0])+(from[2]-stroke.start[2])*(to[2]-from[2])>0;
+    if(!continuing)stroke=level && shoe.map ? {start:from.slice(),map:shoe.map,yaw:shoe.yaw,x:level.x,z:level.z,
+      original:new Map(),cuts:new Map(),count:0,removed:0} : null;
+    if(stroke)stroke.end=to.slice();
+    const whole=continuing ? shoeSweep(shoe.map,stroke.start,to,shoe.yaw) : shoe;
     const floorCuts=shoe ? [] : null;
     const landingPitch = tileSize / 2 ** landingLevel;
     let removed = 0, compacted=0;
@@ -319,15 +337,19 @@ export function createFlumpf({
         return replace(next);
       }
       if (contact.distance >= radius + (shoe ? size*Math.SQRT1_2 : 0)) return node;
+      const key=stroke && tileId(Math.floor(u/pitch),Math.floor(v/pitch));
+      const prior=continuing && stroke.original.get(key);
+      const current=node;
+      if(prior)node=prior.node;
       const area=size*size, ratio=(node.closed??0)/node.volume;
       let collapsed=0, carried=0;
       let pressed;
       // The imprint needs the displaced fraction before the shared probe
       // scratch is reused. Closing pores does not remove worked material.
-      function partition(requested){
+      function partition(requested,rate){
         const volume=Math.min(requested,node.volume);
         if (packingRate) {
-          ({collapsed,carried}=partitionCut(node.volume,volume,ratio,poreFraction,packingRate(u,v,0,size)));
+          ({collapsed,carried}=partitionCut(node.volume,volume,ratio,poreFraction,rate??packingRate(u,v,0,size)));
         }
         collapsed=Math.min(collapsed,volume);
         carried=clamp(carried,0,(node.closed??0)+collapsed);
@@ -335,8 +357,10 @@ export function createFlumpf({
         return {removed:eject/volume,material:(eject+carried)/((1+ratio)*volume)};
       }
       if (shoe) {
-        pressed=pressCell(shoe,u,v,size,0,thickness(node,size),history?.sample(u,v),null,Boolean(history),partition);
-        if (!pressed) return node;
+        const mark=prior ? prior.mark : history.sample(u,v);
+        pressed=pressCell(prior ? whole : shoe,u,v,size,0,thickness(node,size),mark,null,true,partition,packingRate);
+        if (!pressed) return current;
+        if(stroke && !prior)stroke.original.set(key,{node,mark});
         floorContact=true;
         contact.bottom=pressed.mean;
         contact.cutTop=pressed.cutTop;
@@ -362,10 +386,18 @@ export function createFlumpf({
       changedFloor(x,z,size);
       if(!shoe || !history)partition(volume);
       const eject=volume-collapsed;
+      if(stroke){
+        const origin=stroke.original.get(key);
+        compacted-=origin.collapsed??0;
+        origin.collapsed=collapsed;
+      }
       compacted+=collapsed;
       if (eject>0) {
-        if (shoe) floorCuts.push({i:Math.floor(u/pitch),j:Math.floor(v/pitch),x:u,z:v,top:contact.cutTop,volume:eject,closed:carried,footprint:pressed.footprint});
-        else displace(contact,u,v,0,eject,carried);
+        if (shoe) {
+          const parcel={i:Math.floor(u/pitch),j:Math.floor(v/pitch),x:u,z:v,top:contact.cutTop,volume:eject,closed:carried,footprint:pressed.footprint};
+          if(stroke)stroke.cuts.set(key,parcel);
+          else floorCuts.push(parcel);
+        } else displace(contact,u,v,0,eject,carried);
       }
       wakeSlope(Math.floor(u / pitch), Math.floor(v / pitch));
       return retained > 0 ? {volume: retained, closed:(node.closed??0)+collapsed-carried} : undefined;
@@ -384,7 +416,21 @@ export function createFlumpf({
       for (const [id, node] of supports.floor) process(...id.split(',').map(Number), node);
     }
     let raisedRemoved=0;
-    if (shoe) release(floorCuts,pitch);
+    if(stroke){
+      // Replace only the launches of this still-unadvanced floor cut.
+      // Raised receivers and independently emitted packets stay intact.
+      if(stroke.count)airborne.splice(stroke.first,stroke.count);
+      stroke.first=airborne.length;
+      // Opposing lips can feed a single bin. Resolve the same outlet
+      // first regardless of the order in which the tool reached them.
+      release(Array.from(stroke.cuts.values(),c=>({...c})).sort((a,b)=>a.j-b.j || a.i-b.i),pitch);
+      const total=removed;
+      removed-=stroke.removed;
+      stroke.removed=total;
+      const priorCount=stroke.count;
+      stroke.count=packets;
+      packets-=priorCount;
+    } else if (shoe) release(floorCuts,pitch);
     else emitPackets(.045,.2);
     if (shoe) for (const surface of footprints) {
       // The fixed casting accepts fallout only. A shoe can still cut
@@ -580,6 +626,7 @@ export function createFlumpf({
 
   function advance(dt,exitPlane) {
     if (!(dt > 0 && Number.isFinite(dt))) throw Error('Invalid ash timestep');
+    stroke=undefined;
     if (!active()) return 0;
     const pending = [];
     const landings = [];

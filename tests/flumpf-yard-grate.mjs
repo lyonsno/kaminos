@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import {Group,Box3,BoxGeometry,DoubleSide,BufferGeometry,Float32BufferAttribute,Mesh,MeshBasicMaterial} from '../lib/three.core.js';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {receivingSurface} from '../experiments/flumpf-kiln-fixture.mjs';
+import {makeYardShoe,moveShoe} from '../experiments/flumpf-shoe-fixture.mjs';
 import yard from '../experiments/flumpf-firing-yard.experiment.mjs';
 import {createFlumpf} from '../ash/support-patches.mjs';
 import {bakeUnderside,shoeSweep} from '../ash/mesh-underside.mjs';
@@ -542,10 +543,11 @@ test('the comb can work a bed beside either grate, with no ghost stroke on resta
 
 // The ledge and ramp share only part of one edge. A glide must meet
 // the support before the small offset used to resume free fall.
-for(const kind of ['bare','coated','sloping','gap','overhead']){
+for(const kind of ['bare','coated','sloping','rising','gap','overhead']){
   test('ramp detachment checks the '+kind+' ledge before dropping',()=>{
     const ledge=plate(kind==='gap' ? .021 : .02,0,.03,.05,kind==='overhead' ? .095 : .08);
     if(kind==='sloping')for(let i=0;i<ledge.length;i+=3)if(ledge[i]>.02)ledge[i+1]=.0725;
+    if(kind==='rising')for(let i=0;i<ledge.length;i+=3)if(ledge[i]>.02)ledge[i+1]=.0803;
     const f=rain([0,.11,.01, 0,.11,.04, .02,.08,.04, .02,.08,.04, .02,.08,.01, 0,.11,.01,...ledge]);
     if(kind==='coated'){
       f.emit({x:.026,z:.02,y:.09,volume:1.5e-6});
@@ -572,3 +574,55 @@ for(const kind of ['bare','coated','sloping','gap','overhead']){
     assert.ok(Math.abs(landed.reduce((n,c)=>n+c.closed,0)-3e-7)<1e-13);
   });
 }
+
+// Replay the actual yard tool on its 24 mm bed, with no time for material
+// to land between observations of the same forward motion.
+function combStroke(x,segments,travelX=0){
+  const dt=1/30;
+  const f=createFlumpf({rail:null,depth:4,poreFraction:.25});
+  const before=.024*f.tileSize**2;
+  f.add('floor',-.32,1.6,before,0);
+  const tool=makeYardShoe(0);
+  tool.root.position.x=tool.pose.position[0]=x;
+  let compacted=0,removed=0,packets=0;
+  for(let i=1;i<=segments;i++){
+    tool.root.position.x=x+travelX*i/segments;
+    tool.root.position.z=1.21+.63*i/segments;
+    const stroke=moveShoe(f,tool,0);
+    compacted+=stroke.compacted;
+    removed+=stroke.removed;
+    packets+=stroke.packets;
+    assert.equal(packets,f.parcels.length,'only count new packets on continuation');
+    assert.ok(Math.abs(before-f.volume())<1e-12);
+  }
+  for(let i=0;i*dt<1 && f.active();i++)f.advance(dt);
+  assert.ok(!f.active());
+  const bank=[];
+  for(let i=-16;i<0;i++)for(let j=32;j<48;j++)bank.push(f.height('floor',(i+.5)*f.pitch,(j+.5)*f.pitch));
+  tool.root.position.set(x,.004,1.33);
+  const second=moveShoe(f,tool,0);
+  const work=f.parcels.reduce((sum,p)=>sum+p.volume*p.footprint.samples.reduce((s,m,k)=>s+(k%4===1 ? m : 0),0),0);
+  assert.ok(Math.abs(before-f.volume())<1e-12);
+  return {compacted,removed,bank,retaken:second.removed,work};
+}
+
+test('only the three teeth compact the bed as the bridge crosses a cell centre',()=>{
+  for(const x of [-.32,-.30,-.28]){
+    const {compacted,removed}=combStroke(x,1);
+    assert.ok(Math.abs(compacted+removed-.0011712)<1e-9);
+    const ratio=compacted/(compacted+removed);
+    assert.ok(Math.abs(ratio-.25*.008/.04)<1e-6,'packing fraction at '+x+' was '+ratio);
+  }
+});
+
+for(const dx of [0,.12])test('continuous comb motion preserves banks and return pickup, lateral travel '+dx,()=>{
+  const once=combStroke(-.32,1,dx);
+  assert.ok(once.work>0 && once.retaken>0);
+  for(const n of [2,4,8,16]){
+    const split=combStroke(-.32,n,dx);
+    const error=Math.max(...split.bank.map((h,i)=>Math.abs(h-once.bank[i])));
+    assert.ok(error<1e-7,n+' events changed a bank by '+error+' m');
+    for(const k of ['compacted','removed','retaken','work'])
+      assert.ok(Math.abs(split[k]-once[k])<1e-8,k+' at '+n+' events '+[once[k],split[k]]);
+  }
+});
