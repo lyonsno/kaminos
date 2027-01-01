@@ -2,6 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readdir} from 'node:fs/promises';
+import {createSceneRecordOperations} from '../src/scene-record-operations.mjs';
 import {Box3, BoxGeometry, Mesh, MeshStandardMaterial, Raycaster, Vector3} from '../lib/three.core.js';
 
 const entries = await readdir(new URL('../experiments/', import.meta.url));
@@ -45,6 +46,16 @@ test('the aperture clears the full reveal; the hearth continues inside and the h
   assert.ok(new Set(root.children.filter(m => m.userData.run).map(m => m.userData.stock)).size > 1);
   assert.ok(hit(root, 0, .55, -1.2, [-1, 0, 0]));
   assert.equal(hit(root, 0, .55, -1.32, [-1, 0, 0]), undefined);
+});
+
+test('neighboring stones along a run do not repeat the same distinctive stock', async () => {
+  const root = await build({});
+  const previous = new Map();
+  root.traverse(({userData: {run, course, stock}}) => {
+    if (!run) return;
+    assert.notEqual(stock, previous.get(run + course), run + course);
+    previous.set(run + course, stock);
+  });
 });
 
 test('resizing keeps the envelope and stock pitch, recuts the bond and leaves no slivers', async () => {
@@ -95,4 +106,35 @@ test('a paved joint is below the field, and the wall can close at the minimum pi
   assert.ok(hit(root, -.32, 1, .4, [0, -1, 0]).point.y < -.02);
   assert.ok(hit(root, -.20, 1, .4, [0, -1, 0]).point.y > -.001);
   assert.ok(hit(root, .9, .3));
+});
+
+test('single-block piers keep the broken ends in the reveal and paving reaches the return', async () => {
+  const root = await build({opening: 1.6, width: 2.32, returnLength: 2.1});
+  for (const sign of [-1, 1]) {
+    assert.equal(hit(root, 0, .11, .18, [sign, 0, 0]).object.name, (sign < 0 ? 'left' : 'right') + '-0-0');
+  }
+  assert.ok(hit(root, 0, 1, -2.07, [0, -1, 0]));
+});
+
+test('an authored wall carries its precise recipe and rejects missing or different stock', async () => {
+  const root = await build({opening: 1.823, courses: 12});
+  const data = {id: 'masonry-1', type: 'stockroom-masonry', source: 'stockroom:masonry-v1',
+    masonry: root.userData.masonry, stock: root.userData.stock};
+  const records = createSceneRecordOperations({readers: {materials: () => null, transform: () => ({position:[3,4,5]})}});
+  const saved = records.normalize(JSON.parse(JSON.stringify(records.serialize({...data, object: root}))));
+  assert.ok(records.reloadable(saved));
+  assert.deepEqual(saved.masonry, data.masonry);
+  assert.deepEqual(saved.stock, data.stock);
+  assert.deepEqual(saved.transform.position, [3,4,5]);
+  assert.equal(records.reloadable({...saved, stock: saved.stock.slice(1)}), false);
+  assert.equal(records.reloadable({...saved, masonry: {courses: 10}}), false);
+  assert.equal(records.reloadable({...saved, source: 'other'}), false);
+  assert.throws(() => records.normalize({...saved, masonry: {...saved.masonry, width: 1}}), /width/);
+});
+
+test('impossible stone counts fail before attempting the bond', async () => {
+  const {dimensions} = await import('../src/stockroom-masonry-record.mjs');
+  for (const options of [{width: 1e25}, {returnLength: 1e30}, {courses: Number.MAX_SAFE_INTEGER}]) {
+    assert.throws(() => dimensions(options), /stone count/);
+  }
 });

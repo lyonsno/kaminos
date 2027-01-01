@@ -2518,6 +2518,7 @@ body.composition-authoring #transform-bar { max-width: calc(100% - 24px); width:
         <button type="button" role="menuitem" data-scene-add="sphere">Sphere</button>
         <button type="button" role="menuitem" data-scene-add="cylinder">Cylinder</button>
         <button type="button" role="menuitem" data-scene-add="annular">Annular plate</button>
+        <button type="button" role="menuitem" data-scene-add="masonry">Masonry</button>
         <button type="button" role="menuitem" data-scene-add="camera">Camera</button>
         <div class="scene-menu-heading">Light</div>
         <button type="button" role="menuitem" data-scene-add="spot-light">Spot</button>
@@ -3285,6 +3286,7 @@ import {REACTION_FRONT_EXTRACTOR_CONTROL_FIELDS,normalizeReactionFrontLiveView,n
 import {getMaterialStateForObject as sharedGetMaterialStateForObject} from './src/scene-object-state.mjs';
 import { fireLightFieldRouteParams, isFireLightFieldRoute, isAuthoredKilnCollisionRoute, escapeHtml, PROXY_LAYER, FIRE_PROXY_LAYER, createVolumePrimitiveFixture, makeSceneObjectId, shouldClearSceneForImport, sceneObjectTransformState, cloneTransformState, applySceneObjectTransformState, splatSceneTransformState, sceneObjectDisplayLabel, sceneGroupDisplayLabel, setInfo, fingerFluidPyroCompositionRequested, grFetchApi, greenroomHumanizeName, kaminosApiReadRouteFromUrl, kaminosHostSurfaceState, publishKaminosHostSurfaceState, provenanceForSource, applyMaterialStateToObject, sceneVisibilityContext, isSceneItemVisible, selectedSceneObjectEntry, setSceneObjectSceneTransform } from './src/page/shared.mjs';
 import {loadBrazierRoom} from './src/brazier-room.mjs';
+import {installMasonryAuthoring} from './src/stockroom-masonry-authoring.mjs';
 import { configureSurfelRendering } from './src/trellis-surfels.mjs';
 import {isSurfaceSplatResolve} from './src/surface-splat-object.mjs';
 import { createGiProxyRegistry } from './src/scene-gi-proxies.mjs';
@@ -3679,6 +3681,7 @@ let materialInspector=null,restoreSceneReflectionSettings=null;
 const sceneMaterials=createSceneMaterials({entries:()=>[...workingScene.objects,...workingScene.suspendedObjects()],definitions:sceneMaterialPrograms,retainedEntries:()=>workingScene.retainedObjects(),representations:entry=>sceneBeautyLods?.materialRoots(entry.object)??[],changed:()=>{window._kaminosDirty?.();materialInspector?.sync();}});
 const authoredAsh = new Map();
 let ashInspector=null,ashSourceInspector=null;
+let masonryAuthoring=null;
 const ashEditTargets=new Set();
 const sceneRecords = createSceneRecordOperations({
   readers:{transform:object=>sceneObjectTransformState(object),materials:object=>getMaterialStateForObject(object),splatTransform:entry=>splatSceneTransformState(entry)},
@@ -4797,6 +4800,7 @@ async function resetSelectedSplatCorrection() {
 }
 
 function updateTransformInspector() {
+  masonryAuthoring?.sync();
   syncLevelingButton();
   authoredWaterControls?.refresh();
   if (flameDomainGuide) flameDomainGuide.visible = isSceneItemVisible('flame-field') && !!activeSceneComposition && !selectionCaptureSuspended && viewportHelpersVisible && viewportDisplay.domains && viewportDisplay.domainOpacity>0;
@@ -5412,6 +5416,7 @@ sceneAddMenuPopup.addEventListener('click', event => {
     try{addProceduralMesh(action.dataset.sceneAdd);document.activeElement?.blur?.();}catch(error){setInfo(error.message);}
   }
   if(action.dataset.sceneAdd==='ash-source')addAuthoredAshSource().catch(error=>setInfo(error.message));
+  if(action.dataset.sceneAdd==='masonry')masonryAuthoring.add().catch(error=>setInfo(error.message));
   if(action.dataset.sceneAdd==='camera'){try{addAuthoredCamera();}catch(error){setInfo(error.message);}}
   if(action.dataset.sceneAdd==='spot-light'){try{addSceneSpotLight();}catch(error){setInfo(error.message);}}
   if(action.dataset.sceneAdd==='import-mesh')document.getElementById('scene-mesh-file').click();
@@ -14557,8 +14562,8 @@ function readNumberControl(id, fallback = 0) {
   return Number.isFinite(parsed) ? parsed : fallback;
 }
 
-async function addSceneObjectFromSource(record, loadRequestId = null, {activate = true,preparedAsset} = {}) {
-  return sceneRecords.load(record,{loadRequestId,activate,preparedAsset});
+async function addSceneObjectFromSource(record, loadRequestId = null, {activate = true,preparedAsset,isCurrent} = {}) {
+  return sceneRecords.load(record,{loadRequestId,activate,preparedAsset,isCurrent:isCurrent??(()=>loadRequestId==null||sceneLoadRequests.isCurrent(loadRequestId))});
 }
 
 function restoreLoadedSceneRecord(entry,record){
@@ -15602,6 +15607,13 @@ function installSceneConstruction() {
     setGeometry:(id,patch)=>{assertSceneConstructionAvailable();const record=serializeSceneObject(workingScene.objects.find(o=>o.id===id));record.geometry=checkedGeometry({kind:patch.kind||record.geometry.kind,parameters:{...(patch.kind&&patch.kind!==record.geometry.kind?{}:record.geometry.parameters),...patch.parameters}});edits.apply(ensureMeshDataTarget(id),record,'Edit geometry');return record;},
     setLight:(id,patch)=>{assertSceneConstructionAvailable();const record=serializeSceneObject(workingScene.objects.find(o=>o.id===id));record.light={...record.light,...patch};edits.apply(ensureMeshDataTarget(id),checkedSceneLightRecord(record),'Edit light');return record;},
     setMaterial:(id,patch)=>{assertSceneConstructionAvailable();const binding=sceneMaterials.bindings(id)[0];if(binding){const recipe=sceneMaterials.recipe(binding.recipeId),definition=sceneMaterialPrograms.find(d=>d.id===recipe.implementation);if(Object.keys(patch).some(key=>!definition.fields.some(f=>f.key===key)))throw Error('Use this material implementation’s exposed controls');return materialInspector.edit(recipe.id,{parameters:patch});}const record=serializeSceneObject(workingScene.objects.find(o=>o.id===id));record.surface={...record.surface,...patch};edits.apply(ensureMeshDataTarget(id),checkedProceduralMesh(record),'Edit material');return record;}};
+  masonryAuthoring=installMasonryAuthoring({document,edits,workingScene,selected:selectedPlacementEntry,
+    assertAvailable:assertSceneConstructionAvailable,createId:()=>makeSceneObjectId('masonry'),targets:meshDataTargets,
+    load:addSceneObjectFromSource,remove:removeSceneObjectInternal,insertion:recordSceneObjectInsertion,
+    refresh:refreshWorkbenchAssetPresentation,own:session=>authoringControlSessions.push(session),
+    aim:()=>[controls.target.x,groundPlane.position.y+.16,controls.target.z]});
+  window.kaminosSceneAuthoring.addMasonry=masonryAuthoring.add;
+  window.kaminosSceneAuthoring.setMasonry=masonryAuthoring.set;
   sceneRepetitionInspector=installRepetitionInspector({document,host:groupPanel,target:repetitionInspectorTarget,edits,editId:()=>ensureRepetitionTarget(repetitionInspectorTarget()?.id),set:value=>setSceneRepetition(repetitionInspectorTarget()?.id,value),makeReal:()=>makeSceneRepetitionReal(repetitionInspectorTarget()?.id),selectGroup:id=>window.selectSceneGroup(id),usePivot:()=>controls.target.toArray(),history:installSceneControlHistory,numberDrag:installRelativeNumberDrag,onError:error=>setInfo(error.message)});
   scenePlacementTools.addHistoryScope(sceneRepetitionInspector.panel);
   document.getElementById('object-parent').onchange=e=>{try{attachSceneObject(workingScene.activeObjectId,e.target.value||null);}catch(error){setInfo(error.message);}};

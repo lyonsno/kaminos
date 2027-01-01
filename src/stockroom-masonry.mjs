@@ -2,31 +2,51 @@ import {BufferGeometry, BufferAttribute, Group, Mesh, MeshStandardMaterial, Vect
 import {RoundedBoxGeometry} from 'three/addons/geometries/RoundedBoxGeometry.js';
 import {bisectFaces, extractFaces, capPlanarOpenings} from './poly-mesh-edit.mjs';
 
-export const stones = [{
-  path: 'outputs/handy-bedded-stone-lods-20261006/500-remesh/normal-baked.glb',
-  sha256: '33eb6f774a3b2bd52751c052029b529359957a71ec3eeee2e93c51bee46d8011',
-}, {
-  path: 'outputs/stockroom-masonry-0101-01-chisel-worn/normal-baked.glb',
-  sha256: 'f591e375a81d4a4c0c0109408f6e33afe26919762646dd56f588209bd82afd3a',
-}, {
-  path: 'outputs/stockroom-masonry-0101-04-aged-masonry/normal-baked.glb',
-  sha256: '9a7eb235fad14a9376e9d6915df915bf5775ca208c21c79ee0bff67ee2512886',
-}];
+import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
+import {disposeOwnedSceneTree} from './workbench-scene-host.mjs';
+import {dimensions, stones, pitch, rise, depth} from './stockroom-masonry-record.mjs';
 
-const pitch = .48, rise = .22, depth = .36, joint = .008, bearing = .18;
-export const defaults = {width: 4.32, opening: 1.6, courses: 10, returnLength: 1.92};
+const joint = .008, bearing = .18;
+const sourcesByRoot = new WeakMap();
 
-export function dimensions(options) {
-  const result = {...defaults, ...options};
-  for (const [key, value] of Object.entries(result)) {
-    if (!Object.hasOwn(defaults, key) || !Number.isFinite(value)) throw Error('Invalid masonry dimension: ' + key);
+async function loadStone(stone) {
+  const url = '/api/read?' + new URLSearchParams({root: 'greenroom', path: stone.path});
+  const response = await fetch(url);
+  if (!response.ok) throw Error('Bedded stone HTTP ' + response.status + ': ' + stone.path);
+  const bytes = await response.arrayBuffer();
+  const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
+  if (Array.from(hash, n => n.toString(16).padStart(2, '0')).join('') !== stone.sha256) {
+    throw Error('Bedded stone differs from the accepted bake: ' + stone.path);
   }
-  const {width, opening, courses, returnLength} = result;
-  if (opening < 0 || (opening > 0 && opening < pitch / 4)) throw Error('Opening must be zero or at least 0.12 m');
-  if (width < opening + 2 * depth - 1e-8) throw Error('Wall width needs 0.36 m on either side of the opening');
-  if (!Number.isSafeInteger(courses) || courses < 1) throw Error('Clear courses must be a positive integer');
-  if (returnLength !== 0 && returnLength < pitch / 4) throw Error('returnLength must be zero or at least 0.12 m');
-  return result;
+  return (await new GLTFLoader().parseAsync(bytes, '')).scene.children[0];
+}
+
+export async function loadMasonry(recipe) {
+  const sources = [];
+  try {
+    for (const stone of stones) sources.push(await loadStone(stone));
+    const root = buildMasonry(sources, recipe);
+    sourcesByRoot.set(root, sources);
+    return root;
+  } catch (error) {
+    for (const source of sources) disposeOwnedSceneTree(source, []);
+    throw error;
+  }
+}
+
+// Keep the registered object (pose, selection and history), replace only its bond.
+export function rebond(root, patch) {
+  const recipe = dimensions({...root.userData.masonry, ...patch});
+  if (Object.keys(recipe).every(k => recipe[k] === root.userData.masonry[k])) return false;
+  const sources = sourcesByRoot.get(root);
+  if (!sources) throw Error('Missing masonry source meshes');
+  const next = buildMasonry(sources, recipe);
+  disposeOwnedSceneTree(root, sources);
+  root.clear();
+  for (const child of [...next.children]) root.add(child);
+  root.name = next.name;
+  root.userData.masonry = recipe;
+  return true;
 }
 
 // Lay from the reveal out. Share a short remainder with its neighbour instead
@@ -66,6 +86,7 @@ function stockGeometry(source, paving = false) {
       position.setY(i, half * Math.sign(t) * (1 - (1 - Math.abs(t)) ** 2));
     }
     full.computeBoundingBox();
+    full.computeVertexNormals();
   }
   const arrays = {
     positions: full.attributes.position.array, normals: full.attributes.normal.array,
@@ -97,12 +118,14 @@ function stockGeometry(source, paving = false) {
 
 // Origin: centre of the inside threshold, on the hearth. +Z faces out.
 export function buildMasonry(sources, options) {
+  if (sources.length !== stones.length) throw Error('Incomplete masonry stock');
   const recipe = dimensions(options);
   const {width, opening, courses, returnLength} = recipe;
   const root = new Group();
   root.name = opening ? 'Foundry doorway' : 'Bonded wall';
   root.userData.masonry = recipe;
   root.userData.stock = stones.map(s => s.sha256);
+  root.userData.stockSources = stones.map(s => s.original);
   const bed = new MeshStandardMaterial({color: 0x292421, roughness: .97});
   const iron = new MeshStandardMaterial({color: 0x282523, metalness: .53, roughness: .47});
   const saw = new MeshStandardMaterial({color: 0x574538, roughness: .89});
@@ -112,7 +135,7 @@ export function buildMasonry(sources, options) {
     palette: [0xbf9474, 0xa48977, 0xb98f72, 0xac8970, 0x687077, 0x737980, 0x52483d].map((color, i) => {
       const material = source.material.clone();
       material.color.setHex(color);
-      material.roughness = i === 6 ? .41 : i >= 4 ? .56 : .75;
+      material.roughness = i === 6 ? .78 : i >= 4 ? .67 : .75;
       return material;
     }),
   }));
@@ -133,12 +156,14 @@ export function buildMasonry(sources, options) {
   const returnX = opening ? -opening / 2 - depth / 2 : -width / 2 + depth / 2;
   function run(id, row, start, length, reverse = false, sill = null) {
     const returning = id === 'return';
-    let offset = 0;
+    let offset = 0, previous;
     const spans = bond(length, (row + Number(returning)) % 2);
     spans.forEach((span, i) => {
       const centre = start + (reverse ? -1 : 1) * (offset + span / 2);
       const seed = (row * 73 + i * 151 + id.charCodeAt(0) * 37) ** 2 % 1013;
-      const index = Math.floor(seed / 7) % stock.length;
+      let index = Math.floor(seed / 7) % stock.length;
+      if (index === previous) index = (index + 1 + seed % (stock.length - 1)) % stock.length;
+      previous = index;
       const face = stock[index].palette[sill ? 6 : returning ? 4 + seed % 2 : seed % 4];
       const {face: geometry, cap} = sill ? stock[index].pave(span) : stock[index].cut(span);
       const piece = add(id + '-' + row + '-' + i, geometry, face,
@@ -151,18 +176,21 @@ export function buildMasonry(sources, options) {
         piece.add(end);
       }
       // Keep broken faces at the exposed ends and saw faces in the joint.
-      const turn = cap ? (i === spans.length - 1) !== reverse : seed % 3 === 0;
+      const turn = cap ? (i > 0 && i === spans.length - 1) !== reverse : seed % 3 === 0;
       piece.rotateY((returning ? Math.PI / 2 : 0) + (turn ? Math.PI : 0));
-      if (Math.floor(seed / 27) % 2) piece.rotateX(Math.PI);
+      // The chisel-worn stone's twin scars on +Z read as a repeated stamp.
+      const flip = !sill && index === 1 ? !turn : Math.floor(seed / 27) % 2;
+      if (flip) piece.rotateX(Math.PI);
       if (sill) {
         sill.add(piece);
         piece.scale.y = foot / (rise - joint);
-        piece.position.set(centre, 0, (1.5 - row) * depth);
+        piece.position.set(centre, 0, ((sillRows - 1) / 2 - row) * depth);
       }
       offset += span;
     });
   }
 
+  const sillRows = Math.max(4, Math.ceil((returnLength + .58) / depth));
   // Recessed mortar follows the actual piers, never a plate across the void.
   if (opening) {
     for (const side of [-1, 1]) {
@@ -173,8 +201,9 @@ export function buildMasonry(sources, options) {
       block(side < 0 ? 'Left shoulder' : 'Right shoulder', bed, side * (pierCentre + bearing / 2),
         clear + rise / 2, depth / 2, pier - bearing - .05, rise, depth - .06);
     }
-    const sill = block('Sill', bed, 0, -foot / 2, -.14, opening - .04, foot - .06, 4 * depth - .05);
-    for (let row = 0; row < 4; row++) run('sill', row, -opening / 2, opening, false, sill);
+    const sill = block('Sill', bed, 0, -foot / 2, .58 - sillRows * depth / 2,
+      opening - .04, foot - .06, sillRows * depth - .05);
+    for (let row = 0; row < sillRows; row++) run('sill', row, -opening / 2, opening, false, sill);
     block('Lintel', iron, 0, clear + rise / 2, depth / 2, opening + 2 * bearing, rise, depth + .046, .012);
     block('Crown bed', bed, 0, height - rise - .014, depth / 2, width - .05, 2 * rise - .028, depth - .06);
   } else {
