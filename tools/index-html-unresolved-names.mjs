@@ -236,7 +236,7 @@ class Scope {
 
 const SKIP_KEYS = new Set(['type', 'start', 'end', 'loc', 'range']);
 
-class Analyzer {
+export class Analyzer {
   constructor() { this.scopes = []; this.windowAssignments = new Map(); }
 
   scope(kind, parent, options) { const s = new Scope(kind, parent, options); this.scopes.push(s); return s; }

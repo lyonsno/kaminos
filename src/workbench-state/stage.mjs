@@ -6,7 +6,7 @@
 // feature's own module.
 //
 // Who may import this module: index.html, modules under src/page/, and capability files under
-// src/workbench-host/. Nothing else. An experiment reaches the scene only through `host`.
+// src/workbench-host/. Nothing else but tests. An experiment reaches the scene only through `host`.
 //
 // This module imports nothing and builds none of the state, so importing it drags nothing into a node test.
 // It holds what the page gives it.
@@ -29,6 +29,8 @@
 // assigns it only by calling its setter. The setter of `name` is `set` followed by the name with its first
 // letter capitalised (volumePrototype, setVolumePrototype), and every exported function whose name starts
 // with `set` is such a setter, so a tool can report who writes a name by looking for calls to it.
+//
+// tests/page-state-writes-contracts.mjs warns when a change breaks one of these rules (docs/testing.md, "Page state").
 //
 // The worker route (?scene_worker=1) never starts the page module, so nothing on that route loads this file.
 
@@ -72,7 +74,8 @@ const assign = {
 };
 const handedOver = new Map();
 
-/** The created-once names, in the order the page hands them over. */
+/** The created-once names, in the order of the hand-over lines in index.html's text. At run time the lines at the top
+ * level of the page's module run first, then those inside functions. */
 export const stageNames = Object.freeze(Object.keys(assign));
 
 /** Hands the stage one or more of its objects, as publishStage({name}). Nothing is handed over if any name
