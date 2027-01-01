@@ -150,7 +150,7 @@ function findings({ current, base }) {
   if (current.moduleNotFound) {
     say(`page debt: module not measured: ${current.moduleNotFound}; tools/page-debt.mjs looks for the page's module there and nowhere else, so its lines and window names are not counted; if the module has moved, the tool must be taught where it went`, true);
   } else {
-    const lines = `page debt: ${PAGE}'s inline module is ${current.moduleLines} lines`, names = `page debt: the page's code assigns ${current.windowNames.length} distinct window names, ${current.windowNamesOutsidePage.length} of them only in ${PAGE_CODE}/`;
+    const lines = `page debt: ${PAGE}'s inline module is ${current.moduleLines} lines`, names = `page debt: the page's module and ${PAGE_CODE}/ assign ${current.windowNames.length} distinct window names, ${current.windowNamesOutsidePage.length} of them only in ${PAGE_CODE}/`;
     if (!was || was.moduleNotFound) { say(`${lines}; ${UNKNOWN}`); say(`${names}; ${UNKNOWN}`); }
     else {
       const dLines = current.moduleLines - was.moduleLines;
