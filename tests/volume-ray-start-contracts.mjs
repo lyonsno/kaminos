@@ -3,16 +3,17 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 import { reconcileVolumeCockpitLayoutDocument, VOLUME_COCKPIT_LAYOUT_IDENTITY } from '../src/volume-cockpit-layout.mjs';
+import { updateVolumeControlLabels } from '../src/page/volume.mjs';
+import { withVolumeCockpit } from './fixtures/volume-runtime-controls/cockpit.mjs';
 
 const core = readFileSync(new URL('../src/volume-core.js', import.meta.url), 'utf8');
-const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
-const statusStatement = html.match(/document\.getElementById\('volume-ray-start-noise-val'\)\.textContent[^;]*;/)?.[0];
-assert.ok(statusStatement, 'ray-start status must be synchronized from the live controls');
-for (const rayStartNoise of [true, false, false, true]) {
-  const label = {textContent:'on'};
-  runInNewContext(statusStatement, {c:{rayStartNoise},document:{getElementById:()=>label}});
-  assert.equal(label.textContent, rayStartNoise ? 'on' : 'off');
-}
+withVolumeCockpit({}, find => {
+  for (const rayStartNoise of [true, false, false, true]) {
+    find('volume-ray-start-noise').checked = rayStartNoise;
+    updateVolumeControlLabels();
+    assert.equal(find('volume-ray-start-noise-val').textContent, rayStartNoise ? 'on' : 'off', 'ray-start status must be synchronized from the live controls');
+  }
+});
 const jitterExpression = core.match(/let jitter = ([^;]+);/)?.[1];
 assert.ok(jitterExpression, 'camera ray start must have an explicit phase policy');
 for (const guided of [false, true]) {
