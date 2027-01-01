@@ -24,21 +24,6 @@ function loadingCauses(signal, ...errors) {
   return [...new Set(errors)];
 }
 
-// A private route owns the only enqueue. Its receipt serializes failures, so
-// preserve the original exception (in particular, the exact Stop reason).
-async function enqueueInvocation(route, jobId, execute) {
-  let failure;
-  const result = await route.enqueue({ jobId, async execute(invocation) {
-    try { return await execute(invocation); }
-    catch (error) { failure = error; throw error; }
-  } }).completion;
-  if (failure) throw failure;
-  if (result.status !== 'succeeded') {
-    throw Object.assign(Error(result.failure?.message ?? result.status), { name: result.failure?.name ?? 'Error' });
-  }
-  return result.output;
-}
-
 // One owner per model instance. Runs come and go; the submitting queue and any
 // obligations left by a failed run must survive until the last resource is gone.
 export function createApplicationLifetime({ session, device = session.device, foreground, onFatal, settle }) {
@@ -67,11 +52,10 @@ export function createApplicationLifetime({ session, device = session.device, fo
     route[bindAllocationScope]?.(allocations);
   }
 
-  function admit({ routeId, runId, signal, runtimeOptions, message, onQueued, onFinishing, direct = false }, execute) {
+  function admit({ routeId, runId, signal, runtimeOptions, message, onQueued, onFinishing }, execute) {
     assertOpen();
     if (flight) throw Error('a model operation is already admitted');
     const run = {
-      queuedModel: direct,
       async invoke(runtimeLabel, scheduling, work) {
         const { frames } = run;
         run.modelRoute = await session.registerRoute({ routeId,
@@ -89,9 +73,8 @@ export function createApplicationLifetime({ session, device = session.device, fo
         };
         const control = run.control = createWebGpuInferenceControl({ queue, signal, withForeground });
         const { runtime } = run.modelRoute;
-        const invoke = invocation => work({ ...scheduling, runtime, invocation, control, signal, withForeground });
-        return direct ? enqueueInvocation(run.modelRoute, runId, invoke)
-          : runtime.runInvocation({ invocationId: runId }, invoke);
+        return runtime.runInvocation({ invocationId: runId }, invocation =>
+          work({ ...scheduling, runtime, invocation, control, signal, withForeground }));
       },
     };
     const settlement = createRunSettlement({ session, queue, allocations, settle, message, onFatal, signal });
@@ -134,8 +117,6 @@ export function createApplicationLifetime({ session, device = session.device, fo
       }
     }
     flight = (async () => {
-      // A private model route already enqueues the invocation itself.
-      if (direct) return runModel();
       signal.throwIfAborted();
       const admission = await session.registerRoute({ routeId: `${routeId}:admission`, runtimeOptions });
       let job, failure;
@@ -416,7 +397,7 @@ function createRunSettlement({ session, queue, allocations, settle, message, onF
     if (!run.frames) return;
     if (run.modelRoute) {
       const route = run.modelRoute;
-      run.detachModel = run.queuedModel ? detach(session, route) : () => session.unregisterRoute(route.routeId);
+      run.detachModel = () => session.unregisterRoute(route.routeId);
     }
     try { await run.control?.close(); } catch (error) { errors.push(error); }
     run.control = null;

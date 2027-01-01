@@ -1,6 +1,7 @@
 // kaminos-test: node
 import test from 'node:test';import assert from 'node:assert/strict';
 import {getEventListeners} from 'node:events';
+import * as kit from '../webgpu-inference-kit/src/core.js';
 import * as module from '../src/authoring-image-generation.mjs';
 const {kleinDeviceRequirements,composeDeviceRequirements,createForegroundHandoff,createKleinAuthoringImageGeneration,kleinImageName}=module;
 const tick=()=>new Promise(r=>setImmediate(r));
@@ -65,27 +66,29 @@ test('release returns the kiln to its private loop so SF3D can install its reque
  await handoff.release();assert.equal(prototype.installs.length,2,'releasing an unowned kiln does nothing');
 });
 
-function kitDouble(log){
- return {
-  createWebGpuInferenceSession:async options=>({options,device:options.device,queue:options.device.queue,registerRoute:async({routeId,runtimeOptions})=>{log.push(`route:${routeId}`);return{routeId,runtime:{device:options.device,queue:options.device.queue,label:runtimeOptions.runtimeLabel},
-   enqueue:({jobId,execute})=>({completion:(async()=>{log.push(`enqueue:${routeId}`);try{return{status:'succeeded',output:await execute({jobId})};}catch(error){return{status:error.name==='AbortError'?'canceled':'failed',failure:{name:error.name,message:error.message}};}})()}),
-   drain:async()=>log.push('drain')};},unregisterRoute:id=>log.push(`unregister:${id}`)}),
-  createWebGpuForegroundService:({routeId,device})=>({routeId,device,request:input=>({requestId:input.requestId,completion:Promise.resolve({status:'completed'})}),
-   beginRun:async runId=>{log.push(`begin:${runId.split(':')[0]}`);return{foregroundOpportunities:{},withForeground:(_phase,work)=>work(),finish:async()=>log.push('finish')};}}),
- };
-}
-
 function harness({features=['shader-f16'],gate=null,deliverFails=0,swapFails=0,modelWeights=null,loadFails=0,clock=undefined,onLoad=null,onGenerate=null,prepareReference=undefined}={}){
  let loadFailures=loadFails;
  let swapFailures=swapFails;const pipelines=[];
  let deliverFailures=deliverFails;
  const log=[],delivered=[],prototype=prototypeDouble(),host={setForegroundServiceActive:value=>log.push(`active:${value}`),runForegroundFrame:run=>run()};
  const handoff=createForegroundHandoff({prototype,host,waitFrame:tick});
- const device={features:new Set(features),queue:{submit(){},async onSubmittedWorkDone(){}}};
+ const device={features:new Set(features),lost:new Promise(()=>{}),queue:{submit(){},async onSubmittedWorkDone(){}}};
+ let session,foreground;
  let loads=0,generations=[];const swaps=[];
  const service=createKleinAuthoringImageGeneration({
   clock,prepareReference,context:()=>({sharedGpu:{device,queue:device.queue},prototype,host,handoff}),
-  kit:async()=>kitDouble(log),
+  kit:async()=>({
+   createWebGpuInferenceSession:async options=>{
+    const current=await kit.createWebGpuInferenceSession(options);
+    session=current;
+    return {...current,async registerRoute(input){
+     const route=await current.registerRoute(input);
+     log.push(`route:${route.routeId}`);
+     return {...route,enqueue(job){log.push(`enqueue:${route.routeId}`);return route.enqueue(job);}};
+    }};
+   },
+   createWebGpuForegroundService:options=>foreground=kit.createWebGpuForegroundService(options),
+  }),
   weights:modelWeights|| (async()=>'/klein-weights'),
   createPipeline:(givenDevice,urls,model='flux2')=>{assert.equal(givenDevice,device,'klein must run on the host shared device');pipelines.push({...urls,model});
    const root=model==='flux3'?'/flux3-weights':'/klein-weights';assert.deepEqual({...urls,transformerUrl:undefined},{textEncoderUrl:`${root}/te`,transformerUrl:undefined,vaeUrl:`${root}/vae`});
@@ -98,7 +101,8 @@ function harness({features=['shader-f16'],gate=null,deliverFails=0,swapFails=0,m
   encodePng:async(rgba,width,height)=>{assert.equal(rgba.length,width*height*4);return new Blob([Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=='),c=>c.charCodeAt(0))],{type:'image/png'});},
   deliver:async(file,provenance)=>{if(deliverFailures-->0)throw Error('image inbox unavailable');delivered.push({file,provenance});return{source:`/api/read?root=image-inbox&path=${file.name}`,name:file.name};},
  });
- return {service,device,log,delivered,handoff,prototype,generations,swaps,pipelines,loads:()=>loads};
+ return {service,device,log,delivered,handoff,prototype,generations,swaps,pipelines,loads:()=>loads,
+  get session(){return session;},get activeRun(){return foreground.snapshot().activeRun;}};
 }
 
 for(const stage of ['load','generate'])test('private foreground authoring keeps failed '+stage+' out of the image inbox until recovery',async()=>{
@@ -107,12 +111,12 @@ for(const stage of ['load','generate'])test('private foreground authoring keeps 
  const h=harness(stage==='load'?{onLoad:invalidate}:{onGenerate:invalidate}),request={prompt:'lantern',seed:1,size:256};
  await assert.rejects(h.service.run(request),{gpuRouteHeld:true});
  assert.equal(h.delivered.length,0);
- assert.ok(!h.log.includes('finish'));
+ assert.equal(!!h.activeRun,stage==='generate');
  await assert.rejects(h.service.destroy(),{gpuRouteHeld:true});
  fail=false;
  h.device.queue.onSubmittedWorkDone=async()=>{};
  await h.service.destroy();
- assert.equal(h.log.filter(row=>row==='finish').length,stage==='load'?0:1);
+ assert.equal(h.activeRun,null);
  await h.service.run(request);
  assert.equal(h.delivered.length,1);
  await h.service.destroy();
@@ -127,13 +131,14 @@ test('a prompt becomes a saved image on the shared device while the kiln stays o
  assert.deepEqual(module.readPngProvenance(new Uint8Array(await h.delivered[0].file.arrayBuffer())),h.delivered[0].provenance,'the stored file itself carries the provenance');
  assert.deepEqual((({elapsed,...rest})=>rest)(h.delivered[0].provenance),{schema:'kaminos.image-generation.v1',route:'flux2-klein.text-to-image.authoring-shared-device.v0',model:'FLUX.2 [klein] 4B',prompt:'A bronze lantern',seed:42,width:512,height:512,weights:'/klein-weights',aspect:'square',weightsLevel:'4-bit',transformer:'/klein-weights/dit',timings:{totalMs:5}});
  assert.ok(h.log.includes('owner:klein'),'denoising runs while klein owns the kiln foreground');
- assert.deepEqual(h.log.filter(row=>row.startsWith('enqueue:')),[`enqueue:${h.delivered[0].provenance.route}`]);
+ assert.equal(h.log.filter(row=>row.startsWith('enqueue:')).length,1);
  const {schedule}=h.generations[0];
  assert.equal(schedule.control.snapshot().status,'closed');
  assert.equal(schedule.maxInFlight,2);assert.equal(schedule.targetDutyMs,12);
  await assert.rejects(schedule.withForeground('late',()=>assert.fail('stale window ran')),/finished/);
  assert.equal(h.handoff.owner(),'sf3d','after the image the kiln returns to SF3D so mesh generation keeps interleaving frames');
- assert.ok(h.log.indexOf('finish')>h.log.indexOf('drain'),'route drains before the foreground run finishes');
+ assert.equal(schedule.invocation.routeId,h.delivered[0].provenance.route);
+ assert.equal(h.activeRun,null);assert.deepEqual(h.session.snapshot().routes,[]);
  assert.equal(h.generations[0].textLength,'fit16');assert.equal(h.generations[0].steps,undefined,'klein keeps its own step count');
  await h.service.run({prompt:'A clay teapot',seed:7,size:512});
  assert.equal(h.loads(),1,'weights load once per page and stay for the next prompt');
@@ -203,6 +208,28 @@ test('progress reports weight bytes and denoising steps, never an invented whole
  gate.resolve();await run;assert.equal(h.service.read().percent,100);
 });
 
+test('private editor Stop removes queued work before the occupying job gives back the session',async()=>{
+ const h=harness(),request={prompt:'lantern',seed:1,size:256};
+ await h.service.run(request);
+ const other=await h.session.registerRoute({routeId:'other'}),entered=deferred(),gate=deferred();
+ const holding=other.enqueue({jobId:'hold',execute(){entered.resolve();return gate.promise;}});
+ await entered.promise;
+ let finished=false;
+ const pending=h.service.run({...request,seed:2}).finally(()=>{finished=true;});
+ await tick();const waiting=h.session.snapshot().coordinator.pendingAdmissionCount,active=h.activeRun;
+ const accepted=h.service.stop();
+ await tick();const stoppedWhileQueued=finished;
+ gate.resolve();await holding.completion;await other.drain();h.session.unregisterRoute(other.routeId);
+ assert.equal(await pending,null);
+ assert.equal(waiting,1);assert.equal(active,null);
+ assert.equal(accepted,true);assert.equal(stoppedWhileQueued,true);
+ assert.equal(h.generations.length,1);assert.equal(h.delivered.length,1);
+ assert.equal(h.activeRun,null);assert.deepEqual(h.session.snapshot().routes,[]);
+ await h.service.run({...request,seed:3});
+ assert.equal(h.delivered.length,2);assert.equal(h.loads(),1);
+ await h.service.destroy();
+});
+
 test('Stop during denoising leaves no image, settles the route, and gives the kiln back',async()=>{
  const gate=deferred(),h=harness({gate}),sf3d=()=>({completion:Promise.resolve()});h.handoff.recording('sf3d').setForegroundOpportunityRequester(sf3d);
  const run=h.service.run({prompt:'lantern',seed:1,size:512});
@@ -210,7 +237,7 @@ test('Stop during denoising leaves no image, settles the route, and gives the ki
  assert.equal(h.service.stop(),true);assert.equal(h.service.read().status,'stopping');
  gate.resolve();assert.equal(await run,null);
  assert.equal(h.service.read().status,'stopped');assert.equal(h.delivered.length,0);
- assert.ok(h.log.includes('drain')&&h.log.includes('finish'));assert.equal(h.handoff.owner(),'sf3d');
+ assert.deepEqual(h.session.snapshot().routes,[]);assert.equal(h.activeRun,null);assert.equal(h.handoff.owner(),'sf3d');
  const {control,signal}=h.generations[0].schedule;
  assert.equal(control.snapshot().status,'cancelled');
  assert.deepEqual(getEventListeners(signal,'abort'),[],'control detached its abort listener');
@@ -220,7 +247,11 @@ test('Stop during denoising leaves no image, settles the route, and gives the ki
 test('Stop does not replace an independent generation AbortError with the command cancellation',async()=>{
  const rejection=new DOMException('dispatch failed','AbortError');
  const h=harness({onGenerate:()=>{h.service.stop();throw rejection;}});
- await assert.rejects(h.service.run({prompt:'lantern',seed:1}),error=>error===rejection);
+ await assert.rejects(h.service.run({prompt:'lantern',seed:1}),error=>{
+  assert.ok(error instanceof AggregateError);
+  assert.equal(error.errors[0],h.generations[0].schedule.signal.reason);
+  assert.equal(error.errors[1],rejection);return true;
+ });
  assert.equal(h.service.read().status,'failed');
  assert.equal(h.delivered.length,0);
 });
@@ -247,8 +278,8 @@ test('worker command cancellation requests Stop but waits for inference cleanup'
  for(let i=0;i<20&&!h.generations.length;i++)await tick();
  controller.abort(Error('worker command canceled'));
  assert.equal(h.generations[0].schedule.signal.aborted,true);assert.equal(h.service.busy(),true);
- assert.equal(h.log.includes('finish'),false);
- gate.resolve();assert.equal(await run,null);assert.ok(h.log.includes('drain')&&h.log.includes('finish'));
+ assert.ok(h.activeRun);
+ gate.resolve();assert.equal(await run,null);assert.equal(h.activeRun,null);assert.deepEqual(h.session.snapshot().routes,[]);
  assert.equal(h.delivered.length,0);assert.equal(h.service.read().status,'stopped');
 });
 

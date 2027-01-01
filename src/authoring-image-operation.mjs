@@ -147,8 +147,8 @@ export function createKleinAuthoringImageGeneration({context,deliver,weights,
     ]);
     retiring=null;heldError=null;
   }
-  function runAdmitted(resource,{routeId,runId,label,direct=false},work){
-    return resource.owner.admit({routeId,runId,direct,signal:abort.signal,
+  function runAdmitted(resource,{routeId,runId,label},work){
+    return resource.owner.admit({routeId,runId,signal:abort.signal,
       runtimeOptions:{runtimeLabel:`${resource.model}-${label}-admission`},
       message:`Klein ${label} settlement failed`},work);
   }
@@ -309,7 +309,7 @@ export function createKleinAuthoringImageGeneration({context,deliver,weights,
           queuedAt=clock();state.timing={loadMs:queuedAt-startedAt,queuedMs:0,generationMs:null};
           phase='admission';set({status:'queued',stage:'Waiting for shared GPU',percent:null,progress:'Waiting for the shared GPU…'});
         }
-        const image=await runAdmitted(loaded,{routeId,runId,label:'generation',direct:!app},run=>{
+        const image=await runAdmitted(loaded,{routeId,runId,label:'generation'},run=>{
           startGeneration();
           return run.invoke(`${model}-klein`,{targetDutyMs:12,maxInFlight:2},generate);
         });
