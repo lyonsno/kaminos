@@ -4733,10 +4733,10 @@ class KaminosHandler(http.server.SimpleHTTPRequestHandler):
                 self.send_json({"modules": modules, "experiments": experiment_catalogue(ROOT, modules), "source": volume_settings_server_source()})
             except (OSError, ValueError) as error:
                 self.send_error(500, str(error))
-        elif parsed.path in ("/api/workbench-host", "/api/workbench-wiring"):
-            from server.workbench_host import discover_host_modules, discover_wiring_modules
+        elif parsed.path in ("/api/workbench-host", "/api/workbench-wiring", "/api/scene-steps"):
+            from server.workbench_host import ROUTES
             try:
-                self.send_json({"modules": (discover_host_modules if parsed.path.endswith("-host") else discover_wiring_modules)(ROOT)})
+                self.send_json({"modules": ROUTES[parsed.path](ROOT)})
             except (OSError, ValueError) as error:
                 self.send_error(500, str(error))
         elif parsed.path == "/api/sf3d-source-admission":

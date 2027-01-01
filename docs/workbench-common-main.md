@@ -253,13 +253,14 @@ no wiring files is an ordinary one.
 
 ```js
 // src/workbench-wiring/closed-notice.wiring.mjs
-export const needs=['setInfo'];           // the status line is still written by the page
+import {setInfo} from '../page/shared.mjs';
+export const needs=[];
 export const hooks=['firstOpened','changed'];
 export function install(page,entry){
   let opened=false;
   return {
     firstOpened({id}){opened=Boolean(id);},
-    changed({id}){if(opened&&!id)page.setInfo('Experiment closed');opened=Boolean(id);},
+    changed({id}){if(opened&&!id)setInfo('Experiment closed');opened=Boolean(id);},
   };
 }
 ```
@@ -332,6 +333,84 @@ own side of the function. The warning never fails the check. It does not see a
 step placed outside that function, one written into
 `src/owner-experiment-entry.mjs`, or a statement of main's that was taken out.
 To change the function itself, change the list with it.
+
+### Adding a step to the scene start
+
+`initScene` in `index.html` builds the renderer, the editor and the scene host.
+To add something once those exist, or to give the scene host something, add a
+`*.step.mjs` file under `src/scene-steps/` and leave `initScene` and the other
+step files as they are. `serve.py` lists the directory at `/api/scene-steps`. A
+checkout with no step files is an ordinary one.
+
+```js
+// src/scene-steps/mechanism.step.mjs
+import {addMechanism,mechanismAtRest} from '../mechanism.mjs';
+import {setInfo} from '../page/shared.mjs';
+export const needs=['window','scenePlacementTools'];
+export const hooks=['sceneHost','built'];
+export function install(page){
+  return {
+    sceneHost:options=>({
+      async removeObject(handle){await mechanismAtRest(handle);return options.removeObject(handle);},
+    }),
+    built(){
+      page.window.kaminosCommandSearch.add([{id:'add.mechanism',category:'Add',label:'Mechanism',aliases:['links'],run:()=>addMechanism()}]);
+      page.scenePlacementTools.onSettled(({operation,id})=>{if(operation==='undo')setInfo(`${id} was put back`);});
+    },
+  };
+}
+```
+
+`needs`, `writes`, `hooks` and `page` are what they are for a wiring file, and
+`install(page)` runs once, when the editor has been built and the scene host is
+about to be.
+
+| Hook | When, and what the answer does |
+| --- | --- |
+| `sceneHost(options)` | `options` is what `createWorkbenchSceneHost` is about to be given, and cannot be changed. Return the options to add, or to put in place of one that is there. A replacement may call the one it replaces, as above. |
+| `built()` | Once, when the editor, the scene host and the shared Workbench exist, before the first frame. A promise it returns is not waited for. |
+
+What a step most often wants from `built`:
+
+- a command in the search: `page.window.kaminosCommandSearch.add(commands)`.
+  Each has `id`, `category`, `label` and `run`, and may have `aliases`,
+  `shortcut` and `disabled()`, which returns the reason it cannot run or `null`.
+  An id that is already there is refused;
+- to hear of each finished edit, undo and redo:
+  `page.scenePlacementTools.onSettled(listener)`. The listener gets `{operation,
+  id, before, after}` after the page has dealt with the edit. It returns a
+  function that stops it. If the listener throws, the edit stands;
+- to open a tab, `page.setActiveTab(name)`, and to draw with the scene,
+  `page.workbenchSceneFrames.onFrame(callback)`. Name `setActiveTab` and
+  `workbenchSceneFrames` in `needs`.
+
+Within one hook, files run in the order of their names, and each `sceneHost`
+sees what the files before it returned. So two files that wrap one option both
+take effect, and of two that replace it outright the later one wins. The check
+prints the order.
+
+A step that fails does not stop the scene. A file that does not load, declares
+something the scene start does not have, or throws is left out, and the other
+files run. The console names it, and so does the status line until the next
+message there.
+
+A step that has to happen in the middle of `initScene`, such as one that changes
+the scene pass before it is built, cannot be a file yet and stays in the
+function.
+
+`node tools/workbench-host-check.mjs --repo-root "$PWD"` also loads the step
+files and reports each one that cannot take part, and the page bindings they
+name that the page does not have. Like wiring files they are not installed.
+
+It also compares `initScene` with the same function at the branch's merge-base
+with main, and warns about what the branch added to it: a statement of its own,
+something more to do after each edit, a command, or an option for the scene
+host. It does not count an edit of a statement that was there, a call that only
+hands a value to a module of `src/workbench-state/`, or anything in a branch
+that leaves the function shorter than it was. It never fails the check, and
+when there is no merge-base to compare with it says so. Lines are never
+compared with today's main, only with the main the branch started from, so a
+branch is not told about what others landed since.
 
 ## Application API
 

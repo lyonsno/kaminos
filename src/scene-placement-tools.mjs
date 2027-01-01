@@ -63,7 +63,16 @@ export function installScenePlacementTools({
     controls.enabled = prior.controls;
     if(gizmo){gizmo.enabled = prior.gizmo; gizmo.getHelper().visible = prior.helper;}
   };
-  const edits = placementEdits ?? createSceneEdits({ read, write, settled, captureContext,history:id=>sceneObjectPoseHistory(object(id)),
+  const settledListeners = new Set();
+  // An edit whose settling throws is taken back, so a listener's own failure is kept away from it.
+  const settle = event => {
+    settled(event);
+    for (const listener of [...settledListeners]) {
+      try { listener(event); }
+      catch (error) { console.error('A listener to settled scene edits failed', error); }
+    }
+  };
+  const edits = placementEdits ?? createSceneEdits({ read, write, settled: settle, captureContext,history:id=>sceneObjectPoseHistory(object(id)),
     changed: () => { refresh(); draw(); }, admit: (target, phase) => {
     if (!allowed()) throw new Error('Finish preview or correction before editing placement');
     if (busy(target, phase)) throw new Error('Wait for the current authoring action before editing placement');
@@ -495,6 +504,12 @@ export function installScenePlacementTools({
     startDuplicate: completed => start('translate', completed),
     dispose(){finish(false);observer.disconnect();cleanup.splice(0).forEach(stop=>stop());hud.remove();overlay.remove();},
     addHistoryScope: scope => historyScopes.push(scope),
+    // Hears {operation: 'commit' | 'undo' | 'redo', id, before, after, …} once the page has settled the edit. Returns a function that stops it.
+    onSettled(listener) {
+      if (placementEdits) throw new Error('These edits are kept by another owner, which does not say when they settle');
+      settledListeners.add(listener);
+      return () => settledListeners.delete(listener);
+    },
     clear() { finish(false); edits.clear(); draw(); },
   };
 }
