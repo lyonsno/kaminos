@@ -4,7 +4,7 @@
 
 `src/scene-worker.entry.bundle.mjs` ships with the checkout so the worker editor can start without a build step. Its inputs include the controls in `index.html`. Git can merge the generated text cleanly and still leave an old control or module in the file.
 
-For a linear feature branch, start in the clean worktree with the lockfile dependencies available and run
+For a linear feature branch, start in its worktree with every change to tracked files committed and the lockfile dependencies available. Untracked files can stay, a linked `node_modules` among them: the helper never stages or commits one. Run
 
 ```sh
 git fetch origin main
@@ -27,7 +27,7 @@ For a stack with merges, preserve its history. Start the intended merge with `gi
 node tools/integrate-scene-worker.mjs --repo-root "$PWD" --stage
 ```
 
-`--stage` also refreshes the worker after source edits or a completed plain rebase. It stages only generated output and leaves the commit to you. Stage your source first. A failed build leaves the previous output in place. Inspect the build report at `git rev-parse --git-path scene-worker-build.json` and rerun the appropriate command after repairs.
+`--stage` also refreshes the worker after source edits or a completed plain rebase. It stages only generated output and leaves the commit to you. Stage your source first. A failed build leaves the previous output in place. So does a worker source that Git does not track yet: the command names the file and stops. Stage it, or commit it when no rebase or merge is open, and run the command again. Inspect the build report at `git rev-parse --git-path scene-worker-build.json` and rerun the appropriate command after repairs.
 
 Inspect `git status` and the resulting diff, then test and push the feature as usual. The helper never fetches or pushes. A build can only establish that the chosen sources compile. The feature's tests still need to exercise their behavior.
 

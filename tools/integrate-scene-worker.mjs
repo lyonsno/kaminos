@@ -80,7 +80,9 @@ function integrate(options) {
   let status;
   if (options.rebase) {
     const branch = git('branch', '--show-current');
-    if (!branch || branch === 'main' || git('status', '--porcelain')) throw Error('Start on a clean feature branch');
+    // A worktree that shares an install has an untracked node_modules link.
+    // Only changes to tracked files stand in a rebase's way.
+    if (!branch || branch === 'main' || git('status', '--porcelain', '--untracked-files=no')) throw Error('Start on a feature branch with no uncommitted changes. Untracked files may stay.');
     const upstream = git('rev-parse', '--verify', '--end-of-options', options.rebase + '^{commit}');
     if (git('rev-list', '--merges', upstream + '..HEAD')) throw Error('This branch contains merges. Preserve the stack with git merge --no-commit and --stage.');
     status = run('git', ['rebase', '--merge', '--no-autostash', '--no-update-refs', upstream], false, true);
