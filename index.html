@@ -3391,6 +3391,7 @@ import {createLogGasSourceGpu} from './src/live-log-gas-source.mjs';
 import { installSceneNavigation } from './src/scene-navigation.mjs';
 import { frameBox, frameObjects, frameSceneObjectRecord, sceneObjectsForFraming } from './src/scene-frame-selected.mjs';
 import { DEFAULT_STUDIO_LOOK_ID, STUDIO_LOOK_LIBRARY, appendArrivalPivot, arrivalObstacleBoxes, assetArrivalFramingWindow, chooseAppendAnchor, computeAssetArrivalFraming, computeAssetArrivalPlacement, createLoadingTelemetryTracker, extractGeneratedMeshSha, inspectArrivalMaterialProfile, planArrivalStudioLights, prepareArrivedMeshMaterials, resolveAssetArrivalMode, resolveEarlyLowLodMeshSha, resolveStudioLook, resolveStudioLookFromSearch } from './src/asset-arrival.mjs';
+import { extractObjectMaterialSamples } from './src/asset-material-samples.mjs';
 import { promptForFileName, sanitizeFileStem } from './src/scene-file-names.mjs';
 import { exportCloneInWorld } from './src/scene-export.mjs';
 import { pickSavedScene } from './src/scene-load-picker.mjs';
@@ -3458,6 +3459,7 @@ import {createSceneRenderObjects} from './src/scene-render-bootstrap.mjs';
 import {createAppGpuHost} from './src/app-gpu-host.mjs';
 import {fireAtBoot,createFluidBoot} from './src/fire-boot.mjs';
 import {prepareAssetGeometryOffThread,snapshotAssetGeometry,prepareAssetBoundsOffThread,createAssetBoundsCache,captureAssetBoundsState,assetBoundsStateMatches} from './src/asset-geometry-preparation.mjs';
+import { sceneObjectWorldGeometry, sceneObjectWorldPoints, sceneObjectRestingAnalysis } from './src/asset-geometry-preparation.mjs';
 import {createAuthoringPromptExpansion,installAuthoringPromptExpansion,authoringPromptWeightRoot} from './src/authoring-prompt-expansion.mjs';
 import {createKleinAuthoringImageGeneration,installKleinImageGeneration,createForegroundHandoff,runWithKilnHandoff,sharedDeviceHostRequirements,readPngProvenance} from './src/authoring-image-generation.mjs';
 import {createAuthoringImageServingOptions} from './src/authoring-image-serving.mjs';
@@ -12625,38 +12627,6 @@ window.undoLeveling = function() {
   setInfo(`Undid leveling (${record.tiltDeg.toFixed(1)}°)`);
 };
 
-function sceneObjectWorldGeometry(object, { triangles: withTriangles = false } = {}) {
-  object.updateWorldMatrix(true, true);
-  // An object offering sceneGeometry (a TRELLIS surfel field: its triangles live in instance transforms)
-  // answers with that plain geometry in place of its mesh descendants.
-  const meshes = [], proxied = [];
-  object.traverse(child => { if (child.sceneGeometry?.getAttribute?.('position')) { proxied.push(child); meshes.push({ geometry: child.sceneGeometry, matrixWorld: child.matrixWorld }); } });
-  const underProxy = child => { for (let p = child; p; p = p.parent) if (proxied.includes(p)) return true; return false; };
-  object.traverse(child => { for(let p=child;p;p=p.parent)if(p.userData?.kaminosSurfaceSplatResolve)return;if (child.isMesh && child.geometry?.getAttribute('position') && !(proxied.length && underProxy(child))) meshes.push(child); });
-  const total = meshes.reduce((sum, mesh) => sum + mesh.geometry.getAttribute('position').count, 0);
-  const points = new Float32Array(total * 3), v = new THREE.Vector3();
-  const triangles = [];
-  let base = 0;
-  for (const mesh of meshes) {
-    const position = mesh.geometry.getAttribute('position');
-    for (let i = 0; i < position.count; i++) {
-      v.fromBufferAttribute(position, i).applyMatrix4(mesh.matrixWorld);
-      points[3 * (base + i)] = v.x; points[3 * (base + i) + 1] = v.y; points[3 * (base + i) + 2] = v.z;
-    }
-    if (withTriangles) {
-      const index = mesh.geometry.index;
-      const count = index ? index.count : position.count;
-      for (let i = 0; i < count; i++) triangles.push(base + (index ? index.getX(i) : i));
-    }
-    base += position.count;
-  }
-  return { points, triangles: withTriangles ? triangles : null };
-}
-
-function sceneObjectWorldPoints(object) {
-  return sceneObjectWorldGeometry(object).points;
-}
-
 // The Workbench transform toolbar floats over the top of the canvas; in
 // Authoring it lives in the inspector. Only a toolbar actually overlapping the
 // canvas's top half shrinks the framing window.
@@ -20241,89 +20211,6 @@ function installStartupStudioLights(targetScene) {
   syncArrivalStudioLighting();
 }
 
-let materialSampleCanvas = null;
-function sampleTextureImageStats(image) {
-  if (!image) return null;
-  try {
-    if (!materialSampleCanvas) {
-      materialSampleCanvas = document.createElement('canvas');
-      materialSampleCanvas.width = 8;
-      materialSampleCanvas.height = 8;
-    }
-    const ctx = materialSampleCanvas.getContext('2d', { willReadFrequently: true });
-    if (!ctx) return null;
-    ctx.clearRect(0, 0, 8, 8);
-    ctx.drawImage(image, 0, 0, 8, 8);
-    const data = ctx.getImageData(0, 0, 8, 8).data;
-    let r = 0, g = 0, b = 0, rawG = 0, rawB = 0, count = 0;
-    const toLinear = c => (c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4));
-    for (let i = 0; i < data.length; i += 4) {
-      if (data[i + 3] < 16) continue;
-      r += toLinear(data[i] / 255);
-      g += toLinear(data[i + 1] / 255);
-      b += toLinear(data[i + 2] / 255);
-      rawG += data[i + 1] / 255;
-      rawB += data[i + 2] / 255;
-      count++;
-    }
-    if (!count) return null;
-    return {
-      linearRGB: [r / count, g / count, b / count],
-      rawG: rawG / count,
-      rawB: rawB / count,
-    };
-  } catch {
-    return null;
-  }
-}
-
-function extractObjectMaterialSamples(object) {
-  const samples = [];
-  if (!object?.traverse) return samples;
-  const box = new THREE.Box3();
-  const size = new THREE.Vector3();
-  const imageStatsCache = new Map();
-  const getStats = img => {
-    if (!img) return null;
-    if (!imageStatsCache.has(img)) imageStatsCache.set(img, sampleTextureImageStats(img));
-    return imageStatsCache.get(img);
-  };
-  object.traverse(child => {
-    if (!child.isMesh || !child.material) return;
-    let weight = 1;
-    box.setFromObject(child);
-    if (!box.isEmpty()) {
-      box.getSize(size);
-      weight = Math.max(0.05, size.length());
-    } else if (child.geometry) {
-      if (!child.geometry.boundingBox) child.geometry.computeBoundingBox?.();
-      if (child.geometry.boundingBox && !child.geometry.boundingBox.isEmpty()) {
-        box.copy(child.geometry.boundingBox).getSize(size);
-        weight = Math.max(0.05, size.length());
-      }
-    }
-    for (const mat of [].concat(child.material)) {
-      if (!mat) continue;
-      const baseColor = mat.color?.toArray ? mat.color.toArray() : [0.5, 0.5, 0.5];
-      const mapStats = getStats(mat.map?.image || mat.map?.source?.data);
-      const color = mapStats
-        ? [baseColor[0] * mapStats.linearRGB[0], baseColor[1] * mapStats.linearRGB[1], baseColor[2] * mapStats.linearRGB[2]]
-        : baseColor;
-      const roughStats = getStats(mat.roughnessMap?.image || mat.roughnessMap?.source?.data);
-      const metalStats = getStats(mat.metalnessMap?.image || mat.metalnessMap?.source?.data);
-      const baseRough = Number.isFinite(mat.roughness) ? mat.roughness : 0.55;
-      const baseMetal = Number.isFinite(mat.metalness) ? mat.metalness : 0.0;
-      samples.push({
-        color,
-        roughness: roughStats ? baseRough * roughStats.rawG : baseRough,
-        metalness: metalStats ? baseMetal * metalStats.rawB : baseMetal,
-        weight,
-      });
-    }
-  });
-  return samples;
-}
-
 function syncArrivalStudioLighting({ syncPromoted = false } = {}) {
   const groundY = groundPlane ? groundPlane.position.y : -0.85;
   const plan = planArrivalStudioLights({
@@ -21726,11 +21613,6 @@ function editedToolbarPose(object, edit) {
 // could (a stable flat face within a few degrees of straight down, such as a
 // chair's leg tips), turn it onto that base first; then rest it on the ground.
 // Goes through scene history, so it undoes like any other pose edit.
-function sceneObjectRestingAnalysis(object) {
-  const { points, triangles } = sceneObjectWorldGeometry(object, { triangles: true });
-  const analysis = findRestingPlanes(points, triangles);
-  return { analysis, choice: chooseLevelingPlane(analysis) };
-}
 
 // Every transform-bar action changes what the viewport shows; redraw after the
 // button's own handler runs, whether or not it routed through scene history.
