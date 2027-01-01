@@ -91,6 +91,8 @@ async function generate(){
   if(running||!image)return;
   const {file,name}=image,stages=trackStages(),download=trackDownload(),began=performance.now();let generated=0;
   fail('');$('clear').hidden=true;$('save').hidden=true;$('progress').hidden=false;$('pause').textContent='Pause';$('pause').disabled=true;$('caption').textContent='';
+  // Until the first stage: decoding, and the background model (176 MB on a first visit).
+  $('download').hidden=false;$('download-bar').style.width='0';$('download-text').textContent='Getting the picture ready…';
   navigator.storage?.persist?.().catch(()=>{});
   const stop=stopping=new AbortController();
   running=(async()=>{

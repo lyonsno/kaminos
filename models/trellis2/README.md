@@ -35,7 +35,7 @@ a picture of one object, and download the GLB. There is nothing to install and n
 account to make. Your picture stays on your computer.
 
 - **The first run downloads 11 GB** and keeps it in your browser. Later runs start at once.
-- **A run takes @MINUTES@** on an M4 Max. You can pause or stop it.
+- **A run takes about half an hour** on an M4 Max (27 and 35 minutes in two runs, with other apps open). You can pause or stop it.
 - **You need** desktop Chrome or Edge and a GPU with `shader-f16`. It is developed on
   high-memory Apple Silicon Macs; a 512 run there peaked at about 19 GB of memory across the
   browser's processes. Other GPUs are untested, so
