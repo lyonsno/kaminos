@@ -5,7 +5,14 @@ import { buildSceneDocument, planSceneRestore, isReloadableSceneObjectRecord } f
 import { createSceneEdits } from '../src/scene-edit-session.mjs';
 import { flamePoseInDomain,effectiveFlameDomainControls } from '../src/scene-flame-emitter.mjs';
 import { readFileSync } from 'node:fs';
+import {clearScene,primaryAuthoredFlameSource} from '../src/page/shared.mjs';
+import {publishStage} from '../src/workbench-state/stage.mjs';
 import vm from 'node:vm';
+
+// The stage takes an object once, and each fixture here builds its own, so it gets one that reads the current fixture's.
+let current;
+const fromCurrent=name=>new Proxy({},{get:(_,key)=>{const value=current[name][key];return typeof value==='function'?value.bind(current[name]):value;}});
+publishStage({workingScene:fromCurrent('workingScene'),sceneLifecycle:fromCurrent('sceneLifecycle')});
 
 test('a placed flame source is an authored, reloadable scene object', () => {
   const source = { id: 'flame-emitter', type: 'flame-emitter', source: 'kaminos:analytic-flame',
@@ -100,7 +107,7 @@ test('clearing a scene removes its old flame member before the next scene saves'
     activeSceneGroupId:null,glbSourceScene:null,transformControls:null,
     document:{getElementById:()=>({classList:{remove:()=>{}}})},
     renderSceneObjectList:()=>{},updateTransformInspector:()=>{}};
-  await composePageSceneLifecycle(context,html);await context.clearScene();
+  current=context;await composePageSceneLifecycle(context,html);await clearScene();
   assert.equal(context.sceneObjects.length,0);
   assert.deepEqual(removed,[flame.object]);
   assert.equal(context.activeSceneComposition,null,'whole-scene clear must end the old flame domain presence');
@@ -119,6 +126,7 @@ test('switching to cluster removes the analytic member from scene membership', (
     sceneObjects:[flame],FLAME_EMITTER_ID:'flame-emitter',activeSceneObjectId:null,localLiquidDomainGuide:null,flameDomainGuide:null,
     scenePlacementTools:{finish:()=>{},edits:{discard:()=>{}}},
     disposeObjectTree:()=>{},renderSceneObjectList:()=>{},pruneSceneGroups:()=>{},pruneSceneSelection:()=>{}};
+  current=context;context.primaryAuthoredFlameSource=primaryAuthoredFlameSource;
   runInSceneContext(html.slice(start,end)+'\nensureAuthoredFlameEmitter();',context);
   assert.equal(context.sceneObjects.length,0);
   assert.deepEqual(removed,[flame.object]);
@@ -137,6 +145,7 @@ test('a source-free analytic family retains the flame handle for editing and sav
     flameEmitterPose:{position:[2,0,0],rotation:[0,0,0],scale:[1,1,1]},
     applySceneObjectTransformState:()=>updated++,updateFlameEmitterSupportOutline:()=>{},
     THREE:{Vector3:class {add(){return this;}}}};
+  current=context;context.primaryAuthoredFlameSource=primaryAuthoredFlameSource;
   runInSceneContext(html.slice(start,end)+'\nensureAuthoredFlameEmitter();',context);
   assert.equal(removed,0);
   assert.equal(updated,1);

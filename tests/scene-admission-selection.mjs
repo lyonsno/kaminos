@@ -13,11 +13,17 @@ import {createSceneObjectRecord} from '../src/scene-object-record.mjs';
 import {createSceneEdits} from '../src/scene-edit-session.mjs';
 import {createSceneEnvironmentState} from '../src/scene-environment-state.mjs';
 import {sceneContext} from './helpers/scene-context.mjs';
+import {registerSceneObject} from '../src/page/shared.mjs';
+import {publishStage} from '../src/workbench-state/stage.mjs';
 import {checkedSelection,changeSelection} from '../src/scene-selection.mjs';
 import {createLocalLiquidEmitterObject,createLocalLiquidEmitterSceneRecord} from '../src/local-liquid-scene-object.mjs';
 import {LOCAL_LIQUID_EMITTER_TYPE,LOCAL_LIQUID_EMITTER_SOURCE} from '../src/local-liquid-setup.mjs';
 const html=fs.readFileSync(new URL('../index.html',import.meta.url),'utf8');
 function install(context,first,last){const a=html.indexOf(first),b=html.indexOf(last,a);assert.ok(a>=0&&b>a);vm.runInContext(html.slice(a,b),context);}
+// The stage takes an object once, and each fixture here builds its own, so it gets one that reads the current fixture's.
+let current;
+const fromCurrent=name=>new Proxy({},{get:(_,key)=>{const value=current[name][key];return typeof value==='function'?value.bind(current[name]):value;}});
+publishStage({sceneMembership:fromCurrent('sceneMembership'),sceneDocument:fromCurrent('sceneDocument')});
 function fixture(){
  const workingScene=createWorkingScene(),scene=new THREE.Scene(),calls={selection:0,exit:0,water:0};
  const context=sceneContext({createSceneGlbLoader,writeObjectBurnable(){},THREE,structuredClone,workingScene,scene,createSceneMembershipOperations,createSceneObjectRecord,
@@ -37,8 +43,9 @@ function fixture(){
  groupProxy:()=>new THREE.Group(),selectionTransformProxy:()=>new THREE.Group(),
  });
  context.exitSplatCorrectionMode=()=>{calls.exit++;context.splatCorrectionMode.helper.removeFromParent();context.splatCorrectionMode=null;};
- for(const [a,b] of [['function setSceneSelection(','function readSceneSelection('],['function clearActiveSceneObjectSelection(','function sceneObjectRecordForDescendant('],['function registerSceneObject(','window.selectSceneField='],['async function addSceneObjectFromSource(','function restoreLoadedSceneRecord('],['function createPageSceneMembershipOperations(','const sceneMembership =']])install(context,a,b);
+ for(const [a,b] of [['function setSceneSelection(','function readSceneSelection('],['function clearActiveSceneObjectSelection(','function sceneObjectRecordForDescendant('],['async function addSceneObjectFromSource(','function restoreLoadedSceneRecord('],['function createPageSceneMembershipOperations(','const sceneMembership =']])install(context,a,b);
  context.sceneMembership=context.createPageSceneMembershipOperations();
+ current=context;context.registerSceneObject=registerSceneObject;
  const edits=createSceneEdits({read:()=>null,write(){}});context.sceneMembership.attachHistory(edits);
  const old=new THREE.Group();scene.add(old);workingScene.put({id:'selected',object:old,type:'glb',source:'/old.glb'});workingScene.select(['selected'],'selected');context.currentMesh=old;
  return {context,workingScene,scene,calls,edits};

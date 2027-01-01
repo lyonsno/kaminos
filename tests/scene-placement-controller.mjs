@@ -8,6 +8,8 @@ import {createSceneMembershipOperations,membershipEditTargetId} from '../src/sce
 import assert from 'node:assert/strict';
 import {PerspectiveCamera,OrthographicCamera,EventDispatcher} from '../lib/three.core.js';
 import {installScenePlacementTools} from '../src/scene-placement-tools.mjs';
+import {removeSceneObjectInternal,selectedSceneObjectEntry} from '../src/page/shared.mjs';
+import {publishStage} from '../src/workbench-state/stage.mjs';
 import * as placementTools from '../src/scene-placement-tools.mjs';
 
 class Element extends EventTarget {
@@ -356,6 +358,10 @@ test('live lighting can admit a copy already in motion and its insertion without
  edits.undo();assert.equal(placed,false);
 });
 
+// The stage takes an object once, and each fixture here builds its own, so it gets one that reads the current fixture's.
+let current;
+const fromCurrent=name=>new Proxy({},{get:(_,key)=>{const value=current[name][key];return typeof value==='function'?value.bind(current[name]):value;}});
+publishStage({workingScene:fromCurrent('workingScene'),sceneMembership:fromCurrent('sceneMembership')});
 // Exercise the page's admission and removal callbacks with real lighting and
 // membership lifetimes. The test decides when the renderer may finish.
 function lightingFixture(){
@@ -365,11 +371,12 @@ function lightingFixture(){
  const lighting=createLightingPreparation({hold(){},compile:prepare,liveCompile:prepare});
  const page=readFileSync(new URL('../index.html',import.meta.url),'utf8');
  const scope={workingScene,sceneLightingPreparation:lighting,authoringBusy:false,
-  sceneDocument:{state:()=>({})},sceneMembershipTargetId:membershipEditTargetId,window:{}};
+  sceneDocument:{state:()=>({})},sceneMembershipTargetId:membershipEditTargetId,window:{},
+  selectedSceneObjectEntry,removeSceneObjectInternal};
+ current=scope;
  const part=(start,end)=>page.slice(page.indexOf(start),page.indexOf(end,page.indexOf(start)));
  const end=page.indexOf('viewHeld: () => vantageCaptureHeld');
- const busy=runInNewContext(part('function selectedSceneObjectEntry()', 'function selectedSceneGroupEntry()')+
-  '({'+page.slice(page.lastIndexOf('busy:',end),end)+'}).busy',scope);
+ const busy=runInNewContext('({'+page.slice(page.lastIndexOf('busy:',end),end)+'}).busy',scope);
  const f=fixture({admission:busy,selected:()=>workingScene.activeObjectId});
  const {edits}=f.tools;
  const membership=createSceneMembershipOperations({scene:workingScene,domains:{light:{retainRoot:true}},
@@ -379,7 +386,7 @@ function lightingFixture(){
  Object.assign(scope,{sceneMembership:membership,deviceRecoveryHeld:()=>false,
   sceneLifecycle:{clearing:false},scenePlacementTools:f.tools});
  runInNewContext(part('function assertSceneConstructionAvailable(', 'function checkedObjectData('),scope);
- runInNewContext(part('function removeSceneObjectInternal(', 'function shouldIgnoreSceneObjectDeleteShortcut('),scope);
+ runInNewContext(part('window.removeSceneObject = function(', 'function shouldIgnoreSceneObjectDeleteShortcut('),scope);
  const add=(id,type='light')=>membership.admit({id,type,object:{}},{activate:true});
  add('cube','glb');add('kiln');
  const key=key=>emit(f.document,'keydown',{key,shiftKey:false});

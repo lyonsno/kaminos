@@ -7,6 +7,8 @@ import * as THREE from '../lib/three.core.js';
 import {planWaterSource,createLocalLiquidEmitterSceneRecord} from '../src/local-liquid-scene-object.mjs';
 import {FLAME_EMITTER_TYPE} from '../src/scene-flame-emitter.mjs';
 import {resolveAuthoredWaterSampling} from '../src/authored-water-drop.mjs';
+import {serializeSceneObject} from '../src/page/shared.mjs';
+import {publishStage} from '../src/workbench-state/stage.mjs';
 import {normalizeLocalLiquidSetup,defaultLocalLiquidSetup,LOCAL_LIQUID_EMITTER_TYPE,LOCAL_LIQUID_EMITTER_SCHEMA} from '../src/local-liquid-setup.mjs';
 const html=readFileSync(new URL('../index.html',import.meta.url),'utf8');
 const actual=name=>{const a=html.indexOf('async function '+name+'('),b=html.indexOf('\n}',a);return html.slice(a,b+2);};
@@ -65,8 +67,9 @@ const beforeDuplicates=created.length;c.duplicateSceneObject('flow0');assert.equ
 // settings. Restoring an older scene can apply its legacy opacity to both.
 const serializer={THREE,LOCAL_LIQUID_EMITTER_TYPE,FLAME_EMITTER_TYPE,CAMERA_TYPE:'camera',PROCEDURAL_MESH_TYPE:'procedural-mesh',structuredClone,
  sceneObjectMetadataFor:o=>o.userData.kaminosSceneObject,sceneObjectTransformState:q.sceneObjectTransformState,canCollideWithFire:()=>false};
-sceneContext(serializer);for(const name of ['getMaterialStateForObject','serializeSceneObject']){const a=html.indexOf('function '+name+'('),b=html.indexOf('\n}',a);vm.runInContext(html.slice(a,b+2),serializer);}
-const savedPreview=()=>JSON.parse(JSON.stringify(serializer.serializeSceneObject(row)));
+sceneContext(serializer);{const a=html.indexOf('function getMaterialStateForObject('),b=html.indexOf('\n}',a);vm.runInContext(html.slice(a,b+2),serializer);}
+publishStage({sceneRecords:serializer.sceneRecords});
+const savedPreview=()=>JSON.parse(JSON.stringify(serializeSceneObject(row)));
 row.object.traverse(o=>{if(o.material)o.material.opacity=.55;});const beforeDraft=savedPreview();
 row.object.children.find(o=>o.userData.kaminosWaterSourceGuide).material.opacity=.7;
 assert.deepEqual(savedPreview(),beforeDraft,'Transient preview replacement must not change the serialized authored scene');

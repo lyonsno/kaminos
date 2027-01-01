@@ -2,6 +2,8 @@
 import {sceneContext} from './helpers/scene-context.mjs';
 import {test} from 'node:test';import assert from 'node:assert/strict';import {readFileSync} from 'node:fs';import vm from 'node:vm';
 import {createInferenceKiln} from '../src/inference-kiln.mjs';import {buildSceneDocument,isReloadableSceneObjectRecord,planSceneRestore} from '../src/scene-persistence-core.js';
+import {serializeSceneObject} from '../src/page/shared.mjs';
+import {publishStage} from '../src/workbench-state/stage.mjs';
 const source=readFileSync(new URL('../index.html',import.meta.url),'utf8');
 test('the actual kiln record retains reloadable lettering geometry and source after prompt replacement',async()=>{
  const canvas={getContext:()=>ctx},ctx={measureText:s=>({width:s.length*30}),clearRect(){},fillText(){},getImageData(){const data=new Uint8ClampedArray(canvas.width*canvas.height*4);for(let y=40;y<120;y++)for(let x=200;x<700;x++)data[(y*canvas.width+x)*4+3]=255;return {data,width:canvas.width,height:canvas.height};}};
@@ -10,8 +12,8 @@ test('the actual kiln record retains reloadable lettering geometry and source af
  const context={sceneObjectMetadataFor:()=>entry,sceneObjectTransformState:()=>({position:[0,.15,.13],rotation:[0,0,0],scale:[1,1,1]}),getMaterialStateForObject:()=>null,canCollideWithFire:()=>false,FLAME_EMITTER_TYPE:'flame-emitter',LOCAL_LIQUID_EMITTER_TYPE:'water-emitter',CAMERA_TYPE:'camera',PROCEDURAL_MESH_TYPE:'procedural-mesh',structuredClone};
  // The production serializer is the acceptance boundary, not a synthetic record.
  const module=await import('../src/inference-kiln-record.mjs');Object.assign(context,module);
- sceneContext(context);vm.runInContext(source.slice(source.indexOf('function serializeSceneObject('),source.indexOf('async function addSceneObjectFromSource(',source.indexOf('function serializeSceneObject('))),context);
- for(const prompt of ['ORIGINAL','REPLACEMENT']){kiln.setPrompt(prompt);const raw=context.serializeSceneObject(entry),document=buildSceneDocument({objects:[raw]});assert.equal(isReloadableSceneObjectRecord(document.objects[0]),true,'Save must retain geometry instead of source:null');const saved=planSceneRestore(document).objects[0];assert.equal(saved.promptRelief.prompt,prompt);const restored=module.restorePromptRelief(saved);assert.deepEqual(Array.from(restored.geometry.attributes.position.array),Array.from(kiln.text.geometry.attributes.position.array));assert.deepEqual(restored.geometry.index?.array??null,kiln.text.geometry.index?.array??null);assert.equal(restored.material.userData.kaminosBurnAppearance,'incineration');restored.geometry.dispose();restored.material.dispose();}
+ sceneContext(context);publishStage({sceneRecords:context.sceneRecords});
+ for(const prompt of ['ORIGINAL','REPLACEMENT']){kiln.setPrompt(prompt);const raw=serializeSceneObject(entry),document=buildSceneDocument({objects:[raw]});assert.equal(isReloadableSceneObjectRecord(document.objects[0]),true,'Save must retain geometry instead of source:null');const saved=planSceneRestore(document).objects[0];assert.equal(saved.promptRelief.prompt,prompt);const restored=module.restorePromptRelief(saved);assert.deepEqual(Array.from(restored.geometry.attributes.position.array),Array.from(kiln.text.geometry.attributes.position.array));assert.deepEqual(restored.geometry.index?.array??null,kiln.text.geometry.index?.array??null);assert.equal(restored.material.userData.kaminosBurnAppearance,'incineration');restored.geometry.dispose();restored.material.dispose();}
  kiln.dispose();
 });
 

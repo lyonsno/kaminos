@@ -4,6 +4,8 @@
 import test from 'node:test';import assert from 'node:assert/strict';import fs from 'node:fs';import {createHash} from 'node:crypto';
 import * as THREE from '../lib/three.core.js';
 import {createGiProxyRegistry} from '../src/scene-gi-proxies.mjs';
+import {clearScene} from '../src/page/shared.mjs';
+import {publishStage} from '../src/workbench-state/stage.mjs';
 
 const HERO='a'.repeat(64),SURF='b'.repeat(64);
 const tierBytes=faces=>new TextEncoder().encode(`tier-${faces}`).buffer;
@@ -150,8 +152,7 @@ test('GI-PROXY-01: the page clears the registry when it clears a scene, and rele
   const extract=name=>{const a=html.indexOf('function '+name+'('),b=html.indexOf('\n}',a)+2;assert.ok(a>=0&&b>a);return html.slice(a,b);};
   vm.runInContext(extract('createPageSceneLifecycle')+'\n'+extract('clearSceneDomains'),h);
   h.sceneLifecycle=h.createPageSceneLifecycle();
-  const start=html.indexOf('function clearScene('),end=html.indexOf('\nfunction clearSceneEditingState(',start);
-  await vm.runInContext(html.slice(start,end)+'\nclearScene();',h);
+  publishStage({sceneLifecycle:h.sceneLifecycle});await clearScene();
   assert.equal(registry.list().length,0);assert.equal(disposed,1,'page lifecycle must release the real proxy registry');
   assert.match(body('createPageSceneMembershipOperations'),/sceneGiProxies\.release\(entry\.object\)/);
 });

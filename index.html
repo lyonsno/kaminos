@@ -2934,7 +2934,7 @@ import { planWaterSource, createLocalLiquidEmitterObject, localLiquidRuntimeSour
 import {createAuthoredWaterExperimentHost} from './src/authored-water-experiment-host.mjs';
 import {createAuthoredWaterFeature} from './src/authored-water-feature.mjs';
 import { createWorkingScene } from './src/working-scene.mjs';
-import {registerAuthoredSceneObject,restoreAuthoredSceneRecord} from './src/scene-authored-runtime.mjs';
+import {restoreAuthoredSceneRecord} from './src/scene-authored-runtime.mjs';
 import {createSceneRecordOperations} from './src/scene-record-operations.mjs';
 import {FIRE_UNIT_TYPE,FIRE_UNIT_SOURCE,checkedFireUnitRecord,checkedFireUnitPose,moveLinkedFireEmitter} from './src/fire-unit-record.mjs';
 import {createFireUnitObject} from './src/fire-unit-runtime.mjs';
@@ -2951,7 +2951,7 @@ import {ASH_SOURCE_TYPE,checkedAshSource,createAshSourceObject,sourceInField} fr
 import {installAshSourceInspector} from './ash/source-controls.mjs';
 import {installAshInspector,askAshSetup} from './ash/scene-controls.mjs';
 import {createSceneLifecycle} from './src/scene-lifecycle.mjs';
-import {createPreparedAssetPool,disposePreparedAsset,releasePreparedRoot,prepareSceneAssetBatch} from './src/scene-asset-preparation.mjs';
+import {createPreparedAssetPool,disposePreparedAsset,prepareSceneAssetBatch} from './src/scene-asset-preparation.mjs';
 import {lodPreparationContext,captureLodPreparation,cachedLodPreparation,createCoarseRepetition} from './src/scene-lod-startup.mjs';
 import { createSceneObjectPublicationGuard, publishSceneObjectIfCurrent } from './src/scene-object-publication.mjs';
 import {createReconstructionControlLock,syncReconstructionFilterAvailability} from './src/volume-reconstruction-pause.mjs';
@@ -3349,12 +3349,12 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import {createSceneGltfLoaderClass} from './src/scene-gltf-loader.mjs';
 import {createInitialVolumeRuntimeRoute,volumeAperturePatternValue as sharedVolumeAperturePatternValue,readVolumeRuntimeControlValues,REACTION_FRONT_EXTRACTOR_CONTROL_FIELDS,normalizeReactionFrontLiveView,normalizeBoundarySidecarSource,normalizeBoundarySidecarView,normalizeBoundarySplatMode,normalizeVolumeRuntimeQuality,normalizeVolumeQualityReason,volumeRuntimeQualityFromPressure,applyVolumeRuntimeQualityLadder} from './src/volume-runtime-control-values.mjs';
 import {getMaterialStateForObject as sharedGetMaterialStateForObject} from './src/scene-object-state.mjs';
-import { fireLightFieldRouteParams, isFireLightFieldRoute, isAuthoredKilnCollisionRoute, escapeHtml, PROXY_LAYER, FIRE_PROXY_LAYER, createVolumePrimitiveFixture, makeSceneObjectId, shouldClearSceneForImport, sceneObjectTransformState, cloneTransformState, applySceneObjectTransformState, numberTriplet, splatSceneTransformState, sceneObjectDisplayLabel, sceneGroupDisplayLabel, setInfo, fingerFluidPyroCompositionRequested, grFetchApi, greenroomHumanizeName, kaminosApiReadRouteFromUrl, provenanceForSource, applyMaterialStateToObject } from './src/page/shared.mjs';
+import { fireLightFieldRouteParams, isFireLightFieldRoute, isAuthoredKilnCollisionRoute, escapeHtml, PROXY_LAYER, FIRE_PROXY_LAYER, parseGiProxyGlb, loadPreparedLod, createVolumePrimitiveFixture, makeSceneObjectId, disposeObjectTree, shouldClearSceneForImport, sceneObjectTransformState, primaryAuthoredFlameSource, cloneTransformState, applySceneObjectTransformState, numberTriplet, splatSceneTransformState, selectedSceneObjectEntry, selectedSceneGroupEntry, sceneObjectDisplayLabel, sceneGroupDisplayLabel, pruneSceneGroups, localLiquidEmitterRecords, registerSceneObject, removeSceneObjectInternal, clearScene, setInfo, fingerFluidPyroCompositionRequested, grFetchApi, greenroomHumanizeName, kaminosApiReadRouteFromUrl, provenanceForSource, serializeSceneObject, sceneSelectionMembers, applyMaterialStateToObject } from './src/page/shared.mjs';
 import {loadBrazierRoom} from './src/brazier-room.mjs';
 import { configureSurfelRendering } from './src/trellis-surfels.mjs';
 import {isSurfaceSplatResolve} from './src/surface-splat-object.mjs';
 import { createGiProxyRegistry } from './src/scene-gi-proxies.mjs';
-import { seedInitialBeautyLevels, releaseInitialBeautyLevels, createSceneBeautyLodController, allocateSceneBeautyLods, allocateShadowCasterLods, allocateColliderLods, screenPixelError, selectFootprintTier, voxelSolidError, selectColliderTier, bakeRungMeshesToRootSpace, formatLodBudgetReadout } from './src/scene-lod-budget.mjs';
+import { seedInitialBeautyLevels, createSceneBeautyLodController, allocateSceneBeautyLods, allocateShadowCasterLods, allocateColliderLods, screenPixelError, selectFootprintTier, voxelSolidError, selectColliderTier, bakeRungMeshesToRootSpace, formatLodBudgetReadout } from './src/scene-lod-budget.mjs';
 import { giProxySettingFor, checkedGiProxySetting, canHaveGiProxy } from './src/scene-gi-proxy-settings.mjs';
 // Every GLB this page loads understands TRELLIS surfel assets (src/trellis-surfels.mjs); other GLBs are unaffected.
 const GLTFLoader=createSceneGltfLoaderClass({THREE,readRenderer:()=>renderer});
@@ -4148,34 +4148,6 @@ const fullSceneAssetPool=createPreparedAssetPool({load:async source=>{
 }});
 const sceneLodAssetPool=createPreparedAssetPool();
 if(typeof publishStage==='function')publishStage({sceneLodAssetPool});
-const parseGiProxyGlb=async bytes => (await new GLTFLoader().register(parser => ({
-    name: 'KaminosUntexturedGiProxy',
-    beforeRoot() {
-      delete parser.json.textures;
-      delete parser.json.images;
-      for (const mat of parser.json.materials ?? []) {
-        delete mat.normalTexture;
-        delete mat.occlusionTexture;
-        delete mat.emissiveTexture;
-        if (mat.pbrMetallicRoughness) {
-          delete mat.pbrMetallicRoughness.baseColorTexture;
-          delete mat.pbrMetallicRoughness.metallicRoughnessTexture;
-        }
-      }
-    },
-  })).parseAsync(bytes, '')).scene;
-async function loadPreparedLod(level,{untextured=false}={}){
-  const sha=level.sha256??level.sha;
-  if(typeof sha!=='string'||!/^([a-f0-9]{64})$/.test(sha))throw Error('LOD source requires its content identity');
-  return sceneLodAssetPool.acquire((untextured?'gi:':'')+sha,async()=>{
-    const response=await fetch(level.source??('/api/read?root=generated-meshes&path='+sha+'.glb'));
-    if(!response.ok)throw Error('LOD source HTTP '+response.status);
-    const bytes=await response.arrayBuffer();
-    const actual=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),byte=>byte.toString(16).padStart(2,'0')).join('');
-    if(actual!==sha)throw Error('LOD content does not match its identity');
-    return untextured?parseGiProxyGlb(bytes):(await new GLTFLoader().parseAsync(bytes,'')).scene;
-  });
-}
 const autoPreparedLodSources = new Set(), inFlightLodPrepares = new Map();
 const sceneGiProxies = createGiProxyRegistry({THREE,loadLevel:level=>loadPreparedLod(level,{untextured:true}),parseGlb:parseGiProxyGlb,
   ownsPreparation:(_root,base)=>autoPreparedLodSources.has(base.heroSha??base.assetSha)||inFlightLodPrepares.has(base.heroSha??base.assetSha)});
@@ -5284,28 +5256,6 @@ function seedVolumePrimitiveFixture(name) {
   setVolumePrimitivesState({ schema: VOLUME_PRIMITIVE_SCHEMA, primitives: [fixture] });
 }
 
-function disposeObjectTree(object) {
-  sceneMaterials.releaseObject(object);
-  releasePreparedRoot(object);releaseInitialBeautyLevels(object);
-  if(object.userData?.disposeAshObject){object.userData.disposeAshObject();for(const [id,ash] of authoredAsh)if(ash.root===object)authoredAsh.delete(id);return;}
-  sceneBurning?.forget(object);
-  for(const child of [...(object.children||[])])if(child.userData?.kaminosRepetitionCopy)disposeRepetitionCopy(child);
-  if(object.userData?.disposeBrazierRoom){object.userData.disposeBrazierRoom();return;}
-  object.traverse(child => {
-    if(child.isSurfaceSplatObject)child.dispose();
-    if (child.geometry) child.geometry.dispose();
-    if (child.material) {
-      const mats = Array.isArray(child.material) ? child.material : [child.material];
-      for (const m of mats) {
-        for (const prop of ['map','roughnessMap','metalnessMap','normalMap','displacementMap','envMap','aoMap','emissiveMap','alphaMap']) {
-          if (m[prop]) { m[prop].dispose(); m[prop] = null; }
-        }
-        m.dispose();
-      }
-    }
-  });
-}
-
 function renderHandoffCapabilities() {
   return hybridMeshSplatRoute.capabilities();
 }
@@ -5477,7 +5427,6 @@ function ensureAuthoredFlameEmitter(metadata = {}, {activate = true} = {}) {
   }
   return entry?.object||null;
 }
-function primaryAuthoredFlameSource(){return workingScene.objects.find(record=>record.id===FLAME_EMITTER_ID)??workingScene.objects.find(record=>record.type===FLAME_EMITTER_TYPE)??null;}
 function projectAuthoredFlameSourceControls(entry=primaryAuthoredFlameSource()) {
   for(const [key,descriptor] of Object.entries(entry?.emission?.settings??{}))setVolumeControlValue(key,descriptor.rawValue??descriptor.value);
 }
@@ -6258,14 +6207,6 @@ function sceneObjectReloadabilityLabel(record) {
   return 're-drop required';
 }
 
-function selectedSceneObjectEntry() {
-  return workingScene.objects.find(obj => obj.id === workingScene.activeObjectId) || null;
-}
-
-function selectedSceneGroupEntry() {
-  return workingScene.groups.find(group => group.id === workingScene.activeGroupId) || null;
-}
-
 function selectedFlameControlEntry() {
   const group=selectedSceneGroupEntry();
   if(!group?.assembly)return selectedSceneObjectEntry();
@@ -6312,10 +6253,6 @@ function setSceneObjectGroupId(record, groupId) {
   if (record.object?.userData?.kaminosSceneObject) {
     record.object.userData.kaminosSceneObject.groupId = record.groupId;
   }
-}
-
-function pruneSceneGroups() {
-  workingScene.pruneGroups();
 }
 
 function serializeSceneGroups() {
@@ -7062,16 +6999,6 @@ function handleViewportDoubleClick(event) {
   if(picked?.then)void picked.then(finish).catch(error=>setInfo(`Selection unavailable: ${error.message}`));else finish(picked);
 }
 
-function localLiquidEmitterRecords() {
-  return workingScene.objects.filter(entry => entry.type === LOCAL_LIQUID_EMITTER_TYPE).map(entry => ({
-    id: entry.id,
-    label: sceneObjectDisplayLabel(entry),
-    type: entry.type,
-    transform: sceneObjectTransformState(entry.object),
-    localLiquidEmitter: structuredClone(entry.localLiquidEmitter),
-  }));
-}
-
 function localLiquidEmitterState() {
   if (!waterFeature.setup) return {emitters:[]};
   return localLiquidRuntimeSourceState({ objects: workingScene.objects.filter(entry=>isSceneItemVisible(entry.id)).map(entry => ({
@@ -7229,11 +7156,6 @@ function registerWorkbenchSceneObject(object, metadata) {
   refreshArrivalLightingFromWorkingScene();
   autoCalibrateSceneGIFromScene();
   return record;
-}
-
-function registerSceneObject(object, metadata = {}, {activate = true} = {}) {
-  return registerAuthoredSceneObject(object,metadata,{createId:kind=>makeSceneObjectId(kind),copyTransform:value=>cloneTransformState(value),
-    readTransform:root=>sceneObjectTransformState(root),membership:()=>sceneMembership,changed:()=>sceneDocument.authoringChanged()},{activate});
 }
 
 window.selectSceneField=function(id,options={}) {
@@ -10430,9 +10352,6 @@ window.kaminosRecordSceneObjectInsertion = recordSceneObjectInsertion;
 function pruneSceneSelection() {
   workingScene.pruneSelection();
 }
-function removeSceneObjectInternal(id, options = {}) {
-  return sceneMembership.remove(id,options);
-}
 window.removeSceneObject = function(id) {
   return removeSceneObjectInternal(id);
 };
@@ -12082,7 +12001,6 @@ async function restoreSceneFlame(options,route=fireLightFieldRouteParams()){
 }
 const sceneLifecycle=createPageSceneLifecycle();
 if(typeof publishStage==='function')publishStage({sceneLifecycle});
-function clearScene(options={}) {return sceneLifecycle.clear(options);}
 function clearSceneEditingState(){
   for(const target of ashEditTargets)scenePlacementTools?.edits.unregister(target);ashEditTargets.clear();
   authoringControlSessions.forEach(session => session.cancel());
@@ -23048,10 +22966,6 @@ function getMaterialStateForObject(object) {
   return sharedGetMaterialStateForObject(object);
 }
 
-function serializeSceneObject(entry) {
-  return sceneRecords.serialize(entry);
-}
-
 function readNumberControl(id, fallback = 0) {
   const value = document.getElementById(id)?.value;
   const parsed = Number.parseFloat(value);
@@ -24144,7 +24058,6 @@ let selectionTransforms=null,selectionProxy=null;
 let transformPreferences={orientation:'world',pivot:'median',explicit:true};
 let viewportHelpersVisible=true;
 const selectionBoxes=new Map();
-function sceneSelectionMembers(ids=workingScene.selection.ids){return [...new Set(ids.flatMap(id=>id==='flame-field'||id==='water-field'?[]:id.startsWith('@group:')?workingScene.groups.find(g=>g.id===id.slice(7))?.objectIds||[]:[id]))];}
 function selectionRootState(id){
   if(id.startsWith('@group:')){const group=workingScene.groups.find(g=>g.id===id.slice(7));if(!group)throw Error('Selected group is absent');return groupEditState(group);}
   const entry=workingScene.objects.find(o=>o.id===id);if(!entry)throw Error(`Selected object ${id} is absent`);

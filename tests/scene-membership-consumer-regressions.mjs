@@ -17,12 +17,14 @@ import {checkedProceduralMesh, createProceduralMesh, PROCEDURAL_MESH_TYPE} from 
 import {isReloadableSceneObjectRecord} from '../src/scene-persistence-core.js';
 import {releasePreparedRoot} from '../src/scene-asset-preparation.mjs';
 import {releaseInitialBeautyLevels} from '../src/scene-lod-budget.mjs';
+import {disposeObjectTree} from '../src/page/shared.mjs';
+import {publishStage} from '../src/workbench-state/stage.mjs';
 
 const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
-const disposeStart = html.indexOf('function disposeObjectTree(');
-const disposeEnd = html.indexOf('\n}', disposeStart) + 2;
-assert.ok(disposeStart >= 0 && disposeEnd > disposeStart, 'production object disposal must be extractable');
-const disposeSource = html.slice(disposeStart, disposeEnd);
+// The stage takes an object once, and each fixture here builds its own, so it gets one that reads the current fixture's.
+let current;
+const fromCurrent=name=>new Proxy({},{get:(_,key)=>{const value=current[name][key];return typeof value==='function'?value.bind(current[name]):value;}});
+publishStage({sceneMaterials:fromCurrent('sceneMaterials')});
 
 function makeRecord(id, object, overrides = {}) {
   return {
@@ -45,7 +47,7 @@ function makeSceneContext({reloadObject = () => ({}), reloadableType = 'glb'} = 
     applyMaterialStateToObject(){},applySceneObjectTransformState(){},
   });
   const edits = createSceneEdits({read:() => null, write(){}});
-  vm.runInContext(disposeSource, context);
+  current=context;context.disposeObjectTree=disposeObjectTree;
   const membership = createSceneMembershipOperations({
     scene:workingScene,
     records:{
@@ -335,9 +337,9 @@ test('geometry replacement after membership Undo survives release of the old roo
     clearActiveSceneObjectSelection:()=>workingScene.clearSelection(),
     renderSceneObjectList(){}, updateTransformInspector(){}, setInfo(){}, window:{},
   });
+  current=context;context.disposeObjectTree=disposeObjectTree;
   // Exercise the production adapter and geometry replacement path together.
   for (const [first,last] of [
-    ['function disposeObjectTree(', 'function renderHandoffCapabilities('],
     ['function createPageSceneMembershipOperations(', 'const sceneMembership ='],
     ['function checkedObjectData(', 'function addProceduralMesh('],
     ['function mountProceduralMesh(', 'function readBurnerGraph('],

@@ -10,6 +10,8 @@ import vm from 'node:vm';
 import {createLoadingTelemetryTracker} from '../src/asset-arrival.mjs';
 import * as THREE from '../lib/three.core.js';
 import { checkedSceneLightRecord } from '../src/scene-spot-light.mjs';
+import {clearScene} from '../src/page/shared.mjs';
+import {publishStage} from '../src/workbench-state/stage.mjs';
 
 const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
 function source(start, end) {
@@ -18,6 +20,10 @@ function source(start, end) {
   return html.slice(begin, finish);
 }
 
+// The stage takes an object once, and each fixture here builds its own, so it gets one that reads the current fixture's.
+let current;
+const fromCurrent=name=>new Proxy({},{get:(_,key)=>{const value=current[name][key];return typeof value==='function'?value.bind(current[name]):value;}});
+publishStage({sceneLifecycle:fromCurrent('sceneLifecycle')});
 function context() {
   const scene = new THREE.Scene();
   const state = sceneContext({
@@ -69,6 +75,7 @@ function context() {
   vm.runInContext(source('function restoreLoadedSceneRecord(', 'async function loadSceneObjects('),state);
   vm.runInContext(source('function createPageSceneLifecycle(', 'function loadTexture(').replace('const sceneLifecycle=createPageSceneLifecycle();',''),state);
   state.sceneLifecycle=state.createPageSceneLifecycle();
+  current=state;state.clearScene=clearScene;
   for (const [id, enabled] of [['spot-on', true], ['spot-off', false], ['@rim-light', true]]) {
     state.mountSceneSpotLight({ id, type: 'light', source: 'kaminos:scene-spot-light',
       transform: { position: [2, 3, 4], rotation: [-.6, .7, 0], scale: [1, 1, 1] },

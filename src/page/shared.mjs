@@ -1,8 +1,15 @@
 // Functions and constants that the code of two or more feature families calls, and that belong to none of them.
 // The page and every module under src/page/ may import from here. This module imports from no family module;
 // shared state it reads comes from src/workbench-state/stage.mjs.
+import { LOCAL_LIQUID_EMITTER_TYPE } from '../local-liquid-setup.mjs';
+import { registerAuthoredSceneObject } from '../scene-authored-runtime.mjs';
+import { releasePreparedRoot } from '../scene-asset-preparation.mjs';
+import { FLAME_EMITTER_ID, FLAME_EMITTER_TYPE } from '../scene-flame-emitter.mjs';
 import { resolveFlameLightingRoute } from '../scene-authoring.mjs';
 import { sceneObjectTransformState as sharedSceneObjectTransformState, applySceneObjectTransformState as sharedApplySceneObjectTransformState, applyMaterialStateToObject as sharedApplyMaterialStateToObject } from '../scene-object-state.mjs';
+import { releaseInitialBeautyLevels } from '../scene-lod-budget.mjs';
+import { disposeRepetitionCopy } from '../scene-repetition.mjs';
+import { GLTFLoader, authoredAsh, sceneBurning, sceneDocument, sceneLifecycle, sceneLodAssetPool, sceneMaterials, sceneMembership, sceneRecords, workingScene } from '../workbench-state/stage.mjs';
 
 // Fire light-field route params may ride the URL HASH as well as the query:
 // settings-preset routes are contract-validated and reject unexpected
@@ -38,6 +45,35 @@ export function escapeHtml(s) {
 export const PROXY_LAYER=3,FIRE_PROXY_LAYER=4;
 
 export const LAMELLAR_PLACEHOLDER_CONTRACT = 'temporary-aesthetic-composition-primitive-not-final-lamellar-topology';
+
+export const parseGiProxyGlb=async bytes => (await new GLTFLoader().register(parser => ({
+    name: 'KaminosUntexturedGiProxy',
+    beforeRoot() {
+      delete parser.json.textures;
+      delete parser.json.images;
+      for (const mat of parser.json.materials ?? []) {
+        delete mat.normalTexture;
+        delete mat.occlusionTexture;
+        delete mat.emissiveTexture;
+        if (mat.pbrMetallicRoughness) {
+          delete mat.pbrMetallicRoughness.baseColorTexture;
+          delete mat.pbrMetallicRoughness.metallicRoughnessTexture;
+        }
+      }
+    },
+  })).parseAsync(bytes, '')).scene;
+export async function loadPreparedLod(level,{untextured=false}={}){
+  const sha=level.sha256??level.sha;
+  if(typeof sha!=='string'||!/^([a-f0-9]{64})$/.test(sha))throw Error('LOD source requires its content identity');
+  return sceneLodAssetPool.acquire((untextured?'gi:':'')+sha,async()=>{
+    const response=await fetch(level.source??('/api/read?root=generated-meshes&path='+sha+'.glb'));
+    if(!response.ok)throw Error('LOD source HTTP '+response.status);
+    const bytes=await response.arrayBuffer();
+    const actual=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),byte=>byte.toString(16).padStart(2,'0')).join('');
+    if(actual!==sha)throw Error('LOD content does not match its identity');
+    return untextured?parseGiProxyGlb(bytes):(await new GLTFLoader().parseAsync(bytes,'')).scene;
+  });
+}
 
 export function createVolumePrimitiveFixture(name = 'fire_sphere') {
   if (['lamellar_hook', 'lamellar_selected_hook'].includes(name)) {
@@ -138,6 +174,28 @@ export function makeSceneObjectId(prefix = 'object') {
   return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 }
 
+export function disposeObjectTree(object) {
+  sceneMaterials.releaseObject(object);
+  releasePreparedRoot(object);releaseInitialBeautyLevels(object);
+  if(object.userData?.disposeAshObject){object.userData.disposeAshObject();for(const [id,ash] of authoredAsh)if(ash.root===object)authoredAsh.delete(id);return;}
+  sceneBurning?.forget(object);
+  for(const child of [...(object.children||[])])if(child.userData?.kaminosRepetitionCopy)disposeRepetitionCopy(child);
+  if(object.userData?.disposeBrazierRoom){object.userData.disposeBrazierRoom();return;}
+  object.traverse(child => {
+    if(child.isSurfaceSplatObject)child.dispose();
+    if (child.geometry) child.geometry.dispose();
+    if (child.material) {
+      const mats = Array.isArray(child.material) ? child.material : [child.material];
+      for (const m of mats) {
+        for (const prop of ['map','roughnessMap','metalnessMap','normalMap','displacementMap','envMap','aoMap','emissiveMap','alphaMap']) {
+          if (m[prop]) { m[prop].dispose(); m[prop] = null; }
+        }
+        m.dispose();
+      }
+    }
+  });
+}
+
 export function shouldClearSceneForImport(options = {}) {
   if (Object.prototype.hasOwnProperty.call(options, 'clear')) return options.clear !== false;
   return !document.getElementById('append-import-toggle')?.checked;
@@ -154,6 +212,8 @@ export function identitySceneTransform() {
     scale: [1, 1, 1],
   };
 }
+
+export function primaryAuthoredFlameSource(){return workingScene.objects.find(record=>record.id===FLAME_EMITTER_ID)??workingScene.objects.find(record=>record.type===FLAME_EMITTER_TYPE)??null;}
 
 export function cloneTransformState(transform = {}) {
   const identity = identitySceneTransform();
@@ -179,6 +239,14 @@ export function splatSceneTransformState(record) {
   return cloneTransformState(record.sceneTransform || sceneObjectTransformState(record.object));
 }
 
+export function selectedSceneObjectEntry() {
+  return workingScene.objects.find(obj => obj.id === workingScene.activeObjectId) || null;
+}
+
+export function selectedSceneGroupEntry() {
+  return workingScene.groups.find(group => group.id === workingScene.activeGroupId) || null;
+}
+
 export function sceneObjectDisplayLabel(record) {
   return record?.label || record?.fileName || record?.id || 'Object';
 }
@@ -186,6 +254,31 @@ export function sceneObjectDisplayLabel(record) {
 export function sceneGroupDisplayLabel(group) {
   return group?.label || group?.id || 'Group';
 }
+
+export function pruneSceneGroups() {
+  workingScene.pruneGroups();
+}
+
+export function localLiquidEmitterRecords() {
+  return workingScene.objects.filter(entry => entry.type === LOCAL_LIQUID_EMITTER_TYPE).map(entry => ({
+    id: entry.id,
+    label: sceneObjectDisplayLabel(entry),
+    type: entry.type,
+    transform: sceneObjectTransformState(entry.object),
+    localLiquidEmitter: structuredClone(entry.localLiquidEmitter),
+  }));
+}
+
+export function registerSceneObject(object, metadata = {}, {activate = true} = {}) {
+  return registerAuthoredSceneObject(object,metadata,{createId:kind=>makeSceneObjectId(kind),copyTransform:value=>cloneTransformState(value),
+    readTransform:root=>sceneObjectTransformState(root),membership:()=>sceneMembership,changed:()=>sceneDocument.authoringChanged()},{activate});
+}
+
+export function removeSceneObjectInternal(id, options = {}) {
+  return sceneMembership.remove(id,options);
+}
+
+export function clearScene(options={}) {return sceneLifecycle.clear(options);}
 
 export function setInfo(msg) {
   document.getElementById('info-bar').textContent = msg;
@@ -258,6 +351,12 @@ export function provenanceForSource(source) {
   }
   return provenance;
 }
+
+export function serializeSceneObject(entry) {
+  return sceneRecords.serialize(entry);
+}
+
+export function sceneSelectionMembers(ids=workingScene.selection.ids){return [...new Set(ids.flatMap(id=>id==='flame-field'||id==='water-field'?[]:id.startsWith('@group:')?workingScene.groups.find(g=>g.id===id.slice(7))?.objectIds||[]:[id]))];}
 
 export function applyMaterialStateToObject(object, state) {
   return sharedApplyMaterialStateToObject(object, state);

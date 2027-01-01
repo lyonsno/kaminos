@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Object3D } from '../lib/three.core.js';
-import { applySceneObjectTransformState, sceneObjectTransformState, shouldClearSceneForImport } from '../src/page/shared.mjs';
+import { applySceneObjectTransformState, registerSceneObject, sceneObjectTransformState, serializeSceneObject, shouldClearSceneForImport } from '../src/page/shared.mjs';
+import { publishStage } from '../src/workbench-state/stage.mjs';
 
 const root = new URL('..', import.meta.url).pathname;
 const index = readFileSync(join(root, 'index.html'), 'utf8');
@@ -12,8 +13,15 @@ const persistence = readFileSync(join(root, 'src/scene-persistence-core.js'), 'u
 assert.match(index, /const workingScene = createWorkingScene\(\)/, 'the page consumes the shared working-scene owner');
 assert.match(persistence, /export const SCENE_SCHEMA\s*=\s*'kaminos\.scene\.v1'/, 'scene files declare the multi-object schema in the shared persistence core');
 assert.match(index, /from '\.\/src\/scene-persistence-core\.js'/, 'workbench imports the shared scene persistence core');
-assert.match(index, /function registerSceneObject\(/, 'load paths register authored objects instead of only replacing currentMesh');
-assert.match(index, /function serializeSceneObject\(/, 'scene save serializes each object independently');
+const admitted = new Map();
+publishStage({
+  sceneMembership: { admit(record) { admitted.set(record.id, record); return record; } },
+  sceneDocument: { authoringChanged() {} },
+  sceneRecords: { serialize: record => ({ id: record.id, type: record.type }) },
+});
+for (const id of ['first', 'second']) registerSceneObject(new Object3D(), { id, type: 'glb', source: `/${id}.glb` });
+assert.deepEqual([...admitted.keys()], ['first', 'second'], 'load paths register authored objects instead of only replacing currentMesh');
+assert.deepEqual(serializeSceneObject(admitted.get('second')), { id: 'second', type: 'glb' }, 'scene save serializes each object independently');
 assert.match(index, /function loadSceneObjects\(/, 'scene load restores multiple objects from one scene file');
 const posed = new Object3D(), restored = new Object3D();
 posed.position.set(1, 2, 3); posed.rotation.set(0.1, 0.2, 0.3); posed.scale.set(2, 1, 0.5);

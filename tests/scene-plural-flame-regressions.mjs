@@ -6,8 +6,15 @@ import {createSceneEdits} from '../src/scene-edit-session.mjs';
 import {checkedRepetition} from '../src/scene-repetition.mjs';
 import {normalizeFlameEmitterPose,flamePoseToDomain} from '../src/scene-flame-emitter.mjs';
 import {flameSourceInputs,fireControlOwner} from '../src/scene-fire-domain.mjs';
+import {primaryAuthoredFlameSource} from '../src/page/shared.mjs';
+import {publishStage} from '../src/workbench-state/stage.mjs';
 const html=fs.readFileSync(new URL('../index.html',import.meta.url),'utf8');
-const fn=name=>{const a=html.indexOf(`function ${name}(`);if(name==='primaryAuthoredFlameSource'||name==='writeSelectionMembership')return html.slice(a).split('\n')[0];if(name==='applyVolumeEmitterFamilyRuntimeToCockpit')return html.slice(a,html.indexOf('  applyFlameEmitterPose =',a));return html.slice(a,html.indexOf('\n}',a)+2);};
+const fn=name=>{const a=html.indexOf(`function ${name}(`);if(name==='writeSelectionMembership')return html.slice(a).split('\n')[0];if(name==='applyVolumeEmitterFamilyRuntimeToCockpit')return html.slice(a,html.indexOf('  applyFlameEmitterPose =',a));return html.slice(a,html.indexOf('\n}',a)+2);};
+// The stage takes an object once, and each fixture here builds its own, so it gets one that reads the current fixture's.
+let current;
+const fromCurrent=name=>new Proxy({},{get:(_,key)=>{const value=current[name][key];return typeof value==='function'?value.bind(current[name]):value;}});
+publishStage({workingScene:fromCurrent('workingScene')});
+const withPrimary=h=>{current=h;h.primaryAuthoredFlameSource=primaryAuthoredFlameSource;};
 test('selected radius bounds follow scale without changing the shared cockpit range',()=>{
  const text=fs.readFileSync(new URL('../src/flame-authoring.mjs',import.meta.url),'utf8'),a=text.indexOf('      function syncField('),code=text.slice(a,text.indexOf('\n      }',a)+8);
  let minimum=.01;const field={type:'number'},source={type:'range',min:'.02',max:'.5',value:'.01',disabled:false};
@@ -21,7 +28,7 @@ test('actual deletion and membership Undo/Redo preserve a surviving source with 
   clearActiveSceneObjectSelection(){},sceneObjectTransformState:()=>pose,setSceneObjectMounted(){},setFlameDomainTranslation(){},serializeSceneObject:entry=>structuredClone({...entry,object:undefined}),setSceneSelection(){},renderSceneObjectList(){},updateTransformInspector(){},pruneSceneGroups(){},ensureAuthoredFlameEmitter(){},renderVolumeEmitterReceipt(){},volumePrototype:{debugState:()=>({frameCount:1})},volumeEmitterRuntimeFrame:0,routeExternalEmitters:null,
   document:{getElementById:()=>({value:'ring'})},window:{__kaminosVolumeEmitterReceipt:{effective:{family:'ring'}}},emitterCompilerControls:x=>x,readVolumeControls:()=>({emitterSourceLaw:'immersed-source'}),readVolumeSettingsValues:()=>({domControls:{'volume-immersed-fuel':{value:cockpit}}}),setVolumeControlValue:(id,v)=>{if(id==='volume-immersed-fuel')cockpit=Number(v);},applyVolumeEmitterFamilyRuntime:()=>({requested:{immersedControls:{immersedCentreX:0,immersedCentreY:-.5,immersedCentreZ:0,immersedYaw:0,immersedPitch:90}},effective:{family:'ring'}}),
   syncAuthoredFlameSources:()=>published.push(h.sceneObjects.map(x=>[x.id,x.emission.settings['volume-immersed-fuel'].value]))};
- h.checkedRepetition=checkedRepetition;h.resolveSceneMembershipTopology=resolveSceneMembershipTopology;h.readSelectionMembership=()=>({objects:h.sceneObjects.map(h.serializeSceneObject),liveIds:[],groups:h.sceneGroups||[]});sceneContext(h);vm.runInContext(fn('primaryAuthoredFlameSource')+'\n'+fn('detachSelectionMember')+'\nasync '+fn('writeSelectionMembership')+'\n'+fn('applyVolumeEmitterFamilyRuntimeToCockpit'),h);
+ h.checkedRepetition=checkedRepetition;h.resolveSceneMembershipTopology=resolveSceneMembershipTopology;h.readSelectionMembership=()=>({objects:h.sceneObjects.map(h.serializeSceneObject),liveIds:[],groups:h.sceneGroups||[]});sceneContext(h);withPrimary(h);vm.runInContext(fn('detachSelectionMember')+'\nasync '+fn('writeSelectionMembership')+'\n'+fn('applyVolumeEmitterFamilyRuntimeToCockpit'),h);
  if(html.includes('function projectAuthoredFlameSourceControls('))vm.runInContext(fn('projectAuthoredFlameSourceControls'),h);
  h.applyFlameEmitterPose=p=>h.applyVolumeEmitterFamilyRuntimeToCockpit(h.readVolumeControls(),p);
  h.writeAuthoredFlameEmitterPose=()=>{if(h.projectAuthoredFlameSourceControls)h.projectAuthoredFlameSourceControls();h.applyFlameEmitterPose(pose);h.syncAuthoredFlameSources();};
@@ -49,7 +56,7 @@ for(const removed of [['flame-emitter'],['flame-emitter','other']])test(`members
  h.sceneSelectionMembers=()=>selected;h.clearActiveSceneObjectSelection=()=>{selected=[];};h.setSceneSelection=(ids)=>{for(const id of selected)h.selectionRootState(id);selected=[...ids];};
  h.syncAuthoredFlameSources=()=>published.push(flameSourceInputs(h.sceneObjects.map(h.serializeSceneObject),{controls:shared}));
  h.applyAuthoredScenePose=(id,p)=>h.applySceneObjectTransformState(h.sceneObjects.find(o=>o.id===id).object,p);
- h.checkedRepetition=checkedRepetition;h.resolveSceneMembershipTopology=resolveSceneMembershipTopology;h.readSelectionMembership=()=>({objects:h.sceneObjects.map(h.serializeSceneObject),liveIds:[],groups:h.sceneGroups||[]});sceneContext(h);for(const name of ['primaryAuthoredFlameSource','detachSelectionMember','writeAuthoredFlameEmitterPose','selectionRootState'])vm.runInContext(fn(name),h);vm.runInContext('async '+fn('writeSelectionMembership'),h);
+ h.checkedRepetition=checkedRepetition;h.resolveSceneMembershipTopology=resolveSceneMembershipTopology;h.readSelectionMembership=()=>({objects:h.sceneObjects.map(h.serializeSceneObject),liveIds:[],groups:h.sceneGroups||[]});sceneContext(h);withPrimary(h);for(const name of ['detachSelectionMember','writeAuthoredFlameEmitterPose','selectionRootState'])vm.runInContext(fn(name),h);vm.runInContext('async '+fn('writeSelectionMembership'),h);
  const snapshot=()=>({objects:h.sceneObjects.map(h.serializeSceneObject),groups:[],selection:{ids:[...selected],activeId:selected.at(-1)??null},domain:[0,0,0],domainFollowSource:false});
  const edits=createSceneEdits({read:()=>null,write(){}});edits.register('@members',{read:snapshot,write:h.writeSelectionMembership,check:v=>v});
  await composePageMembershipBatch(h,html);
@@ -78,7 +85,7 @@ for(const enabled of [true,false])test(`burner graph history restores only the s
  refreshFlameDomainPreview(){},flameDomainGuide:null,updateFlameEmitterSupportOutline(){},styleHelperLines(){},isSceneItemVisible:()=>true,selectionCaptureSuspended:false,viewportHelpersVisible:true,viewportDisplay:{emitters:true,emitterOpacity:1},
  setFlameDomainTranslation:(v,s)=>{h.flameDomainTranslation=v;h.flameDomainScale=s;},disposeObjectTree(){},setSceneObjectGroupId(){},pruneSceneGroups(){},ensureGroupTarget(){},setActiveSceneGroup(){},setActiveSceneObject(){},clearActiveSceneObjectSelection(){},renderSceneObjectList(){},updateTransformInspector(){},renderVolumeEmitterReceipt(){},setInfo(){},
  syncAuthoredFlameSources:()=>published.push(h.sceneObjects.map(o=>({id:o.id,transform:structuredClone(o.object.pose),emission:structuredClone(o.emission),emissionEnabled:o.emissionEnabled}))) };
- sceneContext(h);for(const name of ['primaryAuthoredFlameSource','projectAuthoredFlameSourceControls','ensureAuthoredFlameEmitter','applyVolumeEmitterFamilyRuntimeToCockpit','writeAuthoredFlameEmitterPose','writeBurnerGraphUnchecked'])vm.runInContext(fn(name),h);
+ sceneContext(h);withPrimary(h);for(const name of ['projectAuthoredFlameSourceControls','ensureAuthoredFlameEmitter','applyVolumeEmitterFamilyRuntimeToCockpit','writeAuthoredFlameEmitterPose','writeBurnerGraphUnchecked'])vm.runInContext(fn(name),h);
  h.applyFlameEmitterPose=(p,opts)=>h.applyVolumeEmitterFamilyRuntimeToCockpit(h.readVolumeControls(),p,opts);
  const empty={objects:[],groups:[],domain:[0,0,0],domainScale:1,domainFollowSource:false},saved={...empty,objects:[source]};let current=empty;
  const edits=createSceneEdits({read:()=>null,write(){}});edits.register('@burner-graph',{read:()=>current,check:v=>v,write:v=>{h.writeBurnerGraphUnchecked(v);current=v;}});

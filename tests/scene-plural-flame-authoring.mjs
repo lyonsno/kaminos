@@ -10,6 +10,8 @@ import {createWorkingScene} from '../src/working-scene.mjs';
 import {createSceneMembershipOperations} from '../src/scene-membership-operations.mjs';
 import {sceneObjectTransformState} from '../src/scene-object-state.mjs';
 import {createSceneEdits} from '../src/scene-edit-session.mjs';
+import {removeSceneObjectInternal} from '../src/page/shared.mjs';
+import {publishStage} from '../src/workbench-state/stage.mjs';
 import {checkedFireSourceRecord,flameSourceInputs} from '../src/scene-fire-domain.mjs';
 
 const html=fs.readFileSync(new URL('../index.html',import.meta.url),'utf8');
@@ -92,6 +94,10 @@ test('compatibility state follows the remaining source after deleting the origin
  assert.equal(h.window.kaminosFlameEmitterState().emissionEnabled,false);
 });
 
+// The stage takes an object once, and each fixture here builds its own, so it gets one that reads the current fixture's.
+let current;
+const fromCurrent=name=>new Proxy({},{get:(_,key)=>{const value=current[name][key];return typeof value==='function'?value.bind(current[name]):value;}});
+publishStage({sceneMembership:fromCurrent('sceneMembership')});
 for(const follow of [true,false])for(const toolbar of [false,true])test('ordinary flame Duplicate preserves history and domain follow '+follow+' on '+(toolbar?'toolbar':'shortcut'),async()=>{
  const h=host(),scene=createWorkingScene(),original='flame-emitter';
  let finish,supply,serial=0;
@@ -120,6 +126,7 @@ for(const follow of [true,false])for(const toolbar of [false,true])test('ordinar
   +html.slice(html.indexOf('function duplicateSceneSelection('),html.indexOf('async function importSceneMesh('))
   +block('duplicateSelectedSceneObjects','groupSelectedObjects')
   +'\nsceneMembership.attachHistory(scenePlacementTools.edits);',h);
+ current={sceneMembership:vm.runInContext('sceneMembership',h)};h.removeSceneObjectInternal=removeSceneObjectInternal;
  h.ensureAuthoredFlameEmitter({...record(original,-.3),emission:{domainId:'flame-field',settings:{'volume-emitter-source-law':{value:'immersed-source'}}}});
  scene.put({id:'sibling',type:'glb',label:'Sibling',object:new THREE.Group()});
  select(original);h.syncAuthoredFlameSources();

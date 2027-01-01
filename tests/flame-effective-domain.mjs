@@ -9,10 +9,16 @@ import{flamePoseInDomain,flamePoseToDomain,normalizeFlameEmitterPose,immersedCon
 import{buildSceneDocument,planSceneRestore}from'../src/scene-persistence-core.js';
 import{applyVolumeEmitterFamilyRuntime}from'../src/volume-emitter-runtime.mjs';
 import{gridTuningPlan}from'../src/volume-grid-tuning.mjs';
+import {primaryAuthoredFlameSource} from '../src/page/shared.mjs';
+import {publishStage} from '../src/workbench-state/stage.mjs';
 import{resolveWorldCalibration}from'../src/volume-world-calibration.mjs';
 import{resolvePressureSolverConfig,resolveVelocityStaggeringConfig,resolveGridHeight,gridShapeAdmission,resolveImmersedSourceConfig,resolveDisplayReconstruction}from'../src/volume-core.js';
 const html=readFileSync(process.env.KAMINOS_HEIGHT_PAGE_SOURCE||new URL('../index.html',import.meta.url),'utf8'),grab=name=>{const at=html.indexOf(`function ${name}(`);return html.slice(at,html.indexOf('\n}',at)+2);};
-const primary=html.match(/function primaryAuthoredFlameSource\(\)[^\n]+/)[0];
+// The stage takes an object once, and each fixture here builds its own, so it gets one that reads the current fixture's.
+let current;
+const fromCurrent=name=>new Proxy({},{get:(_,key)=>{const value=current[name][key];return typeof value==='function'?value.bind(current[name]):value;}});
+publishStage({workingScene:fromCurrent('workingScene')});
+const withPrimary=context=>{current=context;context.primaryAuthoredFlameSource=primaryAuthoredFlameSource;};
 const pose=y=>({position:[0,y,0],rotation:[0,0,0],scale:[1,1,1]});
 test('effective height admits the added rows and excludes removed rows through editor and immersed mapping',()=>{
  for(const [ratio,y,inside]of[[3,4,true],[1,2,false]]){
@@ -22,7 +28,7 @@ test('effective height admits the added rows and excludes removed rows through e
   if(inside){assert.equal(immersedControlsForFlamePose({...shape,immersedRadius:.2},local,true).immersedCentreY,y);assert.deepEqual(flameDomainTranslationForAcceptedPose(p,t,{scale:s,shape}),t);}
   else assert.throws(()=>immersedControlsForFlamePose({...shape,immersedRadius:.2},local,true),/outside/);
   const calls=[],context={sceneObjects:[],FLAME_EMITTER_TYPE:'flame-emitter',FLAME_EMITTER_ID:'flame-emitter',projectAuthoredFlameSourceControls(){},syncAuthoredFlameSources(){},normalizeFlameEmitterPose,flamePoseInDomain,effectiveFlameDomainControls,volumePrototype:null,readVolumeControls:()=>shape,flameEmitterInjectionSuspended:false,authoredFlamePresent:true,flameDomainTranslation:t,flameDomainScale:s,window:{__kaminosVolumeEmitterReceipt:{effective:{family:'ring'}}},applyFlameEmitterPose:(p,o)=>calls.push(o.sourceEnabled),ensureAuthoredFlameEmitter(){},setInfo(){},renderSceneObjectList(){}};
-  sceneContext(context);vm.runInContext(primary+'\n'+grab('writeAuthoredFlameEmitterPose'),context);context.writeAuthoredFlameEmitterPose(p);assert.equal(calls.at(-1),inside);
+  sceneContext(context);withPrimary(context);vm.runInContext(grab('writeAuthoredFlameEmitterPose'),context);context.writeAuthoredFlameEmitterPose(p);assert.equal(calls.at(-1),inside);
  }
 });
 test('following domain height is preserved through save and restore without recentering a legal tall source',()=>{
@@ -41,7 +47,7 @@ test('confirmed shape updates reevaluate an immersed source instead of retaining
  const at=html.indexOf('  function applyVolumeEmitterFamilyRuntimeToCockpit('),end=html.indexOf('  applyFlameEmitterPose =',at),calls=[];
  const controls={resolution:64,gridHeightRatio:3,emitterSourceLaw:'immersed-source'},fields=new Map();
  const context={isSceneItemVisible:()=>true,performance,structuredClone,flamePoseInDomain,flamePoseToDomain,effectiveFlameDomainControls,flameEmitterPose:pose(4),flameDomainTranslation:[0,0,0],flameDomainScale:1,flameEmitterInjectionSuspended:true,authoredFlamePresent:true,routeExternalEmitters:null,volumeEmitterRuntimeFrame:0,volumePrototype:{debugState:()=>({frameCount:1})},document:{getElementById:id=>{if(id==='emitter-assay-family')return{value:'ring'};if(!fields.has(id))fields.set(id,{id,value:'0',textContent:''});return fields.get(id);}},emitterCompilerControls:x=>x,applyVolumeEmitterFamilyRuntime:request=>{calls.push(request.sourceEnabled);return {requested:{immersedControls:immersedControlsForFlamePose(request.controls,request.emitterPose,request.sourceEnabled)},effective:{family:'ring'}};},window:{},setVolumeControlValue(id,v){fields.get(id).value=String(v);},renderVolumeEmitterReceipt(){},syncAuthoredFlameSources(){},ensureAuthoredFlameEmitter(){}};
- context.sceneObjects=[];context.FLAME_EMITTER_TYPE='flame-emitter';context.FLAME_EMITTER_ID='flame-emitter';sceneContext(context);vm.runInContext(primary+'\n'+html.slice(at,end),context);context.applyVolumeEmitterFamilyRuntimeToCockpit(controls);assert.equal(calls.at(-1),true);assert.equal(context.flameEmitterInjectionSuspended,false);
+ context.sceneObjects=[];context.FLAME_EMITTER_TYPE='flame-emitter';context.FLAME_EMITTER_ID='flame-emitter';sceneContext(context);withPrimary(context);vm.runInContext(html.slice(at,end),context);context.applyVolumeEmitterFamilyRuntimeToCockpit(controls);assert.equal(calls.at(-1),true);assert.equal(context.flameEmitterInjectionSuspended,false);
  context.applyVolumeEmitterFamilyRuntimeToCockpit({...controls,gridHeightRatio:1});assert.equal(calls.at(-1),false);assert.equal(context.flameEmitterInjectionSuspended,true);assert.deepEqual(context.flameEmitterPose.position,[0,4,0]);
 });
 test('the actual cockpit and core admission prefix keep a source suspended after a refused grid request',()=>{
@@ -56,7 +62,7 @@ test('the actual cockpit and core admission prefix keep a source suspended after
  Object.assign(backend,{integralReconstructionSettings,rayHistorySettings,reconstructionSourceChanges,rayStepTelemetry:null,assertIntegralSourceEditable(){}});sceneContext(backend);vm.runInContext(validator+'\nfunction setControls(next){'+prefix+'}',backend);
  const fields=new Map(),prototype={previewGridShape:c=>{const shape=resolveGridHeight(c,c.resolution);return{...gridShapeAdmission(shape,limits),dimensions:[shape.widthCells,shape.heightCells,shape.widthCells]};},debugState:()=>({active:true,frameCount:1,simGridDimensions:[backend.gridSize,backend.gridHeight,backend.gridSize],gridHeight:backend.state.gridHeight}),setControls:c=>backend.setControls(c),setAnalyticEmitterDescriptor:()=>({mode:'off',count:0}),setCoreEmitterSourceMode:()=>({effectiveMode:'analytic-only',effectiveFlowRate:0})};
  const page={isSceneItemVisible:()=>true,performance,structuredClone,flamePoseInDomain,flamePoseToDomain,effectiveFlameDomainControls,flameEmitterPose:pose(4),flameDomainTranslation:[0,0,0],flameDomainScale:1,flameEmitterInjectionSuspended:true,authoredFlamePresent:true,routeExternalEmitters:null,volumeEmitterRuntimeFrame:0,volumePrototype:prototype,document:{getElementById:id=>{if(id==='emitter-assay-family')return{value:'ring'};if(!fields.has(id))fields.set(id,{id,value:'0',textContent:''});return fields.get(id);}},emitterCompilerControls:x=>x,applyVolumeEmitterFamilyRuntime,window:{},setVolumeControlValue(id,v){fields.get(id).value=String(v);},renderVolumeEmitterReceipt(){},syncAuthoredFlameSources(){},ensureAuthoredFlameEmitter(){}};
- page.sceneObjects=[];page.FLAME_EMITTER_TYPE='flame-emitter';page.FLAME_EMITTER_ID='flame-emitter';const start=html.indexOf('  function applyVolumeEmitterFamilyRuntimeToCockpit('),stop=html.indexOf('  applyFlameEmitterPose =',start);sceneContext(page);vm.runInContext(primary+'\n'+html.slice(start,stop),page);assert.throws(()=>page.applyVolumeEmitterFamilyRuntimeToCockpit(requested),/Fine material buffer exceeds/);
+ page.sceneObjects=[];page.FLAME_EMITTER_TYPE='flame-emitter';page.FLAME_EMITTER_ID='flame-emitter';const start=html.indexOf('  function applyVolumeEmitterFamilyRuntimeToCockpit('),stop=html.indexOf('  applyFlameEmitterPose =',start);sceneContext(page);withPrimary(page);vm.runInContext(html.slice(start,stop),page);assert.throws(()=>page.applyVolumeEmitterFamilyRuntimeToCockpit(requested),/Fine material buffer exceeds/);
  assert.deepEqual(backend.controlsSnapshot,acceptedControls);assert.equal(backend.controlsSnapshot.gridHeightRatio,2,'admission refuses before replacing the accepted controls');assert.equal(backend.state.gridHeight,undefined,'no false admission receipt is published');assert.deepEqual(prototype.debugState().simGridDimensions,[96,192,96]);
  assert.equal(page.window.__kaminosVolumeEmitterReceipt,undefined,'a refused edit publishes no new source receipt');assert.equal(page.flameEmitterInjectionSuspended,true);assert.deepEqual(page.flameEmitterPose.position,[0,4,0]);
 });

@@ -4,7 +4,10 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
+import {Object3D} from '../lib/three.core.js';
 import {createSceneObjectRecord} from '../src/scene-object-record.mjs';
+import {registerSceneObject,serializeSceneObject} from '../src/page/shared.mjs';
+import {publishStage} from '../src/workbench-state/stage.mjs';
 import {getSceneObjectRecords} from '../src/scene-persistence-core.js';
 import {FLAME_EMITTER_ID,FLAME_EMITTER_TYPE,FLAME_EMITTER_SOURCE} from '../src/scene-flame-emitter.mjs';
 
@@ -17,22 +20,20 @@ test('canonical scene normalization preserves disabled source state and refuses 
 });
 
 test('disabled authored emission survives serialization and source registration',()=>{
-  const source=readFileSync(new URL('../index.html',import.meta.url),'utf8');
   const context={structuredClone,sceneObjects:[],sceneNavigation:null,window:{},
     createSceneObjectRecord,LOCAL_LIQUID_EMITTER_TYPE:'water',FLAME_EMITTER_TYPE,CAMERA_TYPE:'camera',PROCEDURAL_MESH_TYPE:'mesh',
     checkedObjectCollision:()=>null,canCollideWithFire:()=>false,setActiveSceneObject(){},giProxySettingFor:()=>null,applyGiProxySetting(){},
     sceneObjectMetadataFor:object=>object.userData.kaminosSceneObject,
     sceneObjectTransformState:()=>({position:[0,0,0],rotation:[0,0,0],scale:[1,1,1]}),getMaterialStateForObject:()=>[]};
   sceneContext(context);
-  vm.runInContext(source.slice(source.indexOf('function registerSceneObject('),source.indexOf('window.selectSceneField='))+
-    source.slice(source.indexOf('function serializeSceneObject('),source.indexOf('async function addSceneObjectFromSource(')),context);
-  const object={userData:{}};
-  const original=context.registerSceneObject(object,{id:'flame-emitter',type:FLAME_EMITTER_TYPE,emissionEnabled:false});
-  const saved=context.serializeSceneObject(original);
+  publishStage({sceneMembership:context.sceneMembership,sceneDocument:context.sceneDocument,sceneRecords:context.sceneRecords});
+  const object=new Object3D();
+  const original=registerSceneObject(object,{id:'flame-emitter',type:FLAME_EMITTER_TYPE,emissionEnabled:false});
+  const saved=serializeSceneObject(original);
   assert.equal(saved.emissionEnabled,false);
-  const restored=context.registerSceneObject({userData:{}},JSON.parse(JSON.stringify(saved)));
+  const restored=registerSceneObject(new Object3D(),JSON.parse(JSON.stringify(saved)));
   assert.equal(restored.emissionEnabled,false);assert.equal(restored.object.userData.kaminosSceneObject.emissionEnabled,false);
-  assert.equal(context.registerSceneObject({userData:{}},{id:'old-flame',type:FLAME_EMITTER_TYPE}).emissionEnabled,true);
+  assert.equal(registerSceneObject(new Object3D(),{id:'old-flame',type:FLAME_EMITTER_TYPE}).emissionEnabled,true);
 });
 
 test('actual experiment adapter restores a removed source without starting it',async()=>{
