@@ -1,3 +1,4 @@
+import {shoeSweep} from './mesh-underside.mjs';
 import {imprintSide} from './coating-contact.mjs';
 import {mixFootprints} from './scrape-transfer.mjs';
 
@@ -12,6 +13,23 @@ const key=(i,j)=>i+','+j;
 function sideBanks(cells,pitch,release,{shoe,dx,dz,from,to,height},fraction){
   const span=Math.hypot(dx,dz),nx=dz/span,nz=-dx/span;
   const cut=new Set(cells.map(c=>key(c.i,c.j)));
+  // A bare stripe through the swept bed isn't an exit. Look back from
+  // the final pose by one diameter to include any projecting toe, even
+  // if the drag event itself travelled less than that.
+  const tips=new Map();
+  let outline;
+  function covered(i,j,id){
+    if(tips.has(id))return tips.get(id);
+    const d=2*shoe.radius;
+    outline??=shoeSweep(shoe.map,[to[0]+nz*d,to[1],to[2]-nx*d],to,shoe.yaw);
+    let low=Infinity;
+    for(let u=0;u<imprintSide;u++)for(let v=0;v<imprintSide;v++){
+      const x=(i+(u+.5)/imprintSide)*pitch,z=(j+(v+.5)/imprintSide)*pitch;
+      low=Math.min(low,outline.height(x,z));
+    }
+    tips.set(id,low);
+    return low;
+  }
   const lanes=new Map();
   function lane(i,j,id){
     if(lanes.has(id))return lanes.get(id);
@@ -46,17 +64,19 @@ function sideBanks(cells,pitch,release,{shoe,dx,dz,from,to,height},fraction){
           const {low,top}=lane(i,j,id);
           if(low+base<=Math.min(c.top,top)+1e-8)continue;
         }
+        else if(dist<(1-t)*span/pitch || covered(i,j,id)<=c.top+1e-8)continue;
         return {dist,x:(i+.5)*pitch,z:(j+.5)*pitch,ux,uz};
       }
     }
     const left=exit(-nx,-nz),right=exit(nx,nz);
     const nearest=Math.min(left.dist,right.dist);
-    let front=nearest>1 && exit(-nz,nx,nearest);
+    let front=nearest>1 && nearest>(1-t)*span/pitch && exit(-nz,nx,nearest);
     // Two separate feet can cover adjacent cells without closing the
-    // gap between them. Check that the strip out to the front distance
-    // really is continuous at the same pitch as the cut probes.
+    // gap between them. Probe across to the neighbouring centres on
+    // both sides, or further if it takes longer to reach the front.
     if(front){
-      for(let k=-front.dist*imprintSide;k<=front.dist*imprintSide;k++){
+      const width=Math.ceil(Math.max(1,front.dist)*imprintSide);
+      for(let k=-width;k<=width;k++){
         const d=k*pitch/imprintSide;
         if(shoe.soleOffsetAt(c.x+nx*d,c.z+nz*d,Infinity)+base>c.top+1e-8){
           front=null;
@@ -67,13 +87,17 @@ function sideBanks(cells,pitch,release,{shoe,dx,dz,from,to,height},fraction){
     // Split the medial cell continuously when the two banks are tied.
     const share=Math.max(0,Math.min(1,.5+.5*(right.dist-left.dist)));
     function send(p,w){
-      if(w)release(p.x-p.ux*pitch*.49,p.z-p.uz*pitch*.49,c.top,
-        c.volume*w,p.ux,p.uz,(c.closed??0)*w,c.footprint);
+      if(!w)return;
+      let source;
+      if(p===front)source=c.pushed ? c : {...c,pushed:true,volume:c.volume*w,closed:(c.closed??0)*w};
+      release(p.x-p.ux*pitch*.49,p.z-p.uz*pitch*.49,c.top,
+        c.volume*w,p.ux,p.uz,(c.closed??0)*w,c.footprint,source);
     }
-    if(front)send(front,fraction);
+    const moving=c.pushed ? 1 : fraction;
+    if(front)send(front,moving);
     else{
-      send(left,share*fraction);
-      send(right,(1-share)*fraction);
+      send(left,share*moving);
+      send(right,(1-share)*moving);
     }
   }
 }
@@ -86,6 +110,8 @@ export function releaseScrapeLips(cells,pitch,release,motion) {
     const fraction=travel/(travel+(motion.to[1]-motion.from[1])**2);
     sideBanks(cells,pitch,release,motion,fraction);
     if(fraction===1)return;
+    // Only the new cut was pressed down. The ridge is already in flight.
+    cells=cells.filter(c=>!c.pushed);
     for(const c of cells){
       c.volume*=1-fraction;
       c.closed=(c.closed??0)*(1-fraction);

@@ -753,3 +753,101 @@ test('a glide down into a valley cannot spend the descent climbing a dry ramp',(
   assert.ok(!f.active() && low<.09,'did not run through the valley '+low);
   assert.ok(Math.abs(f.volume()-volume-closed)<1e-12);
 });
+
+test('a diagonal drag keeps the space between teeth open as ash starts landing',()=>{
+  function cross(steps){
+    const f=createFlumpf({rail:null,depth:4,poreFraction:.25});
+    f.add('floor',-.32,1.6,.024*f.tileSize**2,0);
+    const shoe=makeYardShoe(0),amount=f.volume();
+    for(let k=1;k<=steps;k++){
+      shoe.root.position.set(-.32+.12*k/steps,.008,1.21+.63*k/steps);
+      moveShoe(f,shoe,0);
+      f.advance(1/30);
+    }
+    drain(f);
+    assert.ok(Math.abs(f.volume()-amount)<1e-12);
+    shoe.root.position.set(-.32,.004,1.33);
+    return moveShoe(f,shoe,0).removed;
+  }
+  const reference=cross(1);
+  assert.ok(reference>0);
+  for(const steps of [8,15,30]){
+    const pickup=cross(steps);
+    assert.ok(Math.abs(pickup-reference)<1e-8,'refilled on the diagonal at '+steps+' steps '+pickup+' vs '+reference);
+  }
+});
+
+test('a yawed comb still holds its furrows when cuts arrive on different ticks',()=>{
+  const sole=makeYardShoe(0).reference;
+  function pickup(yaw,steps){
+    const f=createFlumpf({rail:null,depth:4,poreFraction:.25});
+    f.add('floor',-.32,1.6,.024*f.tileSize**2,0);
+    let from=[-.32,.008,1.21];
+    for(let k=1;k<=steps;k++){
+      const to=[-.32,.008,1.21+.63*k/steps];
+      f.sweep(from,to,sole.radius,shoeSweep(sole,from,to,yaw));
+      f.advance(1/30);
+      from=to;
+    }
+    drain(f);
+    const to=[-.32,.004,1.33];
+    return f.sweep(from,to,sole.radius,shoeSweep(sole,from,to,yaw)).removed;
+  }
+  for(const yaw of [Math.PI/6,Math.PI/4]){
+    const once=pickup(yaw,1),live=pickup(yaw,15);
+    assert.ok(once>0 && live<once*1.2,'pickup at '+yaw+' changed from '+once+' to '+live);
+  }
+});
+
+for(const kind of ['disk','blade'])test(kind+' leaves the advancing bank ahead of a level stroke, including over bare stripes',()=>{
+  const shape=kind==='disk' ? new CylinderGeometry(.16,.16,.072,48) : new BoxGeometry(.32,.072,.08);
+  const sole=bakeUnderside(new Mesh(shape.translate(0,.036,0)));
+  for(const steps of [0,3,15,30]){
+    const f=createFlumpf({rail:null,depth:4,poreFraction:.25});
+    if(steps)f.add('floor',-.32,1.6,.024*f.tileSize**2,0);
+    else{
+      // The transverse groove is empty before the crossing.
+      for(let i=-16;i<0;i++)for(let j=32;j<48;j++)if(j!==38)
+        f.add('floor',(i+.5)*f.pitch,(j+.5)*f.pitch,.024*f.pitch**2);
+    }
+    const amount=f.volume();
+    let from=[-.32,.008,1.28],moved=0;
+    const n=steps||1;
+    for(let k=1;k<=n;k++){
+      const to=[-.32,.008,1.28+.46*k/n];
+      moved+=f.sweep(from,to,sole.radius,shoeSweep(sole,from,to,0)).removed;
+      if(steps)f.advance(1/30);
+      assert.ok(Math.abs(f.volume()-amount)<1e-12);
+      from=to;
+    }
+    drain(f);
+    for(let j=33;j<42;j++){
+      const h=f.height('floor',-.32,(j+.5)*f.pitch);
+      assert.ok(h<=.010,steps+' steps dropped the leading bank into the track at '+j+' height '+h);
+    }
+    const tip=from[2]+(kind==='disk'?.16:.04);
+    assert.ok(f.height('floor',-.32,tip+.025)>.024,'missing leading bank');
+    assert.ok(f.height('floor',-.14,1.46)>.024,'missing side bank');
+    assert.ok(moved>0 && Math.abs(f.volume()-amount)<1e-12);
+  }
+});
+
+test('a shallow curve through the bed does not release the bank at each frame boundary',()=>{
+  const f=createFlumpf({rail:null,depth:4,poreFraction:.25});
+  const sole=bakeUnderside(new Mesh(new BoxGeometry(.32,.072,.08).translate(0,.036,0)));
+  f.add('floor',-.32,1.6,.024*f.tileSize**2,0);
+  const amount=f.volume();
+  let from=[-.32,.008,1.28];
+  for(let k=1;k<=30;k++){
+    const wave=Math.sin(Math.PI*k/30);
+    const to=[-.32+.0005*wave,.008+.0001*wave,1.28+.46*k/30];
+    f.sweep(from,to,sole.radius,shoeSweep(sole,from,to,0));
+    if(k%2===0)f.advance(1/30);
+    assert.ok(Math.abs(f.volume()-amount)<1e-12);
+    from=to;
+  }
+  drain(f);
+  for(let j=33;j<42;j++)assert.ok(f.height('floor',-.32,(j+.5)*f.pitch)<=.010,'refilled at '+j);
+  assert.ok(f.height('floor',-.32,1.82)>.024);
+  assert.ok(Math.abs(f.volume()-amount)<1e-12);
+});

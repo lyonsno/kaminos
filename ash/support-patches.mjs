@@ -87,7 +87,7 @@ export function createFlumpf({
   let airborne = [];
   let settledVolume = 0;
   let slopeWork = new Set();
-  let stroke;
+  let stroke, ridge;
   let slumpedVolume = 0;
   let railShedVolume = 0;
   let footprintShedVolume = 0;
@@ -259,7 +259,7 @@ export function createFlumpf({
     const loZ = Math.floor((Math.min(from[2], to[2]) - radius) / tileSize);
     const hiZ = Math.floor((Math.max(from[2], to[2]) + radius) / tileSize);
     const tiles = [];
-    const displaced = new Map();
+    const displaced = new Map(),frontBins = new Map();
     const landingLevel = shoe ? depth : Math.max(depth - 1, 0);
     // Until time advances, consecutive observations of a straight, level
     // slide describe ONE floor cut. Only remeasure overlapping cells, with
@@ -289,9 +289,10 @@ export function createFlumpf({
       const reach = radius + 1.6 * pitch + 1.15 * (radius - contact.distance);
       packet(contact.cx+nx*reach,contact.cz+nz*reach,top,volume,nx*.09,nz*.09,landingPitch,closed);
     }
-    function packet(px,pz,top,volume,vx,vz,binPitch,closed,footprint) {
+    function packet(px,pz,top,volume,vx,vz,binPitch,closed,footprint,source) {
+      const bins=source ? frontBins : displaced;
       const key = tileId(Math.floor(px/binPitch),Math.floor(pz/binPitch));
-      const previous = displaced.get(key);
+      const previous = bins.get(key);
       if (previous) {
         const fraction = (volume+closed)/(previous.volume+previous.closed+volume+closed);
         previous.vx += fraction*(vx-previous.vx);
@@ -301,23 +302,36 @@ export function createFlumpf({
         previous.volume += volume;
         previous.closed += closed;
       }
-      else displaced.set(key, {x: px, z: pz, y: top, volume, closed, vx, vz, ...(footprint && {footprint})});
+      else bins.set(key, {x: px, z: pz, y: top, volume, closed, vx, vz, ...(footprint && {footprint})});
+      if(source)(bins.get(key).sources??=[]).push(source);
       removed += volume;
     }
     function release(cuts,cellPitch,floor=false) {
       const speed=.24*Math.sqrt(gravity*cellPitch);
-      releaseScrapeLips(cuts,cellPitch,(x,z,top,volume,dx,dz,closed,footprint)=>{
-        packet(x,z,top,volume,dx*speed,dz*speed,cellPitch,closed,footprint);
+      releaseScrapeLips(cuts,cellPitch,(x,z,top,volume,dx,dz,closed,footprint,source)=>{
+        packet(x,z,top,volume,dx*speed,dz*speed,cellPitch,closed,footprint,source);
       },floor ? {shoe,dx,dz,from,to,height} : null);
-      emitPackets(.25*cellPitch,.25*Math.sqrt(gravity*cellPitch));
-    }
-    function emitPackets(lift,vy) {
-      for (const parcel of displaced.values()) {
-        parcel.y=Math.max(parcel.y,height('floor',parcel.x,parcel.z))+lift;
-        airborne.push({...parcel,vy,floorLevel:landingLevel,fromScrape:true});
+      const lift=.25*cellPitch,vy=.25*Math.sqrt(gravity*cellPitch);
+      emitPackets(lift,vy);
+      if(frontBins.size){
+        ridge={map:shoe.map,end:to.slice(),dx,dz,first:airborne.length,sources:new Map()};
+        emitPackets(lift,vy,frontBins);
       }
-      packets+=displaced.size;
-      displaced.clear();
+    }
+    function emitPackets(lift,vy,bins=displaced) {
+      for (const parcel of bins.values()) {
+        parcel.y=Math.max(parcel.y,height('floor',parcel.x,parcel.z))+lift;
+        if(parcel.sources){
+          ridge.sources.set(parcel,parcel.sources);
+          delete parcel.sources;
+        }
+        parcel.vy=vy;
+        parcel.floorLevel=landingLevel;
+        parcel.fromScrape=true;
+        airborne.push(parcel);
+      }
+      packets+=bins.size;
+      bins.clear();
     }
     function cut(node, x, z, size, level) {
       if (!node) return node;
@@ -415,6 +429,31 @@ export function createFlumpf({
     } else {
       for (const [id, node] of supports.floor) process(...id.split(',').map(Number), node);
     }
+    // The moving lip can push its loose ridge again. Re-evaluate its
+    // sources as side exits get closer, without cutting or packing twice.
+    // A lift, reversal or different tool leaves the packets in free flight.
+    if(!continuing && ridge && shoe && shoe.map===ridge.map &&
+       from.every((v,k)=>Math.abs(ridge.end[k]-v)<1e-12) &&
+       dx*ridge.dx+dz*ridge.dz>0 && span>=Math.abs(to[1]-from[1])){
+      const carry=[];
+      let bulk=0,top=-Infinity;
+      for(const [parcel,sources] of ridge.sources){
+        carry.push(...sources);
+        bulk+=parcel.volume;
+        top=Math.max(top,parcel.y);
+      }
+      if(to[1]+(shoe.map.sampledMinY??shoe.map.minY)<=top){
+        airborne.splice(ridge.first,ridge.sources.size);
+        if(stroke){
+          stroke.carry=carry;
+          stroke.removed=bulk;
+        }else{
+          floorCuts.push(...carry);
+          removed-=bulk;
+        }
+      }
+    }
+    ridge=undefined;
     let raisedRemoved=0;
     if(stroke){
       // Replace only the launches of this still-unadvanced floor cut.
@@ -423,7 +462,9 @@ export function createFlumpf({
       stroke.first=airborne.length;
       // Opposing lips can feed a single bin. Resolve the same outlet
       // first regardless of the order in which the tool reached them.
-      release(Array.from(stroke.cuts.values(),c=>({...c})).sort((a,b)=>a.j-b.j || a.i-b.i),pitch,true);
+      const cuts=Array.from(stroke.cuts.values());
+      if(stroke.carry)cuts.push(...stroke.carry);
+      release(cuts.sort((a,b)=>a.j-b.j || a.i-b.i),pitch,true);
       const total=removed;
       removed-=stroke.removed;
       stroke.removed=total;
@@ -627,6 +668,8 @@ export function createFlumpf({
   function advance(dt,exitPlane) {
     if (!(dt > 0 && Number.isFinite(dt))) throw Error('Invalid ash timestep');
     stroke=undefined;
+    const previous=ridge;
+    ridge=undefined;
     if (!active()) return 0;
     const pending = [];
     const landings = [];
@@ -652,6 +695,13 @@ export function createFlumpf({
         // An optional thin screen can deflect grains that cleared it.
         // Use the crossing, so a falling grain gets exactly one impulse.
         if(exitPlane && parcel.y>=exitPlane.y && y<exitPlane.y)exitPlane.deflect(next);
+        // Leading packets were emitted together, so their surviving
+        // subsequence is still contiguous. Landing ends this contact.
+        const sources=previous?.sources.get(parcel);
+        if(sources){
+          ridge??={...previous,first:pending.length,sources:new Map()};
+          ridge.sources.set(next,sources);
+        }
         pending.push(next);
       }
     }
