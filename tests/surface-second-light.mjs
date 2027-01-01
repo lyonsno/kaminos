@@ -1,7 +1,7 @@
 // kaminos-test: node
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {SurfaceTeacher} from '../surface-teacher.mjs';
+import {SurfaceTeacher} from '../src/surface-teacher.mjs';
 import {withKaminosGpu} from '../tools/shader-herder.mjs';
 
 // The eye sees the floor. Only the wall at +X can return a second direct-light sample.

@@ -1,7 +1,7 @@
 // kaminos-test: node
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createWorldSmoke,worldSmokePlan,intermediateSmokePlan,intermediateFlowPlan} from '../volume-world-smoke.mjs';
+import {createWorldSmoke,worldSmokePlan,intermediateSmokePlan,intermediateFlowPlan} from '../src/volume-world-smoke.mjs';
 
 // Exercise the actual uniform producer, including changes to a resident field.
 function producer(plan,anchor={translate:[0,0,0],scale:1},borrow=false){

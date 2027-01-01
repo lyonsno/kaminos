@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { balancedWgslBlock } from './helpers/wgsl-guard-ownership.mjs';
 
-const core = readFileSync(new URL('../volume-core.js', import.meta.url), 'utf8');
+const core = readFileSync(new URL('../src/volume-core.js', import.meta.url), 'utf8');
 assert.match(core, /async function sampleEmissiveRaymarchProfile\(/,
   'ordinary emissive camera raster has a held-state timing entry point');
 const body = balancedWgslBlock(core.replace('sampleEmissiveRaymarchProfile(options = {})', 'sampleEmissiveRaymarchProfile(options)'), 'async function sampleEmissiveRaymarchProfile(');

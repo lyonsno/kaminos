@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 // The hub's notes channel: one notes stream per server for every subscribed
 // tab, in a fake shared-worker environment the test drives.
 async function notesHub({probe = () => ({status: 200, body: {ok: true, hub: true, lastSeq: 40}}), presenceStatus = () => 200, holdPresence = null} = {}) {
-  const {createVantageHub} = await import('../agent-vantage-hub.mjs');
+  const {createVantageHub} = await import('../src/agent-vantage-hub.mjs');
   const sources = [], requests = [], intervals = [], timeouts = [];
   let t = 0;
   class FakeEventSource {
@@ -132,7 +132,7 @@ test('the last tab leaving closes the notes stream', async () => {
 // --- the page side: subscribeHubChannel --------------------------------------------------------
 
 async function pageHarness({catchUp = after => ({events: [], lastSeq: after}), catchUpAsync = null, sharedWorker = true} = {}) {
-  const {subscribeHubChannel} = await import('../agent-vantage-hub-notes.mjs');
+  const {subscribeHubChannel} = await import('../src/agent-vantage-hub-notes.mjs');
   const ports = [], fetches = [], listeners = {}, intervals = [], timeouts = [], cleared = new Set();
   class FakeSharedWorker {
     constructor(url, options) {
@@ -340,8 +340,8 @@ test('a page leaving while a newer set is still being reported still retires tha
 });
 
 test('after falling back, the hub never reports presence to a server that has no hub', async () => {
-  const {createVantageHub} = await import('../agent-vantage-hub.mjs');
-  const {subscribeHubChannel} = await import('../agent-vantage-hub-notes.mjs');
+  const {createVantageHub} = await import('../src/agent-vantage-hub.mjs');
+  const {subscribeHubChannel} = await import('../src/agent-vantage-hub-notes.mjs');
   const requests = [], timeouts = [];
   const hub = createVantageHub({EventSource: class { addEventListener() {} close() {} }, now: () => 0, hubId: 'hub-test0001',
     fetch: async (url, init) => {

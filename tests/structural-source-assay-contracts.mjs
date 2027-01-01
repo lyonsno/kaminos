@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 
-import * as structuralAssay from '../structural-source-assay-core.mjs';
+import * as structuralAssay from '../tools/structural-source-assay-core.mjs';
 import {
   STRUCTURAL_GENERATION_MANIFEST_SCHEMA,
   STRUCTURAL_SOURCE_ASSAY_SCHEMA,
@@ -8,14 +8,14 @@ import {
   buildStructuralSourceGenerationManifest,
   validateStructuralSourceAssay,
   validateStructuralSourceGate,
-} from '../structural-source-assay-core.mjs';
+} from '../tools/structural-source-assay-core.mjs';
 import {
   ASSET_ARRIVAL_FAILURE_SCHEMA,
   ASSET_ARRIVAL_PROJECTION_PLAN_SCHEMA,
   ASSET_ARRIVAL_PROJECTION_REPORT_SCHEMA,
   ASSET_ARRIVAL_SOURCE_SCHEMA,
   buildAssetArrivalProjectionPlan,
-} from '../asset-arrival-projection-compiler-core.mjs';
+} from '../tools/asset-arrival-projection-compiler-core.mjs';
 
 const HASH = {
   asset: '0'.repeat(64),

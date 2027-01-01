@@ -1,6 +1,6 @@
 // kaminos-test: node
 import assert from 'node:assert/strict';
-import { fineGridPlan } from '../volume-fine-grid.mjs';
+import { fineGridPlan } from '../src/volume-fine-grid.mjs';
 const p=fineGridPlan({materialDims:[64,128,64],velocity:32,pressure:16});
 assert.deepEqual(p.velocityDims,[32,64,32]);
 assert.deepEqual(p.pressureDims,[16,32,16]);

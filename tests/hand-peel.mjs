@@ -199,7 +199,7 @@ test('an inspection keeps grips hidden in this tab without changing the saved pa
 async function paintViewport(){
   const {default:hand}=await import('../experiments/enamel-hand-peel.experiment.mjs');
   const {Scene,PerspectiveCamera,Vector3}=await import('../lib/three.webgpu.js');
-  const {createWorkbenchSceneHost,createWorkbenchFrameService}=await import('../workbench-scene-host.mjs');
+  const {createWorkbenchSceneHost,createWorkbenchFrameService}=await import('../src/workbench-scene-host.mjs');
   const scene=new Scene(),camera=new PerspectiveCamera(43,1.5,.01,100);
   const frames=createWorkbenchFrameService({onError:error=>{throw error;}});
   const controls={target:new Vector3(),update(){camera.lookAt(this.target);}};
@@ -475,7 +475,7 @@ test('a deep fold and a sideways drag come to rest without creeping across the s
 
 test('a deep fold mid-fall fits the Workbench request line and resumes at the same substep',async()=>{
   const {createSheet}=await import('../experiments/coating-peel/hand-sheet.mjs');
-  const {writeOwnerExperimentAddress}=await import('../owner-experiment-entry.mjs');
+  const {writeOwnerExperimentAddress}=await import('../src/owner-experiment-entry.mjs');
   const s=createSheet();s.grab(s.nearestLip(0,.53));s.pull([0,.72,-.43]);s.release();
   s.advance(.123);
   const {damage,restore}=await import('../experiments/coating-peel/hand-state.mjs');

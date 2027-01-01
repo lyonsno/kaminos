@@ -1,15 +1,15 @@
 // kaminos-test: node
-import {createWorkingScene} from '../working-scene.mjs';
-import {createSceneLifecycle} from '../scene-lifecycle.mjs';
+import {createWorkingScene} from '../src/working-scene.mjs';
+import {createSceneLifecycle} from '../src/scene-lifecycle.mjs';
 import {sceneContext,runInSceneContext} from './helpers/scene-context.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
-import {createSceneGlbLoader} from '../scene-glb-loader.mjs';
+import {createSceneGlbLoader} from '../src/scene-glb-loader.mjs';
 import vm from 'node:vm';
-import {createLoadingTelemetryTracker} from '../asset-arrival.mjs';
+import {createLoadingTelemetryTracker} from '../src/asset-arrival.mjs';
 import * as THREE from '../lib/three.core.js';
-import { checkedSceneLightRecord } from '../scene-spot-light.mjs';
+import { checkedSceneLightRecord } from '../src/scene-spot-light.mjs';
 
 const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
 function source(start, end) {

@@ -1,7 +1,7 @@
 // kaminos-test: node
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {chooseFineCoverage, FineCoverageController, checkedFineCoverageOptions, sourceCoverageBounds} from '../volume-fine-coverage.mjs';
+import {chooseFineCoverage, FineCoverageController, checkedFineCoverageOptions, sourceCoverageBounds} from '../src/volume-fine-coverage.mjs';
 const box=(id,c,w=.1,weight=1)=>({id,lo:c.map(x=>x-w),hi:c.map(x=>x+w),weight});
 const input=(sources,extra={})=>({frame:{translate:[0,0,0],scale:1},dims:[32,64,32],world:{lo:[-4,-4,-4],hi:[4,12,4]},sources,demand:[],...extra});
 const opts={mode:'sources',margin:.15,headroom:.75,lookahead:0,interval:.25,activityWeight:1,hysteresis:.05};
@@ -136,8 +136,8 @@ test('complete source support includes sources entirely inside Fine and handles 
 });
 test('coverage controls are additive domain settings in both scene and basin documents',async()=>{
  const {readFileSync}=await import('node:fs');
- const {buildSceneDocument,planSceneRestore}=await import('../scene-persistence-core.js');
- const schema=JSON.parse(readFileSync(new URL('../volume-settings-preset-schema-v2.json',import.meta.url)));
+ const {buildSceneDocument,planSceneRestore}=await import('../src/scene-persistence-core.js');
+ const schema=JSON.parse(readFileSync(new URL('../schemas/volume-settings-preset-schema-v2.json',import.meta.url)));
  const ids=['mode','margin','headroom','lookahead','interval','activity-weight','hysteresis'].map(k=>'volume-coverage-'+k);
  const fields=ids.map(id=>{const field=schema.controls.find(f=>f.key===id);assert.ok(field,`missing saved coverage setting ${id}`);return field;});
  assert.equal(fields[0].additiveDefault,'off');

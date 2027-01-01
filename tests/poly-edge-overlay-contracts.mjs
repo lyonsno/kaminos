@@ -1,7 +1,7 @@
 // kaminos-test: node
 import assert from 'node:assert/strict';
-import {buildPolyMesh,classifyEdges} from '../poly-mesh-core.mjs';
-import {EDGE_CLASSES,edgeClassSegments} from '../poly-edge-overlay.mjs';
+import {buildPolyMesh,classifyEdges} from '../src/poly-mesh-core.mjs';
+import {EDGE_CLASSES,edgeClassSegments} from '../src/poly-edge-overlay.mjs';
 
 const names=EDGE_CLASSES.map(c=>c.name);
 assert.deepEqual(names,['nonManifold','boundary','sharp','flipped','uvSeam']);

@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import {createHash} from 'node:crypto';
 import {Vector3, Box3, Matrix3} from 'three';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
-import {SURFACE_TEACHER_COMMON_WGSL} from '../surface-teacher-wgsl.mjs';
+import {SURFACE_TEACHER_COMMON_WGSL} from '../src/surface-teacher-wgsl.mjs';
 
 export const sha=data=>createHash('sha256').update(data).digest('hex');
 export function charts(triangles){

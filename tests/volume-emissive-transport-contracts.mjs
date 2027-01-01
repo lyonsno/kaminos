@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { integrateEmission, thermalRadianceRGB, cameraWhiteBalance, displayEmissiveRGB as displayCameraRGB, EMISSIVE_TRANSPORT_WGSL } from '../volume-emissive-transport.mjs';
+import { integrateEmission, thermalRadianceRGB, cameraWhiteBalance, displayEmissiveRGB as displayCameraRGB, EMISSIVE_TRANSPORT_WGSL } from '../src/volume-emissive-transport.mjs';
 const displayEmissiveRGB = (rgb, ev = 0, knee = .6, white) => displayCameraRGB(rgb, ev, knee, white, 'custom');
-import { linearLuminance } from '../volume-physical-color.mjs';
+import { linearLuminance } from '../src/volume-physical-color.mjs';
 
 // Transport, not a verdict on whether the flame looks right.
 assert.deepEqual(integrateEmission([2, 1, 0.5], 0, 0.25), { radiance: [0.5, 0.25, 0.125], transmittance: 1 });
@@ -16,7 +16,7 @@ assert.ok(Math.abs(linearLuminance(thermalRadianceRGB(1900)) - 1) < 1e-6);
 assert.ok(linearLuminance(thermalRadianceRGB(2400)) > 10);
 assert.ok(linearLuminance(thermalRadianceRGB(800)) < 1e-7);
 const matrix = cameraWhiteBalance(4000);
-const schema = JSON.parse(readFileSync(new URL('../volume-settings-preset-schema-v2.json', import.meta.url)));
+const schema = JSON.parse(readFileSync(new URL('../schemas/volume-settings-preset-schema-v2.json', import.meta.url)));
 // The material law select is retired (2026-10-18): Physics (soot x blackbody) is the material law; the selector lives on in retiredControls so older basins strip it on load.
 assert.ok((schema.retiredControls || []).some(c => c.key === 'volume-physical-material-law'), 'the retired material law select is declared for migration');
 assert.ok(!schema.controls.some(c => c.key === 'volume-physical-material-law'));

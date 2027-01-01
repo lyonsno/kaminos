@@ -1,6 +1,6 @@
 // kaminos-test: node
 import assert from 'node:assert/strict';
-const {batchCoarseCompute}=await import(process.env.FRACTURE_BATCH_TEST_MODULE??'../fracture-compute-batch.mjs');
+const {batchCoarseCompute}=await import(process.env.FRACTURE_BATCH_TEST_MODULE??'../src/fracture-compute-batch.mjs');
 globalThis.GPUBufferUsage={UNIFORM:64,COPY_SRC:4};
 const observed=[];let passCount=0;
 const device={limits:{minUniformBufferOffsetAlignment:256},createBuffer({size,usage}){return{size,usage,data:new ArrayBuffer(size),getMappedRange(){return this.data;},unmap(){},destroy(){}};},createBindGroup(d){return d;},createCommandEncoder(){const ops=[];return{copyBufferToBuffer(a,ao,b,bo,n){ops.push(()=>new Uint8Array(b.data,bo,n).set(new Uint8Array(a.data,ao,n)));},beginComputePass(){passCount++;let group;return{setPipeline(){},setBindGroup(i,g){group=g;},dispatchWorkgroups(){const g=group;ops.push(()=>observed.push(new Uint32Array(g.entries[0].resource.buffer.data,g.entries[0].resource.offset??0,1)[0]));},end(){}};},finish(){return ops;}};}};

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {requestKaminosSharedWebGpuDevice} from '../volume-core.js';
+import {requestKaminosSharedWebGpuDevice} from '../src/volume-core.js';
 
 // Execute the actual exported acquisition function without constructing a GPU
 // or importing the browser renderer. This tests our policy, not WebGPU conformance.

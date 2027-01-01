@@ -1,5 +1,5 @@
 import {Matrix4,Mesh,Plane,Raycaster,Vector2,Vector3} from '../lib/three.webgpu.js';
-import {invalidateNavigationGeometry} from '../scene-navigation.mjs';
+import {invalidateNavigationGeometry} from '../src/scene-navigation.mjs';
 import {createSheet} from './coating-peel/hand-sheet.mjs';
 import {damage,restore} from './coating-peel/hand-state.mjs';
 import {detached} from './coating-peel/hand-release.mjs';

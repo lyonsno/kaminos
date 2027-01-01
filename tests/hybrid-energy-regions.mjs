@@ -1,6 +1,6 @@
 // kaminos-test: node
 import assert from 'node:assert/strict';
-import {reducePointRegionsReference} from '../scene-point-regions.mjs';
+import {reducePointRegionsReference} from '../src/scene-point-regions.mjs';
 const dims=[2,8,2],values=new Float32Array(128);
 values.set([3,0,0,99],0);values.set([0,1,0,0],4*(1+2));
 const rows=reducePointRegionsReference(values,dims,2,1,'energy');

@@ -1,7 +1,7 @@
 // kaminos-test: node
 import test from 'node:test';import assert from 'node:assert/strict';
-import {createAppFrameSource} from '../app-frame-source.mjs';
-import {connectSf3dForeground} from '../sf3d-host-device.mjs';
+import {createAppFrameSource} from '../src/app-frame-source.mjs';
+import {connectSf3dForeground} from '../src/sf3d-host-device.mjs';
 const device={queue:{submit(){}}};
 const manualRaf=()=>{const q=[];return {raf:f=>q.push(f),step(){const f=q.shift();f?.(performance.now());return !!f;},pending:()=>q.length};};
 

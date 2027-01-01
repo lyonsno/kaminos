@@ -48,7 +48,7 @@ test('an incomplete, fallback or blank optical observation cannot be a result',a
 });
 
 import {withKaminosGpu} from '../tools/shader-herder.mjs';
-import {SurfaceTeacher} from '../surface-teacher.mjs';
+import {SurfaceTeacher} from '../src/surface-teacher.mjs';
 test('relight the same stored addresses as the strip moves, including a shadowed wall and misses',async()=>{
   let authority,check;
   await withKaminosGpu(async({device})=>{

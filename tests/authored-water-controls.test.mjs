@@ -1,7 +1,7 @@
 // kaminos-test: node
 import {nativeWaterFrameArm,sceneContext} from './helpers/scene-context.mjs';
 import assert from 'node:assert/strict';
-import {mountAuthoredWaterControls} from '../authored-water-controls.mjs';
+import {mountAuthoredWaterControls} from '../src/authored-water-controls.mjs';
 import {installPageSceneDraw} from './helpers/page-scene-draw.mjs';
 function fixture({sourceRoot=null,simulationRoot=null}={}){
  const nodes=new Map(),numbers=[],boundInputs=[];

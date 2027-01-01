@@ -17,7 +17,7 @@ try {
   report.runtime = await (await fetch(base+'/api/runtime-config')).json();
   assert.equal(report.runtime.source.repoRoot,root);
   const scene = JSON.parse(await fs.readFile(input+'/scene.kaminos.json'));
-  const {compositionRestoreUrl} = await import(pathToFileURL(root+'/scene-authoring.mjs'));
+  const {compositionRestoreUrl} = await import(pathToFileURL(root+'/src/scene-authoring.mjs'));
   report.url = compositionRestoreUrl(scene.composition,'refractory-kiln_2026-10-07_13-22-21_4a32a50deb7244db8da432faa5340747.kaminos.json',base);
   await fs.copyFile(input+'/basin.json',out+'/source-basin.json');
   await fs.copyFile(input+'/scene.kaminos.json',out+'/source-scene.json');

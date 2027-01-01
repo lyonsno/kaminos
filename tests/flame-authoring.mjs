@@ -1,6 +1,6 @@
 import test from 'node:test';import assert from 'node:assert/strict';
-import { createSceneEdits } from '../scene-edit-session.mjs';
-import { createFlameAuthoring } from '../flame-authoring.mjs';
+import { createSceneEdits } from '../src/scene-edit-session.mjs';
+import { createFlameAuthoring } from '../src/flame-authoring.mjs';
 function fixture({load,writeFailure}={}) {
  let state={domControls:{flow:{value:1},unexposed:{value:.123456789012345}},source:{presetId:'a',label:'A'}};
  let pose={position:[0,0,0],rotation:[0,0,0],scale:[1,1,1]};
@@ -47,7 +47,7 @@ test('explicit preset recovery reaches the loader and remains one undoable edit'
 });
 
 test('selected-flame shape choices exclude the non-placeable cluster mode',async()=>{
- const {authoredFlameShapeOptions}=await import('../flame-authoring.mjs');
+ const {authoredFlameShapeOptions}=await import('../src/flame-authoring.mjs');
  const options=[{value:'cluster'},{value:'wick'},{value:'nozzle'},{value:'ribbon'},{value:'ring'}];
  assert.equal(typeof authoredFlameShapeOptions,'function','selected-flame shape admission is explicit');
  assert.deepEqual(authoredFlameShapeOptions(options).map(o=>o.value),['wick','nozzle','ribbon','ring']);

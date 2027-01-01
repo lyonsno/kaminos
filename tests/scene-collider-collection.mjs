@@ -1,9 +1,9 @@
 // kaminos-test: node
 import test from 'node:test';import assert from 'node:assert/strict';
 import * as THREE from '../lib/three.core.js';
-import {createSceneColliderCollection} from '../scene-collider.mjs';
-import {trianglesFromSceneObject,sceneSolidRevision} from '../volume-scene-solid.mjs';
-import {createProceduralMesh} from '../scene-geometry.mjs';
+import {createSceneColliderCollection} from '../src/scene-collider.mjs';
+import {trianglesFromSceneObject,sceneSolidRevision} from '../src/volume-scene-solid.mjs';
+import {createProceduralMesh} from '../src/scene-geometry.mjs';
 const record=(id,object,enabled=true)=>({id,type:'procedural-mesh',object,collision:{domainId:'flame-field',enabled}});
 const mesh=()=>new THREE.Mesh(new THREE.BoxGeometry(.5,.5,.5),new THREE.MeshBasicMaterial());
 test('chosen obstacles supply actual world triangles without reparenting or changing source geometry',()=>{
@@ -30,9 +30,9 @@ test('editing a primitive material preserves the exact collision geometry',()=>{
 });
 
 test('stunt-double collider consumer substitutes within-voxel-tolerance LOD rungs, supports vertex warps and repetition copies, and preserves open kiln chamber in voxelizeTriangleSolid', async () => {
-  const {voxelizeTriangleSolid} = await import('../volume-scene-solid.mjs');
-  const {createGiProxyRegistry} = await import('../scene-gi-proxies.mjs');
-  const {createRepetitionView} = await import('../scene-repetition.mjs');
+  const {voxelizeTriangleSolid} = await import('../src/volume-scene-solid.mjs');
+  const {createGiProxyRegistry} = await import('../src/scene-gi-proxies.mjs');
+  const {createRepetitionView} = await import('../src/scene-repetition.mjs');
 
   const KILN_HERO = 'a'.repeat(64);
   const KILN_5K = 'b'.repeat(64);
@@ -214,9 +214,9 @@ test('real Refractory Kiln (f8e6ce91) and Weathered Timber Beam (7be0be28) GLB l
     t.skip('local generated-meshes lods.json not present');
     return;
   }
-  const {parseUntexturedColliderGlb} = await import('../scene-collider.mjs');
-  const {createGiProxyRegistry} = await import('../scene-gi-proxies.mjs');
-  const {voxelizeTriangleSolid} = await import('../volume-scene-solid.mjs');
+  const {parseUntexturedColliderGlb} = await import('../src/scene-collider.mjs');
+  const {createGiProxyRegistry} = await import('../src/scene-gi-proxies.mjs');
+  const {voxelizeTriangleSolid} = await import('../src/volume-scene-solid.mjs');
 
   const kilnGen = JSON.parse(fs.readFileSync(kilnLodsPath, 'utf8'));
   const beamGen = JSON.parse(fs.readFileSync(beamLodsPath, 'utf8'));
@@ -290,7 +290,7 @@ test('real Refractory Kiln (f8e6ce91) and Weathered Timber Beam (7be0be28) GLB l
 });
 
 test('review M1, M2, N1: hidden LOD obstacles do not emit ghost colliders or poison heroFaces=1; pre-warped hero bounds do not break frameDrift clamping; prepare() settles stretch-upgraded tiers', async () => {
-  const {createGiProxyRegistry} = await import('../scene-gi-proxies.mjs');
+  const {createGiProxyRegistry} = await import('../src/scene-gi-proxies.mjs');
   const HERO_SHA = '1'.repeat(64);
   const TIER_5K = '2'.repeat(64);
   const TIER_500 = '3'.repeat(64);

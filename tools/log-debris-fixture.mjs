@@ -1,5 +1,5 @@
 import * as THREE from '../lib/three.webgpu.js';
-import {createLogDebrisGpu} from '../log-debris-gpu.mjs';
+import {createLogDebrisGpu} from '../src/log-debris-gpu.mjs';
 export async function runLogDebrisFixture(){
  const adapter=await navigator.gpu.requestAdapter();if(!adapter||adapter.isFallbackAdapter)throw Error('Native adapter required');
  const device=await adapter.requestDevice(),n=4,count=n**3,buffers=[];let debris;

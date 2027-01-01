@@ -1,6 +1,6 @@
 // kaminos-test: node
 import assert from 'node:assert/strict';
-import {createSimulationTransport,mountSimulationTransport} from '../simulation-transport.mjs';
+import {createSimulationTransport,mountSimulationTransport} from '../src/simulation-transport.mjs';
 class Element {
  constructor(tag){this.tagName=tag;this.children=[];this.attributes={};this.value='';}
  append(...nodes){for(const n of nodes){n.remove?.();this.children.push(n);n.parent=this;}}

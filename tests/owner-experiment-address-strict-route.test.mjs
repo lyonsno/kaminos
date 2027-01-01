@@ -5,8 +5,8 @@
 // parameters: experiment,experiment_inputs" and experiments are unavailable.
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {readOwnerExperimentAddress,writeOwnerExperimentAddress} from '../owner-experiment-entry.mjs';
-import {validateVolumeSettingsPresetTarget} from '../volume-settings-preset-contract.mjs';
+import {readOwnerExperimentAddress,writeOwnerExperimentAddress} from '../src/owner-experiment-entry.mjs';
+import {validateVolumeSettingsPresetTarget} from '../src/volume-settings-preset-contract.mjs';
 
 const preset = 'vsp-' + 'a'.repeat(64);
 const authority = 'shared-volume-settings-preset-v2';

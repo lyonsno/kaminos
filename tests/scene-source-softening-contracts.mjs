@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {softenEmissionReference,validateSourceSoftness} from '../scene-source-softening.mjs';
+import {softenEmissionReference,validateSourceSoftness} from '../src/scene-source-softening.mjs';
 const dims=[5,5,5], count=125, center=62;
 const input=new Float32Array(count*4);
 for(let i=0;i<count;i++)input[i*4+3]=i*.03125;

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 
 export async function checkRayNoiseGpu(page, observed=async()=>{}) {
   const result=await page.evaluate(async()=>{
-    const {RAY_START_WGSL,createRayStartTexture}=await import('/volume-ray-start.mjs');
+    const {RAY_START_WGSL,createRayStartTexture}=await import('/src/volume-ray-start.mjs');
     const provenance=await(await fetch('/assets/blue-noise/fast-scalar-temporal.provenance.json')).json();
     const adapter=await navigator.gpu.requestAdapter(),device=await adapter.requestDevice();
     let texture,buffer,read;

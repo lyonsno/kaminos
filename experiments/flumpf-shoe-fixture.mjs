@@ -3,7 +3,7 @@ import {
 } from '../lib/three.core.js';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {bakeUnderside,shoeSweep} from '../ash/mesh-underside.mjs';
-import {disposeOwnedSceneTree} from '../workbench-scene-host.mjs';
+import {disposeOwnedSceneTree} from '../src/workbench-scene-host.mjs';
 import {receivingSurface} from './flumpf-kiln-fixture.mjs';
 import {fillCrossedBeds} from './flumpf-crossed-bed.mjs';
 

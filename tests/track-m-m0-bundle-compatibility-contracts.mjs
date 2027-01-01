@@ -3,15 +3,15 @@ import test from 'node:test';
 
 import {
   HOLD_MUSCULATURE_SOURCE_EVIDENCE,
-} from '../musculature-source-m0-core.mjs';
+} from '../tools/musculature-source-m0-core.mjs';
 import {
   TRACK_M_SOURCE_SCHEMA,
   buildTrackMEvidencePlan,
-} from '../track-m-evidence-bundle-core.mjs';
+} from '../tools/track-m-evidence-bundle-core.mjs';
 import {
   TRACK_M_M0_BUNDLE_COMPATIBILITY_SCHEMA,
   validateTrackMM0BundleCompatibility,
-} from '../track-m-m0-bundle-compatibility.mjs';
+} from '../tools/track-m-m0-bundle-compatibility.mjs';
 
 const H = value => value.repeat(64).slice(0, 64);
 const budget = {

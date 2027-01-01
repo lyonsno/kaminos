@@ -7,7 +7,7 @@ const root=await fs.realpath(await fs.mkdtemp(path.join(process.env.TRELLIS_ASSA
 const revision=execFileSync('git',['rev-parse','HEAD'],{cwd:sourceRepo,encoding:'utf8'}).trim(),repo=path.join(root,'source');
 execFileSync('git',['clone','--quiet','--shared','--no-checkout',sourceRepo,repo]);
 execFileSync('git',['sparse-checkout','init','--no-cone'],{cwd:repo});
-const files=execFileSync('git',['ls-tree','-r','--name-only',revision],{cwd:sourceRepo,encoding:'utf8'}).trim().split('\n').filter(f=>f.endsWith('.py')||['.gitignore','finger-fluid-browser-launch.mjs','tools/trellis-frame-yield-assay.mjs','models/trellis2/frame-yield-checks.js'].includes(f));
+const files=execFileSync('git',['ls-tree','-r','--name-only',revision],{cwd:sourceRepo,encoding:'utf8'}).trim().split('\n').filter(f=>f.endsWith('.py')||['.gitignore','tools/finger-fluid-browser-launch.mjs','tools/trellis-frame-yield-assay.mjs','models/trellis2/frame-yield-checks.js'].includes(f));
 await fs.writeFile(path.join(repo,'.git/info/sparse-checkout'),files.map(f=>'/'+f).join('\n')+'\n');
 execFileSync('git',['checkout','--quiet','--detach',revision],{cwd:repo});
 await fs.writeFile(path.join(root,'fixture-source.json'),JSON.stringify({sourceRepo,revision,repo,files},null,2));

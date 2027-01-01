@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises';
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
-import {visualWork} from '../visual-work.mjs';
+import {visualWork} from './visual-work.mjs';
 const [out,repo,origin,sceneFile]=process.argv.slice(2);
 assert(out&&repo&&origin&&sceneFile,'output, source root, runtime URL, saved scene required');
 await fs.mkdir(out,{recursive:true});

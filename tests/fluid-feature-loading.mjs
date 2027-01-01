@@ -1,18 +1,19 @@
 // kaminos-test: node
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {readFileSync} from 'node:fs';
 import {spawnSync} from 'node:child_process';
 
 const hostURL=new URL('../index.html',import.meta.url);
-const host=readFileSync(hostURL,'utf8');
-const source=host.match(/<script type="module">([\s\S]*?)<\/script>/)[1];
-const imports=JSON.parse(host.match(/<script type="importmap">([\s\S]*?)<\/script>/)[1]).imports;
-function staticDependencies(source){
- const result=spawnSync(process.execPath,['--experimental-vm-modules','--input-type=module','-e',`
+// The module script is larger than a pipe buffer. Read it in the VM
+// process so the synchronous parent never has to feed its stdin.
+function staticDependencies(extra=''){
+ const result=spawnSync(process.execPath,['--experimental-vm-modules','--input-type=module','-e',String.raw`
  import {SourceTextModule} from 'node:vm';
  import {readFileSync} from 'node:fs';
- const {source,base,imports}=JSON.parse(readFileSync(0,'utf8'));
+ const base=${JSON.stringify(hostURL.href)};
+ const host=readFileSync(new URL(base),'utf8');
+ const source=host.match(/<script type="module">([\s\S]*?)<\/script>/)[1];
+ const imports=JSON.parse(host.match(/<script type="importmap">([\s\S]*?)<\/script>/)[1]).imports;
  const seen=new Set(),external=new Set();
  function walk(source,url){
   for(let specifier of new SourceTextModule(source,{identifier:url}).dependencySpecifiers){
@@ -23,19 +24,19 @@ function staticDependencies(source){
    if(seen.has(next.href))continue;seen.add(next.href);walk(readFileSync(next,'utf8'),next.href);
   }
  }
- walk(source,base);console.log(JSON.stringify({local:[...seen],external:[...external]}));
- `],{input:JSON.stringify({source,base:hostURL.href,imports}),encoding:'utf8'});
+ walk(source+${JSON.stringify(extra)},base);console.log(JSON.stringify({local:[...seen],external:[...external]}));
+ `],{encoding:'utf8'});
  assert.equal(result.status,0,result.stderr);
  return JSON.parse(result.stdout);
 }
 test('ordinary host dependency graph excludes the fluid solver and analytic bench implementation',()=>{
- const graph=staticDependencies(source);
- for(const name of ['finger-fluid-webgpu-core.js','finger-fluid-analytic-impact-handoff.js']){
+ const graph=staticDependencies();
+ for(const name of ['src/finger-fluid-webgpu-core.js','src/finger-fluid-analytic-impact-handoff.js']){
   assert.ok(!graph.local.includes(new URL('../'+name,import.meta.url).href),`${name} is an eager ordinary-opening dependency`);
  }
  // A regression through an indirect import must be visible to this check.
- const poisoned=staticDependencies(source+"\nimport './finger-fluid-analytic-impact-handoff.js';");
- assert.ok(poisoned.local.includes(new URL('../finger-fluid-webgpu-core.js',import.meta.url).href));
+ const poisoned=staticDependencies("\nimport './src/finger-fluid-analytic-impact-handoff.js';");
+ assert.ok(poisoned.local.includes(new URL('../src/finger-fluid-webgpu-core.js',import.meta.url).href));
 });
 
 test('the explicit bench route alone imports its runtime; load failures propagate',()=>{
@@ -43,7 +44,7 @@ test('the explicit bench route alone imports its runtime; load failures propagat
  import assert from 'node:assert/strict';
  import {SourceTextModule} from 'node:vm';
  import {readFileSync} from 'node:fs';
- const url=new URL('./finger-fluid-feature.mjs',${JSON.stringify(new URL('../',import.meta.url).href)});
+ const url=new URL('./src/finger-fluid-feature.mjs',${JSON.stringify(new URL('../',import.meta.url).href)});
  const requested=[];let fail=false;
  const module=new SourceTextModule(readFileSync(url,'utf8'),{identifier:url.href,importModuleDynamically:async specifier=>{
   requested.push(specifier);if(fail)throw Error('runtime unavailable');return import(new URL(specifier,url));
@@ -64,8 +65,8 @@ test('the explicit bench route alone imports its runtime; load failures propagat
 });
 
 test('editor and solver share one geometry function without sharing mutable snapshots',async()=>{
- const editor=await import('../finger-fluid-support-geometry.mjs');
- const solver=await import('../finger-fluid-webgpu-core.js');
+ const editor=await import('../src/finger-fluid-support-geometry.mjs');
+ const solver=await import('../src/finger-fluid-webgpu-core.js');
  assert.strictEqual(editor.fingerFluidAnalyticalSupportGeometry,solver.fingerFluidAnalyticalSupportGeometry);
  const original={boundsMin:[-3.4,-1.2,-3.4],boundsMax:[3.4,3,3.4],obstacle:{center:[.85,-.43,.02],radius:.52}};
  assert.deepEqual(editor.fingerFluidAnalyticalSupportGeometry(),original);

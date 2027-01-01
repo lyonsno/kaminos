@@ -4,10 +4,10 @@ import { join } from 'node:path';
 import {
   buildVolumeSettingsPresetVisualTarget,
   validateVolumeSettingsPresetDocument,
-} from '../volume-settings-preset-contract.mjs';
+} from '../src/volume-settings-preset-contract.mjs';
 
 const root = join(import.meta.dirname, '..');
-const schema = JSON.parse(readFileSync(join(root, 'volume-settings-preset-schema-v2.json'), 'utf8'));
+const schema = JSON.parse(readFileSync(join(root, 'schemas/volume-settings-preset-schema-v2.json'), 'utf8'));
 const index = readFileSync(join(root, 'index.html'), 'utf8');
 
 const expectedRendererControls = [

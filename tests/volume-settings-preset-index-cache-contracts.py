@@ -20,7 +20,7 @@ sys.path.insert(0, str(ROOT))
 
 import serve
 
-import volume_settings_preset_migrate as migrate
+from tools import volume_settings_preset_migrate as migrate
 from urllib.parse import parse_qsl, urlencode, urlparse
 
 # Build a valid schema-v2 payload from the schema alone, the way the emitter

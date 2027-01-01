@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises';
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
-import {visualWork} from '../visual-work.mjs';
+import {visualWork} from './visual-work.mjs';
 const [out,origin,sceneFile,mode]=process.argv.slice(2);assert(out&&origin&&sceneFile);
 await fs.mkdir(out,{recursive:true});
 const report={status:'running',phase:'launch',origin,sceneFile,mode:mode??'comparison',repo:process.cwd(),commit:execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim(),dirty:execFileSync('git',['status','--short'],{encoding:'utf8'}),executable:process.env.KAMINOS_TEST_BROWSER,errors:[],arms:[]};

@@ -1,6 +1,6 @@
 // kaminos-test: node
 import test from 'node:test';import assert from 'node:assert/strict';
-import * as arrival from '../asset-arrival.mjs';
+import * as arrival from '../src/asset-arrival.mjs';
 const {chooseAppendAnchor}=arrival;
 const box=(x0,z0,x1,z1)=>({min:[x0,0,z0],max:[x1,2,z1]});
 const overlaps=(a,[x,z],[w,d],m=0)=>x-w/2-m<a.max[0]&&x+w/2+m>a.min[0]&&z-d/2-m<a.max[2]&&z+d/2+m>a.min[2];

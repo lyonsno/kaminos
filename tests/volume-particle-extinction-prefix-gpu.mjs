@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {withKaminosGpu} from '../tools/shader-herder.mjs';
-import {PARTICLE_GRID_EXTINCTION_WGSL} from '../volume-particle-extinction.mjs';
+import {PARTICLE_GRID_EXTINCTION_WGSL} from '../src/volume-particle-extinction.mjs';
 import {Matrix4,PerspectiveCamera,WebGPUCoordinateSystem} from '../lib/three.core.js';
 
 test('grid extinction visits each crossed voxel once and preserves every ordered prefix',async()=>{

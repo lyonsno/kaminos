@@ -22,7 +22,7 @@ const datasetDir = mkdtempSync(join(tmpdir(), 'kaminos-render-pair-dataset-contr
 try {
   const manifestPath = join(datasetDir, 'manifest.json');
   const result = runNode([
-    'volume-render-pair-dataset.mjs',
+    'tools/volume-render-pair-dataset.mjs',
     '--dry-run',
     '--out-dir', datasetDir,
     '--manifest', manifestPath,
@@ -56,7 +56,7 @@ try {
   }));
   const manifestPath = join(corpusDir, 'corpus-manifest.json');
   const result = runNode([
-    'volume-render-pair-corpus.mjs',
+    'tools/volume-render-pair-corpus.mjs',
     '--dry-run',
     '--out-dir', corpusDir,
     '--manifest', manifestPath,

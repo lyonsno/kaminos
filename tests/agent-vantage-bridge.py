@@ -152,7 +152,7 @@ def connected_pages(port):
 def broker_contracts():
     """Timeouts withdraw what the page never received and say so when it did."""
     import importlib.util
-    spec = importlib.util.spec_from_file_location("vantage_bridge_under_test", ROOT / "agent_vantage_bridge.py")
+    spec = importlib.util.spec_from_file_location("vantage_bridge_under_test", ROOT / "server/agent_vantage_bridge.py")
     bridge = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(bridge)
     broker = bridge.VantageBroker()

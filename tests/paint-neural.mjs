@@ -159,7 +159,7 @@ test('freehand scoring extends one stroke without replay and rejects partial rep
 });
 
 test('the complete Paint stroke round trips without being sent in the HTTP request',async()=>{
- const {writeOwnerExperimentAddress,readOwnerExperimentAddress}=await import('../owner-experiment-entry.mjs');
+ const {writeOwnerExperimentAddress,readOwnerExperimentAddress}=await import('../src/owner-experiment-entry.mjs');
  const points=Array.from({length:2000},(_,i)=>[Math.sin(i)*.5+1.8,Math.cos(i)+1]);
  const input={id:'paint-neural',inputs:{strokes:[{depth:100,points}]}};
  const url=new URL(writeOwnerExperimentAddress('http://localhost:8480/?workspace=workbench&experiment=paint-neural',input));

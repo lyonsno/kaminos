@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {renderFireShadowCube} from '../fire-light-field-shadow.mjs';
+import {renderFireShadowCube} from '../src/fire-light-field-shadow.mjs';
 
 for(const throws of [false,true]) for(const sharedPreparation of [false,true]) {
   const objects=[{isMesh:true,castShadow:true,frustumCulled:true},{isMesh:true,castShadow:true,frustumCulled:false}];

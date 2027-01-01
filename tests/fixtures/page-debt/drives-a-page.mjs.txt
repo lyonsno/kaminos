@@ -1,0 +1,10 @@
+// Sample for tests/page-debt-contracts.mjs: loads the served page in a browser; it does not read its source text.
+import fs from 'node:fs';
+import { chromium } from 'playwright';
+const browser = await chromium.launch();
+const page = await browser.newPage();
+await page.goto('http://127.0.0.1:8080/index.html');
+if (!(await page.title()).includes('Kaminos')) throw new Error('wrong page');
+fs.writeFileSync('frame.png', await page.screenshot());
+if (!fs.readFileSync('frame.png').length) throw new Error('blank frame');
+await browser.close();

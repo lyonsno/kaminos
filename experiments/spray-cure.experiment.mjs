@@ -1,8 +1,8 @@
 import {Group, Mesh, Raycaster, Vector2, Vector3} from '../lib/three.webgpu.js';
-import {comparisonCrops,registerViewportComparison} from '../viewport-comparison.mjs';
+import {comparisonCrops,registerViewportComparison} from '../src/viewport-comparison.mjs';
 import {recipe,width,length,sample,scoreSegment} from './coating-peel/spray-cure.mjs';
 import {makeCoupon,makeLamp} from './coating-peel/spray-display.mjs';
-import {writeOwnerExperimentAddress} from '../owner-experiment-entry.mjs';
+import {writeOwnerExperimentAddress} from '../src/owner-experiment-entry.mjs';
 import {drawSection} from './coating-peel/spray-profile.mjs';
 
 const defaultLamp=[-80,58];

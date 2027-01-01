@@ -4,7 +4,7 @@ import {
   VOLUME_EMITTER_BASIS_SCHEMA,
   VOLUME_EMITTER_FAMILIES,
   compileVolumeEmitterFamily,
-} from '../volume-emitter-basis.mjs';
+} from '../src/volume-emitter-basis.mjs';
 
 const HELD_REQUEST = Object.freeze({
   origin: [0, -0.76, 0],

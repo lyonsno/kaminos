@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
-import { syncVolumeCockpitModeAvailability } from '../volume-cockpit-layout.mjs';
+import { syncVolumeCockpitModeAvailability } from '../src/volume-cockpit-layout.mjs';
 // The physical mode and material law selects were retired with the legacy
 // material laws (2026-10-18): emissive transport under the Physics law is the
 // only route, so the composed label is the thermal-strength label alone.

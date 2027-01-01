@@ -1,5 +1,5 @@
 import {Box3,Vector3,Matrix4,Mesh} from '../lib/three.core.js';
-import {createGpuSceneSolidProducer} from '../scene-solid-gpu.mjs';
+import {createGpuSceneSolidProducer} from '../src/scene-solid-gpu.mjs';
 import {ashDispatchGrid} from './gpu-plan.mjs';
 import {sceneTiles} from './scene-plan.mjs';
 

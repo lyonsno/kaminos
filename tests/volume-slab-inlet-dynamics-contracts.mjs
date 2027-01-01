@@ -1,12 +1,12 @@
 import test from 'node:test';
-import {IMMERSED_SINGLE_SOURCE_WGSL as immersedSingle} from '../volume-immersed-source-collection-wgsl.mjs';
+import {IMMERSED_SINGLE_SOURCE_WGSL as immersedSingle} from '../src/volume-immersed-source-collection-wgsl.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import * as core from '../volume-core.js';
-import { effectiveMismatches } from '../volume-arm-capture-checks.mjs';
-import { InletPerturbationField } from '../volume-inlet-perturbation.mjs';
+import * as core from '../src/volume-core.js';
+import { effectiveMismatches } from '../tools/volume-arm-capture-checks.mjs';
+import { InletPerturbationField } from '../src/volume-inlet-perturbation.mjs';
 
-const source = readFileSync(new URL('../volume-core.js', import.meta.url), 'utf8');
+const source = readFileSync(new URL('../src/volume-core.js', import.meta.url), 'utf8');
 const index = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
 const kernel = source.slice(source.indexOf('const WGSL = /* wgsl */`'));
 const main = kernel.slice(kernel.indexOf('\nfn cs(@builtin'), kernel.indexOf('\nfn ', kernel.indexOf('\nfn cs(@builtin') + 10));

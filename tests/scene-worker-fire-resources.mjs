@@ -1,18 +1,18 @@
 // kaminos-test: node
 import test from 'node:test';import assert from 'node:assert/strict';
 import * as THREE from '../lib/three.webgpu.js';
-import {buildSceneDocument,planSceneRestore} from '../scene-persistence-core.js';
+import {buildSceneDocument,planSceneRestore} from '../src/scene-persistence-core.js';
 import {readFileSync} from 'node:fs';
 import {execFileSync} from 'node:child_process';
-import {applySceneObjectTransformState,sceneObjectTransformState,getMaterialStateForObject} from '../scene-object-state.mjs';
-import {createSceneRecordOperations} from '../scene-record-operations.mjs';
-import {createSceneObjectRecord} from '../scene-object-record.mjs';
-import {defaultLocalLiquidSetup,LOCAL_LIQUID_EMITTER_SCHEMA} from '../local-liquid-setup.mjs';
-import {createLocalLiquidEmitterSceneRecord} from '../local-liquid-scene-object.mjs';
-import {FLAME_EMITTER_SOURCE} from '../scene-flame-emitter.mjs';
-const path=new URL('../scene-worker-fire-resources.mjs',import.meta.url);
+import {applySceneObjectTransformState,sceneObjectTransformState,getMaterialStateForObject} from '../src/scene-object-state.mjs';
+import {createSceneRecordOperations} from '../src/scene-record-operations.mjs';
+import {createSceneObjectRecord} from '../src/scene-object-record.mjs';
+import {defaultLocalLiquidSetup,LOCAL_LIQUID_EMITTER_SCHEMA} from '../src/local-liquid-setup.mjs';
+import {createLocalLiquidEmitterSceneRecord} from '../src/local-liquid-scene-object.mjs';
+import {FLAME_EMITTER_SOURCE} from '../src/scene-flame-emitter.mjs';
+const path=new URL('../src/scene-worker-fire-resources.mjs',import.meta.url);
 const api=await import(path).catch(error=>{if(error.code==='ERR_MODULE_NOT_FOUND'&&error.url===path.href)return {};throw error;});
-const schema=JSON.parse(readFileSync(new URL('../volume-settings-preset-schema-v2.json',import.meta.url)));
+const schema=JSON.parse(readFileSync(new URL('../schemas/volume-settings-preset-schema-v2.json',import.meta.url)));
 const historicalBasin=JSON.parse(readFileSync(new URL('./fixtures/worker-fire-basin-1685273e.json',import.meta.url)));
 const basin=JSON.parse(execFileSync('python3',['-c',`import json,sys,serve
 artifact=json.load(sys.stdin)
@@ -22,7 +22,7 @@ print(json.dumps(artifact))`],{cwd:new URL('..',import.meta.url),input:JSON.stri
 const observed=JSON.parse(readFileSync(new URL('./fixtures/fire-scene-816e82aa1.json',import.meta.url))).settings;
 const values=JSON.parse(readFileSync(new URL('./fixtures/volume-runtime-controls/page-b99.json',import.meta.url)))[0].expected;
 const pose={position:[.2,.3,.4],rotation:[0,0,0],scale:[.5,.5,.5]};
-function fixture({route={},realLoader=false,waterHost=null}={}){
+function fixture({route={},realLoader=false,waterHost=null,onDispose}={}){
  assert.equal(typeof api.createSceneWorkerFireResources,'function','common worker needs actual fire/source/domain construction');
  const calls=[],scene=new THREE.Scene(),camera=new THREE.PerspectiveCamera(),objects=[],device={queue:{onSubmittedWorkDone:async()=>{}}};let controls={...values,emitterSourceLaw:'immersed-source',worldSmoke:'on'},active=false;
  const document=buildSceneDocument({objects:[{id:'source',type:'flame-emitter',source:FLAME_EMITTER_SOURCE,transform:pose}],fireSettings:observed,
@@ -38,12 +38,41 @@ function fixture({route={},realLoader=false,waterHost=null}={}){
   setSceneTransportConsumer:value=>calls.push(['transport',value]),emissiveCameraState:()=>null};
  const input={THREE,scene,camera,sharedGpu:{device},renderResources:{renderer:{}},ordinary,payload:{location:{href:'http://localhost/?scene_worker=1'},admission:{data:document}},
   readFlameControls:()=>controls,applyFlameControls(next){calls.push(['accepted',next]);controls={...controls,...next};}};
- const options={settingsLoader:{prepare:async()=>prepared},mountRadiance:async mount=>{calls.push(['mount-device',mount.readResources().device]);mount.readResources().onStatus({status:'mounted'});return ({debugState(){throw Error('Resource-bearing debug is worker-local');},canRender:()=>true,dispose(){calls.push('radiance.dispose');},setGain(){},setSurfaceGain(){},setSurfaceScattering(){},setSmokeMode(){},setSourceSoftness(){},setDirections(value){calls.push(['directions',value]);},setAngularPattern(value){calls.push(['pattern',value]);},setShadowCasterLevel:async value=>calls.push(['casterLevel',value]),prepareShadowCasters:async()=>calls.push('casters')});}};
+ const options={settingsLoader:{prepare:async()=>prepared},mountRadiance:async mount=>{calls.push(['mount-device',mount.readResources().device],['registry',mount.readResources().giProxies]);mount.readResources().onStatus({status:'mounted'});return ({prepareSurfaceMaterials(){calls.push('stage surfaces');},configureLiveLighting(patch){calls.push(['configure lighting',patch]);},liveLightingState(){return {};},debugState(){throw Error('Resource-bearing debug is worker-local');},canRender:()=>true,dispose(){calls.push('radiance.dispose');onDispose?.();},setGain(){},setSurfaceGain(){},setSurfaceScattering(){},setSmokeMode(){},setSourceSoftness(){},setDirections(value){calls.push(['directions',value]);},setAngularPattern(value){calls.push(['pattern',value]);},setShadowCasterLevel:async value=>calls.push(['casterLevel',value]),prepareShadowCasters:async()=>calls.push('casters')});}};
  if(waterHost)options.loadWaterHost=async()=>({createAuthoredWaterHost:async()=>waterHost});
  if(realLoader){delete options.settingsLoader;options.definitions=JSON.parse(execFileSync('python3',[new URL('../tools/scene-worker-control-definitions.py',import.meta.url).pathname,'--page',new URL('../index.html',import.meta.url).pathname])).controls;options.fetch=async url=>({ok:true,json:async()=>url.includes('schema')?schema:basin});}
  const resources=api.createSceneWorkerFireResources(input,options);
  return {resources,input,volume,ctx,calls,ordinary,document,plan:planSceneRestore(document),active:()=>active};
 }
+for(const stage of ['deactivation','lighting'])for(const running of [true,false])test('canceling '+stage+' preserves the outgoing fire and lighting, active='+running,async()=>{
+ const controller=new AbortController();
+ const f=fixture({onDispose:()=>{if(stage==='lighting')controller.abort(Error('canceled while stopping volume'));}});
+ const {resources,volume,ctx}=f;
+ const setActive=volume.setActive;
+ try{
+  await resources.initialize(ctx);await resources.prepareVolume({volume,context:ctx});
+  await resources.attachVolume({volume,context:ctx,appHost:{}});
+  await resources.loaders.flame(f.plan.flameSources[0],{context:ctx});
+  await resources.document.afterReplace(f.document,f.plan,{context:ctx});
+  if(!running)await setActive(false);
+  const next=planSceneRestore(f.document);
+  const meta={context:{...ctx,signal:controller.signal,assertCurrent(){controller.signal.throwIfAborted();}}};
+  await resources.document.prepareDocument(f.document,next,meta);
+  const start=f.calls.length;
+  volume.setActive=async active=>{
+   await setActive(active);
+   if(stage==='deactivation'&&!active)controller.abort(Error('canceled while stopping volume'));
+  };
+  await assert.rejects(resources.document.beforeReplace(f.document,next,meta),/canceled while stopping volume/);
+  assert.equal(volume.isActive(),running);
+  assert.equal(resources.readFrameState().simInputs.flame.active,running);
+  assert.equal(f.calls.slice(start).includes('radiance.dispose'),stage==='lighting');
+  assert.equal(f.calls.slice(start).some(row=>row[0]==='accepted'),false);
+  resources.foregroundCommands['fire.configureLighting']({enabled:true},ctx);
+  assert.deepEqual(f.calls.findLast(row=>row[0]==='configure lighting'),['configure lighting',{enabled:true}]);
+ }finally{volume.setActive=setActive;await resources.retire(ctx);}
+});
+
 test('saved fire remains dormant until actual document roots and sources are installed',async()=>{
  const f=fixture();await f.resources.initialize(f.ctx);assert.equal(f.resources.initialVolumeActive,false);
  assert.ok(f.calls.some(row=>row[0]==='accepted'));await f.resources.prepareVolume({volume:f.volume,context:f.ctx});
@@ -51,7 +80,15 @@ test('saved fire remains dormant until actual document roots and sources are ins
  await f.resources.attachVolume({volume:f.volume,appHost:{},context:f.ctx});assert.equal(f.active(),false);
  const record=f.plan.flameSources[0];const root=await f.resources.loaders.flame(record,{context:f.ctx});
  assert.equal(root.parent,f.input.scene);assert.deepEqual(root.position.toArray(),pose.position);
- await f.resources.document.afterReplace(f.document,f.plan,{context:f.ctx,requestId:1});
+ const phases=[];
+ f.ordinary.giProxies={get(){}};
+ await f.resources.document.afterReplace(f.document,f.plan,{context:f.ctx,requestId:1},phase=>phases.push([phase,f.active()]));
+ assert.equal(f.calls.at(-1),'stage surfaces','stage only after the saved scene is installed');
+ f.resources.foregroundCommands['fire.configureLighting']({enabled:true,lightSurfaces:true},f.ctx);
+ assert.equal(f.calls.at(-2)[0],'configure lighting');
+ assert.equal(f.calls.at(-1),'stage surfaces','stage the actual live override before its first draw');
+ assert.equal(f.calls.find(row=>row[0]==='registry')[1],f.ordinary.giProxies);
+ assert.deepEqual(phases,[['Starting fire simulation',false],['Preparing flame lighting',true]]);
  assert.equal(f.active(),true);const sources=f.calls.findLast(row=>row[0]==='sources')[1];
  assert.equal(sources.length,1);assert.equal(sources[0].id,'source');assert.equal(sources[0].worldSource,true);
  assert.equal(sources[0].controls.immersedCentreX,pose.position[0]);
@@ -116,7 +153,11 @@ test('actual authored water preview restores beside fire without allocating a wa
  await f.resources.initialize(f.ctx);await f.resources.prepareVolume({volume:f.volume,context:f.ctx});
  await f.resources.document.prepareDocument(f.document,plan,{context:f.ctx});await f.resources.document.beforeReplace(f.document,plan,{context:f.ctx});
  await f.resources.loaders.flame(plan.flameSources[0],{context:f.ctx});const root=await f.resources.loaders.water(source,{context:f.ctx});
- await f.resources.document.afterReplace(f.document,plan,{context:f.ctx});const water=f.resources.commands['water.read'](null,f.ctx);
+ const stages=[];
+ await f.resources.document.afterReplace(f.document,plan,{context:f.ctx},stage=>stages.push(stage));
+ assert.ok(stages.includes('Restoring water setup'));
+ assert.ok(!stages.includes('Starting water simulation'));
+ const water=f.resources.commands['water.read'](null,f.ctx);
  assert.equal(root.parent,f.input.scene);assert.deepEqual(root.position.toArray(),source.transform.position);assert.equal(water.present,true);assert.equal(water.preview,true);assert.equal(water.paused,true);assert.equal(water.host,null);
  assert(root.children.some(node=>node.userData.kaminosWaterPreview&&node.visible));assert.equal(f.resources.readFrameState().simInputs.water.active,false);
  assert.equal(f.resources.readUi().water.preview,true);assert.equal(f.resources.readDrawResources().waterFeature.host,null);await f.resources.retire(f.ctx);
@@ -124,8 +165,8 @@ test('actual authored water preview restores beside fire without allocating a wa
 
 
 test('ordinary and fire replacements update the actual inactive volume surface presentation',async()=>{
- const {createKaminosVolumePrototype}=await import('../volume-core.js');
- const {createOffscreenVolumeSurface}=await import('../volume-runtime-surface.mjs');
+ const {createKaminosVolumePrototype}=await import('../src/volume-core.js');
+ const {createOffscreenVolumeSurface}=await import('../src/volume-runtime-surface.mjs');
  const f=fixture({realLoader:true});f.input.payload.admission=null;
  const r=api.createSceneWorkerFireResources(f.input,{definitions:JSON.parse(execFileSync('python3',[new URL('../tools/scene-worker-control-definitions.py',import.meta.url).pathname,'--page',new URL('../index.html',import.meta.url).pathname])).controls,fetch:async url=>({ok:true,json:async()=>url.includes('schema')?schema:basin})});
  await r.initialize(f.ctx);let transparent=null;
@@ -253,8 +294,8 @@ test('worker inspector applies and reopens shared glow and source-owned inlet ed
 });
 
 test('changing selection between fire preview and release restores the original value and frees history',async()=>{
- const {createSceneEdits}=await import('../scene-edit-session.mjs');
- const {createSceneWorkerEditing}=await import('../scene-worker-editing.mjs');
+ const {createSceneEdits}=await import('../src/scene-edit-session.mjs');
+ const {createSceneWorkerEditing}=await import('../src/scene-worker-editing.mjs');
  const id='flame-field',key='volume-steps',scene={selection:{ids:[id],activeId:id},generation:1};
  let value=6;const edits=createSceneEdits({});
  const inspector={value:()=>({id,key,value}),write:next=>{value=next.value;},inspect:()=>({id,settings:{[key]:{value}}})};

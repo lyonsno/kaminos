@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {createHash} from 'node:crypto';
 import {execFileSync} from 'node:child_process';
-import {validateLiveManifest} from '../hindquarter-live-core.mjs';
+import {validateLiveManifest} from '../src/hindquarter-live-core.mjs';
 import {prepareTorso} from '../experiments/creature-flesh/torso.mjs';
 const args=process.argv.slice(2),options=Object.fromEntries(args.reduce((a,v,i)=>i%2===0?[...a,[v,args[i+1]]]:a,[]));
 const input=path.resolve(options['--case']??''),out=path.resolve(options['--out']??''),expected=options['--expected-case'];

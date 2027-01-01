@@ -1,8 +1,8 @@
 // kaminos-test: node
 import assert from 'node:assert/strict';
-import * as regions from '../scene-source-regions.mjs';
-import {sceneSourceDomain} from '../scene-volume-source.mjs';
-import {FLAME_EMITTER_SOURCE} from '../scene-flame-emitter.mjs';
+import * as regions from '../src/scene-source-regions.mjs';
+import {sceneSourceDomain} from '../src/scene-volume-source.mjs';
+import {FLAME_EMITTER_SOURCE} from '../src/scene-flame-emitter.mjs';
 assert.equal(typeof regions.regionRaySample,'function','multi-emitter proposal requires replayable rays and actual mixture density');
 const domain=sceneSourceDomain([1,1,1]),guides=[{id:'left',lo:[-.8,-.8,-.8],hi:[-.2,.8,.8]},{id:'right',lo:[.2,-.8,-.8],hi:[.8,.8,.8]}];
 const plan=regions.regionPlan(guides,10,domain);assert.deepEqual(plan.counts,[3,4,3]);assert.equal(plan.counts.reduce((a,b)=>a+b),10);

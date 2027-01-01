@@ -1,6 +1,6 @@
 // kaminos-test: node — the queued TRELLIS route in Generate reads its streamed result and mesh URL
 import test from 'node:test';import assert from 'node:assert/strict';
-import {readPipelineRunStream,pipelineRunOutputArtifacts,pipelineArtifactIsLoadableMesh,pipelineRunReadUrlForPath} from '../authoring-pipeline-result.mjs';
+import {readPipelineRunStream,pipelineRunOutputArtifacts,pipelineArtifactIsLoadableMesh,pipelineRunReadUrlForPath} from '../src/authoring-pipeline-result.mjs';
 
 test('the streamed run reports progress and returns its final result',async()=>{
   const lines=[{schema:'kaminos.pipeline-progress.v0',phase:'queued',jobId:'j'},{schema:'kaminos.pipeline-run-result.v0',ok:true,runId:'r'}].map(x=>JSON.stringify(x)).join('\n');

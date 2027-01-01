@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { COMPOSITION_SCHEMA, compositionRestoreUrl, forwardCompositionHash, captureComposedCanvases } from '../scene-authoring.mjs';
+import { COMPOSITION_SCHEMA, compositionRestoreUrl, forwardCompositionHash, captureComposedCanvases } from '../src/scene-authoring.mjs';
 const presetId = `vsp-${'a'.repeat(64)}`;
 const state = { schema: COMPOSITION_SCHEMA, flame: { presetId, stationary: true }, lightGainStops: 1,
   route: { volume_light_field: '1', volume_light_field_scene_depth: '1', composition_module_url: './consumer.mjs' } };

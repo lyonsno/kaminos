@@ -1,7 +1,7 @@
 // kaminos-test: node
 import assert from 'node:assert/strict';
-import {createSceneLightingCadence} from '../scene-lighting-cadence.mjs';
-import {opticalParticleSettings} from '../volume-optical-particles.mjs';
+import {createSceneLightingCadence} from '../src/scene-lighting-cadence.mjs';
+import {opticalParticleSettings} from '../src/volume-optical-particles.mjs';
 
 const pacer=createSceneLightingCadence({gain:1,softness:0});
 assert.equal(pacer.due(0),true,'unmanaged scenes keep existing per-frame preparation');

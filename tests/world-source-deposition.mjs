@@ -1,6 +1,6 @@
 // kaminos-test: node
 import test from 'node:test';import assert from 'node:assert/strict';
-import * as world from '../volume-world-smoke.mjs';
+import * as world from '../src/volume-world-smoke.mjs';
 const parcel={lo:[.25,.25,.25],hi:[.75,.75,.75],rate:.2,fuel:.5,heat:1.2,relax:.4,velocity:[0,.1,0]};
 const sum=(rows,pitch)=>Array.from({length:rows.length/8},(_,i)=>rows[i*8]*pitch**3).reduce((a,b)=>a+b,0);
 test('source volume is independent of receiving cell size and does not renormalize clipped support',()=>{
@@ -20,8 +20,8 @@ test('overlapping sources retain additive supply and weighted mixture; removing 
  assert.ok(world.depositWorldSources([],grid).every(v=>v===0));
 });
 
-import {MaterialHierarchy} from '../volume-material-hierarchy.mjs';
-import {depositHierarchySources,sourceDemandAt} from '../volume-world-sources.mjs';
+import {MaterialHierarchy} from '../src/volume-material-hierarchy.mjs';
+import {depositHierarchySources,sourceDemandAt} from '../src/volume-world-sources.mjs';
 test('source deposition is conserved across leaf levels and partial edge bricks',()=>{
  const plan={materialDims:[5,4,4],materialPitch:.2,min:[0,0,0],max:[1,.8,.8]};
  const supply={...parcel,lo:[.7,.1,.1],hi:[1.2,.7,.7]};

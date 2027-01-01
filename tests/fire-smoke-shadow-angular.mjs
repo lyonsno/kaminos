@@ -1,6 +1,6 @@
 // kaminos-test: node
 import assert from 'node:assert/strict';
-import * as smoke from '../fire-smoke-shadow.mjs';
+import * as smoke from '../src/fire-smoke-shadow.mjs';
 assert.equal(typeof smoke.smokeAngularFilterFootprint,'function','smoke filter needs a resolution-independent angular footprint');
 const footprint=smoke.smokeAngularFilterFootprint;
 for(const direction of [[1,0,0],[1,1,1],[0,-1,.01]])for(const tapsPerAxis of [1,2,3,4,5,6]){

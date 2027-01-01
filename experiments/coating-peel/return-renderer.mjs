@@ -1,5 +1,5 @@
 import {Box3,Vector3} from '../../lib/three.core.js';
-import {SURFACE_TEACHER_COMMON_WGSL} from '../../surface-teacher-wgsl.mjs';
+import {SURFACE_TEACHER_COMMON_WGSL} from '../../src/surface-teacher-wgsl.mjs';
 import {heldRays,firstDraw,heldCount,captureFrame,profile,radius} from './strip-return.mjs';
 
 const count=profile.length*(2*radius+1);

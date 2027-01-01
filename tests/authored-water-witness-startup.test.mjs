@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 
-const source=readFileSync(new URL('../scene-object-witness.mjs',import.meta.url),'utf8');
+const source=readFileSync(new URL('../tools/scene-object-witness.mjs',import.meta.url),'utf8');
 const scenario=source.slice(source.indexOf('async function runAuthoredWaterProductScenario('));
 const start=scenario.indexOf('  const wait=ms=>'),end=scenario.indexOf('  window.kaminosSetCameraDebugPose',start);
 assert(start>=0&&end>start);

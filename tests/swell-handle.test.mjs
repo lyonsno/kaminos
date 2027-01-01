@@ -2,7 +2,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {Group,PerspectiveCamera} from '../lib/three.webgpu.js';
-import {createSceneEdits} from '../scene-edit-session.mjs';
+import {createSceneEdits} from '../src/scene-edit-session.mjs';
 import * as coast from '../experiments/grist-basalt-front.experiment.mjs';
 test('the offshore tail recovers local bearings through perspective, tilt, reflection and nonuniform scale',()=>{
  assert.equal(typeof coast.swellProjection,'function','coast has no specimen-space bearing control');

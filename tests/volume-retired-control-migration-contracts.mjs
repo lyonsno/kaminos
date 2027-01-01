@@ -1,14 +1,14 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { validateVolumeSettingsPresetDocument } from '../volume-settings-preset-contract.mjs';
+import { validateVolumeSettingsPresetDocument } from '../src/volume-settings-preset-contract.mjs';
 import {
   VOLUME_COCKPIT_LAYOUT_IDENTITY,
   reconcileVolumeCockpitLayoutDocument,
-} from '../volume-cockpit-layout.mjs';
+} from '../src/volume-cockpit-layout.mjs';
 
 const root = join(import.meta.dirname, '..');
-const schema = JSON.parse(readFileSync(join(root, 'volume-settings-preset-schema-v2.json'), 'utf8'));
+const schema = JSON.parse(readFileSync(join(root, 'schemas/volume-settings-preset-schema-v2.json'), 'utf8'));
 const retired = schema.retiredControls.find(control => control.key === 'volume-procedural-transport-slip');
 assert.deepEqual(retired, {
   axis: 'domControls',

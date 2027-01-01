@@ -1,5 +1,5 @@
 // kaminos-test: node
-import {createAuthoringAssets,assetPaneHeight} from '../authoring-assets.mjs';
+import {createAuthoringAssets,assetPaneHeight} from '../src/authoring-assets.mjs';
 import test from'node:test';import assert from'node:assert/strict';import{readFileSync}from'node:fs';
 class Element{
  constructor(tag,doc){this.tagName=tag;this.doc=doc;this.children=[];this.dataset={};this.attributes={};this.value='';this.title='';this.hidden=false;this.connected=true;this.style={};this.listeners={};this.classList={toggle(){},add(){},remove(){}};}
@@ -16,7 +16,7 @@ class Element{
 function fixture(thumbnails,providedController=null){
  const ids=new Map();let observer;
  const doc={ids,createElement:tag=>new Element(tag,doc),getElementById:id=>ids.get(id),activeElement:null,addEventListener(){},defaultView:{innerWidth:1500,addEventListener(){},IntersectionObserver:class{constructor(fn){this.fn=fn;this.watched=new Set();observer=this;}observe(e){this.watched.add(e);}unobserve(e){this.watched.delete(e);}disconnect(){this.watched.clear();}fire(e){if(this.watched.has(e))this.fn([{target:e,isIntersecting:true}]);}}}};doc.body=new Element('body',doc);doc.body.clientHeight=1050;doc.body.classList={add(){},remove(){}};doc.body.style={setProperty(){},removeProperty(){}};ids.set('authoring-header',new Element('header',doc));
- const source=readFileSync(new URL('../authoring-assets.mjs',import.meta.url),'utf8').replaceAll('export ','').replaceAll("import('./authoring-asset-previews.mjs')","getPreview()");const install=new Function('getPreview',source+'\nreturn installAuthoringAssets;')(()=>Promise.resolve({meshThumbnail:thumbnails}));
+ const source=readFileSync(new URL('../src/authoring-assets.mjs',import.meta.url),'utf8').replaceAll('export ','').replaceAll("import('./authoring-asset-previews.mjs')","getPreview()");const install=new Function('getPreview',source+'\nreturn installAuthoringAssets;')(()=>Promise.resolve({meshThumbnail:thumbnails}));
  const state={roots:[{id:'greenroom'}],root:'greenroom',path:'',catalog:true,listRevision:1,entries:[],results:[],warnings:[],unavailableCount:0};
  const generation={status:'idle'};let stops=0;const controller=providedController||{read:()=>state,generation:()=>generation,refresh:async()=>{},select(){},stop(){stops++;}};const ui=install({document:doc,controller,edits:{state:()=>({active:null})}});
  return{doc,state,ui,generation,stops:()=>stops,observer:()=>observer,mode:mode=>doc.getElementById('authoring-assets').modes.find(e=>e.dataset.assetsMode===mode).onclick()};
@@ -45,7 +45,7 @@ test('unavailable historical results remain explained beside available or empty 
 });
 test('actual preview queue and UI recover the same skipped card after Generate returns to Browse',async()=>{
  let release;const gate=new Promise(r=>release=r),loads=[];
- const {createAssetPreviewQueue}=await import('../asset-preview-queue.mjs');
+ const {createAssetPreviewQueue}=await import('../src/asset-preview-queue.mjs');
  const thumbnail=createAssetPreviewQueue(async entry=>{loads.push(entry.source);if(entry.source==='a')await gate;return 'actual-provider-result';}).thumbnail;
  const f=fixture(thumbnail);f.state.entries=[{kind:'mesh',name:'a.glb',source:'a'},{kind:'mesh',name:'b.glb',source:'b'}];f.ui.open('browse');const [a,b]=f.doc.getElementById('asset-entries').children;f.observer().fire(a);f.observer().fire(b);await tick();f.mode('generate');release();await tick();await tick();f.mode('browse');f.observer().fire(b);await tick();await tick();assert.deepEqual(loads,['a','b']);assert.equal(b.dataset.previewState,'rendered');
 });
@@ -128,7 +128,7 @@ test('a late selected preview cannot replace the current selection or expose a h
 });
 
 test('a skipped thumbnail whose card was filtered out can be queued again when its cached card returns',async()=>{
- let release;const gate=new Promise(r=>release=r),calls=[];const {createAssetPreviewQueue}=await import('../asset-preview-queue.mjs');
+ let release;const gate=new Promise(r=>release=r),calls=[];const {createAssetPreviewQueue}=await import('../src/asset-preview-queue.mjs');
  const thumbnail=createAssetPreviewQueue(async e=>{calls.push(e.source);if(e.source==='a')await gate;return e.source;}).thumbnail;
  const f=fixture(thumbnail);f.state.entries=[{kind:'mesh',name:'a.glb',source:'a'},{kind:'mesh',name:'b.glb',source:'b'}];f.ui.open('browse');const [a,b]=f.doc.getElementById('asset-entries').children;f.observer().fire(a);f.observer().fire(b);await tick();f.doc.getElementById('asset-filter').value='a.glb';f.ui.render(f.state);release();await tick();await tick();f.doc.getElementById('asset-filter').value='';f.ui.render(f.state);f.observer().fire(b);await tick();await tick();assert.deepEqual(calls,['a','b']);assert.equal(b.dataset.previewState,'rendered');
 });

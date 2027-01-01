@@ -1,6 +1,6 @@
 // kaminos-test: node
 import assert from 'node:assert/strict';
-import * as water from '../authored-water-drop.mjs';
+import * as water from '../src/authored-water-drop.mjs';
 assert.equal(typeof water.planAuthoredWaterBounds,'function','An out-of-bounds drop needs an explicit bounds recovery plan');
 const records=[{id:'A',label:'Water drop',transform:{position:[-.32822008927444135,.9434043045005729,.3260759065851606],rotation:[0,0,0],scale:[.9513777777777778,.9513777777777778,.9513777777777778]},localLiquidEmitter:{mode:'finite_drop',drop:{width:.6,samplesPerUnit:20}}},{id:'B',label:'Water drop 2',transform:{position:[1.8420186719332063,.826321558434195,-.24294035047379348],rotation:[0,0,0],scale:[.5533333333333333,.5533333333333333,.5533333333333333]},localLiquidEmitter:{mode:'finite_drop',drop:{width:.6,samplesPerUnit:20}}}];
 const sampling=water.resolveAuthoredWaterSampling(records,{waterSampling:{spacing:.0375,particleTarget:20425,container:{min:[-2,-1,-2],max:[2,3,2]}}}),original=JSON.stringify(records);

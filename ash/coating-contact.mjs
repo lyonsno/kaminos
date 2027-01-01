@@ -13,24 +13,65 @@ export function coatingTop(quad,u,v) {
   return top+quad.crown*(1-2*Math.max(Math.abs(u-.5),Math.abs(v-.5)));
 }
 
-function filledHeight(top,base,{cap,remaining}) {
+// Record the unbounded fill before a press. A rim limits the final top,
+// not the increment over a groove that has reopened room below that rim.
+export function pressPlanes(faces) {
+  const planes=new Float64Array(3*faces.length);
+  for(const face of faces){
+    const [a,b,c]=face;
+    const x=b.u-a.u,y=b.v-a.v,u=c.u-a.u,v=c.v-a.v;
+    const det=x*v-y*u,db=b.fill-a.fill,dc=c.fill-a.fill;
+    const du=(v*db-y*dc)/det,dv=(x*dc-u*db)/det;
+    const k=3*face.index;
+    planes[k]=a.fill-du*a.u-dv*a.v;
+    planes[k+1]=du;
+    planes[k+2]=dv;
+  }
+  return planes;
+}
+
+function growth(planes,k,p){
+  const a=planes[k],b=planes[k+1]*p.u,c=planes[k+2]*p.v;
+  const gap=p.fill-(a+b+c);
+  // Interpolating the same facet through vertices and through its stored
+  // plane can differ by a few ulps. Counting this as growth keeps a
+  // cleared bed alive. Bound only the subtraction error at this point.
+  const error=8*Number.EPSILON*(Math.abs(p.fill)+Math.abs(a)+Math.abs(b)+Math.abs(c));
+  return Math.abs(gap)<=error ? 0 : gap;
+}
+
+function filledHeight(top,base,{cap,remaining,planes},point) {
+  if(planes)return Math.max(base,cap)+Math.max(0,growth(planes,3*point.index,point));
   return top-remaining*Math.max(0,top-Math.max(base,cap));
 }
 
 export function coatingHeight(quad,u,v,ceiling) {
   const top=coatingTop(quad,u,v);
-  if (Array.isArray(ceiling)) {
-    const base=triangleHeight(quad.bare,u,v);
-    let height=top;
-    for (const cut of ceiling) height=Math.min(height,filledHeight(top,base,cut));
-    return height;
-  }
-  return top<=ceiling ? top : Math.max(triangleHeight(quad.bare,u,v),ceiling);
+  return cutHeight(top,triangleHeight(quad.bare,u,v),ceiling);
 }
 
-// Fresh bulk first replaces the missing part of the old envelope. The
-// scrape's optical memory can disappear sooner than a deep cut fills.
+export function cutHeight(top,base,ceiling,point) {
+  if (Array.isArray(ceiling)) {
+    let height=top;
+    for (const cut of ceiling) height=Math.min(height,filledHeight(top,base,cut,point));
+    return height;
+  }
+  return top<=ceiling ? top : Math.max(base,ceiling);
+}
+
+function hasStock(owners){
+  if(owners)for(const bank of owners)if(bank.weight>0)return true;
+  return false;
+}
+
+export function savedCeiling(imprint,k) {
+  return imprint?.refilledCuts?.[k] ?? imprint?.ceilings?.[k] ?? Infinity;
+}
+
+// On a measured receiver the cut stays at its local depth even when
+// the visible scrape is buried. Analytic receivers use bulk refill.
 export function unfilledCut(imprint,thickness) {
+  if(imprint?.support)return imprint.support.some(hasStock) ? 1 : 0;
   if (!imprint?.envelopeOffset) return 0;
   const added=Math.max(0,thickness-imprint.referenceThickness);
   return Math.max(0,imprint.envelopeOffset-added);
@@ -40,8 +81,9 @@ export function unfilledCut(imprint,thickness) {
 // interpolate from the surviving coating (or metal) toward the uncut shell.
 export function remainingCeiling(mark,thickness,k) {
   const imprint=mark?.imprint;
-  const saved=imprint?.refilledCuts?.[k] ?? imprint?.ceilings?.[k] ?? Infinity;
+  const saved=savedCeiling(imprint,k);
   if (saved===Infinity) return Infinity;
+  if(imprint.support)return hasStock(imprint.support[k]) ? saved : Infinity;
   const added=thickness-imprint.referenceThickness;
   if (added===0) return saved;
   if (added<0 && !Array.isArray(saved)) return saved+added;
@@ -51,10 +93,12 @@ export function remainingCeiling(mark,thickness,k) {
   return cuts.map(cut=>({cap:cut.cap+Math.min(0,added),remaining:remaining*cut.remaining}));
 }
 
-export function cutAtHeight(prior,bottom) {
+export function cutAtHeight(prior,bottom,facets) {
   if (!Array.isArray(prior)) return Math.min(prior,bottom);
-  // A deeper fresh press subsumes higher cuts, however far they have refilled.
-  const retained=prior.filter(cut=>cut.cap<bottom);
+  // On each clipped polygon growth is affine. If even the least fill
+  // covers the rise of the sole, the old plane can no longer bind here.
+  const retained=prior.filter(cut=>cut.cap<bottom && (!cut.planes ||
+    facets.some(face=>face.some(p=>growth(cut.planes,3*face.index,p)<bottom-cut.cap))));
   return retained.length ? [...retained,{cap:bottom,remaining:1}] : bottom;
 }
 
@@ -118,6 +162,8 @@ export function clipFace(points,distance) {
     if ((da>0 && db<0)||(da<0 && db>0)) {
       const t=da/(da-db);
       out.push({u:a.u+t*(b.u-a.u),v:a.v+t*(b.v-a.v),
+        fill:a.fill===undefined ? undefined : a.fill+t*(b.fill-a.fill),
+        coverage:a.coverage===undefined ? undefined : a.coverage+t*(b.coverage-a.coverage),
         base:a.base+t*(b.base-a.base),top:a.top+t*(b.top-a.top),h:a.h===undefined ? undefined : a.h+t*(b.h-a.h)});
     }
     if (db>=0) out.push(b);
@@ -136,11 +182,14 @@ function splitAt(polygon,distance) {
 // refilling surface is a plane, including where a later press crosses it.
 export function coatingFaces(triangle,cuts) {
   let polygons=[triangle.map(p=>({...p,h:p.top}))];
-  for (const {cap,remaining} of cuts) {
-    const limit=p=>p.top+remaining*(Math.max(p.base,cap)-p.top);
+  for (const {cap,remaining,planes} of cuts) {
+    const k=3*triangle.index;
+    const limit=planes ? p=>Math.max(p.base,cap)+Math.max(0,growth(planes,k,p))
+      : p=>p.top+remaining*(Math.max(p.base,cap)-p.top);
     const next=[];
     for (const polygon of polygons) for (const half of splitAt(polygon,p=>p.base-cap)) {
-      for (const face of splitAt(half,p=>p.h-limit(p)))
+      const pieces=planes ? splitAt(half,p=>growth(planes,k,p)) : [half];
+      for(const piece of pieces)for (const face of splitAt(piece,p=>p.h-limit(p)))
         next.push(face.map(p=>({...p,h:Math.min(p.h,limit(p))})));
     }
     polygons=next;

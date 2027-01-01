@@ -1,7 +1,7 @@
 // kaminos-test: node
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {SCENE_REFLECTION_QUERY_WGSL} from '../scene-reflection-query.mjs';
+import {SCENE_REFLECTION_QUERY_WGSL} from '../src/scene-reflection-query.mjs';
 import {withKaminosGpu,evalWgslBatch} from '../tools/shader-herder.mjs';
 test('production GGX directions remain finite at both tangent-frame poles',async()=>{
  await withKaminosGpu(async ctx=>{

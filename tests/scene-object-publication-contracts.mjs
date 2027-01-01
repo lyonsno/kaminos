@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
-import { createSceneObjectPublicationGuard, publishSceneObjectIfCurrent } from '../scene-object-publication.mjs';
-import { createSceneLoadRequests } from '../scene-load-generation.mjs';
+import { createSceneObjectPublicationGuard, publishSceneObjectIfCurrent } from '../src/scene-object-publication.mjs';
+import { createSceneLoadRequests } from '../src/scene-load-generation.mjs';
 
 const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
 const overlapWitness = readFileSync(new URL('../tools/scene-object-publication-overlap-witness.mjs', import.meta.url), 'utf8');

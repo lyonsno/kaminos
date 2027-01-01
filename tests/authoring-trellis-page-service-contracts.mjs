@@ -1,6 +1,6 @@
 // kaminos-test: node — the Generate service for TRELLIS in this page: prepared cutout in, stages, Stop, saved GLB
 import test from 'node:test';import assert from 'node:assert/strict';
-import {createTrellisPageAuthoringGeneration,trellisPageStage} from '../authoring-trellis-page.mjs';
+import {createTrellisPageAuthoringGeneration,trellisPageStage} from '../src/authoring-trellis-page.mjs';
 
 const glb=new Uint8Array([0x67,0x6c,0x54,0x46,2,0,0,0,12,0,0,0]).buffer;
 const input={source:'/api/read?root=image-inbox&path=a.png',name:'a.png',preparation:{status:'complete',original:{sha256:'a'.repeat(64)},prepared:{source:'/api/read?root=image-preparations&path=x/cutout.png'}}};
@@ -65,7 +65,7 @@ test('page TRELLIS is reserved from its first step to its end (index.html wrappe
   const a=html.indexOf('  const trellisPageRun=async options=>{'),b=html.indexOf('  // Witness hook',a);
   assert.ok(a>0&&b>a,'the reserving wrapper exists');
   let release,fail=false;const meshRunning={sf3d:false,trellis:false,trellisPage:false},events=[];
-  const lease=await import('../greenroom-lease.mjs');
+  const lease=await import('../src/greenroom-lease.mjs');
   const ctx={meshRunning,meshBusy:m=>meshRunning[m],redraw(){},authoringImageGenerator:{busy:()=>false},Error,JSON,URLSearchParams,setInfo(){},
     location:{search:''},crypto:{randomUUID:()=>'run-1'},addEventListener(){},navigator:{},Blob,setTimeout,clearTimeout,
     loadModule:async()=>lease,unsettled:[],appGpuHost:async()=>({unsettledRuns:()=>ctx.unsettled}),
@@ -115,7 +115,7 @@ test('after a successful save retry the operation is released and the drawer is 
 });
 
 test('the used-input description says what the page actually used, including a cutout it could not save',async()=>{
-  const {describeTrellisInput}=await import('../authoring-trellis-page.mjs');
+  const {describeTrellisInput}=await import('../src/authoring-trellis-page.mjs');
   const ok=await describeTrellisInput({image:{source:'/a.png'},cutout:{rgba:new Uint8Array(4),width:1,height:1},label:'a',
     encode:async()=>new ArrayBuffer(8),fetch:async()=>({ok:true,json:async()=>({entry:{source:'/a-cutout.png'}})})});
   assert.deepEqual(ok,{kind:'cutout',source:'/a-cutout.png'});

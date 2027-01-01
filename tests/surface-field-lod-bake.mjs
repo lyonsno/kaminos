@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import {MeshBVH} from 'three-mesh-bvh';
-import {readGLBLocalSurfaceAndMaterials,createGLBMeshMaterialBaker} from '../lod-mesh-bake.mjs';
+import {readGLBLocalSurfaceAndMaterials,createGLBMeshMaterialBaker} from '../src/lod-mesh-bake.mjs';
 
 function fixture({count=4,values=[.2,.3,.2,.3,.2,.3,.2,.3]}={}){
  const arrays=[new Float32Array([-1,0,0,0,0,0,0,1,0,-1,1,0]),new Float32Array([0,0,.5,0,.5,1,0,1]),new Uint32Array([0,1,2,0,2,3]),new Float32Array(values),new Float32Array([0,0,0,1,0,0,1,1,0,0,1,0]),new Float32Array([.5,0,1,0,1,1,.5,1])];

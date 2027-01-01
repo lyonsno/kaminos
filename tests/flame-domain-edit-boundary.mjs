@@ -1,8 +1,8 @@
 // kaminos-test: node
 import assert from 'node:assert/strict';import fs from 'node:fs';import vm from 'node:vm';
 import * as THREE from '../lib/three.core.js';
-import {createSceneEdits} from '../scene-edit-session.mjs';
-import {normalizeFlameEmitterPose,normalizeFlameDomainTranslation,normalizeFlameDomainScale,effectiveFlameDomainControls,immersedControlsForFlamePose,flamePoseToDomain} from '../scene-flame-emitter.mjs';
+import {createSceneEdits} from '../src/scene-edit-session.mjs';
+import {normalizeFlameEmitterPose,normalizeFlameDomainTranslation,normalizeFlameDomainScale,effectiveFlameDomainControls,immersedControlsForFlamePose,flamePoseToDomain} from '../src/scene-flame-emitter.mjs';
 const html=fs.readFileSync(new URL('../index.html',import.meta.url),'utf8');
 const grab=name=>{const start=html.indexOf(`function ${name}(`);assert.ok(start>=0);return html.slice(start,html.indexOf('\n}',start)+2);};
 const engine={translate:[0,0,0],scale:1};let rebuilds=0,sourceWrites=0,reject=false;

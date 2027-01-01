@@ -1,6 +1,6 @@
 // kaminos-test: node
 import assert from 'node:assert/strict';
-import {createFiniteFluidHost} from '../finite-fluid-host.mjs';
+import {createFiniteFluidHost} from '../src/finite-fluid-host.mjs';
 let ticks=0,options=[];const descriptor={writeTick:1};
 const setup={dt:1/240,playbackMode:'render_cadence',support:{kind:'invisible_box'},solver:{particleCount:8,diagnosticPopulation:{},diagnosticBox:{},rendererMode:'screen_space_refraction'}};
 const host=await createFiniteFluidHost({setup,device:{},createSolver:async()=>({available:true,step(){ticks++;},getDebugState:()=>({}),getInterfaceRecordDescriptor:()=>descriptor,destroy(){}}),createPresentation:()=>({render:o=>options.push(o),state:()=>({}),dispose(){}})});

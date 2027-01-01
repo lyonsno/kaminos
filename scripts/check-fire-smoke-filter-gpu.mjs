@@ -1,5 +1,5 @@
 import * as THREE from '../lib/three.webgpu.js';
-import {FIRE_SMOKE_FILTER_WGSL,filterSmokeDirectionReference} from '../fire-smoke-shadow.mjs';
+import {FIRE_SMOKE_FILTER_WGSL,filterSmokeDirectionReference} from '../src/fire-smoke-shadow.mjs';
 
 // Run the production filter against an independently indexed CPU reference.
 // Two lights, two packed radial groups, face seams and dissimilar channels

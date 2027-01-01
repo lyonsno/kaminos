@@ -1,4 +1,4 @@
-import {validateLiveManifest} from '../../hindquarter-live-core.mjs';
+import {validateLiveManifest} from '../../src/hindquarter-live-core.mjs';
 import {validateGivenMotionSource} from './given-motion-source.mjs';
 
 function sourceLoader(fetchImpl) {

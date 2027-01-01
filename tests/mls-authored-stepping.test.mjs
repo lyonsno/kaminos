@@ -1,6 +1,6 @@
 // kaminos-test: node
 import assert from 'node:assert/strict';
-import {createMlsClock,createMlsEmissionPlan,mlsConfig} from '../mls-juice-contract.mjs';
+import {createMlsClock,createMlsEmissionPlan,mlsConfig} from '../src/mls-juice-contract.mjs';
 const clock=createMlsClock(1/240);clock.observe(0,true);
 assert.equal(typeof clock.advanceSteps,'function','authored paused stepping needs an exact physical-step path');
 clock.advanceSteps(12);assert.equal(clock.read().step,12);assert.equal(clock.read().simulatedSeconds,.05);

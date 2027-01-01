@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 
-import * as witnessContract from '../volume-cockpit-layout-witness-contract.mjs';
+import * as witnessContract from '../tools/volume-cockpit-layout-witness-contract.mjs';
 
 assert.equal(
   typeof witnessContract.recordCdpBrowserEvent,

@@ -1,9 +1,9 @@
 // kaminos-test: node
 import assert from 'node:assert/strict';
 import {BoxGeometry} from '../lib/three.core.js';
-import {prepareWholeFracture} from '../fracture-whole-prepare.mjs';
-import {mapBurnSections,sectionReference} from '../burn-structure-core.mjs';
-import {LOG_RESIDUE} from '../log-consumption.mjs';
+import {prepareWholeFracture} from '../src/fracture-whole-prepare.mjs';
+import {mapBurnSections,sectionReference} from '../src/burn-structure-core.mjs';
+import {LOG_RESIDUE} from '../src/log-consumption.mjs';
 const g=new BoxGeometry(2,2,2),source={positions:g.attributes.position.array,indices:Uint32Array.from(g.index.array),normals:g.attributes.normal.array,uvs:g.attributes.uv.array,faceMaterial:new Uint8Array(12)};
 const prepared=prepareWholeFracture(source,{labels:new Uint32Array(12),boundaries:[]},{cellExtent:1});
 assert.equal(prepared.cells.length,8);assert.ok(prepared.bonds.length>=12);assert.equal(prepared.receipt.exteriorAreaAfter,prepared.receipt.exteriorAreaBefore);

@@ -2,12 +2,12 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { createGenerationBoundLocalLiquidHostMount } from '../local-liquid-host-lifecycle.mjs';
-import { createSceneLoadRequests } from '../scene-load-generation.mjs';
+import { createGenerationBoundLocalLiquidHostMount } from '../src/local-liquid-host-lifecycle.mjs';
+import { createSceneLoadRequests } from '../src/scene-load-generation.mjs';
 
 const root = new URL('..', import.meta.url).pathname;
 const indexHtml = readFileSync(join(root, 'index.html'), 'utf8');
-const hostSource = readFileSync(join(root, 'local-liquid-host.mjs'), 'utf8');
+const hostSource = readFileSync(join(root, 'src/local-liquid-host.mjs'), 'utf8');
 
 test('local-liquid mount is generation-scoped so a stale async create cannot own a later scene', () => {
   assert.ok(/createAuthoredWaterFeature/.test(indexHtml), 'scene host mounting uses the water feature owner');
@@ -79,7 +79,7 @@ test('successful async mount reconciles emitter records edited while creation wa
 });
 
 // Document-session continuation/identity is exercised through its production
-// owner in scene-document-session.mjs and scene-saved-bootstrap.mjs. This file
+// owner in src/scene-document-session.mjs and scene-saved-bootstrap.mjs. This file
 // retains the local host's request-generation tests below.
 
 test('overlapping scene-load stages cannot publish an older file after the newer host resolves', async () => {

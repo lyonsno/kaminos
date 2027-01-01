@@ -1,16 +1,16 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
-import * as fingerFluidCore from '../finger-fluid-webgpu-core.js';
+import * as fingerFluidCore from '../src/finger-fluid-webgpu-core.js';
 import {
   KAMINOS_FINGER_FLUID_PARTICLE_OWNERSHIP_CONTACT_THRESHOLD,
   KAMINOS_FINGER_FLUID_PARTICLE_OWNERSHIP_CONTRACT,
   KAMINOS_FINGER_FLUID_PARTICLE_OWNERSHIP_PACKING,
   KAMINOS_FINGER_FLUID_PARTICLE_OWNERSHIP_STATES,
   advanceFingerFluidParticleOwnershipState,
-} from '../finger-fluid-webgpu-core.js';
+} from '../src/finger-fluid-webgpu-core.js';
 
-const source = readFileSync(new URL('../finger-fluid-webgpu-core.js', import.meta.url), 'utf8');
+const source = readFileSync(new URL('../src/finger-fluid-webgpu-core.js', import.meta.url), 'utf8');
 
 assert.equal(
   KAMINOS_FINGER_FLUID_PARTICLE_OWNERSHIP_CONTRACT,

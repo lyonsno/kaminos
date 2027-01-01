@@ -7,7 +7,7 @@ import {
   TRACK_M_ROUTING_FIXTURE_COMPILER_ID,
   TRACK_M_ROUTING_FIXTURE_FAILURE_SCHEMA,
   compileTrackMRoutingFixture,
-} from '../track-m-routing-fixture-core.mjs';
+} from './track-m-routing-fixture-core.mjs';
 
 function parseArgs(argv) {
   const args = new Map();

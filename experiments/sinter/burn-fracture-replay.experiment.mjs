@@ -1,8 +1,8 @@
 import * as THREE from '../../lib/three.webgpu.js';
-import {createBurnReplayField,createBurnFractureSurface,replayRegionBodies} from '../../burn-fracture-replay.mjs';
-import {createSceneBurnStructure} from '../../scene-burn-structure.mjs';
-import {createBurnFractureGpu} from '../../burn-fracture-gpu.mjs';
-import {createBurnFracturePlayback,checkedBurnMaterial} from '../../burn-fracture-core.mjs';
+import {createBurnReplayField,createBurnFractureSurface,replayRegionBodies} from '../../src/burn-fracture-replay.mjs';
+import {createSceneBurnStructure} from '../../src/scene-burn-structure.mjs';
+import {createBurnFractureGpu} from '../../src/burn-fracture-gpu.mjs';
+import {createBurnFracturePlayback,checkedBurnMaterial} from '../../src/burn-fracture-core.mjs';
 
 const sha256=async bytes=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),x=>x.toString(16).padStart(2,'0')).join('');
 export default {id:'sinter-burn-fracture-replay',title:'Burned material mechanics',

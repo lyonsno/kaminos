@@ -1,6 +1,6 @@
 import {Mesh,BufferGeometry,BufferAttribute,MeshBasicNodeMaterial,DoubleSide,TSL} from '../lib/three.webgpu.js';
 import {loadSurfaceFields} from './surface-fields.experiment.mjs';
-import {createDeferredSurfaceSplats} from '../deferred-surface-splats.mjs';
+import {createDeferredSurfaceSplats} from '../src/deferred-surface-splats.mjs';
 
 export default {id:'brazier-lighting',title:'Two braziers · corridor lighting',async create({host,inputs,record}){
  if(!inputs.base||!inputs.shadow||!inputs.presetId)throw Error('Room, shadow geometry and saved flame basin are required');

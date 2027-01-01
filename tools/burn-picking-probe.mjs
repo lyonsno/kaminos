@@ -1,5 +1,5 @@
 import * as THREE from '../lib/three.core.js';
-import {createBurnFracturePicker} from '../burn-fracture-picking.mjs';
+import {createBurnFracturePicker} from '../src/burn-fracture-picking.mjs';
 
 export async function probeBurnPicking(device,{surfaceCutout=true}={}){
  const pose=device.createTexture({size:[4,2],format:'rgba32float',usage:GPUTextureUsage.COPY_DST|GPUTextureUsage.TEXTURE_BINDING});

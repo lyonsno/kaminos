@@ -2,10 +2,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import {execFileSync} from 'node:child_process';
-import {cropSurfaceField} from '../surface-field-crop.mjs';
-import {reduceSurfelRows} from '../surfel-field-reduction.mjs';
-import {adaptSurfaceSplats} from '../adaptive-surface-splats.mjs';
-import {fitSurfaceFootprints} from '../surface-splat-footprints.mjs';
+import {cropSurfaceField} from '../src/surface-field-crop.mjs';
+import {reduceSurfelRows} from '../src/surfel-field-reduction.mjs';
+import {adaptSurfaceSplats} from '../src/adaptive-surface-splats.mjs';
+import {fitSurfaceFootprints} from '../src/surface-splat-footprints.mjs';
 const [source,output,boundsJSON,...options]=process.argv.slice(2);
 if(!source||!output||!boundsJSON)throw Error('Usage: prepare-splat-crop.mjs SOURCE NEW_OUTPUT BOUNDS_JSON [--triangle-support]');
 // A new output directory cannot alias or replace a source, including through symlinks.

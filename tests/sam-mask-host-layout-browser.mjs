@@ -18,9 +18,9 @@ try {
   assert.ok(process.env.CHROME_PATH && !process.env.CHROME_PATH.includes('/Google Chrome.app/'), 'independent CHROME_PATH is required');
   report.phase = 'source'; saveReport();
   const html = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
-  const samCss = fs.readFileSync(path.join(root, 'sam-image-tools.css'), 'utf8');
-  const workspaceCss = fs.readFileSync(path.join(root, 'authoring-workspace.css'), 'utf8');
-  report.source = Object.fromEntries(['index.html', 'sam-image-tools.css', 'authoring-workspace.css'].map(file => [file, createHash('sha256').update(fs.readFileSync(path.join(root, file))).digest('hex')]));
+  const samCss = fs.readFileSync(path.join(root, 'src/sam-image-tools.css'), 'utf8');
+  const workspaceCss = fs.readFileSync(path.join(root, 'src/authoring-workspace.css'), 'utf8');
+  report.source = Object.fromEntries(['index.html', 'src/sam-image-tools.css', 'src/authoring-workspace.css'].map(file => [file, createHash('sha256').update(fs.readFileSync(path.join(root, file))).digest('hex')]));
   report.phase = 'import-playwright'; saveReport();
   const { chromium } = await import(process.env.PLAYWRIGHT_MODULE);
   report.phase = 'browser-launch'; saveReport();
@@ -30,7 +30,7 @@ try {
   const page = await browser.newPage();
   page.setDefaultTimeout(0);
   report.phase = 'clipping-contract'; saveReport();
-  const checksModule = `data:text/javascript;base64,${fs.readFileSync(path.join(root, 'sam-image-witness-checks.js')).toString('base64')}`;
+  const checksModule = `data:text/javascript;base64,${fs.readFileSync(path.join(root, 'src/sam-image-witness-checks.js')).toString('base64')}`;
   await page.setContent('<div style="position:fixed;top:42px;left:10px;width:120px;height:80px;overflow:hidden"><button id="clipped" style="position:absolute;top:-14px;width:100px;height:30px">Clipped</button></div><button id="covered" style="position:fixed;top:160px;left:10px;width:100px;height:30px">Covered</button><div style="position:fixed;top:160px;left:10px;width:100px;height:30px;z-index:10;background:black"></div><button id="visible" style="position:fixed;top:240px;left:10px;width:100px;height:30px">Visible</button>');
   const visibility = await page.evaluate(async address => {
     const { samControlIsFullyVisible } = await import(address);

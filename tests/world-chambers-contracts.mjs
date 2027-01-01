@@ -31,8 +31,8 @@ assert.match(previewBenchDocs, /preview_bench_payload_root/, 'Preview Bench adap
 assert.match(previewBenchDocs, /source owns payload semantics/i, 'Preview Bench adapter docs preserve source-lane ownership');
 assert.match(previewBenchDocs, /Kaminos owns host display/i, 'Preview Bench adapter docs preserve Kaminos host ownership');
 
-const corePath = join(root, 'world-chambers-core.js');
-assert.ok(existsSync(corePath), 'world-chambers-core.js exists');
+const corePath = join(root, 'src/world-chambers-core.js');
+assert.ok(existsSync(corePath), 'src/world-chambers-core.js exists');
 
 const coreSource = readFileSync(corePath, 'utf8');
 assert.match(coreSource, /kaminos\.world-chambers\.registry\.v0/, 'world chamber registry names a stable schema');
@@ -73,7 +73,7 @@ const {
   normalizeWorldChamberReceipt,
   selectLermsPreviewTimelineFrame,
   worldChamberDebugState,
-} = await import('../world-chambers-core.js');
+} = await import('../src/world-chambers-core.js');
 
 assert.equal(WORLD_CHAMBER_REGISTRY_SCHEMA, 'kaminos.world-chambers.registry.v0');
 assert.equal(WORLD_CHAMBER_DESCRIPTOR_SCHEMA, 'kaminos.world-chamber.descriptor.v0');
@@ -653,7 +653,7 @@ assert.throws(
   'failed composer witness cannot be displayed as chamber evidence',
 );
 
-const witnessPath = join(root, 'scene-object-witness.mjs');
+const witnessPath = join(root, 'tools/scene-object-witness.mjs');
 const witness = readFileSync(witnessPath, 'utf8');
 assert.match(witness, /world-chambers-lerms-underhill/, 'scene witness exposes the LERMS Underhill world chamber scenario');
 assert.match(witness, /world-chambers-lerms-underhill-receipt-url/, 'scene witness exposes the external receipt URL world chamber scenario');

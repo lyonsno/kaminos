@@ -1,6 +1,6 @@
 // kaminos-test: node
 import test from 'node:test';import assert from 'node:assert/strict';
-import * as browse from '../authoring-browse-layout.mjs';
+import * as browse from '../src/authoring-browse-layout.mjs';
 const {friendlyAssetTitle,thumbnailDistance}=browse;
 
 test('generated names read as what they are, with the model as a badge',()=>{
@@ -31,7 +31,7 @@ test('mesh thumbnails frame the object box, not its bounding sphere',()=>{
 // selection is asynchronous; the click target, not a previous selection, wins.
 test('double-click waits for clicked image selection and does not add the previous mesh',async()=>{
  const {readFile}=await import('node:fs/promises');
- const source=await readFile(new URL('../authoring-browse-layout.mjs',import.meta.url),'utf8');
+ const source=await readFile(new URL('../src/authoring-browse-layout.mjs',import.meta.url),'utf8');
  const code=source.slice(source.indexOf("  byId('asset-entries').addEventListener('dblclick'"),source.indexOf('\n  function render('));
  let action,finish,selected={kind:'mesh',source:'/old.glb'},added=0;const opened=[];
  const image={kind:'image',source:'/new.png'},gate=new Promise(resolve=>finish=resolve);

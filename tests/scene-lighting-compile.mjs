@@ -1,6 +1,6 @@
 // kaminos-test: node
 import assert from 'node:assert/strict';
-import {compileSceneLighting} from '../scene-lighting-compile.mjs';
+import {compileSceneLighting} from '../src/scene-lighting-compile.mjs';
 import {TSL} from '../lib/three.webgpu.js';
 const initial={target:{screen:true},mrt:{screen:true},contextNode:TSL.context({base:1}),transparent:true,opaque:false,autoClear:false};
 const renderer={...initial,getRenderTarget(){return this.target;},getMRT(){return this.mrt;},setRenderTarget(v){this.target=v;},setMRT(v){this.mrt=v;}};
@@ -122,6 +122,37 @@ await assert.rejects(compileSceneLighting(renderer,[pass],{live:true}),/pending 
 assert.equal(committed,1);assert.equal(discarded,1);
 console.log('PASS live preparation restores drawing context at yields and promotes only complete lighting');
 
+// Simulate a worker where a scheduler.yield continuation outranks pending
+// frame messages. Exercise the default wait used between actual build stages.
+{
+  const savedSelf=globalThis.self,savedScheduler=globalThis.scheduler;
+  try{
+    globalThis.self=globalThis;
+    for(const hasTasks of [true,false]){
+      const order=[];
+      globalThis.scheduler={yield:()=>Promise.resolve()};
+      if(hasTasks)globalThis.scheduler.postTask=fn=>new Promise(resolve=>setTimeout(()=>resolve(fn()),0));
+      const host={...renderer,async compileAsync(s,c,target,options){
+        const frame=new Promise(resolve=>setTimeout(()=>{
+          order.push('frame');
+          resolve([this.target,this.mrt,this.contextNode,c.layers.mask,s.overrideMaterial]);
+        },0));
+        await options.yieldToMain();
+        order.push('build');
+        assert.equal(this.target,pass.renderTarget);
+        assert.deepEqual(await frame,[initial.target,initial.mrt,initial.contextNode,1,null],
+          'queued frame must see the active scene during graph construction');
+      }};
+      await compileSceneLighting(host,[pass],{live:true});
+      assert.deepEqual(order,['frame','build']);
+    }
+  }finally{
+    if(savedSelf===undefined)delete globalThis.self;else globalThis.self=savedSelf;
+    if(savedScheduler===undefined)delete globalThis.scheduler;else globalThis.scheduler=savedScheduler;
+  }
+}
+console.log('PASS live build admits a queued frame before the next stage');
+
 // Exercise the effective renderer API, not only the pass-coordinator fake.
 const {WebGPURenderer,Scene,SpotLight}=await import('../lib/three.webgpu.js');
 assert.equal(typeof WebGPURenderer.prototype.beginLightingPreparation,'function','live preparation is an API on the native renderer');
@@ -157,3 +188,28 @@ renderer.compileAsync=async(s,c,target,options)=>{if(++passes===1)await options.
 await compileSceneLighting(renderer,[pass,pass],{live:true,isCurrent:()=>current});
 assert.equal(committed,committedBefore,'superseded topology cannot be promoted');
 assert.equal(discarded,discardedBefore+1,'retire only the superseded candidate');
+
+// Compare preparation with the native PassNode setup and update used below
+// the RenderPipeline fullscreen draw. No GI producer should execute here.
+{
+  const {Scene,PerspectiveCamera,FloatType}=await import('../lib/three.webgpu.js');
+  const prepared=[],drawn=[];
+  const host={...renderer,samples:4,getOutputBufferType:()=>FloatType,
+    getOutputRenderTarget:()=>null,getDrawingBufferSize:size=>size.set(80,60),
+    async compileAsync(s,c,target,options){prepared.push(signature(options.callDepth));},
+    render(){drawn.push(signature(this._callDepth+1));}};
+  const signature=depth=>[depth,host.target.samples,host.target.texture.type,host.mrt?.id,host.contextNode.id];
+  const s=new Scene(),c=new PerspectiveCamera();
+  const pair=[TSL.pass(s,c,{samples:0}),TSL.pass(s,c)];
+  for(const p of pair){
+    p.contextNode=TSL.context({});p.setMRT(TSL.mrt({output:TSL.output}));
+  }
+  const setup=pair[1].setup;
+  pair[1].setup=()=>assert.fail('preparation must not build receiving-pass dependencies');
+  await compileSceneLighting(host,pair);
+  pair[1].setup=setup;
+  host._callDepth=0;
+  for(const p of pair){p.setup({renderer:host});p.updateBefore({renderer:host});}
+  assert.deepEqual(prepared,drawn,'cold preparation must address the first scene draw in both passes');
+  for(const p of pair)p.dispose();
+}

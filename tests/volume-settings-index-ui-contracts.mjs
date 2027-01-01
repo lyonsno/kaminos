@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
-import { volumeSceneReceipt } from '../volume-scene-ontology.mjs';
-import { flamePresetForLocalControls } from '../flame-authoring.mjs';
-import { flamePoseToDomain } from '../scene-flame-emitter.mjs';
-import * as contract from '../volume-settings-preset-contract.mjs';
-import { describeVolumeSettingsPresetProjection, validateVolumeSettingsPresetIndex } from '../volume-settings-preset-contract.mjs';
+import { volumeSceneReceipt } from '../src/volume-scene-ontology.mjs';
+import { flamePresetForLocalControls } from '../src/flame-authoring.mjs';
+import { flamePoseToDomain } from '../src/scene-flame-emitter.mjs';
+import * as contract from '../src/volume-settings-preset-contract.mjs';
+import { describeVolumeSettingsPresetProjection, validateVolumeSettingsPresetIndex } from '../src/volume-settings-preset-contract.mjs';
 
 const source = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
 const refresh = source.match(/async function refreshVolumeSettingsPresetList\([^]*?\n\}/)?.[0];
@@ -212,7 +212,7 @@ for (const broken of [null, {}, [null], [{ ...unavailable, error: '' }], [{ ...u
     setInfo: () => {},
     fetch: async url => {
       fetchedUrls.push(String(url));
-      if (String(url).includes('volume-settings-preset-schema-v2.json')) {
+      if (String(url).includes('schemas/volume-settings-preset-schema-v2.json')) {
         return { ok: true, json: async () => ({ schemaIdentity: 'kaminos-volume-settings-preset-schema-v2' }) };
       }
       return { ok: true, json: async () => ({ presetId: String(url), preset: { domControls: { 'emitter-assay-family': { value: 'hearth' } } } }) };
@@ -229,7 +229,7 @@ for (const broken of [null, {}, [null], [{ ...unavailable, error: '' }], [{ ...u
     `${loadBasinFn}\n(async () => { await loadAuthoredFlameBasin('kiln-hero'); await loadAuthoredFlameBasin('bowl-wisp'); })()`,
     context,
   );
-  const schemaFetches = fetchedUrls.filter(url => url.includes('volume-settings-preset-schema-v2.json'));
+  const schemaFetches = fetchedUrls.filter(url => url.includes('schemas/volume-settings-preset-schema-v2.json'));
   assert.equal(schemaFetches.length, 1, 'basin switches must reuse the loaded preset schema');
   assert.deepEqual(loadedReceipts, ['kiln-hero', 'bowl-wisp'], 'each basin switch loads and validates its requested preset');
 }

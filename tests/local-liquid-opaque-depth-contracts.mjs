@@ -3,12 +3,12 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {runInNewContext} from 'node:vm';
 import * as THREE from '../lib/three.webgpu.js';
-import {styleHelperLines} from '../scene-helper-lines.mjs';
+import {styleHelperLines} from '../src/scene-helper-lines.mjs';
 
 // Exercise the actual host draw callback against the editor's actual wide-line
 // carrier. Replacing its specialized vertex shader draws an unrelated solid
 // triangle, so it must never become an opaque scene-depth contributor.
-const source=readFileSync(new URL('../local-liquid-host.mjs',import.meta.url),'utf8');
+const source=readFileSync(new URL('../src/local-liquid-host.mjs',import.meta.url),'utf8');
 const start=source.indexOf('      renderer.setRenderObjectFunction((...args)=>{');
 const end=source.indexOf('      renderer.setClearColor',start);
 assert.ok(start>=0&&end>start);

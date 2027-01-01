@@ -1,6 +1,6 @@
 // kaminos-test: node
 import assert from 'node:assert/strict';
-import {organizeFireRenderingPanel} from '../fire-rendering-panel.mjs';
+import {organizeFireRenderingPanel} from '../src/fire-rendering-panel.mjs';
 class Element {
   constructor(){this.children=[];this.hidden=false;}
   append(...nodes){for(const node of nodes){if(node.parentElement)node.parentElement.children=node.parentElement.children.filter(v=>v!==node);this.children.push(node);node.parentElement=this;}}

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { buildTriangleVisibility } from '../scene-light-visibility.mjs';
+import { buildTriangleVisibility } from '../src/scene-light-visibility.mjs';
 
 const tri = (z, identity, materialIndex = 0) => ({
   a: [-1, -1, z], b: [1, -1, z], c: [0, 1, z], materialIndex, identity,

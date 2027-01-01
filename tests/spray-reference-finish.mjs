@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {deposit,cure,scoreSegment,sample} from '../experiments/coating-peel/spray-cure.mjs';
 import {referenceSource} from '../experiments/coating-peel/spray-reference.mjs';
-import {SurfaceTeacher} from '../surface-teacher.mjs';
+import {SurfaceTeacher} from '../src/surface-teacher.mjs';
 import {withKaminosGpu} from '../tools/shader-herder.mjs';
 
 const surface=cure(deposit(34),'long');

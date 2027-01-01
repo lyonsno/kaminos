@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
-import {fireAtBoot} from '../fire-boot.mjs';
+import {fireAtBoot} from '../src/fire-boot.mjs';
 import {readFileSync} from 'node:fs';
 const source=readFileSync(new URL('../index.html',import.meta.url),'utf8');
 const start=source.indexOf('  const startupSceneRedirect ='),admissionEnd=source.indexOf('let startupSceneAdmitted',start);

@@ -3,8 +3,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {BoxGeometry, Mesh, MeshBasicMaterial, PerspectiveCamera, Vector3, DoubleSide} from '../lib/three.webgpu.js';
 
-const feature = await import('../surface-view-pair.mjs').catch(e => {
-  if (e.code !== 'ERR_MODULE_NOT_FOUND' || !e.url?.endsWith('/surface-view-pair.mjs')) throw e;
+const feature = await import('../src/surface-view-pair.mjs').catch(e => {
+  if (e.code !== 'ERR_MODULE_NOT_FOUND' || !e.url?.endsWith('/src/surface-view-pair.mjs')) throw e;
   return {};
 });
 function setup() {

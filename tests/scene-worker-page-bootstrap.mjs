@@ -1,7 +1,7 @@
 // kaminos-test: node
 import test from 'node:test';
 import assert from 'node:assert/strict';
-const module=await import('../scene-worker-page-bootstrap.mjs').catch(error=>{if(error.code!=='ERR_MODULE_NOT_FOUND')throw error;return {};});
+const module=await import('../src/scene-worker-page-bootstrap.mjs').catch(error=>{if(error.code!=='ERR_MODULE_NOT_FOUND')throw error;return {};});
 test('a worker initialize acknowledgement cannot impersonate applied saved scene or preferences',()=>{
  assert.equal(typeof module.assertSceneWorkerStartup,'function');
  assert.throws(()=>module.assertSceneWorkerStartup({}, {admission:{sceneFile:'one.kaminos.json',body:new Blob(['{}'])}}),/saved scene/);
@@ -13,24 +13,25 @@ test('a worker initialize acknowledgement cannot impersonate applied saved scene
  assert.doesNotThrow(()=>module.assertSceneWorkerStartup({output:{initialized:true}},{admission,preferences:{},ui:{initialization:{sceneApplied:true,preferencesApplied:true}}}));
 });
 import * as THREE from '../lib/three.core.js';
-function fixture({retireFailure=false,sceneInput={data:{camera:{position:[1,2,3],target:[0,1,0]}}},preferences={schema:'kaminos.preferences.v1',navigationInput:'mouse'},href='http://localhost/?scene_worker=1'}={}){
+function fixture({badge,retireFailure=false,sceneInput={data:{camera:{position:[1,2,3],target:[0,1,0]}}},preferences={schema:'kaminos.preferences.v1',navigationInput:'mouse'},href='http://localhost/?scene_worker=1'}={}){
  const elements=new Map(),listeners=new Map();
  const element=()=>({style:{},dataset:{},events:new Map(),getBoundingClientRect:()=>({left:10,top:20,width:80,height:40}),classList:{toggle(){}},addEventListener(type,handler){this.events.set(type,handler);},removeEventListener(type){this.events.delete(type);},blur(){},remove(){elements.delete(this.id);}});
  const viewport={clientWidth:80,clientHeight:40,appendChild(node){elements.set(node.id,node);}};
  elements.set('viewport',viewport);elements.set('navigation-input-mode',element());elements.set('navigation-hint',element());
+ if(badge)elements.set('worker-first-draw',badge);
  const document={getElementById:id=>elements.get(id),createElement:element};
  const window={devicePixelRatio:2,location:{href,search:new URL(href).search,hash:new URL(href).hash},navigator:{platform:'MacIntel'},localStorage:{getItem(){return null;},setItem(){}},
   addEventListener:(key,fn)=>listeners.set(key,fn),removeEventListener:key=>listeners.delete(key)};
- let input,disposed=0,navDisposed=0,config,framed;const requests=[];
+ let input,disposed=0,navDisposed=0,config,framed,drawnCamera=null;const requests=[];
  const instance=module.mountSceneWorkerPage({document,window,THREE,admission:sceneInput,preferences,readFlameControls:()=>({resolution:16}),
   createControls:camera=>({target:new THREE.Vector3(),update(){camera.lookAt(this.target);},dispose(){disposed++;}}),
   installNavigation:value=>{input=value;return {state:()=>({inputMode:value.inputMode()}),dispose(){navDisposed++;}};},frameBox:box=>{framed={min:box.min.toArray(),max:box.max.toArray()};return true;},
-  createPage:value=>{config=value;return {request:(name,input)=>{requests.push({name,input});return {completion:Promise.resolve({output:{}})};},start:()=>Promise.resolve({output:{initialized:true}}),read:()=>({phase:'active'}),holdFrames(){},
+  createPage:value=>{config=value;return {readDrawnView:()=>drawnCamera&&{camera:drawnCamera},request:(name,input)=>{requests.push({name,input});return {completion:Promise.resolve({output:{}})};},start:()=>Promise.resolve({output:{initialized:true}}),read:()=>({phase:'active'}),holdFrames(){},
    retire:async()=>{if(retireFailure){retireFailure=false;throw Error('GPU still held');}return {output:{retired:true}};}};}});
- return {instance,elements,listeners,input,config,requests,framed:()=>framed,disposed:()=>({controls:disposed,navigation:navDisposed})};
+ return {instance,elements,listeners,input,config,requests,draw:()=>{drawnCamera=config.readCamera();},framed:()=>framed,disposed:()=>({controls:disposed,navigation:navDisposed})};
 }
 test('actual mount captures saved camera and clock inputs without creating a page renderer or scene copy',async()=>{
- const f=fixture();assert.equal(f.elements.size,5);assert.equal(f.config.entryUrl,'/scene-worker.entry.bundle.mjs');
+ const f=fixture();assert.equal(f.elements.size,5);assert.equal(f.config.entryUrl,'/src/scene-worker.entry.bundle.mjs');
  assert.deepEqual(f.config.initializePayload.camera.position,[1,2,3]);assert.deepEqual(f.config.initializePayload.camera.target,[0,1,0]);
  assert.equal(f.input.inputMode(),'mouse');assert.deepEqual(f.input.roots(),[]);
  f.config.beforeFrame();assert.equal(f.config.readCamera().aspect,2);
@@ -83,11 +84,13 @@ test('document camera adoption reaches the next actual page snapshot without pin
  const before=f.config.readCamera();assert.throws(()=>f.config.applyUi({camera:{...agentView,target:agentView.position}}),/view/);assert.deepEqual(f.config.readCamera(),before);await f.instance.retire();
 });
 
-test('actual page mount sends click geometry and its current camera, while drags and touch do not select',async()=>{
+test('actual page mount picks from the drawn camera while navigation is ahead and ignores drags and touch',async()=>{
  const f=fixture(),canvas=f.instance.canvases.scene;
  try{
   assert.equal(typeof canvas.events.get('pointerdown'),'function','worker page must capture click intent');assert.equal(typeof canvas.events.get('pointerup'),'function');
-  const down=canvas.events.get('pointerdown'),up=canvas.events.get('pointerup');down({button:0,pointerId:1,pointerType:'mouse',clientX:50,clientY:40});up({button:0,pointerId:1,pointerType:'mouse',clientX:50,clientY:40,shiftKey:true});await Promise.resolve();
+  const down=canvas.events.get('pointerdown'),up=canvas.events.get('pointerup');
+  f.draw();f.instance.camera.position.set(4,5,6);
+  down({button:0,pointerId:1,pointerType:'mouse',clientX:50,clientY:40});up({button:0,pointerId:1,pointerType:'mouse',clientX:50,clientY:40,shiftKey:true});await Promise.resolve();
   assert.equal(f.requests.length,1);assert.equal(f.requests[0].name,'scene.pick');assert.deepEqual(f.requests[0].input.ndc,{x:0,y:0});assert.deepEqual(f.requests[0].input.viewport,{width:80,height:40});assert.equal(f.requests[0].input.extend,true);assert.deepEqual(f.requests[0].input.camera.position,[1,2,3]);
   down({button:0,pointerId:2,pointerType:'mouse',clientX:50,clientY:40});up({button:0,pointerId:2,pointerType:'mouse',clientX:60,clientY:40});
   down({button:0,pointerId:3,pointerType:'touch',clientX:50,clientY:40});up({button:0,pointerId:3,pointerType:'touch',clientX:50,clientY:40});assert.equal(f.requests.length,1);
@@ -103,4 +106,14 @@ test('Frame Selected includes live domain bounds even when its outline is hidden
   f.config.applyUi({domainGuide:{...guide,max:[3,10,5]},selection:{ids:['mesh','flame-field'],activeId:'mesh'},selectionBounds:{min:[-2,3,3],max:[2,4,5]}});
   assert.ok(f.instance.frameSelected());assert.deepEqual(f.framed(),{min:[-2,2,3],max:[3,10,5]});
  }finally{await f.instance.retire();}
+});
+
+test('the editor stays accessible while the first scene draw is pending and clears feedback on hold',async()=>{
+ const badge={hidden:true},f=fixture({badge});
+ f.config.onPhase('active');assert.equal(badge.hidden,false);
+ f.config.onPhase('held');assert.equal(badge.hidden,true);
+ f.config.onPhase('active');assert.equal(badge.hidden,false);
+ f.config.onFirstDraw();assert.equal(badge.hidden,true);
+ f.config.onPhase('held');f.config.onPhase('active');assert.equal(badge.hidden,true);
+ await f.instance.retire();
 });

@@ -1,6 +1,6 @@
 // kaminos-test: node
 import assert from 'node:assert/strict';
-import {createSceneSimulationActivity} from '../scene-simulation-activity.mjs';
+import {createSceneSimulationActivity} from '../src/scene-simulation-activity.mjs';
 // Baseline acceptance: losing the composed field retires a currently active
 // borrowed runtime, even when no GPU initialization remains pending.
 let active=true,current;
@@ -9,7 +9,7 @@ const sync=createSceneSimulationActivity({prototype:()=>current,wanted:()=>!!cur
 await sync();current=null;await sync();
 assert.equal(active,false,'Removing the feature must deactivate its formerly admitted runtime');
 
-const {createAuthoredFlameFeature}=await import('../authored-flame-feature.mjs');
+const {createAuthoredFlameFeature}=await import('../src/authored-flame-feature.mjs');
 {
  let active=false,finish,visible=true;const calls=[];
  const runtime={isActive:()=>active,setActive:value=>{calls.push(value);if(!value){active=false;return Promise.resolve();}return new Promise(resolve=>{finish=()=>{active=true;resolve();};});},dispose(){throw Error('Borrowed runtime must survive scene retirement');}};

@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {withKaminosGpu,evalWgslBatch} from '../tools/shader-herder.mjs';
-import {createIntegralReconstruction,INTEGRAL_FILTER_FUNCTIONS_WGSL} from '../volume-integral-reconstruction.mjs';
+import {createIntegralReconstruction,INTEGRAL_FILTER_FUNCTIONS_WGSL} from '../src/volume-integral-reconstruction.mjs';
 
 test('production uncertainty and rejection functions distinguish stability, noise and motion',async()=>{
   await withKaminosGpu(async ctx=>{

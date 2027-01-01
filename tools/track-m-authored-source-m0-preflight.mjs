@@ -5,10 +5,10 @@ import { dirname, resolve } from 'node:path';
 
 import {
   buildTrackMEvidencePlan,
-} from '../track-m-evidence-bundle-core.mjs';
+} from './track-m-evidence-bundle-core.mjs';
 import {
   validateTrackMAuthoredSourceM0Preflight,
-} from '../track-m-authored-source-m0-preflight.mjs';
+} from '../src/track-m-authored-source-m0-preflight.mjs';
 
 const REPORT_SCHEMA = 'kaminos.track-m-authored-source-m0-preflight-report.v0';
 

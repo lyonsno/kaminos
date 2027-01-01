@@ -3,10 +3,10 @@ import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import {sceneContext} from './helpers/scene-context.mjs';
 import {readFileSync} from 'node:fs';
-import {defaultLocalLiquidSetup, normalizeLocalLiquidSetup} from '../local-liquid-setup.mjs';
-import {buildSceneDocument, planSceneRestore} from '../scene-persistence-core.js';
-import {loadFingerFluidRuntime} from '../finger-fluid-feature.mjs';
-import {createAuthoredWaterFeature} from '../authored-water-feature.mjs';
+import {defaultLocalLiquidSetup, normalizeLocalLiquidSetup} from '../src/local-liquid-setup.mjs';
+import {buildSceneDocument, planSceneRestore} from '../src/scene-persistence-core.js';
+import {loadFingerFluidRuntime} from '../src/finger-fluid-feature.mjs';
+import {createAuthoredWaterFeature} from '../src/authored-water-feature.mjs';
 
 const html=readFileSync(new URL('../index.html',import.meta.url),'utf8');
 async function harness() {
@@ -78,7 +78,7 @@ test('a superseded restart cannot publish success into a later scene',async()=>{
 });
 
 test('performance evidence rejects fallback, unchanged solver work, false pause and unsaved budget',()=>{
-  const source=readFileSync(new URL('../scene-object-witness.mjs',import.meta.url),'utf8');
+  const source=readFileSync(new URL('../tools/scene-object-witness.mjs',import.meta.url),'utf8');
   const start=source.indexOf('function assertLocalLiquidPerformanceEvidence(');
   const end=source.indexOf('\nasync function runLocalLiquidPerformanceScenario',start);
   assert.ok(start>=0 && end>start);

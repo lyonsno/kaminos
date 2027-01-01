@@ -1,8 +1,8 @@
 // kaminos-test: node
 import {sceneContext,runInSceneContext} from './helpers/scene-context.mjs';
 import test from 'node:test';import assert from 'node:assert/strict';import vm from 'node:vm';import{readFileSync}from'node:fs';
-import{flamePoseToDomain,flamePoseInDomain,effectiveFlameDomainControls,defaultFlameEmitterPose}from'../scene-flame-emitter.mjs';
-import{applyVolumeEmitterFamilyRuntime,resolveVolumeCoreEmitterSource}from'../volume-emitter-runtime.mjs';
+import{flamePoseToDomain,flamePoseInDomain,effectiveFlameDomainControls,defaultFlameEmitterPose}from'../src/scene-flame-emitter.mjs';
+import{applyVolumeEmitterFamilyRuntime,resolveVolumeCoreEmitterSource}from'../src/volume-emitter-runtime.mjs';
 const html=readFileSync(process.env.KAMINOS_POSE_UI_SOURCE || new URL('../index.html',import.meta.url),'utf8');
 test('moving the immersed source refreshes only its centre/aim labels',()=>{
  const elements=new Map([['emitter-assay-family',{value:'ring'}]]);for(const suffix of ['centre-x','centre-y','centre-z','yaw','pitch']){elements.set('volume-immersed-'+suffix,{id:'volume-immersed-'+suffix,value:'0'});elements.set('volume-immersed-'+suffix+'-val',{textContent:'old'});}

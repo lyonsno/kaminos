@@ -22,7 +22,7 @@ stage('dependencies');
 try{
   const {Color}=await import('three');
   const {withKaminosGpu}=await import('./shader-herder.mjs');
-  const {SurfaceTeacher}=await import('../surface-teacher.mjs');
+  const {SurfaceTeacher}=await import('../src/surface-teacher.mjs');
   const {assetRays,imported,probe,sha,verify,verifyAddresses,checkControl}=await import('./secondary-address.mjs');
   const {peelHistory}=await import('../experiments/coating-peel/source.mjs');
   const {cure,deposit,scoreSegment}=await import('../experiments/coating-peel/spray-cure.mjs');

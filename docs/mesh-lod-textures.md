@@ -73,7 +73,7 @@ the offline CLI can retry. A machine without Greenroom keeps its existing
 local offline runner. Raw job/state reports are under the chosen mesh store's
 `.lod-prepare-reports/` directory.
 
-`prepareMeshTextureLevels` in `lod-texture-generation.mjs` prepares appearance for
+`prepareMeshTextureLevels` in `src/lod-texture-generation.mjs` prepares appearance for
 stored geometry. `prepareGenerationLevels` invokes it after publishing new mesh
 levels by default; `textureLevels:false` requests geometry preparation alone.
 The existing completion route and the offline appearance tool can be used
@@ -99,7 +99,7 @@ checks that the calculated tangent basis matches the original basis. Smaller
 variants filter base color in linear light and average/renormalize normal
 vectors. Original source images are resized directly for the hero. The supported
 baking route is the existing embedded PNG/PBR route; compressed loader support
-remains separately owned by `asset-texture-support.mjs`.
+remains separately owned by `src/asset-texture-support.mjs`.
 
 `POST /api/mesh-lod-textures` takes `source`, `geometry` and `variants`. All files
 must already be stored and digest-correct. The server compares actual accessor

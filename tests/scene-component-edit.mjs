@@ -1,7 +1,7 @@
 // kaminos-test: node
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createSceneComponentEdit} from '../scene-component-edit.mjs';
+import {createSceneComponentEdit} from '../src/scene-component-edit.mjs';
 test('Tab uses an owner component target, changes cancel gestures before switching, and selection loss exits',()=>{
  let selected='skeleton',cancelled=0,entered=0,exited=0;
  const edit=createSceneComponentEdit({selected:()=>selected,cancel:()=>cancelled++,refresh:()=>{}});

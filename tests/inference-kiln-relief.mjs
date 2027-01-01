@@ -1,7 +1,7 @@
 // kaminos-test: node
 import assert from 'node:assert/strict';
-import {createInferenceKiln} from '../inference-kiln.mjs';
-import {resolveBurnableTarget} from '../burnable-target.mjs';
+import {createInferenceKiln} from '../src/inference-kiln.mjs';
+import {resolveBurnableTarget} from '../src/burnable-target.mjs';
 import {Raycaster,Vector3} from '../lib/three.core.js';
 const canvas={getContext:()=>ctx},ctx={measureText:s=>({width:s.length*45}),clearRect(){},fillText(){},getImageData(){
  const {width,height}=canvas,data=new Uint8ClampedArray(width*height*4);

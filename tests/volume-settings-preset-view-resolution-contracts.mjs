@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { VOLUME_SETTINGS_PRESET_VISUAL_VIEWS } from '../volume-settings-preset-contract.mjs';
+import { VOLUME_SETTINGS_PRESET_VISUAL_VIEWS } from '../src/volume-settings-preset-contract.mjs';
 
 const root = join(import.meta.dirname, '..');
 const index = readFileSync(join(root, 'index.html'), 'utf8');

@@ -1,8 +1,8 @@
 // kaminos-test: node
 import assert from 'node:assert/strict';
 import * as THREE from '../lib/three.webgpu.js';
-import {bindResidentLightCoverage} from '../scene-resident-coverage.mjs';
-import {renderFireShadowBatch,renderFireShadowCube} from '../fire-light-field-shadow.mjs';
+import {bindResidentLightCoverage} from '../src/scene-resident-coverage.mjs';
+import {renderFireShadowBatch,renderFireShadowCube} from '../src/fire-light-field-shadow.mjs';
 
 for(const fail of [false,true]){
   const scene=new THREE.Scene(),source=new THREE.MeshStandardNodeMaterial({alphaTest:.5,side:THREE.DoubleSide});

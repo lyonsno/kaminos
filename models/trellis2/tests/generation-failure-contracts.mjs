@@ -5,7 +5,7 @@ import {m} from './generation-input-fixture.js';
 import {createWebGpuInferenceQueue} from '../../../webgpu-inference-kit/src/inference-queue.js';
 const manifest=new TextEncoder().encode(JSON.stringify(m)),sha=Buffer.from(await webcrypto.subtle.digest('SHA-256',manifest)).toString('hex');
 const device={pushErrorScope(){},async popErrorScope(){return null;},addEventListener(){},lost:new Promise(()=>{}),destroy(){}},
-  adapter={info:{vendor:'apple',description:'Apple M4 Max',isFallbackAdapter:false},
+  adapter={features:new Set(['shader-f16']),info:{vendor:'apple',description:'Apple M4 Max',isFallbackAdapter:false},
     limits:{maxStorageBufferBindingSize:4294967292,maxBufferSize:4294967292,maxComputeWorkgroupsPerDimension:65535},async requestDevice(){return device;}};
 Object.defineProperty(globalThis,'navigator',{configurable:true,value:{gpu:{async requestAdapter(){return adapter;}}}});
 globalThis.fetch=async url=>url==='/fixture/manifest.json'?new Response(manifest):new Response('');

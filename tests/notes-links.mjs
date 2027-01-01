@@ -3,8 +3,8 @@
 // through its preset page first (review F2).
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {noteLink, parseRef} from '../notes-core.mjs';
-import {COMPOSITION_SCHEMA, compositionRestoreUrl, forwardCompositionHash} from '../scene-authoring.mjs';
+import {noteLink, parseRef} from '../src/notes-core.mjs';
+import {COMPOSITION_SCHEMA, compositionRestoreUrl, forwardCompositionHash} from '../src/scene-authoring.mjs';
 
 const NOTE = 'kn-aaaaaaaaaaaa';
 const presetId = `vsp-${'a'.repeat(64)}`;

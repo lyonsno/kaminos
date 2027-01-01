@@ -1,7 +1,7 @@
 // kaminos-test: node
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {installOwnerExperimentEntry} from '../owner-experiment-entry.mjs';
+import {installOwnerExperimentEntry} from '../src/owner-experiment-entry.mjs';
 // Observed contribution format; controlled host refuses an authored-water conflict.
 function fixture(){
  const nodes=new Map();const node=key=>{if(!nodes.has(key))nodes.set(key,{value:'',textContent:'',listeners:{},addEventListener(k,f){this.listeners[k]=f;},replaceChildren(){}});return nodes.get(key);};

@@ -69,12 +69,13 @@ function createFixedRangePlanner({
   chunkItems,
   metadata,
   maxPendingRanges = 1,
+  ranges,
 }) {
-  const ranges = [];
+  // The boundary owns this history. Only public snapshots need a detached copy.
   let status = 'active';
   let issuedItems = 0;
   let completedItems = 0;
-  let pendingRanges = [];
+  const pendingRanges = new Map();
   let failure = null;
 
   function snapshot() {
@@ -87,9 +88,9 @@ function createFixedRangePlanner({
       completedItems,
       progress: completedItems / totalItems,
       maxPendingRanges,
-      pendingRangeId: pendingRanges[0]?.rangeId || null,
-      pendingRangeIds: pendingRanges.map(range => range.rangeId),
-      pendingRangeCount: pendingRanges.length,
+      pendingRangeId: pendingRanges.keys().next().value ?? null,
+      pendingRangeIds: [...pendingRanges.keys()],
+      pendingRangeCount: pendingRanges.size,
       rangeCount: ranges.length,
       actualRangeCount: status === 'complete' ? ranges.length : null,
       rangeCountAuthority: status === 'complete' ? 'actual' : 'open-until-completion',
@@ -102,7 +103,7 @@ function createFixedRangePlanner({
     nextRange() {
       if (status === 'failed') throw new Error('failed planner cannot produce another range');
       if (status === 'complete') return null;
-      if (pendingRanges.length >= maxPendingRanges) {
+      if (pendingRanges.size >= maxPendingRanges) {
         throw new Error(
           `pending range capacity ${maxPendingRanges} must retire before another range is issued`,
         );
@@ -131,33 +132,38 @@ function createFixedRangePlanner({
         metadata: clone(metadata),
       });
       issuedItems = pendingRange.itemEnd;
-      pendingRanges.push(pendingRange);
+      pendingRanges.set(pendingRange.rangeId, pendingRange);
       ranges.push({ ...clone(pendingRange), status: 'pending-completion' });
       return pendingRange;
     },
 
+    hasPendingRange(rangeId) {
+      return pendingRanges.has(rangeId);
+    },
+
     completeRange(rangeId, detail = {}) {
-      if (status !== 'active' || pendingRanges.length === 0) {
+      if (status !== 'active' || pendingRanges.size === 0) {
         throw new Error('planner has no active range to complete');
       }
-      const range = pendingRanges[0];
-      if (range.rangeId !== rangeId) {
+      // Retirement is FIFO, so the pending ranges form a contiguous suffix.
+      const range = pendingRanges.get(rangeId);
+      if (range?.rangeIndex !== ranges.length - pendingRanges.size) {
         throw new Error('range does not match the oldest pending planner range');
       }
       completedItems = range.itemEnd;
       status = completedItems === totalItems ? 'complete' : 'active';
-      pendingRanges.shift();
+      pendingRanges.delete(rangeId);
       ranges[range.rangeIndex] = {
         ...ranges[range.rangeIndex],
         ...clone(detail),
         status: 'completed',
       };
-      return snapshot();
+      return { completedItems, status };
     },
 
     failRange(rangeId, phase, error) {
-      if (status !== 'active' || pendingRanges.length === 0) return snapshot();
-      const pendingRange = pendingRanges.find(range => range.rangeId === rangeId);
+      if (status !== 'active' || pendingRanges.size === 0) return;
+      const pendingRange = pendingRanges.get(rangeId);
       if (!pendingRange) throw new Error('range does not match a pending planner range');
       failure = {
         rangeId,
@@ -170,9 +176,8 @@ function createFixedRangePlanner({
         status: 'failed',
         failure: clone(failure),
       };
-      pendingRanges = [];
+      pendingRanges.clear();
       status = 'failed';
-      return snapshot();
     },
 
     snapshot,
@@ -491,22 +496,23 @@ export function createWebGpuCooperativeExecution(input = {}) {
     return decorateError(error, createReport());
   }
 
+  function hasPendingRange(planner, rangeId) {
+    if (planner.hasPendingRange) return planner.hasPendingRange(rangeId);
+    const snapshot = planner.snapshot();
+    return snapshot.pendingRangeId != null && snapshot.pendingRangeId === rangeId;
+  }
+
   function requirePendingRange(boundaryState, range) {
     if (!range || typeof range !== 'object') throw new TypeError('range must be an object');
-    const plannerSnapshot = boundaryState.planner?.snapshot();
-    const pendingRangeIds = plannerSnapshot?.pendingRangeIds
-      || (plannerSnapshot?.pendingRangeId ? [plannerSnapshot.pendingRangeId] : []);
-    if (!pendingRangeIds.includes(range.rangeId)) {
+    if (!hasPendingRange(boundaryState.planner, range.rangeId)) {
       throw new Error(`range ${range.rangeId || '<missing>'} is not pending for ${boundaryState.boundaryId}`);
     }
   }
 
   function completeFixedRange(boundaryState, range, detail) {
-    boundaryState.planner.completeRange(range.rangeId, detail);
-    const plannerSnapshot = boundaryState.planner.snapshot();
-    boundaryState.completedItems = plannerSnapshot.completedItems;
-    boundaryState.ranges = plannerSnapshot.ranges;
-    boundaryState.status = plannerSnapshot.status === 'complete' ? 'complete' : 'active';
+    const result = boundaryState.planner.completeRange(range.rangeId, detail);
+    boundaryState.completedItems = result.completedItems;
+    boundaryState.status = result.status;
   }
 
   function completeAdaptiveRange(boundaryState, range, observedDurationMs) {
@@ -522,16 +528,13 @@ export function createWebGpuCooperativeExecution(input = {}) {
   }
 
   function failRange(boundaryState, range, phase, error) {
-    const plannerSnapshot = boundaryState.planner?.snapshot();
-    const pendingRangeIds = plannerSnapshot?.pendingRangeIds
-      || (plannerSnapshot?.pendingRangeId ? [plannerSnapshot.pendingRangeId] : []);
-    if (pendingRangeIds.includes(range?.rangeId)) {
-      if (boundaryState.boundary.chunking.mode === 'adaptive' && schedulingMode === 'cooperative') {
-        boundaryState.planner.failRange({ rangeId: range.rangeId, phase, error });
-      } else {
-        boundaryState.planner.failRange(range.rangeId, phase, error);
-      }
-      boundaryState.ranges = boundaryState.planner.snapshot().ranges;
+    const { planner } = boundaryState;
+    if (!planner || !hasPendingRange(planner, range?.rangeId)) return;
+    if (planner.hasPendingRange) {
+      planner.failRange(range.rangeId, phase, error);
+    } else {
+      planner.failRange({ rangeId: range.rangeId, phase, error });
+      boundaryState.ranges = planner.snapshot().ranges;
     }
   }
 
@@ -562,6 +565,7 @@ export function createWebGpuCooperativeExecution(input = {}) {
       : definition.boundary.chunking.chunkItems;
     return createFixedRangePlanner({
       plannerId,
+      ranges: boundaryState.ranges,
       unit: definition.boundary.unit,
       totalItems,
       chunkItems,
@@ -753,7 +757,9 @@ export function createWebGpuCooperativeExecution(input = {}) {
         checkCancellation();
         const range = boundaryState.planner.nextRange();
         if (range) {
-          boundaryState.ranges = boundaryState.planner.snapshot().ranges;
+          if (!boundaryState.planner.hasPendingRange) {
+            boundaryState.ranges = boundaryState.planner.snapshot().ranges;
+          }
           state.currentPhaseId = definition.phase.phaseId;
           state.currentBoundaryId = boundaryId;
         }

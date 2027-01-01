@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {restrictPressureReference} from '../volume-pressure-resolution.mjs';
+import {restrictPressureReference} from '../src/volume-pressure-resolution.mjs';
 export function validateGridTransferSignal(signal,{scenarios=['affine','open-lower-solid']}={}){
  assert.equal(signal.adapter?.vendor,'apple','native Apple adapter required');assert.equal(signal.validation,null);assert.deepEqual(signal.errors,[]);
  const required=scenarios.flatMap(s=>(s==='affine'?[6,7,12,15]:[15]).flatMap(t=>['velocity','pressure'].map(k=>[s,k,t].join(':'))));

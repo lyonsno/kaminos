@@ -5,7 +5,7 @@ import path from 'node:path';
 import {pathToFileURL} from 'node:url';
 import assert from 'node:assert/strict';
 import {withKaminosGpu} from './shader-herder.mjs';
-import {SurfaceTeacher} from '../surface-teacher.mjs';
+import {SurfaceTeacher} from '../src/surface-teacher.mjs';
 import {sprayTrainingQuery} from './spray-training.mjs';
 import {deposit,cure,width,length} from '../experiments/coating-peel/spray-cure.mjs';
 import {bluePanel,sheetField,sheetChannels,atAddress,patchField,directionalInputs,stations,spacing} from '../experiments/coating-peel/blue-panel.mjs';

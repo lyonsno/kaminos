@@ -3,7 +3,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
-import {createLogGasSourceGpu} from '../live-log-gas-source.mjs';
+import {createLogGasSourceGpu} from '../src/live-log-gas-source.mjs';
 globalThis.GPUBufferUsage={STORAGE:128,COPY_DST:8,UNIFORM:64};
 globalThis.GPUTextureUsage={STORAGE_BINDING:8,TEXTURE_BINDING:4,COPY_DST:2};
 
@@ -25,7 +25,7 @@ test('gas source clears every tick, resets its texture, and owns no GPU device',
 });
 
 test('actual fluid registration rejects incompatible source lifetimes and rebinds before detach',()=>{
-  const source=readFileSync(new URL('../volume-core.js',import.meta.url),'utf8');
+  const source=readFileSync(new URL('../src/volume-core.js',import.meta.url),'utf8');
   const start=source.indexOf('    bindGpuThermalConsumer(consumer){'),end=source.indexOf('    thermalConsumerState:',start);
   const device={},rebinds=[];
   const context={device,gridSize:32,gridHeight:32,gpuThermalConsumer:null,controlsSnapshot:{},

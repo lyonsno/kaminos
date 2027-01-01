@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {softenEmissionReference} from '../scene-source-softening.mjs';
+import {softenEmissionReference} from '../src/scene-source-softening.mjs';
 import {assertSofteningGpuSignal} from './scene-source-softening-gpu-evidence.mjs';
 // Synthetic signal tests validator policy only; native execution evidence is separate.
 const signal={validation:null,errors:[],losses:[],rows:['empty','plane','reversed'].map(name=>{

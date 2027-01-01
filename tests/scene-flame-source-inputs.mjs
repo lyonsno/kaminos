@@ -1,7 +1,7 @@
 // kaminos-test: node
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import * as source from '../scene-fire-domain.mjs';
+import * as source from '../src/scene-fire-domain.mjs';
 const d=(value,param)=>({value,...(param?{param}:{}),rawValue:String(value)});
 const record=(id,x,fuel)=>({id,type:'flame-emitter',source:'kaminos:analytic-flame',transform:{position:[x,.5,0],rotation:[0,0,0],scale:[1,1,1]},emission:{domainId:'flame-field',settings:{'volume-immersed-fuel':d(fuel),'volume-immersed-radius':d(.1),'volume-emitter-shear-width':d(2,'volume_emitter_shear_width_cells'),'volume-emitter-source-law':d('immersed-source')}}});
 test('per-object source descriptors become independent domain-space inputs without changing shared controls',()=>{

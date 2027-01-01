@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import experiment from '../experiments/fire-shadow-sampling.experiment.mjs';
 import * as shadowSettings from '../experiments/fire-shadow-sampling.experiment.mjs';
-import {openExperiment} from '../workbench-experiments.mjs';
+import {openExperiment} from '../src/workbench-experiments.mjs';
 let state={shadowSampling:'fixed',shadowSoftness:1,pointCount:1,shadows:[]},callback,removed=0,disposed=0,redraws=0;
 const win={__kaminosSceneRadiance:{debugState:()=>({...state}),setShadowSampling:value=>state.shadowSampling=value,setShadowSoftness:value=>state.shadowSoftness=value},kaminosSceneGIDebugState:()=>({gain:10})};
 const session={onFrame:fn=>{callback=fn;return()=>removed++;},redraw:()=>redraws++,dispose:async()=>disposed++};

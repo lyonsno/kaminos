@@ -1,4 +1,4 @@
-import {FINE_COVERAGE_FIELDS} from '../volume-fine-coverage-controls.mjs';
+import {FINE_COVERAGE_FIELDS} from '../src/volume-fine-coverage-controls.mjs';
 import {Group,LineSegments,EdgesGeometry,BoxGeometry,LineBasicMaterial,BufferGeometry,Float32BufferAttribute} from '../lib/three.core.js';
 export default {
  id:'material-hierarchy',title:'Adaptive fire material',

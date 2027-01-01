@@ -6,10 +6,10 @@ import { join } from 'node:path';
 
 import {
   validateFingerFluidAnalyticCarrierWitnessReport,
-} from '../finger-fluid-analytic-carrier-witness-contract.js';
+} from '../src/finger-fluid-analytic-carrier-witness-contract.js';
 
 const witnessSource = await readFile(
-  new URL('../finger-fluid-analytic-carrier-witness.mjs', import.meta.url),
+  new URL('../tools/finger-fluid-analytic-carrier-witness.mjs', import.meta.url),
   'utf8',
 );
 assert.match(
@@ -63,7 +63,7 @@ const baseReport = {
   effectiveUrl: 'http://127.0.0.1:48220/index.html?kaminos_finger_fluid_bench=1',
   servedSourceIdentity: {
     'index.html': { exactLocalMatch: true },
-    'finger-fluid-webgpu-core.js': { exactLocalMatch: true },
+    'src/finger-fluid-webgpu-core.js': { exactLocalMatch: true },
   },
   backend: {
     solver: 'webgpu_compute',
@@ -256,7 +256,7 @@ const failureWitnessDir = await mkdtemp(join(tmpdir(), 'kaminos-analytic-carrier
 try {
   const failureReportPath = join(failureWitnessDir, 'report.json');
   const failureRun = spawnSync(process.execPath, [
-    new URL('../finger-fluid-analytic-carrier-witness.mjs', import.meta.url).pathname,
+    new URL('../tools/finger-fluid-analytic-carrier-witness.mjs', import.meta.url).pathname,
     '--url',
     'http://127.0.0.1:48220/index.html?kaminos_finger_fluid_bench=1'
       + '&finger_fluid_truth_scene=live_hand_inlets'
@@ -292,7 +292,7 @@ const malformedUrlWitnessDir = await mkdtemp(
 try {
   const malformedUrlReportPath = join(malformedUrlWitnessDir, 'report.json');
   const malformedUrlRun = spawnSync(process.execPath, [
-    new URL('../finger-fluid-analytic-carrier-witness.mjs', import.meta.url).pathname,
+    new URL('../tools/finger-fluid-analytic-carrier-witness.mjs', import.meta.url).pathname,
     '--url',
     'not-a-url',
     '--out-dir',

@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from '../lib/three.webgpu.js';
-const receiverModule=await import('../scene-fire-light-receiver.mjs').catch(error=>{if(error.code!=='ERR_MODULE_NOT_FOUND')throw error;return {};});
+const receiverModule=await import('../src/scene-fire-light-receiver.mjs').catch(error=>{if(error.code!=='ERR_MODULE_NOT_FOUND')throw error;return {};});
 const api=()=>{assert.equal(typeof receiverModule.createSceneFireLightReceiver,'function','ordinary fire receiving must construct from worker-local scene and live field inputs');return receiverModule.createSceneFireLightReceiver;};
 // Recording GPU allocation only: these tests execute real TSL graph construction,
 // never shaders or native GPU admission.

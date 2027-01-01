@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { createStaticLightTransfer } from '../scene-light-transfer.mjs';
+import { createStaticLightTransfer } from '../src/scene-light-transfer.mjs';
 
 const panel = { id: 'panel', position: [0, 0, 1], normal: [0, 0, -1], area: 1, albedo: [0.8, 0.4, 0.2] };
 const smoke = { id: 'smoke', position: [0, 0, 0] };

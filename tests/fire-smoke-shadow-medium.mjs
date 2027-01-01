@@ -1,6 +1,6 @@
 // kaminos-test: node
 import assert from 'node:assert/strict';
-import {createFireSmokeShadow} from '../fire-smoke-shadow.mjs';
+import {createFireSmokeShadow} from '../src/fire-smoke-shadow.mjs';
 globalThis.GPUBufferUsage={UNIFORM:1,COPY_DST:2};globalThis.GPUTextureUsage={TEXTURE_BINDING:1,STORAGE_BINDING:2,COPY_SRC:4};
 const pipeline={getBindGroupLayout(){return {};}};
 const texture=()=>({createView(){return {};},destroy(){}});
@@ -16,7 +16,7 @@ shadow.setQuality({mediumResolution:0});
 assert.equal(shadow.encode(field,{count:4,generation:1,frame:7}).medium.mode,'raw');
 shadow.dispose();
 
-const {shadowMediumReference,shadowMediumPlan,sampleShadowMediumReference,createShadowMedium}=await import('../scene-shadow-medium.mjs');
+const {shadowMediumReference,shadowMediumPlan,sampleShadowMediumReference,createShadowMedium}=await import('../src/scene-shadow-medium.mjs');
 const dims=[5,8,5],raw=new Float32Array(5*8*5*4);
 for(let z=0;z<5;z++)for(let y=0;y<8;y++)for(let x=0;x<5;x++)raw[4*(x+5*(y+8*z))+3]=(x+3*y+z)**2*.1;
 const reference=shadowMediumReference({dimensions:dims,values:raw},3);

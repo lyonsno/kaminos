@@ -1,12 +1,12 @@
 import test from 'node:test';
-import * as localLiquidSceneObjectModule from '../local-liquid-scene-object.mjs';
+import * as localLiquidSceneObjectModule from '../src/local-liquid-scene-object.mjs';
 import assert from 'node:assert/strict';
 import {
   createLocalLiquidEmitterObject,
   createLocalLiquidEmitterSceneRecord,
   localLiquidRuntimeSourceState,
-} from '../local-liquid-scene-object.mjs';
-import { defaultLocalLiquidSetup } from '../local-liquid-setup.mjs';
+} from '../src/local-liquid-scene-object.mjs';
+import { defaultLocalLiquidSetup } from '../src/local-liquid-setup.mjs';
 
 class Vec3 {
   fromArray(values) { this.values = [...values]; }

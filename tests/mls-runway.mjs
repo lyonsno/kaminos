@@ -1,7 +1,7 @@
 // kaminos-test: node
 import assert from 'node:assert/strict';
-import {mlsConfig,createMlsEmissionPlan,validateMlsPacket,analyzeMlsParticles} from '../mls-juice-contract.mjs';
-import {createMlsJuiceSolver} from '../mls-juice-solver.mjs';
+import {mlsConfig,createMlsEmissionPlan,validateMlsPacket,analyzeMlsParticles} from '../src/mls-juice-contract.mjs';
+import {createMlsJuiceSolver} from '../src/mls-juice-solver.mjs';
 const config=mlsConfig({gridSize:[192,80,256],particleCount:100});
 assert.deepEqual(config.dimensions,[192,80,256]);
 assert.equal(config.cell,.05,'runway must not silently coarsen the fluid');

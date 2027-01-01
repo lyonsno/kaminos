@@ -2,11 +2,11 @@
 import {test} from 'node:test';import assert from 'node:assert/strict';import {readFileSync} from 'node:fs';import vm from 'node:vm';
 import * as THREE from '../lib/three.webgpu.js';
 import experiment from '../experiments/inference-kiln-material.experiment.mjs';
-import {createSceneEdits} from '../scene-edit-session.mjs';
-import {checkedPromptRelief,promptReliefRecord,restorePromptRelief} from '../inference-kiln-record.mjs';
-import {createSceneFlameHDR} from '../scene-flame-hdr.mjs';
-import {createSceneBloom,checkedSceneBloom} from '../scene-bloom.mjs';
-import {captureLodPreparation} from '../scene-lod-startup.mjs';
+import {createSceneEdits} from '../src/scene-edit-session.mjs';
+import {checkedPromptRelief,promptReliefRecord,restorePromptRelief} from '../src/inference-kiln-record.mjs';
+import {createSceneFlameHDR} from '../src/scene-flame-hdr.mjs';
+import {createSceneBloom,checkedSceneBloom} from '../src/scene-bloom.mjs';
+import {captureLodPreparation} from '../src/scene-lod-startup.mjs';
 const html=readFileSync(process.env.KAMINOS_RECOVERY_TEST_INDEX||new URL('../index.html',import.meta.url),'utf8');
 const section=(start,end)=>html.slice(html.indexOf(start),html.indexOf(end,html.indexOf(start)));
 

@@ -2,10 +2,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import * as THREE from '../lib/three.core.js';
-import {createSceneObjectRecord} from '../scene-object-record.mjs';
-import {createWorkingScene} from '../working-scene.mjs';
-import {createSceneMembershipOperations} from '../scene-membership-operations.mjs';
-import {createWorkbenchSceneHost,disposeOwnedSceneTree} from '../workbench-scene-host.mjs';
+import {createSceneObjectRecord} from '../src/scene-object-record.mjs';
+import {createWorkingScene} from '../src/working-scene.mjs';
+import {createSceneMembershipOperations} from '../src/scene-membership-operations.mjs';
+import {createWorkbenchSceneHost,disposeOwnedSceneTree} from '../src/workbench-scene-host.mjs';
 
 test('record construction preserves source provenance and domain fields without admitting a root',()=>{
   const object=new THREE.Group(),generation={run:'accepted',nested:{sha:'123'}},assetOrigin={kind:'generated'};

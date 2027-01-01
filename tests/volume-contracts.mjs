@@ -1,29 +1,30 @@
 // kaminos-test: node
-import {resolveBoundaryFieldExecutionPlan} from '../volume-core.js';
-import {normalizePressureIterationCount} from '../volume-pressure-solver-config.mjs';
+import {resolveBoundaryFieldExecutionPlan} from '../src/volume-core.js';
+import {normalizePressureIterationCount} from '../src/volume-pressure-solver-config.mjs';
 import {assertCalibratedFireNumerics} from './helpers/calibrated-fire-native.mjs';
 import {balancedWgslBlock} from './helpers/wgsl-guard-ownership.mjs';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import vm from 'node:vm';
-import {createSceneRenderResources} from '../scene-render-resources.mjs';
+import {createSceneRenderResources} from '../src/scene-render-resources.mjs';
 
 const root = new URL('..', import.meta.url).pathname;
 const index = readFileSync(join(root, 'index.html'), 'utf8');
-const controlMapper = readFileSync(join(root, 'volume-runtime-control-values.mjs'), 'utf8');
-const receiver = readFileSync(join(root, 'scene-fire-light-receiver.mjs'), 'utf8');
-const volumeWitness = readFileSync(join(root, 'volume-witness.mjs'), 'utf8');
+const controlMapper = readFileSync(join(root, 'src/volume-runtime-control-values.mjs'), 'utf8');
+const receiver = readFileSync(join(root, 'src/scene-fire-light-receiver.mjs'), 'utf8');
+const volumeWitness = readFileSync(join(root, 'tools/volume-witness.mjs'), 'utf8');
 const serve = readFileSync(join(root, 'serve.py'), 'utf8');
-const reactionFrontAtlasWitnessPath = join(root, 'volume-reaction-front-atlas-witness.mjs');
+const builtinPresets = readFileSync(join(root, 'src/volume-builtin-presets.mjs'), 'utf8');
+const reactionFrontAtlasWitnessPath = join(root, 'tools/volume-reaction-front-atlas-witness.mjs');
 assert.ok(existsSync(reactionFrontAtlasWitnessPath), 'reaction-front atlas witness exists');
 const reactionFrontAtlasWitness = readFileSync(reactionFrontAtlasWitnessPath, 'utf8');
-const sceneOntologyPath = join(root, 'volume-scene-ontology.mjs');
-const basinSmokePagePath = join(root, 'volume-basin-smoke.html');
-const settingsPresetPagePath = join(root, 'volume-settings-preset.html');
-const settingsPresetWitnessPath = join(root, 'volume-settings-preset-witness.mjs');
-const settingsPresetContractPath = join(root, 'volume-settings-preset-contract.mjs');
-const settingsPresetSchemaPath = join(root, 'volume-settings-preset-schema-v2.json');
+const sceneOntologyPath = join(root, 'src/volume-scene-ontology.mjs');
+const basinSmokePagePath = join(root, 'pages/volume-basin-smoke.html');
+const settingsPresetPagePath = join(root, 'pages/volume-settings-preset.html');
+const settingsPresetWitnessPath = join(root, 'tools/volume-settings-preset-witness.mjs');
+const settingsPresetContractPath = join(root, 'src/volume-settings-preset-contract.mjs');
+const settingsPresetSchemaPath = join(root, 'schemas/volume-settings-preset-schema-v2.json');
 assert.ok(existsSync(sceneOntologyPath), 'Volume scene authority lives in one shared ontology module');
 assert.ok(existsSync(basinSmokePagePath), 'Legacy basin smoke links have a compatibility redirect');
 assert.ok(existsSync(settingsPresetPagePath), 'Volume cockpit has a capture-backed settings-preset loader');
@@ -36,8 +37,8 @@ const settingsPresetPage = readFileSync(settingsPresetPagePath, 'utf8');
 const settingsPresetWitness = readFileSync(settingsPresetWitnessPath, 'utf8');
 const settingsPresetContract = readFileSync(settingsPresetContractPath, 'utf8');
 const settingsPresetSchema = JSON.parse(readFileSync(settingsPresetSchemaPath, 'utf8'));
-const corePath = join(root, 'volume-core.js');
-assert.ok(existsSync(corePath), 'volume-core.js exists');
+const corePath = join(root, 'src/volume-core.js');
+assert.ok(existsSync(corePath), 'src/volume-core.js exists');
 const core = readFileSync(corePath, 'utf8');
 const activeProductionCore = core.replace(
   /const RETIRED_RAYMARCH_CONTROL_KEYS[\s\S]*?^}\n/m,
@@ -125,12 +126,12 @@ assert.match(index, /volume-core\.js/, 'index imports the volume prototype modul
 assert.match(index, /id="volume-render-source-orientation"/, 'Volume tab exposes render/source orientation identity for operator smoke');
 assert.match(index, /id="volume-canonical-render-mode-state"/, 'Volume tab exposes effective canonical render diagnostic mode for operator smoke');
 assert.match(index, /id="volume-canonical-motion-mode-state"/, 'Volume tab exposes effective canonical motion diagnostic mode for operator smoke');
-assert.match(index, /boundary_fire_bonfire_a_la_ruffles_0709:[\s\S]*reactionLiveView:\s*'boundary_fire'/, 'Boundary Fire Bonfire_a_la_ruffles basin activates boundary-fire as the default live fire view');
-assert.match(index, /boundary_fire_bonfire_a_la_ruffles_0709:[\s\S]*boundarySidecarSource:\s*'baked'[\s\S]*boundarySidecarBlur:\s*1\.00[\s\S]*boundarySidecarWidth:\s*2\.00[\s\S]*boundarySidecarRidge:\s*2\.00/, 'Boundary Fire Bonfire_a_la_ruffles basin uses the promoted baked sidecar reconstruction path');
-assert.match(index, /boundary_fire_bonfire_a_la_ruffles_0709:[\s\S]*reactionBoundaryFireRidge:\s*1\.28[\s\S]*reactionBoundaryFireRidgeCut:\s*0\.10[\s\S]*reactionBoundaryFireLuma:\s*5\.00/, 'Boundary Fire Bonfire_a_la_ruffles basin preserves the promoted ridge and luma values');
-assert.match(index, /boundary_fire_bonfire_a_la_ruffles_0709:[\s\S]*reactionBoundaryFireCleanBlue:\s*0\.64[\s\S]*reactionBoundaryFireSoot:\s*0\.64[\s\S]*reactionBoundaryFireYellow:\s*0\.40[\s\S]*reactionBoundaryFireWarmth:\s*0\.40/, 'Boundary Fire Bonfire_a_la_ruffles basin respects the reduced soot-yellowing and thermal-warmth ceilings');
-assert.match(index, /boundary_fire_bonfire_a_la_ruffles_0709:[\s\S]*density:\s*6\.00[\s\S]*fire:\s*3\.50[\s\S]*radiance:\s*0\.00[\s\S]*absorption:\s*0\.30[\s\S]*glow:\s*0\.00[\s\S]*smoke:\s*2\.80/, 'Boundary Fire Bonfire_a_la_ruffles basin preserves the promoted transport and smoke gains');
-assert.match(index, /boundary_fire_bonfire_a_la_ruffles_0709:[\s\S]*raySteps:\s*132[\s\S]*adaptiveRays:\s*1\.00[\s\S]*occupancySkip:\s*1\.00[\s\S]*renderScale:\s*0\.65[\s\S]*resolution:\s*128/, 'Boundary Fire Bonfire_a_la_ruffles basin preserves the promoted simulation and production ray budget');
+assert.match(builtinPresets, /boundary_fire_bonfire_a_la_ruffles_0709:[\s\S]*reactionLiveView:\s*'boundary_fire'/, 'Boundary Fire Bonfire_a_la_ruffles basin activates boundary-fire as the default live fire view');
+assert.match(builtinPresets, /boundary_fire_bonfire_a_la_ruffles_0709:[\s\S]*boundarySidecarSource:\s*'baked'[\s\S]*boundarySidecarBlur:\s*1\.00[\s\S]*boundarySidecarWidth:\s*2\.00[\s\S]*boundarySidecarRidge:\s*2\.00/, 'Boundary Fire Bonfire_a_la_ruffles basin uses the promoted baked sidecar reconstruction path');
+assert.match(builtinPresets, /boundary_fire_bonfire_a_la_ruffles_0709:[\s\S]*reactionBoundaryFireRidge:\s*1\.28[\s\S]*reactionBoundaryFireRidgeCut:\s*0\.10[\s\S]*reactionBoundaryFireLuma:\s*5\.00/, 'Boundary Fire Bonfire_a_la_ruffles basin preserves the promoted ridge and luma values');
+assert.match(builtinPresets, /boundary_fire_bonfire_a_la_ruffles_0709:[\s\S]*reactionBoundaryFireCleanBlue:\s*0\.64[\s\S]*reactionBoundaryFireSoot:\s*0\.64[\s\S]*reactionBoundaryFireYellow:\s*0\.40[\s\S]*reactionBoundaryFireWarmth:\s*0\.40/, 'Boundary Fire Bonfire_a_la_ruffles basin respects the reduced soot-yellowing and thermal-warmth ceilings');
+assert.match(builtinPresets, /boundary_fire_bonfire_a_la_ruffles_0709:[\s\S]*density:\s*6\.00[\s\S]*fire:\s*3\.50[\s\S]*radiance:\s*0\.00[\s\S]*absorption:\s*0\.30[\s\S]*glow:\s*0\.00[\s\S]*smoke:\s*2\.80/, 'Boundary Fire Bonfire_a_la_ruffles basin preserves the promoted transport and smoke gains');
+assert.match(builtinPresets, /boundary_fire_bonfire_a_la_ruffles_0709:[\s\S]*raySteps:\s*132[\s\S]*adaptiveRays:\s*1\.00[\s\S]*occupancySkip:\s*1\.00[\s\S]*renderScale:\s*0\.65[\s\S]*resolution:\s*128/, 'Boundary Fire Bonfire_a_la_ruffles basin preserves the promoted simulation and production ray budget');
 for (const forbiddenId of [
   'volume-agent-camera-save', 'volume-agent-view-save', 'volume-basin-copy', 'volume-basin-restore',
   'volume-basin-slot', 'volume-basin-slot-save', 'volume-basin-slot-load', 'volume-look-library-kind',
@@ -242,32 +243,32 @@ assert.match(index, /boundarySidecarSource/, 'Volume controls carry the boundary
 assert.match(index, /boundarySidecarView/, 'Volume controls carry the sidecar channel debug view into the renderer');
 assert.ok(index.includes("['flame', 'tall_plume'].includes(params.get('volume_scene'))"), 'both simulator names preserve the default basin');
 assert.match(index, /routeVolumeScene && !shouldApplyDefaultVolumeSmokeTallPreset/, 'a scene alias must not overwrite the loaded default basin');
-assert.match(index, /pyro_material_bonfire_family_0702:[\s\S]*resolution:\s*96/, 'Pyro material bonfire basin keeps a conservative default grid while preserving the look controls');
-assert.match(index, /pyro_material_bonfire_family_0702:[\s\S]*fire:\s*0\.00/, 'Pyro material bonfire basin lets Pyro own the visible flame instead of stacking old stock fire');
-assert.match(index, /pyro_material_bonfire_family_0702:[\s\S]*pyroMaterialGain:\s*0\.65/, 'Pyro material bonfire basin preserves the recovered material gain');
-assert.match(index, /pyro_material_bonfire_family_0702:[\s\S]*pyroBiteCore:\s*0\.15/, 'Pyro material bonfire basin preserves the carved core bite field');
-assert.match(index, /pyro_material_bonfire_family_0702:[\s\S]*pyroBiteRim:\s*1\.00/, 'Pyro material bonfire basin preserves the rim bite field');
-assert.match(index, /pyro_material_bonfire_family_0702:[\s\S]*pyroBiteAfter:\s*1\.00/, 'Pyro material bonfire basin preserves the after-bite wake field');
-assert.match(index, /pyro_material_bonfire_family_0702:[\s\S]*pyroFireMode:\s*'pyro-owned'/, 'Pyro material bonfire basin keeps the Pyro-owned flame display mode');
-assert.match(index, /pyro_material_bonfire_family_0702:[\s\S]*pyroRadianceSource:\s*'fire'/, 'Pyro material bonfire basin pins the rebuilt radiance source to fire');
-assert.match(index, /pyro_material_bonfire_family_0702:[\s\S]*pyroRadianceFireLock:\s*0\.00/, 'Pyro material bonfire basin preserves the recovered radiance fire-lock state');
-assert.match(index, /pyro_material_bonfire_family_0702:[\s\S]*pressureMode:\s*'global-p3'/, 'Pyro material bonfire basin preserves the Full P3 pressure solve');
-assert.match(index, /exploding_jellow_fireball_motherfucker_0706:[\s\S]*fire:\s*0\.00/, 'Exploding jellow fireball basin keeps Pyro-owned visible flame authority');
-assert.match(index, /exploding_jellow_fireball_motherfucker_0706:[\s\S]*pyroMaterialGain:\s*1\.50/, 'Exploding jellow fireball basin preserves the operator-tuned high material gain');
-assert.match(index, /exploding_jellow_fireball_motherfucker_0706:[\s\S]*pyroBiteHotColor:\s*'#ff4000'/, 'Exploding jellow fireball basin preserves the operator-tuned bite hot color');
-assert.match(index, /exploding_jellow_fireball_motherfucker_0706:[\s\S]*pyroRadianceCoolColor:\s*'#ff6b6b'/, 'Exploding jellow fireball basin preserves the operator-tuned radiance cool color');
-assert.match(index, /exploding_jellow_fireball_motherfucker_0706:[\s\S]*pyroFireMode:\s*'pyro-owned'/, 'Exploding jellow fireball basin preserves Pyro-owned flame display mode');
-assert.match(index, /exploding_jellow_fireball_motherfucker_0706:[\s\S]*pressureMode:\s*'global-p3'/, 'Exploding jellow fireball basin preserves the Full P3 pressure solve for training pickup');
-assert.match(index, /pyro_flow_small_bonfire_gamut_0707:[\s\S]*density:\s*6\.00/, 'Pyro Flow small-bonfire gamut basin preserves the high-density live basin');
-assert.match(index, /pyro_flow_small_bonfire_gamut_0707:[\s\S]*fire:\s*0\.00/, 'Pyro Flow small-bonfire gamut basin lets Pyro own the visible flame');
-assert.match(index, /pyro_flow_small_bonfire_gamut_0707:[\s\S]*inputRadius:\s*0\.19/, 'Pyro Flow small-bonfire gamut basin preserves the operator-tuned input radius');
-assert.match(index, /pyro_flow_small_bonfire_gamut_0707:[\s\S]*flowRate:\s*0\.85/, 'Pyro Flow small-bonfire gamut basin preserves the operator-tuned flow rate');
-assert.match(index, /pyro_flow_small_bonfire_gamut_0707:[\s\S]*pyroFlowBite:\s*3\.00/, 'Pyro Flow small-bonfire gamut basin preserves the loud Flow carrier gain');
-assert.match(index, /pyro_flow_small_bonfire_gamut_0707:[\s\S]*pyroFlowRadiance:\s*4\.00/, 'Pyro Flow small-bonfire gamut basin preserves the Flow radiance gain');
-assert.match(index, /pyro_flow_small_bonfire_gamut_0707:[\s\S]*pyroFlowSpikes:\s*1\.00/, 'Pyro Flow small-bonfire gamut basin preserves the Flow spike gain');
-assert.match(index, /pyro_flow_small_bonfire_gamut_0707:[\s\S]*pyroFlowCoolColor:\s*'#ff6400'/, 'Pyro Flow small-bonfire gamut basin preserves the operator-tuned Flow cool color');
-assert.match(index, /pyro_flow_small_bonfire_gamut_0707:[\s\S]*pyroFlowHotColor:\s*'#ff320f'/, 'Pyro Flow small-bonfire gamut basin preserves the operator-tuned Flow hot color');
-assert.match(index, /pyro_flow_small_bonfire_gamut_0707:[\s\S]*pressureMode:\s*'global-p3'/, 'Pyro Flow small-bonfire gamut basin preserves the Full P3 pressure solve for training pickup');
+assert.match(builtinPresets, /pyro_material_bonfire_family_0702:[\s\S]*resolution:\s*96/, 'Pyro material bonfire basin keeps a conservative default grid while preserving the look controls');
+assert.match(builtinPresets, /pyro_material_bonfire_family_0702:[\s\S]*fire:\s*0\.00/, 'Pyro material bonfire basin lets Pyro own the visible flame instead of stacking old stock fire');
+assert.match(builtinPresets, /pyro_material_bonfire_family_0702:[\s\S]*pyroMaterialGain:\s*0\.65/, 'Pyro material bonfire basin preserves the recovered material gain');
+assert.match(builtinPresets, /pyro_material_bonfire_family_0702:[\s\S]*pyroBiteCore:\s*0\.15/, 'Pyro material bonfire basin preserves the carved core bite field');
+assert.match(builtinPresets, /pyro_material_bonfire_family_0702:[\s\S]*pyroBiteRim:\s*1\.00/, 'Pyro material bonfire basin preserves the rim bite field');
+assert.match(builtinPresets, /pyro_material_bonfire_family_0702:[\s\S]*pyroBiteAfter:\s*1\.00/, 'Pyro material bonfire basin preserves the after-bite wake field');
+assert.match(builtinPresets, /pyro_material_bonfire_family_0702:[\s\S]*pyroFireMode:\s*'pyro-owned'/, 'Pyro material bonfire basin keeps the Pyro-owned flame display mode');
+assert.match(builtinPresets, /pyro_material_bonfire_family_0702:[\s\S]*pyroRadianceSource:\s*'fire'/, 'Pyro material bonfire basin pins the rebuilt radiance source to fire');
+assert.match(builtinPresets, /pyro_material_bonfire_family_0702:[\s\S]*pyroRadianceFireLock:\s*0\.00/, 'Pyro material bonfire basin preserves the recovered radiance fire-lock state');
+assert.match(builtinPresets, /pyro_material_bonfire_family_0702:[\s\S]*pressureMode:\s*'global-p3'/, 'Pyro material bonfire basin preserves the Full P3 pressure solve');
+assert.match(builtinPresets, /exploding_jellow_fireball_motherfucker_0706:[\s\S]*fire:\s*0\.00/, 'Exploding jellow fireball basin keeps Pyro-owned visible flame authority');
+assert.match(builtinPresets, /exploding_jellow_fireball_motherfucker_0706:[\s\S]*pyroMaterialGain:\s*1\.50/, 'Exploding jellow fireball basin preserves the operator-tuned high material gain');
+assert.match(builtinPresets, /exploding_jellow_fireball_motherfucker_0706:[\s\S]*pyroBiteHotColor:\s*'#ff4000'/, 'Exploding jellow fireball basin preserves the operator-tuned bite hot color');
+assert.match(builtinPresets, /exploding_jellow_fireball_motherfucker_0706:[\s\S]*pyroRadianceCoolColor:\s*'#ff6b6b'/, 'Exploding jellow fireball basin preserves the operator-tuned radiance cool color');
+assert.match(builtinPresets, /exploding_jellow_fireball_motherfucker_0706:[\s\S]*pyroFireMode:\s*'pyro-owned'/, 'Exploding jellow fireball basin preserves Pyro-owned flame display mode');
+assert.match(builtinPresets, /exploding_jellow_fireball_motherfucker_0706:[\s\S]*pressureMode:\s*'global-p3'/, 'Exploding jellow fireball basin preserves the Full P3 pressure solve for training pickup');
+assert.match(builtinPresets, /pyro_flow_small_bonfire_gamut_0707:[\s\S]*density:\s*6\.00/, 'Pyro Flow small-bonfire gamut basin preserves the high-density live basin');
+assert.match(builtinPresets, /pyro_flow_small_bonfire_gamut_0707:[\s\S]*fire:\s*0\.00/, 'Pyro Flow small-bonfire gamut basin lets Pyro own the visible flame');
+assert.match(builtinPresets, /pyro_flow_small_bonfire_gamut_0707:[\s\S]*inputRadius:\s*0\.19/, 'Pyro Flow small-bonfire gamut basin preserves the operator-tuned input radius');
+assert.match(builtinPresets, /pyro_flow_small_bonfire_gamut_0707:[\s\S]*flowRate:\s*0\.85/, 'Pyro Flow small-bonfire gamut basin preserves the operator-tuned flow rate');
+assert.match(builtinPresets, /pyro_flow_small_bonfire_gamut_0707:[\s\S]*pyroFlowBite:\s*3\.00/, 'Pyro Flow small-bonfire gamut basin preserves the loud Flow carrier gain');
+assert.match(builtinPresets, /pyro_flow_small_bonfire_gamut_0707:[\s\S]*pyroFlowRadiance:\s*4\.00/, 'Pyro Flow small-bonfire gamut basin preserves the Flow radiance gain');
+assert.match(builtinPresets, /pyro_flow_small_bonfire_gamut_0707:[\s\S]*pyroFlowSpikes:\s*1\.00/, 'Pyro Flow small-bonfire gamut basin preserves the Flow spike gain');
+assert.match(builtinPresets, /pyro_flow_small_bonfire_gamut_0707:[\s\S]*pyroFlowCoolColor:\s*'#ff6400'/, 'Pyro Flow small-bonfire gamut basin preserves the operator-tuned Flow cool color');
+assert.match(builtinPresets, /pyro_flow_small_bonfire_gamut_0707:[\s\S]*pyroFlowHotColor:\s*'#ff320f'/, 'Pyro Flow small-bonfire gamut basin preserves the operator-tuned Flow hot color');
+assert.match(builtinPresets, /pyro_flow_small_bonfire_gamut_0707:[\s\S]*pressureMode:\s*'global-p3'/, 'Pyro Flow small-bonfire gamut basin preserves the Full P3 pressure solve for training pickup');
 assert.match(index, /id="volume-basin-bonfire-family"/, 'Volume cockpit exposes a one-click Pyro material bonfire family basin action');
 assert.doesNotMatch(index, /KAMINOS_VOLUME_BASIN_STORAGE_KEY|KAMINOS_VOLUME_BASIN_SLOT_STORAGE_PREFIX/, 'Browser-local basin authority is removed');
 assert.doesNotMatch(index, /saveVolumeBasinSnapshot|restoreVolumeBasinSnapshot|copyVolumeBasinUrl/, 'Legacy basin persistence implementation is removed rather than hidden');
@@ -487,7 +488,7 @@ assert.match(core, /if \(advanceSim && !sampleLookFreeze && !simulationPaused\) 
 
 assert.match(index, /volume_fire_scale/, 'URL route can override emitter scale');
 assert.match(index, /fireScale/, 'Volume controls carry emitter scale into the renderer');
-assert.match(index, /detailScale/, 'Volume controls carry fine-detail scale into the renderer');
+assert.match(builtinPresets, /detailScale/, 'Volume controls carry fine-detail scale into the renderer');
 assert.match(index, /id="volume-plume-height"/, 'Volume tab exposes plume height/world-rise scale control');
 assert.match(index, /volume_plume_height/, 'URL route can override plume height/world-rise scale');
 assert.match(index, /plumeHeight/, 'Volume controls carry plume height/world-rise scale into the renderer');
@@ -540,7 +541,7 @@ assert.match(index, /pressureTierLowerMax/, 'Volume controls expose pressure2 lo
 assert.match(index, /pressureTierHeroMin/, 'Volume controls expose pressure3 hero-band min threshold to the renderer');
 assert.match(index, /pressureTierHeroMax/, 'Volume controls expose pressure3 hero-band max threshold to the renderer');
 assert.match(index, /volume_sim_profile/, 'URL route can request sim-cost profiling without changing the render contract');
-assert.match(index, /simProfile/, 'Volume controls carry sim profile request identity into the renderer');
+assert.match(builtinPresets, /simProfile/, 'Volume controls carry sim profile request identity into the renderer');
 assert.match(index, /<option value="128">128<\/option>/, 'Volume grid selector exposes the 128-cell width independently of height');
 assert.match(index, /<option value="160">160<\/option>/, 'Volume grid selector exposes the 160-cell width independently of height');
 assert.match(index, /<option value="96" selected>96<\/option>/, 'smoke route defaults to the 96-cell width independently of height');
@@ -550,8 +551,8 @@ assert.match(index, /id="volume-scene"/, 'Volume tab exposes an explicit volume 
 assert.match(index, /canonical_plume/, 'Volume tab exposes a minimal canonical plume proof scene');
 assert.match(index, /value="flame"[^>]*>Flame/, 'the legacy select admits only the single simulator');
 assert.match(index, /TALL_PLUME_OPERATOR_PRESETS/, 'tall plume operator-found regimes have stable named route presets');
-assert.match(index, /operator_fire_0622/, 'tall plume preserves the 2026-06-22 operator-found fire/smoke wind foothold by stable route identity');
-assert.match(index, /operator_fire_0622[\s\S]*detailScale:\s*1\.00/, 'operator fire foothold parks detail scale at a neutral value while legacy detail overlay is quarantined');
+assert.match(builtinPresets, /operator_fire_0622/, 'tall plume preserves the 2026-06-22 operator-found fire/smoke wind foothold by stable route identity');
+assert.match(builtinPresets, /operator_fire_0622[\s\S]*detailScale:\s*1\.00/, 'operator fire foothold parks detail scale at a neutral value while legacy detail overlay is quarantined');
 assert.match(index, /volume_tall_preset/, 'URL route can select a named tall-plume operator preset');
 assert.match(index, /applyTallPlumeOperatorPreset/, 'tall-plume operator preset application is a named control path before wind route overrides');
 assert.match(index, /function isKaminosVolumeSmokeRoute/, 'volume smoke routes have a named isolation predicate for optional app-surface startup');
@@ -566,7 +567,7 @@ for(const active of [false,true]) {
 }
 assert.match(index, /volume_reaction_fuel/, 'URL route can starve tall-plume reaction fuel without rewriting visual controls');
 assert.match(index, /routedVolumeReactionFuelScale/, 'route-only reaction fuel scale is preserved outside the visible cockpit sliders');
-assert.match(index, /reactionFuelScale/, 'Volume controls carry tall-plume reaction fuel scale into renderer debug state');
+assert.match(builtinPresets, /reactionFuelScale/, 'Volume controls carry tall-plume reaction fuel scale into renderer debug state');
 assert.match(index, /volume_lifecycle_effect/, 'URL route can request a lifecycle visual effect without rewriting cockpit fire controls');
 assert.match(index, /volume_lifecycle_t/, 'URL route can pin lifecycle effect phase for deterministic visual witnesses');
 assert.match(index, /volume_quench_vapor/, 'URL route can set cheap quench-vapor strength for failure snuff visuals');
@@ -665,7 +666,7 @@ assert.match(index, /volume_canonical_render_mode/, 'URL route can select canoni
 assert.match(index, /volume_canonical_motion_mode/, 'URL route retains compatibility custody for legacy canonical motion requests');
 assert.match(index, /volume_canonical_content/, 'URL route can select canonical smoke/fire content mode');
 assert.match(index, /CANONICAL_VOLUME_CONTENT_MODE_VALUES/, 'canonical plume has stable content-mode identities for smoke/fire separation');
-assert.match(index, /honest_smoke_0622/, 'canonical plume preserves the operator-accepted honest smoke route by stable preset identity');
+assert.match(builtinPresets, /honest_smoke_0622/, 'canonical plume preserves the operator-accepted honest smoke route by stable preset identity');
 assert.match(index, /fire_smoke/, 'canonical content route supports a combined fire and smoke proof mode');
 assert.match(index, /passive_bottom/, 'canonical source route supports a passive bottom-source scalar proof mode');
 assert.match(index, /buoyant_bottom/, 'canonical source route supports an explicit buoyant bottom-source proof mode');
@@ -673,19 +674,19 @@ assert.match(index, /volume_canonical_source_y/, 'URL route can override canonic
 assert.match(index, /volume_canonical_injection/, 'URL route can isolate canonical source injection momentum from flow rate');
 assert.match(index, /volume_canonical_buoyancy/, 'URL route can isolate canonical buoyant lift from source injection');
 assert.match(index, /CANONICAL_VOLUME_MACRO_PRESETS/, 'canonical plume has named macro presets for operator-accepted regimes');
-assert.match(index, /macro_foothold_0621/, 'canonical plume preserves the 2026-06-21 operator-accepted macro foothold by stable route identity');
+assert.match(builtinPresets, /macro_foothold_0621/, 'canonical plume preserves the 2026-06-21 operator-accepted macro foothold by stable route identity');
 assert.match(index, /volume_canonical_preset/, 'URL route can select a named canonical plume macro preset');
 assert.match(index, /applyCanonicalVolumeMacroPreset/, 'canonical macro preset application is a named control path before route overrides');
-assert.match(index, /canonicalMacroPreset/, 'volume controls carry effective canonical macro preset identity into renderer debug state');
-assert.match(index, /canonicalRenderMode/, 'volume controls carry effective canonical render diagnostic mode into renderer debug state');
-assert.match(index, /canonicalMotionRetirementIdentity/, 'volume controls carry canonical analytic motion retirement identity into renderer debug state');
-assert.match(index, /canonicalContentMode/, 'volume controls carry effective canonical content mode into renderer debug state');
+assert.match(builtinPresets, /canonicalMacroPreset/, 'volume controls carry effective canonical macro preset identity into renderer debug state');
+assert.match(builtinPresets, /canonicalRenderMode/, 'volume controls carry effective canonical render diagnostic mode into renderer debug state');
+assert.match(builtinPresets, /canonicalMotionRetirementIdentity/, 'volume controls carry canonical analytic motion retirement identity into renderer debug state');
+assert.match(builtinPresets, /canonicalContentMode/, 'volume controls carry effective canonical content mode into renderer debug state');
 assert.match(index, /volume-canonical-render-mode-state'\)\.textContent/, 'volume readout prints effective canonical render diagnostic mode');
 assert.match(index, /volume-canonical-motion-mode-state'\)\.textContent/, 'volume readout prints the canonical analytic motion retirement state');
 assert.match(index, /volume-canonical-content-mode-state'\)\.textContent/, 'volume readout prints effective canonical content mode');
-assert.match(index, /density:\s*0\.45/, 'canonical macro foothold preserves the operator-tuned low density control');
-assert.match(index, /smoke:\s*2\.80/, 'canonical macro foothold preserves the operator-tuned smoke visibility control');
-assert.match(index, /flowRate:\s*1\.90/, 'canonical macro foothold preserves the operator-tuned flow-rate control');
+assert.match(builtinPresets, /density:\s*0\.45/, 'canonical macro foothold preserves the operator-tuned low density control');
+assert.match(builtinPresets, /smoke:\s*2\.80/, 'canonical macro foothold preserves the operator-tuned smoke visibility control');
+assert.match(builtinPresets, /flowRate:\s*1\.90/, 'canonical macro foothold preserves the operator-tuned flow-rate control');
 assert.match(index, /volume_microdetail/, 'URL route can override transported microdetail strength');
 assert.match(index, /volume_curl/, 'URL route can override curl strength for force-isolation witnesses');
 assert.match(index, /volume_interface_shred/, 'URL route can override interface shredding strength');
@@ -810,7 +811,7 @@ assert.match(core, /externalEmitterCoordinateSpace/, 'debug state records extern
 assert.match(core, /externalEmitterCount/, 'debug state records effective external emitter count');
 assert.match(core, /externalEmitterAgeMs/, 'debug state records external emitter age for stale-input diagnosis');
 
-const fieldSliceWitnessPath = join(root, 'volume-witness.mjs');
+const fieldSliceWitnessPath = join(root, 'tools/volume-witness.mjs');
 const fieldSliceWitness = existsSync(fieldSliceWitnessPath) ? readFileSync(fieldSliceWitnessPath, 'utf8') : '';
 assert.match(fieldSliceWitness, /--field-slice/, 'volume witness accepts an explicit field-slice artifact path');
 assert.match(fieldSliceWitness, /canonicalFieldSlice/, 'volume witness reports canonical field-slice evidence');
@@ -1347,7 +1348,7 @@ assert.match(core, /faceUv = p\.yz/, 'grid overlay uses volume coordinates on x-
 assert.match(core, /faceUv = p\.xz/, 'grid overlay uses volume coordinates on y-facing cube surfaces');
 assert.match(core, /faceUv = p\.xy/, 'grid overlay uses volume coordinates on z-facing cube surfaces');
 
-const witnessPath = join(root, 'volume-witness.mjs');
+const witnessPath = join(root, 'tools/volume-witness.mjs');
 assert.ok(existsSync(witnessPath), 'volume-witness.mjs exists');
 const witness = existsSync(witnessPath) ? readFileSync(witnessPath, 'utf8') : '';
 assert.match(witness, /kaminos_volume_smoke=1/, 'witness captures the explicit volume route');
@@ -1406,7 +1407,7 @@ assert.match(witness, /pyro_material_bonfire_family_0702/, 'witness recognizes t
 assert.match(witness, /exploding_jellow_fireball_motherfucker_0706/, 'witness recognizes the 2026-07-06 operator-found exploding jellow fireball Pyro basin');
 assert.match(witness, /pyro_flow_small_bonfire_gamut_0707/, 'witness recognizes the 2026-07-07 operator-found Pyro Flow small-bonfire gamut basin');
 assert.match(witness, /boundary_fire_bonfire_a_la_ruffles_0709/, 'witness recognizes the 2026-07-09 operator-found Boundary Fire Bonfire_a_la_ruffles basin');
-assert.match(witness, /DEFAULT_VOLUME_SMOKE_BASIN_PATH = new URL\('\.\/artifacts\/default-basin\/cheap-blast-furnace\.json'/, 'witness mirrors the bare smoke route default basin from the same committed export');
+assert.match(witness, /DEFAULT_VOLUME_SMOKE_BASIN_PATH = new URL\('\.\.\/artifacts\/default-basin\/cheap-blast-furnace\.json'/, 'witness mirrors the bare smoke route default basin from the same committed export');
 assert.match(witness, /kaminos_volume_smoke'\)\s*===\s*'1'[\s\S]*defaultVolumeBasin \? volumeBasinScenePreset\(/, 'witness expects bare smoke routes to boot into the default basin');
 assert.ok(witness.includes("['flame', 'tall_plume'].includes(routeParams.get('volume_scene'))"), 'witness preserves the same default basin for both simulator names');
 assert.match(witness, /expectedDetailScaleArtifactQuarantine/, 'witness verifies the tall-plume detail-scale artifact quarantine state');
@@ -1587,8 +1588,8 @@ assert.match(witness, /divergenceMean/, 'witness requires divergence diagnostic 
 assert.match(witness, /gridOverlay/, 'witness records grid overlay/debug state');
 assert.match(witness, /blank frame/i, 'witness fails loudly on blank visual output');
 
-const sweepPath = join(root, 'volume-sweep.mjs');
-assert.ok(existsSync(sweepPath), 'volume-sweep.mjs exists');
+const sweepPath = join(root, 'tools/volume-sweep.mjs');
+assert.ok(existsSync(sweepPath), 'tools/volume-sweep.mjs exists');
 const sweep = existsSync(sweepPath) ? readFileSync(sweepPath, 'utf8') : '';
 assert.doesNotMatch(sweep, /i\s*\+=\s*2\)\s*\{\s*args\.set\(process\.argv\[i\], process\.argv\[i \+ 1\]\)/, 'sweep CLI parser must not treat boolean flags as value-taking pairs');
 assert.match(sweep, /volume_resolution/, 'sweep harness varies simulation grid resolution by route');
@@ -1669,7 +1670,7 @@ assert.match(sweep, /frameP95Ms/, 'sweep aggregate preserves route-local frame p
 assert.match(sweep, /queueDoneP95Ms/, 'sweep aggregate preserves GPU queue-completion p95 timing');
 assert.match(sweep, /screenshot/, 'sweep aggregate preserves per-run screenshot paths for visual inspection');
 
-const greenroomBenchmarkPath = join(root, 'volume-greenroom-benchmark.mjs');
+const greenroomBenchmarkPath = join(root, 'tools/volume-greenroom-benchmark.mjs');
 assert.ok(existsSync(greenroomBenchmarkPath), 'volume greenroom benchmark launcher exists');
 const greenroomBenchmark = existsSync(greenroomBenchmarkPath) ? readFileSync(greenroomBenchmarkPath, 'utf8') : '';
 assert.match(greenroomBenchmark, /kaminos\.volume\.greenroom-benchmark\.v0/, 'greenroom benchmark writes a stable job schema identity');
@@ -1686,10 +1687,10 @@ assert.match(greenroomBenchmark, /baseUrl/, 'greenroom benchmark records the tar
 assert.match(greenroomBenchmark, /uncontendedEvidenceClaim/, 'greenroom benchmark must distinguish requested greenroom conditions from proven uncontended timing evidence');
 assert.match(greenroomBenchmark, /dryRun/, 'greenroom benchmark supports writing the packet without spending a browser/GPU sweep');
 
-const renderPairDatasetPath = join(root, 'volume-render-pair-dataset.mjs');
+const renderPairDatasetPath = join(root, 'tools/volume-render-pair-dataset.mjs');
 assert.ok(existsSync(renderPairDatasetPath), 'volume render-scale pair dataset extractor exists');
 const renderPairDataset = existsSync(renderPairDatasetPath) ? readFileSync(renderPairDatasetPath, 'utf8') : '';
-const renderPairCorpusPath = join(root, 'volume-render-pair-corpus.mjs');
+const renderPairCorpusPath = join(root, 'tools/volume-render-pair-corpus.mjs');
 assert.ok(existsSync(renderPairCorpusPath), 'volume render-scale pair corpus generator exists');
 const renderPairCorpus = existsSync(renderPairCorpusPath) ? readFileSync(renderPairCorpusPath, 'utf8') : '';
 assert.match(renderPairDataset, /kaminos\.volume\.render-pair-dataset\.v0/, 'render-pair dataset writes a stable dataset schema identity');
@@ -1757,7 +1758,7 @@ assert.match(core, /advanceSim:\s*false/, 'same-state render-scale capture rende
 assert.match(core, /render-only-frozen-sim-state/, 'same-state render-scale capture labels render-only frozen simulator authority');
 assert.match(core, /gpu-presentation-texture-rgba8-readback-frozen-sim-state/, 'volume core labels GPU presentation-texture authority for frozen-state scale images');
 
-const sourceScaleProbePath = join(root, 'volume-source-scale-probe.mjs');
+const sourceScaleProbePath = join(root, 'tools/volume-source-scale-probe.mjs');
 assert.ok(existsSync(sourceScaleProbePath), 'source-scale blobbiness probe exists');
 const sourceScaleProbe = existsSync(sourceScaleProbePath) ? readFileSync(sourceScaleProbePath, 'utf8') : '';
 assert.match(sourceScaleProbe, /kaminos\.volume\.source-scale-blobbiness-probe\.v0/, 'source-scale probe writes a stable manifest schema identity');

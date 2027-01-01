@@ -1,7 +1,7 @@
 // kaminos-test: node
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {installMaterialStudies} from '../material-studies.mjs';
+import {installMaterialStudies} from '../src/material-studies.mjs';
 
 function mount(sessionStorage,open){
  const nodes=new Map();

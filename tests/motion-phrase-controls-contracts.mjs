@@ -11,7 +11,7 @@ import {
   normalizeMotionPhraseControls,
   sampleMotionPlan,
   simulateMotionPlan,
-} from '../motion-core.js';
+} from '../src/motion-core.js';
 
 assert.equal(MOTION_PHRASE_CONTROL_SCHEMA, 'kaminos.motion-phrase-controls.v0');
 

@@ -6,7 +6,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-import material_experiment_library as library
+from server import material_experiment_library as library
 
 SHA = "e" * 40
 ORIGIN = "http://127.0.0.1:8634"

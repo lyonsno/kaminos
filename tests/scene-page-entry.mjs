@@ -1,6 +1,6 @@
 // kaminos-test: node
 import test from 'node:test';import assert from 'node:assert/strict';
-const url=new URL('../scene-page-entry.mjs',import.meta.url);const api=await import(url).catch(e=>{if(e.code!=='ERR_MODULE_NOT_FOUND'||e.url!==url.href)throw e;return {};});
+const url=new URL('../src/scene-page-entry.mjs',import.meta.url);const api=await import(url).catch(e=>{if(e.code!=='ERR_MODULE_NOT_FOUND'||e.url!==url.href)throw e;return {};});
 const start=options=>{assert.equal(typeof api.startScenePage,'function','page must choose its worker entry before activating the legacy module');return api.startScenePage(options);};
 test('worker route imports only its page adapter and never reads or activates the legacy module',async()=>{
  let loads=0,boots=0;const document={getElementById(){throw Error('legacy data block was read');},createElement(){throw Error('legacy script was activated');}};

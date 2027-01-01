@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { exportCloneInWorld } from '../scene-export.mjs';
+import { exportCloneInWorld } from '../src/scene-export.mjs';
 
 // Node has Blob but no FileReader; GLTFExporter uses it to pack buffers.
 globalThis.FileReader ??= class {

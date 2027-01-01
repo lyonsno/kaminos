@@ -1,7 +1,7 @@
 // kaminos-test: node
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {compareView, aggregate, stats, viewDirections} from '../lod-image-compare.mjs';
+import {compareView, aggregate, stats, viewDirections} from '../src/lod-image-compare.mjs';
 
 // A res x res pair of buffers; `pixels` maps index -> {depth, normal:[x,y,z], rgb:[r,g,b]}.
 const frame = (res, pixels) => {

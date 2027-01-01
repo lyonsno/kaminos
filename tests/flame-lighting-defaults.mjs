@@ -1,7 +1,7 @@
 // kaminos-test: node
 import assert from 'node:assert/strict';
-import * as authoring from '../scene-authoring.mjs';
-import {flamePropertyApplies} from '../flame-authoring.mjs';
+import * as authoring from '../src/scene-authoring.mjs';
+import {flamePropertyApplies} from '../src/flame-authoring.mjs';
 import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
 

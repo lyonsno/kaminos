@@ -2,8 +2,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { defaultLocalLiquidSetup, normalizeLocalLiquidSetup, localLiquidInletPacket } from '../local-liquid-setup.mjs';
-import { createSceneEdits } from '../scene-edit-session.mjs';
+import { defaultLocalLiquidSetup, normalizeLocalLiquidSetup, localLiquidInletPacket } from '../src/local-liquid-setup.mjs';
+import { createSceneEdits } from '../src/scene-edit-session.mjs';
 
 test('new water fields hide demonstration support; saved legacy fields retain it', () => {
   assert.equal(defaultLocalLiquidSetup().showSupportGeometry, false);
@@ -20,7 +20,7 @@ test('new water fields hide demonstration support; saved legacy fields retain it
 });
 
 test('support visibility changes no inlet publication or source epoch', () => {
-  const source = readFileSync(new URL('../local-liquid-host.mjs', import.meta.url), 'utf8');
+  const source = readFileSync(new URL('../src/local-liquid-host.mjs', import.meta.url), 'utf8');
   const start = source.indexOf('    setSetup(nextSetup) {');
   const end = source.indexOf('    setPaused(', start);
   const method = source.slice(start, end).trim().replace(/^setSetup/, 'function').replace(/,$/, '');

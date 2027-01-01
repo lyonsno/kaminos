@@ -7,7 +7,7 @@ const report={source,server,phase:'admission',startedAt:new Date().toISOString()
 const save=()=>{if(path)fs.writeFileSync(path,JSON.stringify(report,null,2)+'\n');};
 try{
   if(!path||!server||!/^[a-f0-9]{64}$/.test(source??''))throw Error('--source, --server and --report are required');save();
-  const THREE=await import('three'),{MeshBVH}=await import('three-mesh-bvh'),{prepareMeshTextureLevels}=await import('../lod-texture-generation.mjs');
+  const THREE=await import('three'),{MeshBVH}=await import('three-mesh-bvh'),{prepareMeshTextureLevels}=await import('../src/lod-texture-generation.mjs');
   const geometries=args.has('--geometry')?args.get('--geometry').split(','):null;
   const sizes=args.has('--sizes')?args.get('--sizes').split(',').map(Number):null;
   await prepareMeshTextureLevels({source,server,THREE,MeshBVH,geometries,sizes,report,onPhase:save});

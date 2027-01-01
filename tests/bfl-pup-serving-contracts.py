@@ -9,7 +9,7 @@ from tempfile import TemporaryDirectory
 import threading
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import serve
-from model_installations import ModelInstallations
+from server.model_installations import ModelInstallations
 with TemporaryDirectory() as directory:
     root = (Path(directory) / 'pup').resolve()
     root.mkdir()

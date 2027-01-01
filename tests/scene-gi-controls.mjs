@@ -1,6 +1,6 @@
 import fs from 'node:fs/promises';
 import assert from 'node:assert/strict';
-import {buildSceneDocument} from '../scene-persistence-core.js';
+import {buildSceneDocument} from '../src/scene-persistence-core.js';
 const [origin,out,expectedRoot]=process.argv.slice(2);
 await fs.mkdir(out,{recursive:true});
 const executable='/Users/noahlyons/Library/Caches/ms-playwright/chromium-1243/chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing';

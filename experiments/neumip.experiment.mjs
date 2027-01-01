@@ -1,5 +1,5 @@
-import {createNeumipCarrier,createNeumipCarrierGeometry,NEUMIP_CARRIER_SOURCE} from '../neumip-carrier.mjs';
-import {prepareNeumipParameters} from '../neumip-program.mjs';
+import {createNeumipCarrier,createNeumipCarrierGeometry,NEUMIP_CARRIER_SOURCE} from '../src/neumip-carrier.mjs';
+import {prepareNeumipParameters} from '../src/neumip-program.mjs';
 
 const rootURL='/api/read?root=image-inbox&path=neumip-author-models%2F';
 const positive=(x,name)=>{if(!Number.isFinite(x)||x<=0)throw Error(`${name} must be positive`);return x;};

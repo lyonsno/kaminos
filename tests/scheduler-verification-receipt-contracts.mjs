@@ -12,7 +12,7 @@ import {
 
 const root = new URL('..', import.meta.url).pathname;
 const manifestPath = join(root, 'pipelines', 'asset-pipelines.json');
-const witnessPath = join(root, 'pipeline-witness.mjs');
+const witnessPath = join(root, 'tools/pipeline-witness.mjs');
 
 function baseReceipt(overrides = {}) {
   return createSchedulerVerificationReceipt({

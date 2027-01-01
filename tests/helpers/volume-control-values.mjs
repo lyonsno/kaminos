@@ -1,5 +1,5 @@
 import {readFileSync} from 'node:fs';
-import {readVolumeRuntimeControlValues} from '../../volume-runtime-control-values.mjs';
+import {readVolumeRuntimeControlValues} from '../../src/volume-runtime-control-values.mjs';
 import {execFileSync} from 'node:child_process';
 const definitions=JSON.parse(execFileSync('python3',[new URL('../../tools/scene-worker-control-definitions.py',import.meta.url).pathname,'--page',new URL('../../index.html',import.meta.url).pathname])).controls;
 const original=JSON.parse(readFileSync(new URL('../fixtures/volume-runtime-controls/page-b99.json',import.meta.url),'utf8'))[0];

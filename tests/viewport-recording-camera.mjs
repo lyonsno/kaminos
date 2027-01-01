@@ -1,7 +1,7 @@
 // kaminos-test: node
 import {sceneContext,runInSceneContext} from './helpers/scene-context.mjs';
 import {test} from 'node:test';import assert from 'node:assert/strict';import {readFileSync} from 'node:fs';import vm from 'node:vm';
-import {createSceneEdits} from '../scene-edit-session.mjs';import {createSceneCameras,cameraViewFromRecord} from '../scene-camera.mjs';import {createViewportRecording} from '../viewport-recording.mjs';
+import {createSceneEdits} from '../src/scene-edit-session.mjs';import {createSceneCameras,cameraViewFromRecord} from '../src/scene-camera.mjs';import {createViewportRecording} from '../src/viewport-recording.mjs';
 const html=readFileSync(new URL('../index.html',import.meta.url),'utf8'),begin=html.indexOf('  const viewportRecording=createViewportRecording('),end=html.indexOf('  const outputUI=',begin);
 function fixture(){
  let view={position:[3,2,4],target:[0,0,0],up:[0,1,0],near:.1,far:100,fov:40},objects=[],id=0,ratio=2,clock=0;

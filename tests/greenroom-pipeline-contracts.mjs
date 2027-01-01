@@ -6,7 +6,7 @@ import { spawnSync } from 'node:child_process';
 
 const root = new URL('..', import.meta.url).pathname;
 const manifestPath = join(root, 'pipelines', 'asset-pipelines.json');
-const witnessPath = join(root, 'pipeline-witness.mjs');
+const witnessPath = join(root, 'tools/pipeline-witness.mjs');
 const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
 
 const lotusPipeline = manifest.pipelines.find(pipeline => pipeline.id === 'lotus-normals-from-image-v0');

@@ -1,7 +1,7 @@
 // kaminos-test: node
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import * as controls from '../scene-control-history.mjs';
+import * as controls from '../src/scene-control-history.mjs';
 test('bounded value fill represents actual range position including negative intervals and limits',()=>{
  assert.equal(typeof controls.authoringRangeFraction,'function','numeric controls need range feedback');
  const fraction=controls.authoringRangeFraction;

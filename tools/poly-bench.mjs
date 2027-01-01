@@ -3,9 +3,9 @@
 // Slice and Separate, so changes to the kernel can be measured against the same input.
 //   node tools/poly-bench.mjs --glb in.glb [--repeat 5]
 import { readFile } from 'node:fs/promises';
-import { readTrianglePrimitives } from '../poly-glb-io.mjs';
-import { buildPolyMesh, selectLinkedFaces } from '../poly-mesh-core.mjs';
-import { separateSelection, sliceSelection } from '../poly-separate-selection.mjs';
+import { readTrianglePrimitives } from '../src/poly-glb-io.mjs';
+import { buildPolyMesh, selectLinkedFaces } from '../src/poly-mesh-core.mjs';
+import { separateSelection, sliceSelection } from '../src/poly-separate-selection.mjs';
 
 const args = new Map();
 for (let i = 2; i < process.argv.length; i += 2) args.set(process.argv[i], process.argv[i + 1]);

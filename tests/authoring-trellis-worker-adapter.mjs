@@ -1,9 +1,9 @@
 // kaminos-test: node
 import test from 'node:test';import assert from 'node:assert/strict';
 import {MessageChannel} from 'node:worker_threads';
-import {createSceneWorkerClient,installSceneWorkerHost} from '../scene-worker-handoff.mjs';
-import {createTrellisPageAuthoringGeneration} from '../authoring-trellis-page.mjs';
-const url=new URL('../authoring-trellis-worker-adapter.mjs',import.meta.url);
+import {createSceneWorkerClient,installSceneWorkerHost} from '../src/scene-worker-handoff.mjs';
+import {createTrellisPageAuthoringGeneration} from '../src/authoring-trellis-page.mjs';
+const url=new URL('../src/authoring-trellis-worker-adapter.mjs',import.meta.url);
 const module=await import(url).catch(e=>{if(e.code==='ERR_MODULE_NOT_FOUND'&&e.url===url.href)return {};throw e;});
 const deferred=()=>{let resolve;const promise=new Promise(r=>resolve=r);return {resolve,promise};};
 const glb=new Uint8Array([103,108,84,70,2,0,0,0,12,0,0,0]).buffer;

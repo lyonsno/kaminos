@@ -1,7 +1,7 @@
 // kaminos-test: node
 import {sceneContext,runInSceneContext} from './helpers/scene-context.mjs';
 import test from 'node:test';import assert from 'node:assert/strict';import vm from 'node:vm';import {readFileSync} from 'node:fs';
-import {checkedSelection,changeSelection} from '../scene-selection.mjs';import {createSceneEdits} from '../scene-edit-session.mjs';
+import {checkedSelection,changeSelection} from '../src/scene-selection.mjs';import {createSceneEdits} from '../src/scene-edit-session.mjs';
 const html=readFileSync(process.env.KAMINOS_SELECTION_GROUP_SOURCE||new URL('../index.html',import.meta.url),'utf8');
 function source(a,b){const start=html.indexOf(a),end=html.indexOf(b,start);assert.ok(start>=0&&end>start);return html.slice(start,end);}
 test('a group membership write preserves the selection without cancelling its owned transaction',()=>{

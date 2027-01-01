@@ -1,6 +1,6 @@
 import * as THREE from '../lib/three.webgpu.js';
-import {createLiveLogHeatGpu} from '../live-log-heat-gpu.mjs';
-import {createGpuSceneSolidProducer} from '../scene-solid-gpu.mjs';
+import {createLiveLogHeatGpu} from '../src/live-log-heat-gpu.mjs';
+import {createGpuSceneSolidProducer} from '../src/scene-solid-gpu.mjs';
 
 export function checkedRegionalAdapter(adapter){
  const info=adapter?.info,fallback=info?.isFallbackAdapter??adapter?.isFallbackAdapter;

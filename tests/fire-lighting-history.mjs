@@ -1,7 +1,7 @@
 // kaminos-test: node
 import assert from 'node:assert/strict';
-import {createSceneEdits} from '../scene-edit-session.mjs';
-import {createFireLightingHistory} from '../fire-lighting-history.mjs';
+import {createSceneEdits} from '../src/scene-edit-session.mjs';
+import {createFireLightingHistory} from '../src/fire-lighting-history.mjs';
 let current,settle=Promise.resolve(),syncs=0;
 const make=()=>({state:{pointEvaluationBudget:4,pointCount:8,pointSampling:'all',smokeShadowSteps:8,smokeShadowResolution:32,smokeShadowFilter:true,smokeShadowFilterAngle:6,smokeShadowFilterTaps:2,smokeShadowMediumResolution:16},
  debugState(){return structuredClone(this.state);},whenRebuilt:()=>settle,

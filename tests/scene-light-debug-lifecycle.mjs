@@ -1,7 +1,7 @@
 // kaminos-test: node
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {mountLightingDebugView} from '../scene-light-debug-view.mjs';
+import {mountLightingDebugView} from '../src/scene-light-debug-view.mjs';
 
 test('retired captured inspections are not displayed as a new lighting session',()=>{
   class Element extends EventTarget {

@@ -58,7 +58,7 @@ test('held contacts are bound to the correct peel, ray order and byte content',a
 });
 
 import {withKaminosGpu} from '../tools/shader-herder.mjs';
-import {SurfaceTeacher} from '../surface-teacher.mjs';
+import {SurfaceTeacher} from '../src/surface-teacher.mjs';
 import {readFile} from 'node:fs/promises';
 import {Color,PerspectiveCamera,WebGPUCoordinateSystem} from '../lib/three.core.js';
 import {materials,stripLights} from '../experiments/coating-peel/spray-display.mjs';

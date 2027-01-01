@@ -1,7 +1,7 @@
 // kaminos-test: node — a selected photo becomes TRELLIS input in the page: alpha images go straight to the
 // alpha preparation, opaque photos go through browser U2Net first; no server step, no Canvas.
 import test from 'node:test';import assert from 'node:assert/strict';
-import {prepareImageForTrellis} from '../authoring-trellis-page.mjs';
+import {prepareImageForTrellis} from '../src/authoring-trellis-page.mjs';
 
 function decoderFor({width,height,alpha}){
   return class{constructor(o){this.o=o;}async decode(){return {complete:true,image:{format:'RGBA',codedWidth:width,codedHeight:height,

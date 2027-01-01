@@ -2,10 +2,10 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-import * as witnessContract from '../volume-cockpit-layout-witness-contract.mjs';
+import * as witnessContract from '../tools/volume-cockpit-layout-witness-contract.mjs';
 
 const root = join(import.meta.dirname, '..');
-const witness = readFileSync(join(root, 'volume-cockpit-layout-witness.mjs'), 'utf8');
+const witness = readFileSync(join(root, 'tools/volume-cockpit-layout-witness.mjs'), 'utf8');
 
 assert.equal(
   typeof witnessContract.buildSuccessfulGestureEvidence,

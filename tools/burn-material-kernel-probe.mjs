@@ -1,5 +1,5 @@
-import {BURN_STRESS_WGSL} from '../burn-fracture-gpu.mjs';
-import {burnConnectionResponse} from '../burn-fracture-core.mjs';
+import {BURN_STRESS_WGSL} from '../src/burn-fracture-gpu.mjs';
+import {burnConnectionResponse} from '../src/burn-fracture-core.mjs';
 
 // Diagnostic only. Runs the production stress function against analytic loads;
 // the imported-object witness separately exercises the actual joint producer.

@@ -5,7 +5,7 @@ from http.server import ThreadingHTTPServer
 from unittest.mock import patch
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 import serve
-import trellis_history
+from server import trellis_history
 
 class History(unittest.TestCase):
  def test_actual_http_roundtrip_and_immutable_bytes(self):

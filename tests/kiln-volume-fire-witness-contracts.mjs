@@ -8,7 +8,7 @@ const root = new URL('..', import.meta.url).pathname;
 const dir = mkdtempSync(join(tmpdir(), 'kaminos-kiln-volume-fire-witness-'));
 const out = join(dir, 'witness.json');
 
-execFileSync(process.execPath, ['kiln-volume-fire-witness.mjs', '--out', out], {
+execFileSync(process.execPath, ['tools/kiln-volume-fire-witness.mjs', '--out', out], {
   cwd: root,
   stdio: 'pipe',
 });

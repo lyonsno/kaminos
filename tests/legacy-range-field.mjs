@@ -1,9 +1,9 @@
 // kaminos-test: node
 import assert from 'node:assert/strict';
-import {bindRangeNumber,installLegacyRangeFields} from '../legacy-range-field.mjs';
-import {collectVolumeCockpitControlElements} from '../volume-cockpit-layout.mjs';
-import {createSceneEdits} from '../scene-edit-session.mjs';
-import {installSceneControlHistory} from '../scene-control-history.mjs';
+import {bindRangeNumber,installLegacyRangeFields} from '../src/legacy-range-field.mjs';
+import {collectVolumeCockpitControlElements} from '../src/volume-cockpit-layout.mjs';
+import {createSceneEdits} from '../src/scene-edit-session.mjs';
+import {installSceneControlHistory} from '../src/scene-control-history.mjs';
 class Input extends EventTarget {
   constructor(value){super();this.value=value;this.min='0';this.max='10';this.step='.1';this.disabled=false;this.readOnly=true;this.dataset={};}
   closest(){return null;}

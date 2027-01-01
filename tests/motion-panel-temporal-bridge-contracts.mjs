@@ -5,11 +5,11 @@ import { join } from 'node:path';
 import {
   adaptMotionServerResultToGeneratedPoseTemporalClip,
   buildGeneratedPoseTemporalHarness,
-} from '../motion-core.js';
+} from '../src/motion-core.js';
 
 const root = new URL('..', import.meta.url).pathname;
 const indexPath = join(root, 'index.html');
-const witnessPath = join(root, 'motion-witness.mjs');
+const witnessPath = join(root, 'tools/motion-witness.mjs');
 
 function somaFrame(frameIndex) {
   const t = frameIndex / 29;

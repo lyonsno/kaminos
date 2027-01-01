@@ -5,8 +5,8 @@
 // failed startup leaves its error visible.
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {settleStartupVeil, updateStartupVeil, STARTING_CLASS} from '../startup-veil.mjs';
-import {createRuntimeConfigLoader} from '../runtime-config-once.mjs';
+import {settleStartupVeil, updateStartupVeil, STARTING_CLASS} from '../src/startup-veil.mjs';
+import {createRuntimeConfigLoader} from '../src/runtime-config-once.mjs';
 
 function fakeDocument() {
   const classes = new Set([STARTING_CLASS]);
@@ -88,7 +88,7 @@ test('a failed runtime configuration request is shared, then retried on the next
 // an import failure, top-level throw or hang must not hide behind the veil.
 import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
-const guardSource = readFileSync(new URL('../startup-veil-guard.js', import.meta.url), 'utf8');
+const guardSource = readFileSync(new URL('../src/startup-veil-guard.js', import.meta.url), 'utf8');
 function guardWorld({fetchImpl,hash='',search=''} = {}) {
   const listeners = {};
   const classes = new Set(['kaminos-starting']);
@@ -143,6 +143,91 @@ test('a hung startup offers a way to see the page after the watchdog', () => {
   world.nodes.actions.children[0].onclick();
   assert.equal(world.classes.has('kaminos-starting'), false);
   assert.equal(world.veil.removed, true);
+});
+
+test('revealing a slow workspace keeps recording later stages until actual settlement',async()=>{
+ const world=guardWorld(),startup=world.window.kaminosStartup;
+ world.advance(1000);startup.phase('Preparing lighting meshes');
+ world.advance(19000);world.pulse();
+ world.timers.find(timer=>timer.ms===20000).fn();
+ world.nodes.actions.children[0].onclick();
+ const peak=startup.read().maxUiDelayMs;
+ assert.equal(startup.read().status,'revealed');
+ assert.ok(world.timers.every(t=>t.cancelled));
+ world.advance(38000);startup.phase('Preparing navigation geometry');
+ world.advance(2000);startup.phase('Starting fire simulation');
+ assert.equal(startup.read().phase,'Starting fire simulation');
+ assert.equal(startup.read().elapsedMs,60000);
+ world.advance(2000);await settleStartupVeil(world.document,Promise.resolve());
+ world.advance(100);startup.phase('A later operation');
+ const state=startup.read();
+ assert.equal(state.status,'workspace-visible');
+ assert.equal(state.elapsedMs,62000);
+ assert.equal(state.phaseElapsedMs,2000);
+ assert.equal(state.maxUiDelayMs,peak,'a stopped heartbeat cannot measure UI delay after reveal');
+ assert.deepEqual(Array.from(state.phases,row=>row.atMs),[0,1000,58000,60000]);
+});
+
+test('a failed script or unhandled rejection after reveal still ends startup', () => {
+  for (const event of ['error', 'unhandledrejection']) {
+    const world = guardWorld(), startup = world.window.kaminosStartup;
+    world.advance(20000);
+    world.timers.find(timer => timer.ms === 20000).fn();
+    world.nodes.actions.children[0].onclick();
+    world.advance(1200);
+    world.listeners[event]({target: {tagName: 'SCRIPT'}});
+    assert.equal(startup.read().status, 'failed', event);
+    assert.ok(world.classes.has('kaminos-startup-failed'));
+    world.advance(5000);
+    startup.phase('Too late');
+    assert.equal(startup.read().elapsedMs, 21200);
+    assert.equal(startup.read().phases.length, 1);
+  }
+});
+
+test('settlement after reveal keeps later errors out of startup history', async () => {
+  const world = guardWorld(), startup = world.window.kaminosStartup;
+  world.advance(20000);
+  world.timers.find(timer => timer.ms === 20000).fn();
+  world.nodes.actions.children[0].onclick();
+  await settleStartupVeil(world.document, Promise.resolve());
+  world.listeners.error({message: 'later'});
+  world.listeners.unhandledrejection({});
+  assert.equal(startup.read().status, 'workspace-visible');
+  assert.equal(world.classes.has('kaminos-startup-failed'), false);
+});
+
+test('unused configuration failure after reveal leaves worker startup running', async () => {
+  let rejectConfig;
+  const config = new Promise((_, reject) => { rejectConfig = reject; });
+  const world = guardWorld({
+    search: '?scene_worker=1', hash: '#scene=kiln.kaminos.json',
+    fetchImpl: url => url.startsWith('/api/runtime-config') ? config :
+      Promise.resolve({ok: true, blob: async () => new Blob(['{}'])}),
+  });
+  const startup = world.window.kaminosStartup;
+  world.advance(20000);
+  world.timers.find(timer => timer.ms === 20000).fn();
+  world.nodes.actions.children[0].onclick();
+  world.advance(1200);
+  rejectConfig(new Error('configuration offline'));
+  // Let the runtime report any unhandled rejection before the next worker event.
+  await new Promise(resolve => setImmediate(resolve));
+  world.advance(36800);
+  startup.phase('Preparing navigation geometry');
+  assert.equal(startup.read().phase, 'Preparing navigation geometry');
+  assert.equal(startup.read().elapsedMs, 58000);
+  world.advance(4000);
+  await settleStartupVeil(world.document, Promise.resolve());
+  assert.equal(startup.read().status, 'workspace-visible');
+  assert.equal(startup.read().elapsedMs, 62000);
+  assert.equal(world.classes.has('kaminos-startup-failed'), false);
+});
+
+test('the ordinary page still observes the original configuration refusal', async () => {
+  const world = guardWorld({fetchImpl: async () => { throw new Error('configuration offline'); }});
+  const load = createRuntimeConfigLoader(() => assert.fail('must adopt early request'), world.window);
+  await assert.rejects(load(), /configuration offline/);
 });
 
 test('the guard starts the runtime configuration request before the page module loads', async () => {

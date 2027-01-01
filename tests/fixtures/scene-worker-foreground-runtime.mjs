@@ -1,8 +1,8 @@
 import {workerData,threadId} from 'node:worker_threads';
 import * as THREE from '../../lib/three.webgpu.js';
-import {installSceneWorkerHost} from '../../scene-worker-handoff.mjs';
-import {createSceneWorkerMutationBinding} from '../../scene-worker-mutation-binding.mjs';
-import {createSceneFrameComposition} from '../../scene-frame-composition.mjs';
+import {installSceneWorkerHost} from '../../src/scene-worker-handoff.mjs';
+import {createSceneWorkerMutationBinding} from '../../src/scene-worker-mutation-binding.mjs';
+import {createSceneFrameComposition} from '../../src/scene-frame-composition.mjs';
 import {createWebGpuForegroundService} from '../../webgpu-inference-kit/src/core.js';
 installSceneWorkerHost({port:workerData.port,createRuntime:async()=>{
  const object=new THREE.Object3D(),device={queue:{submit(){}}};let finish,frames=0;

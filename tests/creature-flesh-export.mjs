@@ -1,8 +1,8 @@
 // kaminos-test: node
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import {registerExportGeometrySnapshot} from '../scene-export-geometry.mjs';
-import {exportCloneInWorld} from '../scene-export.mjs';
+import {registerExportGeometrySnapshot} from '../src/scene-export-geometry.mjs';
+import {exportCloneInWorld} from '../src/scene-export.mjs';
 const original=new THREE.Mesh(new THREE.BoxGeometry(),new THREE.MeshStandardMaterial()),posed=original.geometry.clone();
 posed.translate(3,0,0);let calls=0;registerExportGeometrySnapshot(original,()=>{calls++;return posed;});
 const copy=exportCloneInWorld(original);

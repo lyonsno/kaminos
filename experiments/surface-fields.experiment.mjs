@@ -1,6 +1,6 @@
-import {surfaceFieldURL} from '../surface-asset-source.mjs';
+import {surfaceFieldURL} from '../src/surface-asset-source.mjs';
 import {Vector3} from '../lib/three.core.js';
-import {createDeferredSurfaceSplats} from '../deferred-surface-splats.mjs';
+import {createDeferredSurfaceSplats} from '../src/deferred-surface-splats.mjs';
 
 export async function loadSurfaceFields(base, fetcher=fetch) {
  const get=async name=>{const r=await fetcher(new URL(surfaceFieldURL(base,name)));if(!r.ok)throw Error(`Surface field unavailable: ${name} (${r.status})`);return r;};

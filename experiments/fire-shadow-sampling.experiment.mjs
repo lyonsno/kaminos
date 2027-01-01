@@ -1,5 +1,5 @@
-import {createFireShadowSettings} from '../fire-shadow-settings.mjs';
-export {createFireShadowSettings} from '../fire-shadow-settings.mjs';
+import {createFireShadowSettings} from '../src/fire-shadow-settings.mjs';
+export {createFireShadowSettings} from '../src/fire-shadow-settings.mjs';
 
 export default {
   id:'fire-shadow-sampling',title:'Fire shadow sampling',

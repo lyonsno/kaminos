@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {handoffFixture,validateHandoffEvidence} from '../experiments/material-hierarchy/world-fine-handoff.mjs';
-import {depositWorldSources} from '../volume-world-sources.mjs';
+import {depositWorldSources} from '../src/volume-world-sources.mjs';
 // Analytical fixture for validator policy only; native runs supply GPU proof.
 function reference(){
  const f=handoffFixture(),[nx,ny,nz]=f.plan.materialDims,p=f.plan.materialPitch;

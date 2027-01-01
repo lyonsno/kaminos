@@ -6,8 +6,8 @@ import {GLTFExporter} from 'three/addons/exporters/GLTFExporter.js';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {createFullBodyRuntime} from '../experiments/creature-motion/full-body-runtime.mjs';
 import {createGpuSkinDeformer} from '../experiments/creature-motion/gpu-skin-deformer.mjs';
-import {exportCloneInWorld} from '../scene-export.mjs';
-import {sceneContentBounds} from '../scene-frame-selected.mjs';
+import {exportCloneInWorld} from '../src/scene-export.mjs';
+import {sceneContentBounds} from '../src/scene-frame-selected.mjs';
 
 globalThis.FileReader ??= class {
   #finish(result){this.result=result;this.onload?.({target:this});this.onloadend?.({target:this});}

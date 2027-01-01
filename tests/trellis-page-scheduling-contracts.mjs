@@ -1,6 +1,6 @@
 // kaminos-test: node
 import test from 'node:test';import assert from 'node:assert/strict';import fs from 'node:fs';import vm from 'node:vm';import {webcrypto}from 'node:crypto';
-import {createTrellisAuthoringOperation} from '../authoring-trellis-operation.mjs';
+import {createTrellisAuthoringOperation} from '../src/authoring-trellis-operation.mjs';
 test('the actual page caller uses native-style finishing by default and forwards scheduling and atlas size',async()=>{
  const html=fs.readFileSync(new URL('../index.html',import.meta.url),'utf8'),a=html.indexOf('  const trellisOperation='),b=html.indexOf('  // Page TRELLIS is reserved',a);
  assert.ok(a>0&&b>a);let received,finishing,unwrapOptions;const histories=[],captures=[],finishes=[];

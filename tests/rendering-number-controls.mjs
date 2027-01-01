@@ -1,7 +1,7 @@
 // kaminos-test: node
 import assert from 'node:assert/strict';
-import {installRenderingNumberControl,installRenderingNumberControls} from '../rendering-number-controls.mjs';
-import {installRelativeNumberDrag} from '../scene-control-history.mjs';
+import {installRenderingNumberControl,installRenderingNumberControls} from '../src/rendering-number-controls.mjs';
+import {installRelativeNumberDrag} from '../src/scene-control-history.mjs';
 class Control extends EventTarget {
  constructor(){super();this.listeners=new Map();this.style={};this.type='range';this.value='3';this.min='1';this.max='';this.step='1';}
  addEventListener(type,fn,options){super.addEventListener(type,fn,options);if(!this.listeners.has(type))this.listeners.set(type,new Set());this.listeners.get(type).add(fn);}

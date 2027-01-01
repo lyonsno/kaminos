@@ -1,7 +1,7 @@
 // kaminos-test: node
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import * as flame from '../flame-authoring.mjs';
+import * as flame from '../src/flame-authoring.mjs';
 import {readFileSync} from 'node:fs';
 test('emitter quick properties expose shared appearance, chemistry and immediate motion',()=>{
   const groups=flame.FLAME_EMITTER_QUICK_GROUPS;

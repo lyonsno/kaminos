@@ -18,7 +18,7 @@ assert.ok(saveAt > reuseAt, 'a preset is written only when the loaded basin chan
 assert.match(collect, /flame: \{ presetId: basin\.presetId, label: basin\.label, stationary: true \}/,
   'composition references the reused or newly written basin');
 
-const { volumeSettingsPresetControlValuesEqual } = await import('../volume-settings-preset-contract.mjs');
+const { volumeSettingsPresetControlValuesEqual } = await import('../src/volume-settings-preset-contract.mjs');
 const control = (value, extra = {}) => ({ param: 'p', tagName: 'INPUT', type: 'range', value, ...extra });
 const loaded = {
   domControls: { a: control(1), b: control('0.5', { rawValue: '0.50' }), added: control(0) },

@@ -2,8 +2,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {withKaminosGpu,withGpuErrorScopes,evalWgslBatch,extractWgslFunction} from '../tools/shader-herder.mjs';
-import {createOpticalParticles,opticalParticleSettings,PARTICLE_BUFFER_ABI_WGSL,PARTICLE_SEED_SELECTION_WGSL} from '../volume-optical-particles.mjs';
-import {PARTICLE_DETAIL_WGSL} from '../volume-particle-detail.mjs';
+import {createOpticalParticles,opticalParticleSettings,PARTICLE_BUFFER_ABI_WGSL,PARTICLE_SEED_SELECTION_WGSL} from '../src/volume-optical-particles.mjs';
+import {PARTICLE_DETAIL_WGSL} from '../src/volume-particle-detail.mjs';
 
 function perspectiveLookAt(eye,target=[0,0,0],up=[0,1,0],fovY=Math.PI/3,aspect=1,near=.2,far=20){
  const sub=(a,b)=>[a[0]-b[0],a[1]-b[1],a[2]-b[2]];
@@ -198,7 +198,7 @@ test('overdraw optimizations default off with zero extra memory and exact baseli
 });
 
 test('production WGSL relative support radius, overflow guard, thinning math and unbiased burial keep satisfy exact invariants on GPU',async()=>{
- const mod=await import('../volume-optical-particles.mjs');
+ const mod=await import('../src/volume-optical-particles.mjs');
  assert.equal(typeof mod.PARTICLE_OVERDRAW_MATH_WGSL,'string','volume-optical-particles must expose PARTICLE_OVERDRAW_MATH_WGSL for direct GPU execution');
  await withKaminosGpu(async ctx=>{
   const preamble=PARTICLE_BUFFER_ABI_WGSL+PARTICLE_SEED_SELECTION_WGSL+mod.PARTICLE_OVERDRAW_MATH_WGSL;

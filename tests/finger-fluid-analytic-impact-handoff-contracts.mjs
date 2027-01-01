@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import {
   measureFingerFluidLiveInletReleasePlan,
   planFingerFluidLiveInletEconomics,
-} from '../finger-fluid-webgpu-core.js';
-import * as handoff from '../finger-fluid-analytic-impact-handoff.js';
+} from '../src/finger-fluid-webgpu-core.js';
+import * as handoff from '../src/finger-fluid-analytic-impact-handoff.js';
 
 const {
   KAMINOS_FINGER_FLUID_ANALYTIC_CARRIER_SCHEMA,

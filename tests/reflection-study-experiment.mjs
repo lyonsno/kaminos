@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {Scene,PerspectiveCamera,Vector3,Box3} from '../lib/three.core.js';
 import definition from '../experiments/reflection-study.experiment.mjs';
-import {createWorkbenchSceneHost} from '../workbench-scene-host.mjs';
+import {createWorkbenchSceneHost} from '../src/workbench-scene-host.mjs';
 
 test('reflection study registers independently editable meshes at actual floor contact',async()=>{
  const scene=new Scene(),camera=new PerspectiveCamera(),rows=new Map();let settings={enabled:false};

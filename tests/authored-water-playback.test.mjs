@@ -1,6 +1,6 @@
 // kaminos-test: node
 import assert from 'node:assert/strict';
-import {mountAuthoredWaterControls} from '../authored-water-controls.mjs';
+import {mountAuthoredWaterControls} from '../src/authored-water-controls.mjs';
 function fixture({sourceRoot=null,simulationRoot=null}={}){
  const nodes=new Map(),numbers=[],boundInputs=[];
  const input=selector=>{if(!nodes.has(selector)){const node={value:'',checked:false,dataset:{},classList:{add(){}},listeners:{},addEventListener(k,fn){this.listeners[k]=fn;}};nodes.set(selector,node);}return nodes.get(selector);};
@@ -29,7 +29,7 @@ console.log('Three distinct Water actions preserve Reset, Replay, and Play/Pause
 {
  const f=fixture();let reject;f.api.release=()=>new Promise((_,r)=>reject=r);f.api.reset=()=>{};const pending=f.input('[data-release]').onclick();await Promise.resolve();await Promise.resolve();await Promise.resolve();await f.input('[data-reset]').onclick();reject(Error('Superseded release'));await pending;assert.equal(f.input('[data-run-error]').textContent,'','A completed Reset must not show the obsolete Replay error');
 }
-const {authoredDropSetup}=await import('../authored-water-host.mjs');
+const {authoredDropSetup}=await import('../src/authored-water-host.mjs');
 {
  const sources=['A','B'].map((id,i)=>({id,transform:{position:[i*.8,1,0],rotation:[0,0,0],scale:[1,1,1]},localLiquidEmitter:{mode:'finite_drop',drop:{width:.5,samplesPerUnit:16}}}));
  const setup=authoredDropSetup(sources,{densityIterations:3});assert.equal(setup.solver.particleCount,1024);assert.deepEqual(setup.sourceIds,['A','B']);assert.equal(setup.route,'kaminos/mls-mpm-finger-juice-v1','Both sources share the rebuilt engine');

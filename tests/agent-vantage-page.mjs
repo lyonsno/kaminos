@@ -3,13 +3,13 @@ import {sceneContext} from './helpers/scene-context.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import * as vantage from '../agent-vantage.mjs';
-import {createVantagePilot, createCommandPump, installAgentVantage, connectVantageLink} from '../agent-vantage.mjs';
-import {poseAxes, poseLookingAt, rayThrough} from '../agent-vantage-core.mjs';
-import * as core from '../agent-vantage-core.mjs';
-import {createSceneCameras, cameraViewFromRecord} from '../scene-camera.mjs';
-import {createSceneEdits} from '../scene-edit-session.mjs';
-import {installScenePlacementTools} from '../scene-placement-tools.mjs';
+import * as vantage from '../src/agent-vantage.mjs';
+import {createVantagePilot, createCommandPump, installAgentVantage, connectVantageLink} from '../src/agent-vantage.mjs';
+import {poseAxes, poseLookingAt, rayThrough} from '../src/agent-vantage-core.mjs';
+import * as core from '../src/agent-vantage-core.mjs';
+import {createSceneCameras, cameraViewFromRecord} from '../src/scene-camera.mjs';
+import {createSceneEdits} from '../src/scene-edit-session.mjs';
+import {installScenePlacementTools} from '../src/scene-placement-tools.mjs';
 import * as THREE from '../lib/three.core.js';
 import {PerspectiveCamera, Vector3} from '../lib/three.core.js';
 
@@ -780,7 +780,7 @@ test('a gesture that began before a picture still ends, so navigation is whole a
 });
 
 test('the lighting probe never picks through the sub panel or a borrowed camera', async () => {
-  const {mountLightingDebugView} = await import('../scene-light-debug-view.mjs');
+  const {mountLightingDebugView} = await import('../src/scene-light-debug-view.mjs');
   const document = new FakeElement(), elements = new Map();
   document.getElementById = id => {
     if (!elements.has(id)) elements.set(id, Object.assign(new FakeElement(), {id, checked: false, value: '', textContent: '', replaceChildren() {}}));
@@ -1259,7 +1259,7 @@ test('the ID pass draws a material with the ID outputs in place of its own, and 
   // The page imports TSL through its import map, which points at the same r185 build; under Node the TSL module's
   // bare 'three/webgpu' import would reach another three, so the test takes TSL from the build itself.
   const W = await import('../lib/three.webgpu.js'), TSL = W.TSL;
-  const {createIdPass} = await import('../agent-vantage-ids.mjs');
+  const {createIdPass} = await import('../src/agent-vantage-ids.mjs');
   const ownOutputs = TSL.mrt({output: TSL.vec4(2 / 255, 0, 0, 0)});
   const material = new W.MeshStandardNodeMaterial(); material.mrtNode = ownOutputs;
   const mesh = new W.Mesh(new W.BoxGeometry(), material), scene = new W.Scene(); scene.add(mesh);
@@ -1291,7 +1291,7 @@ test('the ID pass draws a material with the ID outputs in place of its own, and 
 // r185 node builder, by standing in for the GPU parts of a WebGPURenderer.
 async function idPassShaders(material) {
   const W = await import('../lib/three.webgpu.js'), TSL = W.TSL;
-  const {createIdPass} = await import('../agent-vantage-ids.mjs');
+  const {createIdPass} = await import('../src/agent-vantage-ids.mjs');
   const mesh = new W.Mesh(new W.BoxGeometry(), material), scene = new W.Scene(); scene.add(mesh);
   const renderer = new W.WebGPURenderer({canvas: {style: {}, width: 4, height: 4, addEventListener() {}, removeEventListener() {}, getContext: () => null}});
   const shaders = [];
@@ -1385,7 +1385,7 @@ test('a page that cannot draw a second view refuses a glance', async () => {
 
 test('a glance finishes its picture with the page\'s own tone mapping and colour space, as they stand', async () => {
   const W = await import('../lib/three.webgpu.js');
-  const {createGlance} = await import('../agent-vantage-glance.mjs');
+  const {createGlance} = await import('../src/agent-vantage-glance.mjs');
   const finishes = [];
   const renderer = {coordinateSystem: W.WebGPUCoordinateSystem, reversedDepthBuffer: false, autoClear: false, toneMapping: W.AgXToneMapping, outputColorSpace: W.SRGBColorSpace,
     getRenderTarget: () => null, setRenderTarget() {}, getMRT: () => null, setMRT() {}, render() {},
@@ -1696,7 +1696,7 @@ test('a page that cannot draw a second view, or listen for events, refuses a wat
 });
 
 test('the installed page hears watch events as kaminos: window events', () => {
-  const source = readFileSync(new URL('../agent-vantage.mjs', import.meta.url), 'utf8');
+  const source = readFileSync(new URL('../src/agent-vantage.mjs', import.meta.url), 'utf8');
   assert.match(source, /addEventListener\(`kaminos:\$\{name\}`/, 'tools announce events with window.dispatchEvent(new CustomEvent(`kaminos:<name>`, {detail}))');
 });
 
@@ -2023,7 +2023,7 @@ test('a proxy source is drawn only when it is in the scene, shown, and its proxy
 });
 
 test('what a glance drew and left out follows its proxies, never assumed', async () => {
-  const {describeProxies, GLANCE_OMITS} = await import('../agent-vantage-glance.mjs');
+  const {describeProxies, GLANCE_OMITS} = await import('../src/agent-vantage-glance.mjs');
   const drawn = describeProxies({fire: 'drawn', water: 'absent'});
   assert.ok(drawn.layers.some(layer => /fire.*proxy.*heat-block splats/.test(layer)), 'fire drawn as its proxy');
   assert.ok(!drawn.omitted.some(item => /fire/.test(item)), 'and not listed as left out');
@@ -2137,7 +2137,7 @@ test('the sub\'s pictures set every proxy layer bit themselves, and its pick map
 });
 
 test('a glance clears inherited proxy bits before enabling the ones it draws', async () => {
-  const {createGlance} = await import('../agent-vantage-glance.mjs');
+  const {createGlance} = await import('../src/agent-vantage-glance.mjs');
   const W = await import('../lib/three.webgpu.js');
   let seenMask = null;
   const renderer = {coordinateSystem: W.WebGPUCoordinateSystem, toneMapping: 0, outputColorSpace: 'srgb', reversedDepthBuffer: false,

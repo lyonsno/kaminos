@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 
-const source = readFileSync(new URL('../volume-cockpit-layout.mjs', import.meta.url), 'utf8');
-const migration = readFileSync(new URL('../volume-retired-control-migration.mjs', import.meta.url), 'utf8');
+const source = readFileSync(new URL('../src/volume-cockpit-layout.mjs', import.meta.url), 'utf8');
+const migration = readFileSync(new URL('../src/volume-retired-control-migration.mjs', import.meta.url), 'utf8');
 const executable = source.replace(
   "import { migrateRetiredVolumeCockpitLayoutDocument } from './volume-retired-control-migration.mjs';", migration,
 ) + '\nexport { buildSourceDefaultLayout, controlCluster };';
@@ -26,7 +26,7 @@ assert.notEqual(groupOf('volume-steps'), groupOf('volume-physical-thermal'),
   'raymarch budget must be separate from appearance');
 assert.deepEqual(defaults.groups.flatMap(group => group.controlIds).sort(), [...ids].sort(),
   'organization must retain unknown controls exactly once');
-const schema = JSON.parse(readFileSync(new URL('../volume-settings-preset-schema-v2.json', import.meta.url)));
+const schema = JSON.parse(readFileSync(new URL('../schemas/volume-settings-preset-schema-v2.json', import.meta.url)));
 const knownIds = new Set([...schema.controls, ...schema.rendererControls].map(control => control.key));
 for (const id of ids.filter(id => id !== 'future-control')) assert.ok(knownIds.has(id), id);
 // The Physics law (emissive transport) is the only material law since the

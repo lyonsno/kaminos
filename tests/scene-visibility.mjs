@@ -2,10 +2,10 @@
 import {sceneContext,runInSceneContext} from './helpers/scene-context.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {checkedViewportDisplay} from '../viewport-display-settings.mjs';
-import {createFireProxySync} from '../fire-proxy-sync.mjs';
-import {createProxySnapshotRegistry} from '../proxy-snapshot.mjs';
-import {localLiquidPresentationPlan} from '../local-liquid-presentation.mjs';
+import {checkedViewportDisplay} from '../src/viewport-display-settings.mjs';
+import {createFireProxySync} from '../src/fire-proxy-sync.mjs';
+import {createProxySnapshotRegistry} from '../src/proxy-snapshot.mjs';
+import {localLiquidPresentationPlan} from '../src/local-liquid-presentation.mjs';
 import {installPageSceneDraw} from './helpers/page-scene-draw.mjs';
 
 test('saved viewport visibility rejects malformed target identity rather than accepting untracked hidden state',()=>{
@@ -26,8 +26,8 @@ test('hidden water keeps stepping while omitting the water depth/environment/com
  assert.deepEqual(localLiquidPresentationPlan('hidden'),{step:true,sceneColor:true,sceneDepth:false,environment:false,liquidComposite:false});
 });
 
-import {sceneItemVisible,visibilityShortcut,withViewportVisibility,installSceneVisibility} from '../scene-visibility.mjs';
-import {createSceneEdits} from '../scene-edit-session.mjs';
+import {sceneItemVisible,visibilityShortcut,withViewportVisibility,installSceneVisibility} from '../src/scene-visibility.mjs';
+import {createSceneEdits} from '../src/scene-edit-session.mjs';
 const context={fields:[{id:'flame-field'},{id:'water-field'}],objects:[{id:'mesh',type:'glb'},{id:'fire',type:'flame-emitter'},{id:'water',type:'local-liquid-emitter'}],groups:[{id:'group',objectIds:['mesh','fire']}]};
 test('object, group and field visibility share stable identity while preserving independent emitter settings',()=>{
  assert.equal(sceneItemVisible('fire',['flame-field'],context),false);
@@ -40,12 +40,37 @@ test('viewport drawing restores authored visibility even if drawing throws',()=>
  assert.throws(()=>withViewportVisibility(objects,()=>false,()=>{assert.equal(objects[0].object.visible,false);throw Error('GPU failure');}),/GPU failure/);
  assert.equal(objects[0].object.visible,true);assert.equal(objects[1].object.visible,false);
 });
-function service(){
+function service(assertTarget){
  let hidden=[],selected={ids:['mesh'],activeId:'mesh'};const document=new EventTarget();document.body={};document.activeElement=document.body;
  const edits=createSceneEdits({read(){},write(){}}),viewport={contains:()=>false,ownerDocument:document};
- const api=installSceneVisibility({document,viewport,edits,scene:()=>context,readHidden:()=>hidden,writeHidden:value=>{hidden=value;},selection:()=>selected,setSelection:(ids,activeId)=>{selected={ids,activeId};}});
+ const api=installSceneVisibility({document,viewport,edits,assertTarget,scene:()=>context,readHidden:()=>hidden,writeHidden:value=>{hidden=value;},selection:()=>selected,setSelection:(ids,activeId)=>{selected={ids,activeId};}});
  return {api,edits,select:value=>{selected=value;}};
 }
+test('a refused choice blocks selection visibility but leaves the eye and Show All independent',()=>{
+ let refused=true;
+ const {api,edits}=service(()=>{if(refused)throw Error('Choose again');});
+ for(const action of ['hideSelected','hideUnselected']){
+  assert.throws(()=>api[action](),/Choose again/);
+  assert.deepEqual(api.read().hiddenIds,[]);assert.equal(edits.state().undoCount,0);
+ }
+ api.set('fire',false);assert.equal(api.visible('fire'),false);
+ api.showAll();assert.equal(api.visible('fire'),true);
+ refused=false;api.hideUnselected();
+ assert.equal(api.visible('fire'),false);assert.equal(api.visible('mesh'),true);
+});
+
+import {createSceneSelectionHistory} from '../src/scene-selection.mjs';
+test('visibility Undo restores eligibility only if it changes the selection',()=>{
+ const {api,edits,select}=service();
+ const scene={get selection(){return api.read().selection;}};
+ const choices=createSceneSelectionHistory({scene,edits,fields:()=>[],write:select});
+ api.hideSelected();choices.refuse();
+ edits.undo();assert.equal(scene.selection.activeId,'mesh');
+ assert.doesNotThrow(()=>choices.assertTarget());
+ api.set('fire',false);choices.refuse();edits.undo();
+ assert.equal(scene.selection.activeId,'mesh');assert.throws(()=>choices.assertTarget(),/Select/);
+});
+
 test('Hide, Reveal, isolate and per-row eyes use the shared history including selection restoration',()=>{
  const {api,edits,select}=service();api.hideSelected();assert.equal(api.visible('mesh'),false);assert.deepEqual(api.read().selection.ids,[]);
  edits.undo();assert.equal(api.visible('mesh'),true);assert.deepEqual(api.read().selection.ids,['mesh']);edits.redo();assert.equal(api.visible('mesh'),false);
@@ -58,10 +83,13 @@ test('visibility shortcuts yield to typing, modifiers, consumed events and outsi
  const state={viewport,activeElement:document.body,hover:true};
  assert.equal(visibilityShortcut({code:'KeyH'},state),'hideSelected');assert.equal(visibilityShortcut({code:'KeyH',shiftKey:true},state),'hideUnselected');assert.equal(visibilityShortcut({code:'KeyH',altKey:true},state),'showAll');
  for(const event of [{code:'KeyH',repeat:true},{code:'KeyH',ctrlKey:true},{code:'KeyH',defaultPrevented:true},{code:'KeyH',target:text},{code:'KeyH',altKey:true,shiftKey:true}])assert.equal(visibilityShortcut(event,state),null);
+ const grid={closest:selector=>selector.includes('.grid-editor')?grid:null};
+ assert.equal(visibilityShortcut({code:'KeyH',target:grid},state),null);
+ assert.equal(visibilityShortcut({code:'KeyH'},{...state,activeElement:grid}),null);
  assert.equal(visibilityShortcut({code:'KeyH'},{...state,hover:false}),null);
  assert.equal(visibilityShortcut({code:'KeyH'},{...state,activeElement:inside,hover:false}),'hideSelected');
 });
-import {buildSceneDocument,planSceneRestore} from '../scene-persistence-core.js';
+import {buildSceneDocument,planSceneRestore} from '../src/scene-persistence-core.js';
 test('hide state survives ordinary scene serialization while physical sources retain their authored settings',()=>{
  const document=buildSceneDocument({objects:[{id:'mesh',type:'glb',source:'/mesh.glb'}],editorDisplay:{hiddenIds:['mesh','water-field','flame-field']}});
  assert.deepEqual(planSceneRestore(document).editorDisplay.hiddenIds,['mesh','water-field','flame-field']);
@@ -74,7 +102,7 @@ test('visibility-owned selection cannot cancel its own shared edit and releases 
  sceneContext(c);vm.runInContext(html.slice(a,b),c);assert.deepEqual(c.restoreVisibilitySelection(['mesh'],'mesh'),['mesh']);assert.equal(c.burnerGraphWriting,false);assert.throws(()=>c.restoreVisibilitySelection([],null),/selection failure/);assert.equal(c.burnerGraphWriting,false);
 });
 import * as THREE from '../lib/three.core.js';
-import {checkedSceneLightRecord} from '../scene-spot-light.mjs';
+import {checkedSceneLightRecord} from '../src/scene-spot-light.mjs';
 test('actual viewport submission masks mounted light and group illumination while preserving authored settings',()=>{
  const html=fs.readFileSync(new URL('../index.html',import.meta.url),'utf8');
  const grab=name=>{const a=html.indexOf(`function ${name}(`);return a<0?'':html.slice(a,html.indexOf('\n}',a)+2);};

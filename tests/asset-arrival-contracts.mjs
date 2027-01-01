@@ -3,9 +3,9 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import * as THREE from '../lib/three.core.js';
-import * as assetArrival from '../asset-arrival.mjs';
-import {createCoarseRepetition} from '../scene-lod-startup.mjs';
-import {isSurfaceSplatResolve} from '../surface-splat-object.mjs';
+import * as assetArrival from '../src/asset-arrival.mjs';
+import {createCoarseRepetition} from '../src/scene-lod-startup.mjs';
+import {isSurfaceSplatResolve} from '../src/surface-splat-object.mjs';
 import {
   ASSET_ARRIVAL_TARGET_DIAGONAL,
   assetArrivalViewDirection,
@@ -15,11 +15,11 @@ import {
   inspectArrivalMaterialProfile,
   planArrivalStudioLights,
   resolveAssetArrivalMode,
-} from '../asset-arrival.mjs';
-import { orbitCamera } from '../scene-navigation.mjs';
-import { checkedSceneLightRecord } from '../scene-spot-light.mjs';
-import {restoreAuthoredSceneRecord} from '../scene-authored-runtime.mjs';
-import {applySceneObjectTransformState,applyMaterialStateToObject} from '../scene-object-state.mjs';
+} from '../src/asset-arrival.mjs';
+import { orbitCamera } from '../src/scene-navigation.mjs';
+import { checkedSceneLightRecord } from '../src/scene-spot-light.mjs';
+import {restoreAuthoredSceneRecord} from '../src/scene-authored-runtime.mjs';
+import {applySceneObjectTransformState,applyMaterialStateToObject} from '../src/scene-object-state.mjs';
 
 const close = (actual, expected, message) => assert.ok(Math.abs(actual - expected) < 1e-9, `${message}: ${actual} != ${expected}`);
 
@@ -373,7 +373,7 @@ test('studio look library includes opticalFinish, supports ?look= deep link, exp
     'studio looks define positive high-threshold specular glint strength',
   );
 
-  const workspaceSource = readFileSync(new URL('../authoring-workspace.mjs', import.meta.url), 'utf8');
+  const workspaceSource = readFileSync(new URL('../src/authoring-workspace.mjs', import.meta.url), 'utf8');
   const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
   assert.ok(
     workspaceSource.includes('id="viewport-studio-look-pill"') || html.includes('id="viewport-studio-look-pill"'),
@@ -549,7 +549,7 @@ test('geometry-first arrival promotes camera placement and 500-face low-LOD prox
   // 4. showGLB mounts a single-asset low-LOD stand-in with early camera framing while the hero GLB downloads
   const showGlbStart = html.indexOf('async function showGLB(');
   const showGlbEnd = html.indexOf('window.kaminosWorkbenchLoadAsset =', showGlbStart);
-  const showGlbBody = readFileSync(new URL('../scene-glb-loader.mjs',import.meta.url),'utf8');
+  const showGlbBody = readFileSync(new URL('../src/scene-glb-loader.mjs',import.meta.url),'utf8');
   assert.match(showGlbBody, /mountSingleAssetLowLodStandIn\(/, 'showGLB must mount a 500-face low-LOD stand-in while the full hero GLB downloads');
   assert.match(showGlbBody, /releaseEarlyStandIn\?\.\(\)/, 'showGLB must release and dispose the early low-LOD stand-in when the hero GLB settles');
 });

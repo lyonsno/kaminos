@@ -52,7 +52,7 @@ recovery behavior.
 
 ## Materials
 
-The native inspector and worker share `scene-material-operations.mjs` for
+The native inspector and worker share `src/scene-material-operations.mjs` for
 recipe creation, editing, assignment and make-unique behavior. The worker
 prepares material resources before admitting the write. Its material target
 uses the same history as transforms and membership; reconstruction retains

@@ -12,8 +12,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {pathToFileURL} from 'node:url';
-import {fluidBrowserLaunch} from '../finger-fluid-browser-launch.mjs';
-import {SCHEMA, viewDirections} from '../lod-image-compare.mjs';
+import {fluidBrowserLaunch} from './finger-fluid-browser-launch.mjs';
+import {SCHEMA, viewDirections} from '../src/lod-image-compare.mjs';
 
 const SHA = /^[a-f0-9]{64}$/;
 const sleep = ms => new Promise(r => setTimeout(r, ms));

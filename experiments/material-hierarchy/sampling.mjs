@@ -1,6 +1,6 @@
-import {MaterialHierarchy} from '../../volume-material-hierarchy.mjs';
-import {hierarchyWGSL} from '../../volume-material-hierarchy-gpu.mjs';
-import {WORLD_SMOKE_WGSL} from '../../volume-world-smoke.mjs';
+import {MaterialHierarchy} from '../../src/volume-material-hierarchy.mjs';
+import {hierarchyWGSL} from '../../src/volume-material-hierarchy-gpu.mjs';
+import {WORLD_SMOKE_WGSL} from '../../src/volume-world-smoke.mjs';
 import {samplingReference} from './sampling-reference.mjs';
 
 const cases=[{name:'mixed-levels',dims:[8,8,4],pitch:1,min:[0,0,0]},

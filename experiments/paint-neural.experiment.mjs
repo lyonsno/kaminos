@@ -1,6 +1,6 @@
 import {Raycaster,Vector2,Vector3} from '../lib/three.webgpu.js';
 import {surfaceTeacherExperiment} from './surface-teacher-experiment.mjs';
-import {invalidateNavigationGeometry} from '../scene-navigation.mjs';
+import {invalidateNavigationGeometry} from '../src/scene-navigation.mjs';
 import {form} from './coating-peel/form-spray.mjs';
 import {recipe,width,length,sample} from './coating-peel/spray-cure.mjs';
 import {stripLights} from './coating-peel/spray-display.mjs';

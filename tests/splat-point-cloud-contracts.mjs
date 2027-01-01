@@ -9,7 +9,7 @@ import {
   createSplatPointSubsetGeometry,
   splatPointInsideCrop,
   chooseSplatCropFrame,
-} from '../splat-point-cloud.mjs';
+} from '../src/splat-point-cloud.mjs';
 
 const encode = text => new TextEncoder().encode(text).buffer;
 

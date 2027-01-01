@@ -8,13 +8,13 @@ import {
   buildVolumeSettingsPresetVisualTarget,
   validateVolumeSettingsPresetDocument,
   validateVolumeSettingsPresetVisualTarget,
-} from '../volume-settings-preset-contract.mjs';
+} from '../src/volume-settings-preset-contract.mjs';
 
 const root = join(import.meta.dirname, '..');
-const schema = JSON.parse(readFileSync(join(root, 'volume-settings-preset-schema-v2.json'), 'utf8'));
+const schema = JSON.parse(readFileSync(join(root, 'schemas/volume-settings-preset-schema-v2.json'), 'utf8'));
 const index = readFileSync(join(root, 'index.html'), 'utf8');
-const witness = readFileSync(join(root, 'volume-settings-preset-witness.mjs'), 'utf8');
-const loader = readFileSync(join(root, 'volume-settings-preset.html'), 'utf8');
+const witness = readFileSync(join(root, 'tools/volume-settings-preset-witness.mjs'), 'utf8');
+const loader = readFileSync(join(root, 'pages/volume-settings-preset.html'), 'utf8');
 
 assert.deepEqual(schema.presentationControls, [{
   key: 'raymarch-smoke-presentation',
@@ -146,7 +146,7 @@ try {
   const failureReportPath = join(failureRoot, 'failure.json');
   const expectedCommit = 'd'.repeat(40);
   const failure = spawnSync(process.execPath, [
-    join(root, 'volume-settings-preset-witness.mjs'),
+    join(root, 'tools/volume-settings-preset-witness.mjs'),
     '--url', 'not-a-valid-url',
     '--expected-repo-root', root,
     '--expected-commit', expectedCommit,

@@ -1,6 +1,6 @@
 // kaminos-test: node
 import test from 'node:test';import assert from 'node:assert/strict';
-const module=await import('../scene-worker-material-page.mjs').catch(error=>{if(error.code!=='ERR_MODULE_NOT_FOUND'||error.url!==new URL('../scene-worker-material-page.mjs',import.meta.url).href)throw error;return {};});
+const module=await import('../src/scene-worker-material-page.mjs').catch(error=>{if(error.code!=='ERR_MODULE_NOT_FOUND'||error.url!==new URL('../src/scene-worker-material-page.mjs',import.meta.url).href)throw error;return {};});
 test('worker material gesture waits for its identity and orders previews before one commit',async()=>{
  assert.equal(typeof module.createWorkerMaterialGesture,'function','page tuning must use a worker-owned gesture identity');
  const calls=[];let start;

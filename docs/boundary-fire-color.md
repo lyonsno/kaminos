@@ -136,7 +136,7 @@ mode 0 through additive schema projection; immutable preset bytes are untouched.
 The thermal component integrates Planck's spectral shape over the complete CIE
 1931 2-degree observer (360–830 nm, 1 nm). The data source is CIE 2019,
 https://doi.org/10.25039/CIE.DS.xvudnb9b, CC BY-SA 4.0; attribution and original
-CSV SHA256 are in `cie-1931-observer.mjs`. Numerical data transcription is
+CSV SHA256 are in `src/cie-1931-observer.mjs`. Numerical data transcription is
 distributed under that license. The physical relation is documented at
 https://www.pbr-book.org/4ed/Radiometry,_Spectra,_and_Color/Light_Emission.
 
@@ -207,7 +207,7 @@ The new reference test failed before implementation on the absent Planck/CIE
 contract; the saved-control test failed on the absent new schema descriptors;
 the source-count test failed on an accepted missing `controlCount` write.
 
-`volume-physical-color-witness.mjs URL OUT_DIR REPO_ROOT COMMIT` uses the ordinary
+`tools/volume-physical-color-witness.mjs URL OUT_DIR REPO_ROOT COMMIT` uses the ordinary
 cockpit and existing deterministic replay/native readback APIs. It retains
 source identity, replay settings, all native pixels and effective controls,
 including a terminal report on failure. This is provisional engineering visual

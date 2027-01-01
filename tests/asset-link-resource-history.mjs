@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
-const source = readFileSync(new URL('../scene-object-witness.mjs',import.meta.url),'utf8');
+const source = readFileSync(new URL('../tools/scene-object-witness.mjs',import.meta.url),'utf8');
 const assignment = source.match(/const resourceNames = [^;]+;/)?.[0];
 assert.ok(assignment,'asset-link resource collection exists');
 const late='http://localhost/api/read?root=greenroom&path=late.png';

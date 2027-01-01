@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { renderingChannelsForMode, sceneSourceIntensityForMode, parseSceneSourcePosition } from '../rendering-channel-controls.mjs';
+import { renderingChannelsForMode, sceneSourceIntensityForMode, parseSceneSourcePosition } from '../src/rendering-channel-controls.mjs';
 
 assert.deepEqual(renderingChannelsForMode('all'), { shared: true, flameField: true });
 assert.deepEqual(renderingChannelsForMode('shared'), { shared: true, flameField: false });

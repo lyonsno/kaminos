@@ -26,20 +26,22 @@ Materials include color, roughness and metallic textures.
 - **Stage-by-stage loading:** load and release each model's weights as the
   pipeline progresses instead of keeping all models in GPU memory together.
 
-TRELLIS generation runs on WebGPU. Image preparation and mesh finishing use
-local Python and worker tools.
+The ordinary Kaminos route prepares the image, runs the model and finishes the
+textured mesh in the browser. A one-time CPU checkpoint preparation command uses Python/NumPy and the
+verified mathematical tables included here; it does not require MLX.
 
 ## Using the port
 
-This is currently a **developer port**, provided as JavaScript adapters and
-local command-line tools. The command-line workflow starts with a prepared
-weight package; a direct installer for the original model checkpoints is not
-included yet.
+This is a **developer port**, with an integrated Kaminos Generate route and
+JavaScript adapters. Obtain the original TRELLIS.2, TRELLIS occupancy-decoder
+and DINOv3 checkpoints under their respective terms, then prepare and register
+a browser package.
 
 Start with the [developer setup and generation guide](developer-guide.md).
-It explains the required files, dependencies and commands for taking an image
-through to a GLB. The current command-line workflow uses Apple Silicon macOS
-and an independent Chrome for Testing browser.
+It gives the checkpoint download and conversion commands, registration, image
+generation and GLB inspection steps. Preparation is CPU-only. Apple Silicon is the current inference
+reference target; an explicit experimental hardware path preserves
+capability and first-failure reports for other native WebGPU adapters.
 
 For application integration, the two main entrypoints are:
 
@@ -50,8 +52,8 @@ For application integration, the two main entrypoints are:
 
 The model code lives in this directory. Installing
 `@kaminos/webgpu-inference-kit` installs the reusable runtime, not the TRELLIS
-weights or these model tools. Integration with Kaminos' normal Generate panel
-is in development.
+weights or these model tools. Kaminos' normal Generate panel uses the registered
+package and finishes the mesh on the application device.
 
 ## Choosing an input and output size
 
@@ -60,12 +62,13 @@ preparation happens before the model sees the image; mesh cleanup is for the
 generated surface, not for removing a photographed background.
 
 Start with the 512 profile and eight sampling steps. The 1024 profile adds a
-second shape-generation pass for more detail and takes longer. The finishing
-command lets you choose the target triangle count independently of generation.
+second shape-generation pass for more detail and takes longer. The ordinary Generate route targets 200,000 faces. Retained-output developer
+finishing tools can choose another target without rerunning the model.
 These profile sizes describe the model's 3D grid, not the texture dimensions;
-the finishing tools bake 1K textures.
+the ordinary route bakes 1K textures.
 
-This version uses float32 model weights and is developed on high-memory Apple
+This version uses a float32 weight interface with lossless BF16/F16 storage
+where applicable, and is developed on high-memory Apple
 Silicon Macs. Support for 16–18 GB machines is being worked on. See the
 [developer guide](developer-guide.md#memory-and-performance) for current memory
 measurements and performance considerations.
@@ -74,4 +77,4 @@ measurements and performance considerations.
 
 - [Microsoft TRELLIS 2](https://github.com/microsoft/TRELLIS.2) — the original model.
 - [Meta DINOv3](https://huggingface.co/facebook/dinov3-vitl16-pretrain-lvd1689m) — the image encoder.
-- [TRELLIS2MLX](https://github.com/lyonsno/trellis2mlx) — the Apple Silicon MLX port whose image-preparation and mesh-cleanup utilities this workflow uses.
+- [TRELLIS2MLX](https://github.com/lyonsno/trellis2mlx) — the Apple Silicon MLX port supplying setup tables and numerical-reference tools.

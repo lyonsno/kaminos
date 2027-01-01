@@ -1,8 +1,8 @@
 // kaminos-test: node
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-assert.ok(fs.existsSync(new URL('../scene-owner-controls.mjs',import.meta.url)),'Selected scene objects cannot expose properties and shared playback yet');
-const {createSceneOwnerControls}=await import('../scene-owner-controls.mjs');
+assert.ok(fs.existsSync(new URL('../src/scene-owner-controls.mjs',import.meta.url)),'Selected scene objects cannot expose properties and shared playback yet');
+const {createSceneOwnerControls}=await import('../src/scene-owner-controls.mjs');
 class Element{constructor(){this.children=[];}append(...nodes){for(const n of nodes){n.remove?.();this.children.push(n);n.parent=this;}}remove(){if(this.parent)this.parent.children.splice(this.parent.children.indexOf(this),1);this.parent=null;}setAttribute(){}}
 const document={createElement:()=>new Element()},viewport=new Element(),inspector=new Element();
 let selected=null;const registry=createSceneOwnerControls({document,viewport,inspector,selected:()=>selected});

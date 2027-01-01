@@ -11,8 +11,8 @@ import {
   physicsSootKelvin,
   sootBurnoutSurvival,
   physicsEmissiveMaterial,
-} from '../volume-physics-appearance.mjs';
-import { thermalRadianceRGB } from '../volume-emissive-transport.mjs';
+} from '../src/volume-physics-appearance.mjs';
+import { thermalRadianceRGB } from '../src/volume-emissive-transport.mjs';
 
 // Physics appearance (operator, 2026-10-14): under the reactant law the flame is
 // drawn from the simulated soot and temperature alone. Hot soot emits as a
@@ -37,7 +37,7 @@ test('the physics law is a third material law, requested by material law 2', () 
   // Physics is the one material law (the law select is retired, 2026-10-18): no saved field selects it.
   assert.equal(resolvePhysicsAppearance({}, { reactantAdmitted: true, emissiveRouteEffective: true }).requested, true, 'the law is not read from a retired control');
   assert.equal(resolvePhysicsAppearance({ physicalMaterialLaw: 1 }, { reactantAdmitted: true, emissiveRouteEffective: true }).requested, true, 'a stale saved law value cannot reinstate a retired law');
-  const core = readFileSync(new URL('../volume-core.js', import.meta.url), 'utf8');
+  const core = readFileSync(new URL('../src/volume-core.js', import.meta.url), 'utf8');
   assert.doesNotMatch(core, /controlsSnapshot\.physicalColorMode|controlsSnapshot\.physicalMaterialLaw/, 'the colour route and material law are not read from retired controls (a snapshot without them rendered the legacy transfer: no emission)');
   assert.match(core, /const physicalColorMode = 2;/, 'emissive transport is the one colour route');
 });
@@ -53,7 +53,7 @@ test('it draws under every reaction law; the soot burnout still follows the reac
   assert.equal(offRoute.reason, 'physics-appearance-draws-only-on-the-emissive-transport-route');
   assert.deepEqual(physicsAppearanceUniformValues(authored), [1, authored.kelvinPerHeat, 0, authored.sootBurnoutKelvin]);
   assert.deepEqual(physicsAppearanceUniformValues(offRoute), [0, offRoute.kelvinPerHeat, 0.4, offRoute.sootBurnoutKelvin]);
-  const core = readFileSync(new URL('../volume-core.js', import.meta.url), 'utf8');
+  const core = readFileSync(new URL('../src/volume-core.js', import.meta.url), 'utf8');
   assert.doesNotMatch(core, /transportedEmissiveMaterial|transported-heat-soot-v1|mixed-carrier-soot-floor-v2/, 'the transported and mixed-carrier stand-ins are gone from the core');
 });
 
@@ -127,7 +127,7 @@ test('the uncoupled-control list names real cockpit controls and the switch live
 });
 
 test('in a saved layout the new controls join the material law; an existing placement is left alone; they show only under the physics law', async () => {
-  const { VOLUME_COCKPIT_LAYOUT_IDENTITY, reconcileVolumeCockpitLayoutDocument, volumeCockpitModeAvailability } = await import('../volume-cockpit-layout.mjs');
+  const { VOLUME_COCKPIT_LAYOUT_IDENTITY, reconcileVolumeCockpitLayoutDocument, volumeCockpitModeAvailability } = await import('../src/volume-cockpit-layout.mjs');
   const layout = { identity: VOLUME_COCKPIT_LAYOUT_IDENTITY, layoutId: 'physics-test', label: 'Physics', groups: [
     { id: 'source', label: 'Source', surface: 'primary', collapsed: false, controlIds: ['volume-flow-rate'] },
     { id: 'flame', label: 'Flame', surface: 'primary', collapsed: false, controlIds: ['volume-physical-mode', 'volume-physical-material-law', 'volume-physical-temperature'] },

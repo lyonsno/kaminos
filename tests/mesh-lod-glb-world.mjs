@@ -1,7 +1,7 @@
 // kaminos-test: node
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {readGLBWorldMesh} from '../mesh-lod-ladder.mjs';
+import {readGLBWorldMesh} from '../src/mesh-lod-ladder.mjs';
 
 // Build a GLB: one triangle, a parent node with a matrix (-90 deg about X) and a child with
 // translation, rotation (90 deg about Z) and scale. Optionally quantized positions.

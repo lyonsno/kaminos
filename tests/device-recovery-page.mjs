@@ -2,8 +2,8 @@
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import {readFileSync} from 'node:fs';
-import {createSceneRecoveryResourceCallbacks} from '../scene-recovery-resources.mjs';
-import {createSceneRenderResources} from '../scene-render-resources.mjs';
+import {createSceneRecoveryResourceCallbacks} from '../src/scene-recovery-resources.mjs';
+import {createSceneRenderResources} from '../src/scene-render-resources.mjs';
 import {loadSceneAppearance} from './helpers/load-scene-appearance.mjs';
 const {createSceneAppearanceResources,THREE}=await loadSceneAppearance();
 const html=readFileSync(new URL('../index.html',import.meta.url),'utf8');
