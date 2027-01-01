@@ -10,6 +10,7 @@ import {
   fingerFluidBenchConfigFromRoute,
   receiveFingerFluidBenchFeature,
   requestFingerFluidBenchDiagnostics,
+  setFingerFluidBenchSolver,
 } from '../src/page/finger-fluid-bench.mjs';
 
 const root = new URL('..', import.meta.url).pathname;
@@ -465,7 +466,24 @@ assert.match(indexSource, /id="tab-finger-fluid-bench"/, 'Kaminos app shell cont
 assert.match(indexSource, /kaminos_finger_fluid_bench=1/, 'Kaminos route can open directly into the fluid bench');
 assert.match(indexSource, /id="finger-fluid-bench-canvas"/, 'fluid bench owns a native canvas');
 assert.match(indexSource, /window\.kaminosFingerFluidBenchDebugState/, 'fluid bench exposes browser witness state');
-assert.equal(requestFingerFluidBenchDiagnostics.constructor.name, 'AsyncFunction', 'full diagnostics remain available through an explicit operator/witness request');
+{
+  assert.equal(await requestFingerFluidBenchDiagnostics(), null, 'a diagnostics request before the solver exists reports nothing');
+  const runtime = { diagnosticsRequestCount: 0, diagnosticsCompletionCount: 0, diagnosticsLastDurationMs: 2.5 };
+  setFingerFluidBenchSolver({
+    available: true,
+    requestDiagnostics: async () => { runtime.diagnosticsRequestCount += 1; runtime.diagnosticsCompletionCount += 1; return { stepCount: 42 }; },
+    getDebugState: () => runtime,
+  });
+  try {
+    assert.deepEqual(
+      await requestFingerFluidBenchDiagnostics(),
+      { diagnosticsStepCount: 42, diagnosticsRequestCount: 1, diagnosticsCompletionCount: 1, diagnosticsLastDurationMs: 2.5 },
+      'full diagnostics remain available through an explicit operator/witness request',
+    );
+  } finally {
+    setFingerFluidBenchSolver(null);
+  }
+}
 assert.match(indexSource, /window\.kaminosFingerFluidBenchRequestDiagnostics = requestFingerFluidBenchDiagnostics/, 'the explicit full-diagnostics hook is addressable from the witness surface');
 for (const benchSource of [indexSource, benchModuleSource]) assert.doesNotMatch(benchSource, /now - fingerFluidBenchDiagnosticsRequestedAt > 1800/, 'ordinary operator frames must not schedule periodic full-population readback');
 assert.match(indexSource, /createWebGPUFingerFluidSolver/, 'native bench constructs the real WebGPU fluid solver');
