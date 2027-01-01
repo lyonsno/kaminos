@@ -33,6 +33,28 @@ const VIEWS = {
 const clamp = (v, min, max) => Math.max(min, Math.min(max, v));
 const isPlainObject = v => v !== null && typeof v === 'object' && !Array.isArray(v);
 
+// Normalize state when re-firing hot: retain manual score strokes at step 0 so
+// scratches stay carved on the hot enamel and subsequent cooling nucleates cracks off them.
+export function normalizeRefirePatch(state, keepSpots = false) {
+  return {
+    steps: 0,
+    quenchSpots: keepSpots ? state.quenchSpots.map(s => ({ ...s, atStep: 0 })) : [],
+    strokes: state.strokes.map(st => ({ ...st, atStep: 0 })),
+  };
+}
+
+function clampFutureEventsPatch(patch, state) {
+  if (patch.steps === undefined) return patch;
+  const nextPatch = { ...patch };
+  if (patch.strokes === undefined && state.strokes.some(st => (st.atStep ?? 0) > patch.steps)) {
+    nextPatch.strokes = state.strokes.map(st => ((st.atStep ?? 0) > patch.steps ? { ...st, atStep: 0 } : st));
+  }
+  if (patch.quenchSpots === undefined && state.quenchSpots.some(sp => (sp.atStep ?? 0) > patch.steps)) {
+    nextPatch.quenchSpots = state.quenchSpots.map(sp => ((sp.atStep ?? 0) > patch.steps ? { ...sp, atStep: 0 } : sp));
+  }
+  return nextPatch;
+}
+
 // Convert an event's client coordinates (already translated into the native center-cropped
 // camera space by viewport-comparison.mjs when Compare mode is active) directly to NDC.
 export function pointerToNdc(clientX, clientY, box) {
@@ -141,6 +163,7 @@ export default {
     let claimedPointer = null;
     let queue = Promise.resolve();
     let debounceTimer = null;
+    let pendingThermalRebuild = false;
     let rafHandle = null;
     const abort = new AbortController();
     const ray = new Raycaster();
@@ -153,6 +176,13 @@ export default {
       if (debounceTimer !== null) {
         clearTimeout(debounceTimer);
         debounceTimer = null;
+      }
+    }
+
+    async function flushPendingThermalRebuild() {
+      clearDebounce();
+      if (pendingThermalRebuild) {
+        await rebuildSolverAndRun(panel.state.steps);
       }
     }
 
@@ -193,6 +223,7 @@ export default {
 
     // Replays path-dependent quench drops and manual score strokes at their exact recorded atStep.
     async function rebuildSolverAndRun(targetSteps = panel.state.steps) {
+      pendingThermalRebuild = false;
       surface = buildBaseSurface(pass.specimens, panel.state.cureHistory);
       const initialStrokes = panel.state.strokes.filter(st => (st.atStep ?? 0) === 0);
       for (const st of initialStrokes) applyStroke(surface, st);
@@ -334,8 +365,11 @@ export default {
     }
 
     function configure(patch, { save = true, debounceThermal = false } = {}) {
-      if (!isPlainObject(patch)) {
-        return Promise.reject(Error('Craquelure configuration patch must be an object'));
+      // Uniform async validation contract: validate before mutating running, timers, or state.
+      try {
+        panel.validatePatch(patch);
+      } catch (err) {
+        return Promise.reject(err);
       }
       const solverKeys = ['protocol', 'cureHistory', 'steps', 'contraction', 'toughness', 'adhesion', 'variation', 'quenchSpots', 'strokes'];
       const mayAffectSolver = solverKeys.some(k => patch[k] !== undefined);
@@ -346,7 +380,7 @@ export default {
         // quench/step cannot overwrite panel.state after this patch is submitted.
         return enqueue(async () => {
           const prev = panel.state;
-          const next = panel.configure(patch);
+          const next = panel.configure(clampFutureEventsPatch(patch, prev));
           const solverChanged = ['protocol', 'cureHistory', 'steps', 'contraction', 'toughness', 'adhesion', 'variation']
             .some(k => next[k] !== prev[k])
             || (patch.quenchSpots !== undefined && JSON.stringify(next.quenchSpots) !== JSON.stringify(prev.quenchSpots))
@@ -354,7 +388,7 @@ export default {
           const poseChanged = next.load !== prev.load || next.peak !== prev.peak;
           if (patch.mode !== undefined || patch.compare !== undefined) tracedKey = null;
           display.updateUniforms();
-          if (solverChanged) {
+          if (solverChanged || pendingThermalRebuild) {
             await rebuildSolverAndRun(panel.state.steps);
           } else if (poseChanged && latestProfile) {
             display.refresh(latestProfile);
@@ -369,7 +403,7 @@ export default {
       }
 
       const prev = panel.state;
-      const next = panel.configure(patch);
+      const next = panel.configure(clampFutureEventsPatch(patch, prev));
       const solverChanged = ['protocol', 'cureHistory', 'steps', 'contraction', 'toughness', 'adhesion', 'variation']
         .some(k => next[k] !== prev[k])
         || (patch.quenchSpots !== undefined && JSON.stringify(next.quenchSpots) !== JSON.stringify(prev.quenchSpots))
@@ -383,6 +417,7 @@ export default {
       if (solverChanged) {
         running = false;
         const runRebuild = () => enqueue(async () => {
+          if (!pendingThermalRebuild) return read();
           await rebuildSolverAndRun(panel.state.steps);
           await syncTeacherRoute();
           if (save) persist();
@@ -390,6 +425,7 @@ export default {
           return read();
         });
         if (debounceThermal) {
+          pendingThermalRebuild = true;
           clearDebounce();
           debounceTimer = setTimeout(() => {
             debounceTimer = null;
@@ -397,6 +433,7 @@ export default {
           }, 90);
           return Promise.resolve(read());
         }
+        pendingThermalRebuild = true;
         clearDebounce();
         return runRebuild();
       }
@@ -430,6 +467,7 @@ export default {
       }
       clearDebounce();
       return enqueue(async () => {
+        await flushPendingThermalRebuild();
         const currentSteps = solver.read().steps;
         if (currentSteps + count > MAX_THERMAL_STEPS) {
           throw Error(`Step count exceeds maximum (${MAX_THERMAL_STEPS})`);
@@ -450,10 +488,7 @@ export default {
       clearDebounce();
       running = false;
       return enqueue(async () => {
-        const kept = keepSpots
-          ? panel.state.quenchSpots.map(s => ({ ...s, atStep: 0 }))
-          : [];
-        panel.configure({ steps: 0, quenchSpots: kept });
+        panel.configure(normalizeRefirePatch(panel.state, keepSpots));
         await rebuildSolverAndRun(0);
         await syncTeacherRoute();
         persist();
@@ -466,6 +501,7 @@ export default {
         return Promise.reject(Error('setRunning requires { active: boolean }'));
       }
       running = args.active;
+      if (running) clearDebounce();
       ui?.sync();
       if (running) scheduleTick();
       return Promise.resolve(read());
@@ -478,6 +514,7 @@ export default {
         if (!running || disposed) return;
         runBackground(enqueue(async () => {
           if (!running || disposed) return;
+          await flushPendingThermalRebuild();
           if (solver.read().steps + 1 > MAX_THERMAL_STEPS) {
             running = false;
             persist();
@@ -519,6 +556,7 @@ export default {
       }
       clearDebounce();
       return enqueue(async () => {
+        await flushPendingThermalRebuild();
         const currentSteps = solver.read().steps;
         if (currentSteps + advanceSteps > MAX_THERMAL_STEPS) {
           throw Error(`Step count exceeds maximum (${MAX_THERMAL_STEPS})`);
@@ -550,6 +588,7 @@ export default {
       }
       clearDebounce();
       return enqueue(async () => {
+        await flushPendingThermalRebuild();
         const recorded = { ...validStroke, atStep: solver.read().steps };
         applyStroke(surface, recorded);
         await solver.syncScoreCuts(surface);

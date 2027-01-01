@@ -111,7 +111,7 @@ export function craquelurePanel(inputs = {}) {
   let state = checkedState(initial);
   let revision = 0;
 
-  function configure(patch) {
+  function validatePatch(patch) {
     if (!isPlainObject(patch)) throw Error('Craquelure configuration patch must be an object');
     for (const key of Object.keys(patch)) {
       if (!Object.hasOwn(DEFAULTS, key)) throw Error('Unknown craquelure control: ' + key);
@@ -120,7 +120,11 @@ export function craquelurePanel(inputs = {}) {
     if (nextPatch.load !== undefined && nextPatch.peak === undefined) {
       nextPatch.peak = Math.max(nextPatch.load, state.peak);
     }
-    const next = checkedState({ ...state, ...nextPatch });
+    return checkedState({ ...state, ...nextPatch });
+  }
+
+  function configure(patch) {
+    const next = validatePatch(patch);
     const geometryKeys = ['protocol', 'cureHistory', 'steps', 'contraction', 'toughness', 'adhesion',
       'variation', 'load', 'peak', 'quenchSpots', 'strokes'];
     if (geometryKeys.some(k => JSON.stringify(next[k]) !== JSON.stringify(state[k]))) {
@@ -159,6 +163,7 @@ export function craquelurePanel(inputs = {}) {
   return {
     get state() { return state; },
     get revision() { return revision; },
+    validatePatch,
     configure,
     addQuenchSpot,
     addStroke,

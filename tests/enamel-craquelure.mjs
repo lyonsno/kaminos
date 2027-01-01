@@ -385,3 +385,58 @@ test('enamel-craquelure owner URL address preserves unbounded strokes and quench
   assert.equal(inputs.strokes[0].points.length, 300);
   assert.equal(inputs.quenchSpots[0].atStep, 4);
 });
+
+test('Born-shear 2x2 block Jacobi stays unconditionally stable at minimum adhesion (0.008) without spurious fracture', async () => {
+  const { createThermalCrazeSolver } = await import(solverUrl);
+  const sheet = makeSheet(34, 'long');
+  // Pre-score a tight diagonal band so isolated low-degree diagonal bond pairs exist at minimum UI adhesion.
+  scoreSegment(sheet, [1.5, 2.0], [3.5, 3.0], 95);
+  await withKaminosGpu(async ({ device }) => {
+    const solver = await createThermalCrazeSolver({
+      device,
+      surface: sheet,
+      options: {
+        protocol: 'kiln-cool',
+        contraction: 0.04,
+        toughness: 0.01,
+        adhesion: 0.008,
+        variation: 0,
+        relaxationSweeps: 96,
+      },
+    });
+    try {
+      await solver.advance(16);
+      const snap = await solver.snapshot();
+      assert.equal(snap.thermalBreaks, 0, `low-adhesion Born-shear relaxation must not oscillate into spurious fracture, got ${snap.thermalBreaks}`);
+      assert.ok(snap.points.every(Number.isFinite), 'all node displacements must remain finite');
+    } finally {
+      solver.dispose();
+    }
+  });
+});
+
+test('refire normalizes mid-run Score strokes to step 0 and panel preview validates without mutating', async () => {
+  const { craquelurePanel } = await import(panelUrl);
+  const { normalizeRefirePatch } = await import('../experiments/enamel-craquelure.experiment.mjs');
+  const p = craquelurePanel({ steps: 24 });
+  p.addStroke({ points: [[1.2, 2.0], [3.8, 2.0]], depth: 95, atStep: 24 });
+  p.addQuenchSpot({ x: 2.0, z: 2.5, radius: 0.72, strength: 1.1, atStep: 12 });
+
+  const patchDropSpots = normalizeRefirePatch(p.state, false);
+  assert.equal(patchDropSpots.steps, 0);
+  assert.equal(patchDropSpots.quenchSpots.length, 0);
+  assert.equal(patchDropSpots.strokes.length, 1);
+  assert.equal(patchDropSpots.strokes[0].atStep, 0, 'refire must retain manual score strokes normalized to step 0');
+
+  const patchKeepSpots = normalizeRefirePatch(p.state, true);
+  assert.equal(patchKeepSpots.quenchSpots.length, 1);
+  assert.equal(patchKeepSpots.quenchSpots[0].atStep, 0);
+  assert.equal(patchKeepSpots.strokes[0].atStep, 0);
+
+  // validatePatch must reject invalid non-solver & solver patches without mutating state.
+  const before = p.snapshot();
+  assert.throws(() => p.validatePatch({ mode: 'bogus' }), /Unknown craquelure response mode/);
+  assert.throws(() => p.validatePatch({ unknownKey: 1 }), /Unknown craquelure control/);
+  assert.throws(() => p.validatePatch({ load: 2.5 }), /Invalid peel load/);
+  assert.deepEqual(p.snapshot(), before, 'failed validatePatch must not mutate panel state');
+});

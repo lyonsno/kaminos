@@ -360,10 +360,10 @@ export function crackReliefProfile(surface, crazeSnap) {
     let brks = [brkAB, brkBC, brkCA];
     let borders = [borderAB, borderBC, borderCA];
 
-    // Guard against degenerate inversion under extreme parameters.
+    // Guard against degenerate/inverted triangles under extreme parameters by skipping them
+    // instead of emitting a downward-normal inverted face.
     const area2 = (defZ[b] - defZ[a]) * (defX[c] - defX[a]) - (defX[b] - defX[a]) * (defZ[c] - defZ[a]);
     if (area2 <= 1e-10) {
-      pushEnamelTri(nodeVerts[a], nodeVerts[b], nodeVerts[c]);
       return;
     }
 

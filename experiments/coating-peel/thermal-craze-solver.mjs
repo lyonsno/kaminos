@@ -349,9 +349,14 @@ fn bondStrainNorm(a: vec4f, b: vec4f, ra: vec2f, rb: vec2f) -> vec3f {
   let ra = restPos[i];
 
   // Winkler substrate shear-lag coupling to primer/steel underneath the thin enamel film.
+  // Assemble exact 2x2 symmetric local Hessian block H = [[hxx, hxy], [hxy, hyy]] so
+  // block-Jacobi with omega = 0.50 is unconditionally stable (rho < 1) across all angles,
+  // isolated 1-bond diagonal shards, and all adhesion >= 0.
   let kSub = params.mech.z;
   var force = -kSub * a.xy;
-  var diag = vec2f(kSub, kSub);
+  var hxx = kSub;
+  var hyy = kSub;
+  var hxy = 0.;
 
   for (var k = 0u; k < 3u; k++) {
     let nf = fwdNeighbor(p, k);
@@ -366,7 +371,9 @@ fn bondStrainNorm(a: vec4f, b: vec4f, ra: vec2f, rb: vec2f) -> vec3f {
       let kn = hBar / st.z;
       let kt = SHEAR_RATIO * kn;
       force += kn * st.x * dir + kt * st.y * perp;
-      diag += kn * (dir * dir) + kt * (perp * perp);
+      hxx += kn * dir.x * dir.x + kt * perp.x * perp.x;
+      hyy += kn * dir.y * dir.y + kt * perp.y * perp.y;
+      hxy += (kn - kt) * dir.x * dir.y;
     }
     let nb = bwdNeighbor(p, k);
     if (inBounds(nb)) {
@@ -381,17 +388,21 @@ fn bondStrainNorm(a: vec4f, b: vec4f, ra: vec2f, rb: vec2f) -> vec3f {
         let kn = hBar / st.z;
         let kt = SHEAR_RATIO * kn;
         force += kn * st.x * dir + kt * st.y * perp;
-        diag += kn * (dir * dir) + kt * (perp * perp);
+        hxx += kn * dir.x * dir.x + kt * perp.x * perp.x;
+        hyy += kn * dir.y * dir.y + kt * perp.y * perp.y;
+        hxy += (kn - kt) * dir.x * dir.y;
       }
     }
   }
 
-  let omega = .72;
-  let stepDisp = vec2f(
-    select(0., omega * force.x / diag.x, diag.x > 1e-6),
-    select(0., omega * force.y / diag.y, diag.y > 1e-6),
+  let omega = .50;
+  let det = hxx * hyy - hxy * hxy;
+  let invF = select(
+    vec2f(0., 0.),
+    vec2f(hyy * force.x - hxy * force.y, hxx * force.y - hxy * force.x) / det,
+    det > 1e-10,
   );
-  nextPoints[i] = vec4f(a.xy + stepDisp, a.zw);
+  nextPoints[i] = vec4f(a.xy + omega * invF, a.zw);
 }
 
 @compute @workgroup_size(128) fn fracture(@builtin(global_invocation_id) gid: vec3u) {
