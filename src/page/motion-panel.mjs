@@ -1,14 +1,14 @@
 // The Motion tab: its harness scenes, the generated-pose preview with its source skeleton, and the current-view export.
 import * as THREE from '../../lib/three.webgpu.js';
-import { DEFAULT_DECISION_MOTION_PLAN, DEFAULT_MOTION_PHRASE_CONTROLS, DEFAULT_MOTION_PHRASE_CONTROL_PRESETS, DEFAULT_MOTION_CLIPS, DEFAULT_MOTION_TRACK_FIXTURE, DEFAULT_DIP_WAVE_GENERATED_MOTION_FIXTURE, DEFAULT_GENERATED_POSE_OUTPUT_MAP_FIXTURE, DEFAULT_KIMODO_BOW_TEMPORAL_POSE_FIXTURE, DEFAULT_MOTION_SERVER_RESULT_FIXTURE, DEFAULT_GENERATED_POSE_TEMPORAL_REGISTRY_URL, MOTION_ROUTE_IDENTITY, applyMotionPhraseControls, buildMotionActorFixture, buildMotionDecisionComparison, buildMotionPhraseControlHarness, buildMotionTrackHarness, buildGeneratedMotionTrackHarness, buildGeneratedPoseOutputMapHarness, buildGeneratedPoseTemporalBehaviorState, buildGeneratedPoseTemporalHarness, generatedPoseTemporalClipById, interpolateGeneratedPoseTemporalSample, motionClipById, motionPhraseBodyScale, normalizeMotionPhraseControls, sampleGeneratedPoseTemporalMotion, sampleMotionClip, sampleMotionPlan, sampleMotionTrack } from '../motion-core.js';
+import { DEFAULT_DECISION_MOTION_PLAN, DEFAULT_MOTION_PHRASE_CONTROLS, DEFAULT_MOTION_PHRASE_CONTROL_PRESETS, DEFAULT_MOTION_CLIPS, DEFAULT_MOTION_TRACK_FIXTURE, DEFAULT_DIP_WAVE_GENERATED_MOTION_FIXTURE, DEFAULT_GENERATED_POSE_OUTPUT_MAP_FIXTURE, DEFAULT_KIMODO_BOW_TEMPORAL_POSE_FIXTURE, DEFAULT_MOTION_SERVER_RESULT_FIXTURE, DEFAULT_GENERATED_POSE_TEMPORAL_REGISTRY_URL, MOTION_ROUTE_IDENTITY, adaptMotionServerResultToGeneratedPoseTemporalClip, applyMotionPhraseControls, buildMotionActorFixture, buildMotionDecisionComparison, buildMotionPhraseControlHarness, buildMotionTrackHarness, buildGeneratedMotionTrackHarness, buildGeneratedPoseOutputMapHarness, buildGeneratedPoseTemporalBehaviorState, buildGeneratedPoseTemporalHarness, generatedPoseTemporalClipById, interpolateGeneratedPoseTemporalSample, motionClipById, motionPhraseBodyScale, normalizeMotionPhraseControls, sampleGeneratedPoseTemporalMotion, sampleMotionClip, sampleMotionPlan, sampleMotionTrack } from '../motion-core.js';
 import { escapeHtml, setInfo } from './shared.mjs';
 import { scene, camera, controls, vantageCaptureHeld } from '../workbench-state/stage.mjs';
 
-export let motionAgencyState = null;
-export let motionDecisionState = null;
+let motionAgencyState = null;
+let motionDecisionState = null;
 export let motionPhraseControlState = null;
-export let motionTrackState = null;
-export let motionOutputMapState = null;
+let motionTrackState = null;
+let motionOutputMapState = null;
 export let motionTemporalState = null;
 
 let generatedPoseTemporalRegistryPromise = null;
@@ -1867,4 +1867,339 @@ export function loadMotionPanelExportImage(dataUrl) {
     image.onerror = () => reject(new Error('Failed to load captured current-view frame'));
     image.src = dataUrl;
   });
+}
+
+export function installMotionPanelWindowNames() {
+window.kaminosPreviewMotionServerResult = async function(result, options = {}) {
+  const clip = adaptMotionServerResultToGeneratedPoseTemporalClip(result, {
+    id: options.id,
+    label: options.label,
+    sourceRoute: options.sourceRoute || 'motion-server:panel-memory',
+    sourceModel: options.sourceModel,
+  });
+  const state = await createGeneratedPoseTemporalScene({
+    force: true,
+    generatedInput: clip,
+    sourceResult: result,
+  });
+  setMotionPanelTemporalStatus(`Previewing ${clip.id} (${clip.temporalSamples.length} frames)`, '#66bb6a');
+  return {
+    schema: 'kaminos.motion-panel-temporal-preview.v0',
+    clip,
+    state: state?.schema || null,
+  };
+};
+window.generateMotion = generateMotionPanelTemporalPreview;
+window.motionPanelCurrentViewCameraEvidence = motionPanelCurrentViewCameraEvidence;
+
+window.kaminosMotionAgencyDebugState = function() {
+  const state = motionAgencyState;
+  const resolution = state?.fixture?.routeResolution || null;
+  return {
+    schema: 'kaminos.motion-agency-debug.v0',
+    route: MOTION_ROUTE_IDENTITY,
+    active: !!state?.active,
+    actorCount: state?.actorVisuals?.length || 0,
+    clipSource: state?.fixture?.fixtureSource || null,
+    requestedClipIds: resolution?.requestedClipIds || [],
+    effectiveClipIds: resolution?.effectiveClipIds || [],
+    fallbackCount: resolution?.fallbackCount || 0,
+    frameCount: state?.frameCount || 0,
+    maxEffort: Number(state?.maxEffort || 0),
+    actors: state?.lastActors || [],
+  };
+};
+
+window.kaminosMotionDecisionDebugState = function() {
+  const state = motionDecisionState;
+  const comparison = state?.comparison || buildMotionDecisionComparison({ duration: DEFAULT_DECISION_MOTION_PLAN.duration, fps: 12 });
+  return {
+    schema: 'kaminos.motion-decision-debug.v0',
+    route: MOTION_ROUTE_IDENTITY,
+    active: !!state?.active,
+    actorCount: state?.actorVisuals?.length || 0,
+    fallbackCount: 0,
+    frameCount: state?.frameCount || 0,
+    maxEffort: Number(state?.maxEffort || comparison.phrased.metrics.maxEffort || 0),
+    planId: DEFAULT_DECISION_MOTION_PLAN.id,
+    decisionComparison: {
+      schema: comparison.schema,
+      route: comparison.route,
+      naive: {
+        actor: comparison.naive.actor,
+        metrics: comparison.naive.metrics,
+      },
+      phrased: {
+        actor: comparison.phrased.actor,
+        metrics: comparison.phrased.metrics,
+      },
+      filmstripFrames: comparison.filmstrip.length,
+    },
+    actors: state?.lastActors || [],
+  };
+};
+
+window.kaminosMotionPhraseControlDebugState = function() {
+  const state = motionPhraseControlState;
+  const harness = state?.harness || buildMotionPhraseControlHarness({ duration: 7.2, fps: 12 });
+  const controlled = state?.controlled || currentMotionPhraseControlledPlan(DEFAULT_MOTION_PHRASE_CONTROLS);
+  return {
+    schema: 'kaminos.motion-phrase-control-debug.v0',
+    route: MOTION_ROUTE_IDENTITY,
+    active: !!state?.active,
+    actorCount: state?.active ? 1 : 0,
+    fallbackCount: 0,
+    frameCount: state?.frameCount || 0,
+    maxEffort: Number(state?.maxEffort || 0),
+    planId: controlled.plan.id,
+    basePlanId: controlled.basePlanId,
+    effectiveControls: controlled.effectiveControls,
+    phaseTimes: controlled.phaseTimes,
+    metrics: state?.metrics || null,
+    phraseControlHarness: {
+      schema: harness.schema,
+      route: harness.route,
+      basePlanId: harness.basePlanId,
+      variants: harness.variants.map(variant => ({
+        id: variant.id,
+        label: variant.label,
+        effectiveControls: variant.effectiveControls,
+        metrics: variant.metrics,
+      })),
+      filmstripFrames: harness.filmstrip.length,
+    },
+    actors: state?.lastActors || [],
+  };
+};
+
+window.kaminosMotionTrackDebugState = function() {
+  const state = motionTrackState;
+  const harness = state?.harness || buildMotionTrackHarness({ duration: DEFAULT_MOTION_TRACK_FIXTURE.duration, fps: 12 });
+  return {
+    schema: 'kaminos.motion-track-debug.v0',
+    route: MOTION_ROUTE_IDENTITY,
+    active: !!state?.active,
+    actorCount: state?.actorVisuals?.length || 0,
+    fallbackCount: 0,
+    frameCount: state?.frameCount || 0,
+    maxEffort: Number(state?.maxEffort || 0),
+    trackId: harness.track.id,
+    sourceKind: harness.track.sourceKind,
+    sourceRoute: harness.track.sourceRoute,
+    fps: harness.fps,
+    units: harness.track.units,
+    upAxis: harness.track.upAxis,
+    forwardAxis: harness.track.forwardAxis,
+    motionTrackHarness: {
+      schema: harness.schema,
+      route: harness.route,
+      track: {
+        schema: harness.track.schema,
+        id: harness.track.id,
+        sourceKind: harness.track.sourceKind,
+        sourceRoute: harness.track.sourceRoute,
+        fps: harness.track.fps,
+        units: harness.track.units,
+      },
+      variants: harness.variants.map(variant => ({
+        id: variant.id,
+        label: variant.label,
+        kind: variant.kind,
+        attentionMode: variant.attentionMode || variant.id,
+        verticalDisplayScale: Number(variant.verticalDisplayScale || 1),
+        metrics: variant.metrics,
+        attentionLeadDistance: variant.metrics.attentionLeadDistance,
+        rootVerticalRange: variant.metrics.rootVerticalRange,
+        maxHeadRootSeparation: variant.metrics.maxHeadRootSeparation,
+        attentionMassContrast: variant.metrics.attentionMassContrast,
+      })),
+      filmstripFrames: harness.filmstrip.length,
+    },
+    actors: state?.lastActors || [],
+  };
+};
+
+window.kaminosGeneratedMotionTrackDebugState = function() {
+  const state = motionTrackState?.generated ? motionTrackState : null;
+  const harness = state?.harness || buildGeneratedMotionTrackHarness({ generatedInput: DEFAULT_DIP_WAVE_GENERATED_MOTION_FIXTURE, fps: 12 });
+  return {
+    schema: 'kaminos.generated-motion-track-debug.v0',
+    route: MOTION_ROUTE_IDENTITY,
+    active: !!state?.active,
+    actorCount: state?.actorVisuals?.length || 0,
+    fallbackCount: 0,
+    frameCount: state?.frameCount || 0,
+    maxEffort: Number(state?.maxEffort || 0),
+    trackId: harness.track.id,
+    sourceKind: harness.track.sourceKind,
+    sourceStatus: harness.track.sourceStatus,
+    sourceModel: harness.track.sourceModel,
+    sourceRoute: harness.track.sourceRoute,
+    prompt: harness.track.prompt,
+    rawFrameCount: harness.track.rawFrameCount,
+    fps: harness.fps,
+    units: harness.track.units,
+    upAxis: harness.track.upAxis,
+    forwardAxis: harness.track.forwardAxis,
+    generatedMotionTrackHarness: {
+      schema: harness.schema,
+      route: harness.route,
+      sourceStatus: harness.sourceStatus,
+      sourceKind: harness.sourceKind,
+      sourceModel: harness.sourceModel,
+      sourceRoute: harness.sourceRoute,
+      prompt: harness.prompt,
+      track: {
+        schema: harness.track.schema,
+        id: harness.track.id,
+        sourceKind: harness.track.sourceKind,
+        sourceStatus: harness.track.sourceStatus,
+        sourceModel: harness.track.sourceModel,
+        sourceRoute: harness.track.sourceRoute,
+        prompt: harness.track.prompt,
+        rawFrameCount: harness.track.rawFrameCount,
+        fps: harness.track.fps,
+        units: harness.track.units,
+        jointMapping: harness.track.jointMapping,
+        extractionAssumptions: harness.track.extractionAssumptions,
+      },
+      variants: harness.variants.map(variant => ({
+        id: variant.id,
+        label: variant.label,
+        kind: variant.kind,
+        attentionMode: variant.attentionMode || variant.id,
+        verticalDisplayScale: Number(variant.verticalDisplayScale || 1),
+        metrics: variant.metrics,
+        attentionLeadDistance: variant.metrics.attentionLeadDistance,
+        rootVerticalRange: variant.metrics.rootVerticalRange,
+        maxHeadRootSeparation: variant.metrics.maxHeadRootSeparation,
+        attentionMassContrast: variant.metrics.attentionMassContrast,
+      })),
+      filmstripFrames: harness.filmstrip.length,
+    },
+    actors: state?.lastActors || [],
+  };
+};
+
+window.kaminosGeneratedPoseOutputMapDebugState = function() {
+  const state = motionOutputMapState;
+  const harness = state?.harness || buildGeneratedPoseOutputMapHarness({
+    outputMap: DEFAULT_GENERATED_POSE_OUTPUT_MAP_FIXTURE,
+    fps: 12,
+  });
+  return {
+    schema: 'kaminos.generated-pose-output-map-debug.v0',
+    route: MOTION_ROUTE_IDENTITY,
+    active: !!state?.active,
+    actorCount: state?.active ? 1 : 0,
+    fallbackCount: 0,
+    frameCount: state?.frameCount || 0,
+    maxEffort: Number(harness.maxOutputValue || 0),
+    maxOutputValue: Number(harness.maxOutputValue || 0),
+    strongestOutput: harness.strongestOutput,
+    inputSocketCount: harness.inputSocketCount,
+    outputSocketCount: harness.outputSocketCount,
+    edgeCount: harness.edgeCount,
+    sourceStatus: harness.sourceStatus,
+    sourceKind: harness.sourceKind,
+    sourceRoute: harness.sourceRoute,
+    normalizedOutputs: harness.normalizedOutputs,
+    generatedPoseOutputMapHarness: {
+      schema: harness.schema,
+      route: harness.route,
+      sourceStatus: harness.sourceStatus,
+      sourceKind: harness.sourceKind,
+      sourceRoute: harness.sourceRoute,
+      outputMap: {
+        schema: harness.outputMap.schema,
+        ok: harness.outputMap.ok,
+        route: harness.outputMap.route,
+        source: harness.outputMap.source,
+        summary: harness.outputMap.summary,
+      },
+      inputSocketCount: harness.inputSocketCount,
+      outputSocketCount: harness.outputSocketCount,
+      edgeCount: harness.edgeCount,
+      strongestOutput: harness.strongestOutput,
+      maxOutputValue: harness.maxOutputValue,
+      normalizedOutputs: harness.normalizedOutputs,
+      metrics: harness.metrics,
+      filmstripFrames: harness.filmstrip.length,
+    },
+    actors: state?.lastActors || [],
+  };
+};
+
+window.kaminosGeneratedPoseTemporalDebugState = function() {
+  const state = motionTemporalState;
+  const harness = state?.harness || buildGeneratedPoseTemporalHarness({
+    generatedInput: DEFAULT_KIMODO_BOW_TEMPORAL_POSE_FIXTURE,
+    fps: 12,
+  });
+  return {
+    schema: 'kaminos.generated-pose-temporal-debug.v0',
+    route: MOTION_ROUTE_IDENTITY,
+    active: !!state?.active,
+    actorCount: state?.active ? 1 : 0,
+    fallbackCount: 0,
+    frameCount: state?.frameCount || 0,
+    maxEffort: Number(state?.maxEffort || harness.metrics.maxEffort || 0),
+    maxBowCompression: Number(harness.metrics.maxBowCompression || 0),
+    sourceKind: harness.sourceKind,
+    sourceStatus: harness.sourceStatus,
+    sourceModel: harness.sourceModel,
+    sourceRoute: harness.sourceRoute,
+    sourceFormat: harness.sourceFormat,
+    inputSha256: harness.inputSha256,
+    requestedClipId: state?.requestedClipId || harness.registryClipId || harness.track.id,
+    registryClipId: harness.registryClipId || harness.track.id,
+    registrySource: harness.registrySource || null,
+    sampleCount: harness.sampleCount,
+    sourceFrameStride: harness.sourceFrameStride,
+    phaseLabels: harness.metrics.phaseLabels,
+    lastTemporalSample: state?.lastTemporalSample || null,
+    behaviorState: state?.lastBehaviorState || null,
+    behaviorReadout: state?.lastBehaviorReadout || null,
+    sourceGhost: state?.lastSourceGhost || {
+      schema: 'kaminos.motion-source-ghost.v0',
+      available: false,
+      visible: false,
+      mode: motionPanelSourceGhostModeFromInputs(),
+      opacity: motionPanelSourceGhostOpacityFromInputs(),
+      sourceFrameSharedWithOrb: false,
+    },
+    timeScale: Number(state?.timeScale || 1),
+    behaviorVisibility: state?.behaviorVisibility || 'inspectable-not-canvas-label',
+    generatedPoseTemporalHarness: {
+      schema: harness.schema,
+      route: harness.route,
+      sourceKind: harness.sourceKind,
+      sourceStatus: harness.sourceStatus,
+      sourceModel: harness.sourceModel,
+      sourceRoute: harness.sourceRoute,
+      sourceFormat: harness.sourceFormat,
+      inputSha256: harness.inputSha256,
+      registryClipId: harness.registryClipId || harness.track.id,
+      registrySource: harness.registrySource || null,
+      sampleCount: harness.sampleCount,
+      sourceFrameStride: harness.sourceFrameStride,
+      track: {
+        schema: harness.track.schema,
+        id: harness.track.id,
+        sourceKind: harness.track.sourceKind,
+        sourceStatus: harness.track.sourceStatus,
+        sourceModel: harness.track.sourceModel,
+        sourceRoute: harness.track.sourceRoute,
+        rawFrameCount: harness.track.rawFrameCount,
+        fps: harness.track.fps,
+        duration: harness.track.duration,
+        jointMapping: harness.track.jointMapping,
+        extractionAssumptions: harness.track.extractionAssumptions,
+      },
+      metrics: harness.metrics,
+      filmstripFrames: harness.filmstrip.length,
+    },
+    actors: state?.lastActors || [],
+  };
+};
 }

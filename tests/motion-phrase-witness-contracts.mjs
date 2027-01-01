@@ -3,7 +3,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { DEFAULT_DECISION_MOTION_PLAN, buildMotionDecisionComparison, sampleMotionPlan } from '../src/motion-core.js';
-import { createMotionDecisionComparisonScene, updateMotionDecisionFrame } from '../src/page/motion-panel.mjs';
+import { createMotionDecisionComparisonScene, installMotionPanelWindowNames, updateMotionDecisionFrame } from '../src/page/motion-panel.mjs';
 import { publishStage } from '../src/workbench-state/stage.mjs';
 import { Scene } from '../lib/three.webgpu.js';
 
@@ -40,5 +40,7 @@ assert.deepEqual([phraseActor.phase, phraseActor.planId, route.frameCount], [pla
 assert.match(index, /kaminos_motion_phrase/, 'URL route can enable the phrase-decision scene');
 assert.match(index, /createMotionDecisionComparisonScene/, 'browser route creates a naive-vs-phrased comparison scene');
 assert.match(index, /updateMotionDecisionFrame/, 'render loop advances phrase-decision actors');
-assert.match(index, /window\.kaminosMotionDecisionDebugState/, 'browser witnesses can inspect phrase-decision state');
+installMotionPanelWindowNames();
+const debug = window.kaminosMotionDecisionDebugState();
+assert.deepEqual([debug.active, debug.planId, debug.frameCount, debug.decisionComparison.phrased.metrics, debug.actors], [true, plan.id, 2, route.comparison.phrased.metrics, route.lastActors], 'browser witnesses can inspect phrase-decision state');
 assert.match(index, /motionDecisionActive/, 'render loop keeps rendering while the phrase-decision route is active');

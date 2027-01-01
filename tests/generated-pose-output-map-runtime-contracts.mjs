@@ -6,7 +6,7 @@ import {
   DEFAULT_GENERATED_POSE_OUTPUT_MAP_FIXTURE,
   buildGeneratedPoseOutputMapHarness,
 } from '../src/motion-core.js';
-import { createGeneratedPoseOutputMapScene } from '../src/page/motion-panel.mjs';
+import { createGeneratedPoseOutputMapScene, installMotionPanelWindowNames } from '../src/page/motion-panel.mjs';
 import { publishStage } from '../src/workbench-state/stage.mjs';
 import { Scene } from '../lib/three.webgpu.js';
 
@@ -64,7 +64,9 @@ assert.match(index, /motion-output-map-enable/, 'motion tab exposes output-map r
 assert.match(index, /kaminos_motion_output_map=1/, 'browser declares the output-map route param');
 assert.match(index, /createGeneratedPoseOutputMapScene/, 'browser creates the output-map route scene');
 assert.match(index, /updateGeneratedPoseOutputMapFrame/, 'render loop advances output-map actor');
-assert.match(index, /window\.kaminosGeneratedPoseOutputMapDebugState/, 'browser exposes output-map debug state');
+installMotionPanelWindowNames();
+const debug = window.kaminosGeneratedPoseOutputMapDebugState();
+assert.deepEqual([debug.active, debug.frameCount, debug.strongestOutput, debug.actors], [true, 1, harness.strongestOutput, route.lastActors], 'browser exposes output-map debug state');
 
 assert.match(witness, /isOutputMapRoute/, 'motion witness detects the output-map route');
 assert.match(witness, /buildGeneratedPoseOutputMapHarness/, 'motion witness builds deterministic output-map filmstrip');

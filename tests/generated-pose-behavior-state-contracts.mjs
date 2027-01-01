@@ -9,13 +9,12 @@ import {
   normalizeGeneratedPoseTemporalRegistry,
   sampleGeneratedPoseTemporalMotion,
 } from '../src/motion-core.js';
-import { createGeneratedPoseTemporalScene, updateGeneratedPoseTemporalFrame } from '../src/page/motion-panel.mjs';
+import { createGeneratedPoseTemporalScene, installMotionPanelWindowNames, updateGeneratedPoseTemporalFrame } from '../src/page/motion-panel.mjs';
 import { publishStage } from '../src/workbench-state/stage.mjs';
 import { Scene } from '../lib/three.webgpu.js';
 
 const root = new URL('..', import.meta.url).pathname;
 const registryPath = join(root, 'fixtures/generated-pose-temporal/kimodo-matrix.v0.json');
-const indexPath = join(root, 'index.html');
 const witnessPath = join(root, 'tools/motion-witness.mjs');
 
 const registry = normalizeGeneratedPoseTemporalRegistry(JSON.parse(readFileSync(registryPath, 'utf8')));
@@ -44,7 +43,6 @@ assert.ok(state.evidence?.sampler === 'catmull-rom-continuous-velocity', 'behavi
 assert.ok(state.evidence?.effort >= 0, 'behavior state exposes effort evidence');
 assert.equal(state.visibility, 'inspectable-not-canvas-label', 'state labels are inspection/debug scaffolding, not mandatory canvas text');
 
-const index = readFileSync(indexPath, 'utf8');
 // The Motion tab's module builds the temporal route and draws one frame of it. The stage holds a real scene; the info
 // bar and the ground label's canvas are stood in for. With its clock started at zero, frame times are clip times.
 const infoBar = {}, labelContext = { clearRect() {}, fillRect() {}, strokeRect() {}, fillText() {} };
@@ -58,8 +56,10 @@ updateGeneratedPoseTemporalFrame(2.4);
 assert.deepEqual(route.lastBehaviorState,
   buildGeneratedPoseTemporalBehaviorState({ track: harness.track, sample, temporalSample: sample.temporalSample, target: route.targetContext, anchor: route.anchorContext }),
   'the browser route takes its behavior state from the generated temporal builder');
-assert.match(index, /behaviorState/, 'browser temporal actor debug exposes behavior state');
-assert.match(index, /inspectable-not-canvas-label/, 'browser preserves the no-main-canvas-label visibility contract');
+installMotionPanelWindowNames();
+const debug = window.kaminosGeneratedPoseTemporalDebugState();
+assert.deepEqual([debug.behaviorState, debug.actors[0].behaviorState], [route.lastBehaviorState, route.lastBehaviorState], 'browser temporal actor debug exposes behavior state');
+assert.equal(debug.behaviorVisibility, 'inspectable-not-canvas-label', 'browser preserves the no-main-canvas-label visibility contract');
 
 const witness = readFileSync(witnessPath, 'utf8');
 assert.match(witness, /behaviorState/, 'motion witness records generated temporal behavior state');

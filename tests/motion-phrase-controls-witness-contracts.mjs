@@ -7,7 +7,7 @@ const index = readFileSync(join(root, 'index.html'), 'utf8');
 const witness = readFileSync(join(root, 'tools/motion-witness.mjs'), 'utf8');
 
 import { DEFAULT_DECISION_MOTION_PLAN, DEFAULT_MOTION_PHRASE_CONTROLS, DEFAULT_MOTION_PHRASE_CONTROL_PRESETS, applyMotionPhraseControls, buildMotionPhraseControlHarness, normalizeMotionPhraseControls } from '../src/motion-core.js';
-import { MOTION_PHRASE_CONTROL_KEYS, currentMotionPhraseControlledPlan, motionPhraseControlState, motionPhraseControlsFromInputs, renderMotionPhraseControlPresets } from '../src/page/motion-panel.mjs';
+import { MOTION_PHRASE_CONTROL_KEYS, currentMotionPhraseControlledPlan, installMotionPanelWindowNames, motionPhraseControlState, motionPhraseControlsFromInputs, renderMotionPhraseControlPresets } from '../src/page/motion-panel.mjs';
 import { publishStage } from '../src/workbench-state/stage.mjs';
 import { Scene } from '../lib/three.webgpu.js';
 
@@ -50,8 +50,10 @@ assert.match(index, /motion-control-recovery/, 'browser exposes recovery control
 assert.match(index, /motion-control-tempo/, 'browser exposes tempo control');
 assert.match(index, /createMotionPhraseControlHarnessScene/, 'browser route creates the phrase-control harness scene');
 assert.match(index, /updateMotionPhraseControlFrame/, 'render loop advances phrase-control actors');
-assert.match(index, /window\.kaminosMotionPhraseControlDebugState/, 'browser exposes phrase-control debug state');
-assert.match(index, /effectiveControls/, 'browser debug state records effective controls');
+installMotionPanelWindowNames();
+const debug = window.kaminosMotionPhraseControlDebugState();
+assert.deepEqual([debug.active, debug.planId, debug.phraseControlHarness.variants.map(variant => variant.id)], [true, motionPhraseControlState.controlled.plan.id, motionPhraseControlState.harness.variants.map(variant => variant.id)], 'browser exposes phrase-control debug state');
+assert.deepEqual(debug.effectiveControls, motionPhraseControlsFromInputs(), 'browser debug state records effective controls');
 assert.match(index, /motionPhraseControlActive/, 'render loop keeps rendering while phrase controls are active');
 
 assert.match(witness, /kaminos_motion_phrase_controls=1/, 'motion witness can target the phrase-control harness route');

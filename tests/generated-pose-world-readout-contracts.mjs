@@ -9,13 +9,12 @@ import {
   normalizeGeneratedPoseTemporalRegistry,
   sampleGeneratedPoseTemporalMotion,
 } from '../src/motion-core.js';
-import { createGeneratedPoseTemporalScene, createWorldSpaceBehaviorReadout, updateGeneratedPoseTemporalFrame, updateWorldSpaceBehaviorReadout } from '../src/page/motion-panel.mjs';
+import { createGeneratedPoseTemporalScene, createWorldSpaceBehaviorReadout, installMotionPanelWindowNames, updateGeneratedPoseTemporalFrame, updateWorldSpaceBehaviorReadout } from '../src/page/motion-panel.mjs';
 import { publishStage } from '../src/workbench-state/stage.mjs';
 import { Scene } from '../lib/three.webgpu.js';
 
 const root = new URL('..', import.meta.url).pathname;
 const registryPath = join(root, 'fixtures/generated-pose-temporal/kimodo-matrix.v0.json');
-const indexPath = join(root, 'index.html');
 const witnessPath = join(root, 'tools/motion-witness.mjs');
 
 const registry = normalizeGeneratedPoseTemporalRegistry(JSON.parse(readFileSync(registryPath, 'utf8')));
@@ -34,7 +33,6 @@ for (const t of [0.1, 1.2, 2.4, 4.8]) {
   assert.notEqual(state.state, 'wandering', `cautious-sneak must not fall back to wandering at ${t}s`);
 }
 
-const index = readFileSync(indexPath, 'utf8');
 // The readout is built and driven from the Motion tab's module. The label's canvas is stood in for by an object
 // that writes down the text drawn on it.
 const labelText = [];
@@ -68,7 +66,8 @@ assert.equal(route.lastBehaviorReadout.label, route.lastBehaviorState.state, 'te
 assert.equal(labelText[0], route.lastBehaviorState.state.replace(/-/g, ' ').toUpperCase(), 'and draws that state on the ground label');
 assert.deepEqual([routeReadout.group.position.x, routeReadout.group.position.z], [route.visual.group.position.x, route.visual.group.position.z], 'and keeps it on the floor under the actor');
 assert.equal(route.lastActors[0].behaviorReadout, route.lastBehaviorReadout, 'and reports it with the actor');
-assert.match(index, /behaviorReadout/, 'browser debug reports the behavior readout payload');
+installMotionPanelWindowNames();
+assert.deepEqual(window.kaminosGeneratedPoseTemporalDebugState().behaviorReadout, route.lastBehaviorReadout, 'browser debug reports the behavior readout payload');
 
 const witness = readFileSync(witnessPath, 'utf8');
 assert.match(witness, /behaviorReadout/, 'motion witness records the world-space behavior readout');

@@ -63,7 +63,9 @@ assert.deepEqual(motionPanel.motionPanelCurrentViewCameraEvidence(),
   { schema: 'kaminos.motion-panel-current-view-camera.v0', position: [0.12346, 2.1, 5.3], target: [0.05, 0.15, 0.15], fov: 40, zoom: 1.5 },
   'current-view export records camera position and controls target evidence, rounded to five places');
 assert.equal(cameraMatrixUpdates, 1, 'the camera matrix is brought up to date before it is read');
-assert.match(index, /window\.motionPanelCurrentViewCameraEvidence = motionPanelCurrentViewCameraEvidence/, 'current-view camera evidence is scriptable for smoke automation');
+globalThis.window = globalThis;
+motionPanel.installMotionPanelWindowNames();
+assert.equal(window.motionPanelCurrentViewCameraEvidence, motionPanel.motionPanelCurrentViewCameraEvidence, 'current-view camera evidence is scriptable for smoke automation');
 assert.match(index, /canvas\.toDataURL\('image\/png'\)/, 'current-view export captures the displayed WebGPU canvas pixels');
 assert.match(index, /a\.download = `kaminos-motion-current-view/, 'current-view export downloads a shareable PNG');
 assert.match(index, /document\.getElementById\('motion-panel-export-view'\)\?\.addEventListener\('click'/, 'export button is wired in route initialization');

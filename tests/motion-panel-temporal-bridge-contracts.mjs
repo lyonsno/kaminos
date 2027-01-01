@@ -9,11 +9,14 @@ import {
 import {
   createMotionSourceGhostVisual,
   inferMotionSourceGhostAxes,
+  installMotionPanelWindowNames,
   motionPromptValueForPreview,
   motionSourceGhostReadableBones,
   targetSourceGhostHeight,
   updateMotionSourceGhostFrame,
 } from '../src/page/motion-panel.mjs';
+import { publishStage } from '../src/workbench-state/stage.mjs';
+import { Scene } from '../lib/three.webgpu.js';
 
 const root = new URL('..', import.meta.url).pathname;
 const indexPath = join(root, 'index.html');
@@ -82,14 +85,11 @@ assert.notEqual(harness.registryClipId, 'kimodo_theatrical_bow_temporal_v0', 'pa
 
 const index = readFileSync(indexPath, 'utf8');
 assert.match(index, /motion-panel-orb-preview/, 'Motion tab exposes a panel-generated orb preview command');
-assert.match(index, /kaminosPreviewMotionServerResult/, 'browser exposes a callable motion server result preview bridge');
-assert.match(index, /adaptMotionServerResultToGeneratedPoseTemporalClip/, 'browser imports the motion server temporal adapter');
 assert.match(index, /kaminos_motion_panel_temporal_fixture/, 'browser has a deterministic panel-result fixture route for smoke');
 assert.match(index, /motion-panel-source-ghost-mode/, 'Motion tab exposes source skeleton ghost mode control');
 assert.match(index, /motion-panel-source-opacity/, 'Motion tab exposes source skeleton ghost opacity control');
 assert.match(index, /motion-panel-speed/, 'Motion tab exposes temporal preview speed control');
 assert.match(index, /motion-gen-btn/, 'Motion tab exposes the plain Generate Motion button on the source-ghost preview path');
-assert.match(index, /window\.generateMotion\s*=\s*generateMotionPanelTemporalPreview/, 'plain Generate Motion path uses the source-ghost preview bridge');
 // The prompt reader and the source skeleton are run from the Motion tab's module. `panelInputs` stands in for the
 // tab's inputs, by id; an input that is absent reads as its default.
 const panelInputs = {};
@@ -134,8 +134,29 @@ assert.deepEqual(ghostDebug.displayBasis.displayMapping, { x: 'x', y: 'y', z: 'z
 assert.equal(ghostDebug.renderedBoneCount, 22, 'source ghost debug exposes readable rendered bone count separately from raw joints');
 assert.equal(ghostDebug.jointCount, 77);
 assert.equal(ghostDebug.rawBoneCount, sourceGhost.rawBoneCount);
-assert.match(index, /sourceGhost/, 'browser temporal debug exposes source skeleton ghost evidence');
-assert.match(index, /sourceFrameSharedWithOrb/, 'debug evidence states whether source skeleton and orb share the same source frame');
+
+// The two window names that preview a server result are installed and called. The stage holds a real scene, the ground
+// label's canvas is stood in for, and fetch stands in for the motion server.
+const labelContext = { clearRect() {}, fillRect() {}, strokeRect() {}, fillText() {} };
+globalThis.window = globalThis;
+globalThis.location = { search: '' };
+globalThis.document.createElement = () => ({ getContext: () => labelContext });
+panelInputs['info-bar'] = {};
+publishStage({ scene: new Scene() });
+installMotionPanelWindowNames();
+const preview = await window.kaminosPreviewMotionServerResult(serverResult, { id: clip.id, label: clip.label, sourceRoute: clip.sourceRoute });
+assert.equal(preview.schema, 'kaminos.motion-panel-temporal-preview.v0', 'browser exposes a callable motion server result preview bridge');
+assert.deepEqual(preview.clip, clip, 'browser adapts the result with the motion server temporal adapter');
+const previewDebug = window.kaminosGeneratedPoseTemporalDebugState();
+assert.deepEqual([previewDebug.active, previewDebug.registryClipId], [true, clip.id], 'and plays the adapted clip');
+assert.deepEqual([previewDebug.sourceGhost.available, previewDebug.sourceGhost.renderedBoneCount], [true, 22], 'browser temporal debug exposes source skeleton ghost evidence');
+assert.equal(previewDebug.sourceGhost.sourceFrameSharedWithOrb, true, 'debug evidence states whether source skeleton and orb share the same source frame');
+const asked = [];
+globalThis.fetch = async (url, options) => { asked.push([url, JSON.parse(options.body).prompt]); return { ok: true, status: 200, json: async () => serverResult }; };
+const generated = await window.generateMotion();
+assert.deepEqual(asked, [['http://localhost:8098/generate', 'a lerm creeps uphill']], 'plain Generate Motion sends the panel prompt to the motion server');
+assert.equal(generated.clip.label, 'a lerm creeps uphill');
+assert.equal(window.kaminosGeneratedPoseTemporalDebugState().sourceGhost.available, true, 'plain Generate Motion path uses the source-ghost preview bridge');
 
 const witness = readFileSync(witnessPath, 'utf8');
 assert.match(witness, /kaminos_motion_panel_temporal_fixture/, 'motion witness can smoke the panel temporal fixture route');
