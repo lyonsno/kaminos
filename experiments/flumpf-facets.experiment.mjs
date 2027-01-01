@@ -6,6 +6,8 @@ import {createFacetInspection,facetParameters,facetViews} from '../ash/facet-res
 import {moveShoe} from './flumpf-shoe-fixture.mjs';
 import {registerViewportComparison} from '../src/viewport-comparison.mjs';
 
+const powderViews=['scale','response','powder'];
+const pairViews=['compare','fit','scale','response'];
 const starting={feet:[.055,.031,.085],disk:[-.12,.047,-.08]};
 function makeTool(id,base){
   const root=new Group(), material=new MeshStandardMaterial({color:id==='feet'?0x93562c:0x536571,roughness:.65});
@@ -26,7 +28,7 @@ function resetTool(tool,base){
   tool.root.rotation.set(0,0,0);tool.root.scale.setScalar(1);
   tool.map=tool.reference;tool.pose={position,yaw:0,pitch:0,roll:0,scale:[1,1,1]};
 }
-function makeBed(feet){
+export function makeFacetBed(feet=makeTool('feet',0)){
   const field=createFlumpf({rail:null,floorHistory:true,poreFraction:.25});
   const h=.04, p=field.pitch;
   for(let i=-19;i<19;i++)for(let j=-13;j<13;j++)
@@ -92,18 +94,19 @@ export default {
     plate.position.y=-.011;tray.add(plate);
     const surface=createSupportPatchSurface({inspection,packingRelief:false});tray.add(surface.root);
     const tools=['feet','disk'].map(id=>makeTool(id,base));
-    let field=makeBed(tools[0]), bedHandle, stopComparison, stopDrag, elapsed=0, lastContact=null;
+    let field=makeFacetBed(tools[0]), bedHandle, stopComparison, stopDrag, elapsed=0, lastContact=null;
     let sync=()=>{}, bindings=[];
     const render=()=>{surface.update(field);session.redraw();};
     const comparison=()=>{
-      const pair=inspection.mode==='compare' || inspection.mode==='fit';
+      const pair=pairViews.includes(inspection.mode);
       if(pair && !stopComparison){
         stopComparison=registerViewportComparison(host.scene.rendering().renderer,2,
           (index,draw)=>index===1?inspection.drawIntegral(surface.root,draw):draw());
       } else if(!pair && stopComparison){stopComparison();stopComparison=null;}
     };
     const read=()=>({view:inspection.mode,parameters:inspection.read(),lastContact,
-      ashResponse:{kind:['normals','fitError'].includes(inspection.mode)?'diagnostic':inspection.mode==='fit'?'comparison':'analytic',neural:false,label:facetViews[inspection.mode]},
+      ashResponse:{kind:['normals','fitError'].includes(inspection.mode)?'diagnostic':pairViews.includes(inspection.mode)?'comparison':'analytic',neural:false,label:facetViews[inspection.mode],
+        ...(powderViews.includes(inspection.mode)?{light:'lab',knotPitch:inspection.read().spacing/2.5/inspection.read().reduction}:{})},
       tools:tools.map(t=>({id:t.id,objectId:t.handle.id,position:t.pose.position.slice()})),
       volume:field.volume(),surface:surface.read()});
     function work(tool){
@@ -129,7 +132,7 @@ export default {
       },
       resetBed(){
         for(const t of tools){resetTool(t,base);host.scene.refreshPresentation(t.handle);}
-        field=makeBed(tools[0]);lastContact=null;elapsed=0;render();
+        field=makeFacetBed(tools[0]);lastContact=null;elapsed=0;render();
         const state=read();record({kind:'flumpf.facetReset',phase:'applied',target:bedHandle.id,effective:state});return state;
       },
     };
@@ -173,6 +176,15 @@ export default {
       const error=e=>{status.textContent=e.message;};
       view.addEventListener('change',()=>invoke('setView',view.value).catch(error));
       root.append(identity,viewLabel,status,intro);
+      const sizes=document.createElement('div');
+      sizes.style.cssText='gap:5px;margin:8px 0';
+      const buttons=[1,3,10].map(reduction=>{
+        const b=document.createElement('button');
+        b.textContent=['Full','⅓ size','⅒ size'][[1,3,10].indexOf(reduction)];
+        b.addEventListener('click',()=>invoke('setParameters',{reduction}).catch(error));
+        sizes.append(b);return {b,reduction};
+      });
+      root.append(sizes);
       const fields={},rows={};
       for(const [key,spec] of Object.entries(facetParameters)){
         const label=document.createElement('label'),grip=document.createElement('span'),input=document.createElement('input');
@@ -189,11 +201,23 @@ export default {
       sync=()=>{view.value=inspection.mode;
         const fit=['fit','fitError'].includes(view.value);
         identity.textContent=fit ? 'Fitted ash · 10 coefficients, no neural model' : 'Analytic facets · no neural model';
-        rows.width.style.display=['scene','integral','fit','fitError'].includes(view.value)?'none':'flex';
+        const powder=powderViews.includes(view.value);
+        const {reduction,spacing}=inspection.read();
+        sizes.style.display=rows.scatter.style.display=rows.reduction.style.display=powder?'flex':'none';
+        for(const {b,reduction:r} of buttons){
+          b.setAttribute('aria-pressed',String(r===reduction));
+          b.style.fontWeight=r===reduction?'bold':'normal';
+        }
+        if(powder)identity.textContent='Analytic powder · lab light · no neural model';
+        rows.width.style.display=powder||['scene','integral','fit','fitError'].includes(view.value)?'none':'flex';
         const privateLight=!['scene','normals'].includes(view.value);
         for(const key of ['azimuth','elevation','fill'])rows[key].style.display=privateLight?'flex':'none';
         if(view.value==='fitError')rows.fill.style.display='none';
+        const pitch=(spacing*400/reduction).toFixed(2)+' mm';
         status.textContent=({
+          scale:'Same powder and lamp. Left · '+(spacing*400).toFixed(2)+' mm ridge pitch. Right · '+pitch+'. The bed stays fixed.',
+          response:'Left · projected facets. Right · powder with diffuse bounces. Same '+pitch+' pitch. Orbit or turn the lamp.',
+          powder:'Rough diffuse under the ash lamp. Ridge pitch · '+pitch+'. Set bounce reflectance to zero for direct light.',
           fit:'Left · eight facets weighted by visible area. Right · fitted return. Turn the lamp or orbit to compare. Trained on flat samples at default slopes.',
           fitError:'Brighter ash means a larger difference. Absolute error ×6 before tint and fill.',
           scene:'Scene lights reveal the ridges. Packing and fine texture set the roughness.',compare:'Left · facets. Right · mean light. Scrub in circles, then lift. Set Scrub texture to 0 to see direction alone.',filtered:'Averages small facets first, then fades unresolved ridges.',normals:'RGB shows the local facet normal in world coordinates.',facets:'Unfiltered close view. Zoom in to resolve individual facets.',integral:'Mean of eight facet responses around the local ridge tilt.'})[view.value];

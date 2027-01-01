@@ -3,9 +3,16 @@
 import {Vector3} from '../lib/three.core.js';
 import {TSL} from '../lib/three.webgpu.js';
 
+import {powderWGSL,ridgeWGSL} from './powder-response.mjs';
+
+const roughDiffuse=TSL.wgslFn(powderWGSL);
+const filteredRidges=TSL.wgslFn(ridgeWGSL);
+
 const {Fn,attribute,cos,float,fwidth,hash,mix,normalWorldGeometry,positionLocal,
   sin,smoothstep,uniform,vec2,vec3,vec4}=TSL;
 export const facetParameters = Object.freeze({
+  scatter:   {label:'Bounce reflectance',initial:.72,min:0,max:1,step:.01},
+  reduction: {label:'Ridge divisor',initial:1,min:1,max:10,step:.1},
   width:     {label:'Facet width (scene units)',initial:.0045,min:.0001,max:1,step:.0005},
   loose:     {label:'Loose slope',initial:.48,min:0,max:3,step:.02},
   packed:    {label:'Packed slope',initial:.14,min:0,max:3,step:.02},
@@ -20,6 +27,7 @@ export const facetParameters = Object.freeze({
 });
 export const facetViews=Object.freeze({
   scene:'Analytic ash · scene lights', compare:'Facets | mean light', facets:'Individual facets', integral:'Mean light return',
+  scale:'Powder · full size | smaller',response:'Projected facets | powder',powder:'Powder · lab light',
   fit:'Projected facets | fitted return',fitError:'Fit error ×6',
   filtered:'Filtered facets', normals:'Data · facet normals',
 });
@@ -110,7 +118,7 @@ function slopes(packed,moment,work,u,finish) {
   // Only the variance lost to filtering belongs here. The remaining
   // microscale response already has its own packing-dependent roughness.
   const lost=coherent.mul(unresolved).mul(shear.dot(shear).add(1)).mul(spread.pow2());
-  return {spread,fineScale,shear,tilt,lost};
+  return {spread,fineScale,shear,tilt,lost,amount};
 }
 
 // The scene resolves one shared slope in the floor's local frame. The
@@ -171,42 +179,59 @@ function fittedReturn(center,A,B,L,V){
 
 function facetNodes(packed,moment,work,u,rub) {
   const finish=rub ? rub.mul(u.finish) : float(0);
-  const {spread,shear,tilt}=slopes(packed,moment,work,u,finish);
+  const {spread,shear,tilt,amount}=slopes(packed,moment,work,u,finish);
   const n=normalWorldGeometry.normalize();
   const reference=n.x.abs().lessThan(.95).select(vec3(1,0,0),vec3(0,0,1));
   const tangent=reference.sub(n.mul(reference.dot(n))).normalize();
   const bitangent=tangent.cross(n);
-  const center=n.add(tangent.mul(tilt.x.mul(spread))).add(bitangent.mul(tilt.y.mul(spread)));
-  const d=tilt.z.mul(spread);
-  const A=tangent.mul(shear.x.oneMinus()).sub(bitangent.mul(shear.y)).mul(d);
-  const B=bitangent.mul(shear.x.add(1)).sub(tangent.mul(shear.y)).mul(d);
-  const normal=(x,z)=>center.add(A.mul(x)).add(B.mul(z)).normalize();
   const eye=TSL.cameraPosition.sub(TSL.positionWorld).normalize();
   const lit=normal=>normal.dot(u.light).max(0);
   const color=value=>vec4(vec3(.79,.73,.65).mul(mix(value,1,u.fill)),1);
 
+  // Both response panes use precisely the same slope realization.
+  // Keep the old reference and its fit together on the original filter.
+  function distribution(slope){
+    const center=n.add(tangent.mul(slope.x.mul(spread))).add(bitangent.mul(slope.y.mul(spread)));
+    const d=slope.z.mul(spread);
+    const A=tangent.mul(shear.x.oneMinus()).sub(bitangent.mul(shear.y)).mul(d);
+    const B=bitangent.mul(shear.x.add(1)).sub(tangent.mul(shear.y)).mul(d);
+    const normal=(x,z)=>center.add(A.mul(x)).add(B.mul(z)).normalize();
+    return {center,A,B,d,normal};
+  }
+  function filtered(divisor){
+    const point=positionLocal.xz.mul(2.5).mul(divisor).div(u.spacing);
+    return distribution(filteredRidges(point,point.dFdx(),point.dFdy(),shear,amount,u.coherence));
+  }
+  function powder({center,d}){
+    const local=v=>vec3(tangent.dot(v),bitangent.dot(v),n.dot(v));
+    const resolved=vec2(tangent.dot(center),bitangent.dot(center));
+    return color(roughDiffuse(local(u.light),local(eye),resolved,d,shear,u.scatter,spread));
+  }
+  const {center,A,B,normal}=distribution(tilt);
+  const fine=filtered(u.reduction);
   // Changing light, zoom, packing or shear preserves grain identities.
   const uv=positionLocal.xz.div(u.width);
   const k=facetIndex(uv);
   const theta=k.add(.5).mul(Math.PI/4);
   const sample=normal(cos(theta),sin(theta));
-  let mean=float(0),projected=float(0),area=float(0);
-  for(let i=0;i<8;i++){
-    const angle=(i+.5)*Math.PI/4;
-    const facet=normal(float(Math.cos(angle)),float(Math.sin(angle)));
-    const light=lit(facet),weight=facet.dot(eye).max(0);
-    mean=mean.add(light);
-    projected=projected.add(light.mul(weight));
-    area=area.add(weight);
+  function ring(facetNormal){
+    let sum=float(0),weighted=float(0),area=float(0);
+    for(let i=0;i<8;i++){
+      const angle=(i+.5)*Math.PI/4;
+      const facet=facetNormal(float(Math.cos(angle)),float(Math.sin(angle)));
+      const light=lit(facet),weight=facet.dot(eye).max(0);
+      sum=sum.add(light);
+      weighted=weighted.add(light.mul(weight));
+      area=area.add(weight);
+    }
+    return {mean:sum.div(8),projected:weighted.div(area.max(1e-10))};
   }
-  mean=mean.div(8);
-  // Weight diffuse return by visible projected area. This simple reference
-  // has no inter-grain occlusion, and returns zero when all faces turn away.
-  projected=projected.div(area.max(1e-10));
+  const {mean,projected}=ring(normal);
   const fitted=fittedReturn(center,A,B,u.light,eye);
   const footprint=fwidth(uv);
   const unresolved=smoothstep(.20,1,footprint.x.max(footprint.y));
   return {facets:color(lit(sample)),integral:color(mean),filtered:color(mix(lit(sample),mean,unresolved)),
+    scale:powder(filtered(1)),response:color(ring(fine.normal).projected),powder:powder(fine),
     fit:color(projected),fitted:color(fitted),fitError:vec4(vec3(fitted.sub(projected).abs().mul(6)),1),
     normals:vec4(sample.mul(.5).add(.5),1)};
 }
@@ -263,7 +288,8 @@ export function createFacetInspection(initial={}) {
           if(!entry)continue;
           // Clone only after the production material has its coverage mask.
           entry.integral??=source.clone();
-          const right=mode==='fit' ? entry.nodes.fitted : entry.nodes.integral;
+          const right=mode==='fit' ? entry.nodes.fitted :
+            (mode==='scale'||mode==='response') ? entry.nodes.powder : entry.nodes.integral;
           if(entry.integral.outputNode!==right){
             entry.integral.outputNode=right;
             entry.integral.needsUpdate=true;
