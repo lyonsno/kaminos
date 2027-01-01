@@ -3365,6 +3365,7 @@ const {
 } = await loadFingerFluidBenchFeature(new URLSearchParams(window.location.search));
 
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import {publishStage} from './src/workbench-state/stage.mjs';
 import {createSceneGltfLoaderClass} from './src/scene-gltf-loader.mjs';
 import {createInitialVolumeRuntimeRoute,volumeAperturePatternValue as sharedVolumeAperturePatternValue,readVolumeRuntimeControlValues,REACTION_FRONT_EXTRACTOR_CONTROL_FIELDS,normalizeReactionFrontLiveView,normalizeBoundarySidecarSource,normalizeBoundarySidecarView,normalizeBoundarySplatMode,normalizeVolumeRuntimeQuality,normalizeVolumeQualityReason,volumeRuntimeQualityFromPressure,applyVolumeRuntimeQualityLadder} from './src/volume-runtime-control-values.mjs';
 import {sceneObjectTransformState as sharedSceneObjectTransformState, applySceneObjectTransformState as sharedApplySceneObjectTransformState, getMaterialStateForObject as sharedGetMaterialStateForObject, applyMaterialStateToObject as sharedApplyMaterialStateToObject} from './src/scene-object-state.mjs';
@@ -11064,6 +11065,7 @@ async function initScene() {
 
   // Transform gizmo
   transformControls = new TransformControls(camera, renderer.domElement);
+  publishStage({scene,camera,renderer,controls,transformControls,groundPlane});
   transformControls.addEventListener('dragging-changed', e => {
     transformGizmoDragging = e.value;
     window.__kaminosSceneRadiance?.setEditing?.('gizmo',e.value);
