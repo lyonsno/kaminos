@@ -93,20 +93,29 @@ test('a call with one refused name hands over none of its names', async () => {
   assert.equal(stage.camera, camera);
 });
 
-test('state the page replaces is written through its setter, any number of times', async () => {
-  const stage = await freshStage();
-  assert.equal(stage.volumePrototype, null);
-  const first = {}, second = {};
-  stage.setVolumePrototype(first);
-  assert.equal(stage.volumePrototype, first);
-  stage.setVolumePrototype(second);
-  assert.equal(stage.volumePrototype, second);
-  stage.setVolumePrototype(null);
-  assert.equal(stage.volumePrototype, null);
+// Every name that has a setter, so that one added later is checked here too.
+const replacedNames = stage => Object.keys(stage).filter(name => typeof stage[setterOf(name)] === 'function');
+
+test('each name the page replaces is written by its own setter, any number of times', async () => {
+  const stage = await freshStage(), names = replacedNames(stage);
+  for (const name of ['volumePrototype', 'vantageCaptureHeld']) assert.ok(names.includes(name), name);
+  for (const name of names) {
+    const others = () => names.filter(other => other !== name).map(other => stage[other]), before = others(), start = stage[name];
+    for (const value of [{}, {}, start]) {
+      stage[setterOf(name)](value);
+      assert.equal(stage[name], value, name);
+    }
+    stage[setterOf(name)]({});
+    assert.deepEqual(others(), before, `${setterOf(name)} writes ${name} alone`);
+    stage[setterOf(name)](start);
+  }
 });
 
 test('state the page replaces cannot be handed over as if it were created once', async () => {
   const stage = await freshStage();
-  assert.throws(() => stage.publishStage({ volumePrototype: {} }), { message: 'The stage holds no volumePrototype.' });
-  assert.equal(stage.volumePrototype, null);
+  for (const name of replacedNames(stage)) {
+    const start = stage[name];
+    assert.throws(() => stage.publishStage({ [name]: {} }), { message: `The stage holds no ${name}.` });
+    assert.equal(stage[name], start);
+  }
 });

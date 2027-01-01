@@ -461,6 +461,13 @@ function fromIndexLive(name, scope) {
   return new Function('scope', `with (scope) { ${source}\nreturn ${name}; }`)(live);
 }
 
+// The page's holdViewportForVantage, with vantageCaptureHeld as live as the page's own: it changes when the setter is
+// called, and the next call reads it.
+function pageHold(scope, heard = () => {}) {
+  Object.assign(scope, {authoringBusy: false, vantageCaptureHeld: false, setVantageCaptureHeld(value) { scope.vantageCaptureHeld = value; heard(value); }});
+  return fromIndexLive('holdViewportForVantage', scope);
+}
+
 class FakeElement extends EventTarget {
   constructor(tag = 'div') { super(); this.tagName = tag.toUpperCase(); this.style = {}; this.dataset = {}; this.children = []; this.clientWidth = 800; this.clientHeight = 600; this.hidden = false; this.textContent = ''; }
   setAttribute() {} append(...children) { this.children.push(...children); } remove() {} contains() { return true; } closest() { return null; }
@@ -521,9 +528,8 @@ test('while a picture holds the viewport, presses on its canvases wait before pa
   const window = new FakeElement(), viewportEl = new FakeElement(), button = {disabled: false};
   viewportEl.contains = node => node?.inViewport === true;
   const held = [];
-  const hold = fromIndex('holdViewportForVantage', {authoringBusy: false, vantageCaptureHeld: false, setVantageCaptureHeld: value => held.push(value), viewportEl, window,
-    document: {getElementById: id => (id === 'composition-capture' ? button : null)},
-    viewportEventIsInsideCanvas: () => true, viewportEventHitsInteractiveOverlay: () => false});
+  const hold = pageHold({viewportEl, window, document: {getElementById: id => (id === 'composition-capture' ? button : null)},
+    viewportEventIsInsideCanvas: () => true, viewportEventHitsInteractiveOverlay: () => false}, value => held.push(value));
   const node = ({tagName = 'CANVAS', inViewport = true, ignored = false} = {}) =>
     ({tagName, inViewport, closest: selector => (ignored && selector === '[data-vantage-ignore]' ? {} : null)});
   const press = (type, target) => {
@@ -534,6 +540,7 @@ test('while a picture holds the viewport, presses on its canvases wait before pa
   };
   const release = hold();
   assert.deepEqual(held, [true], 'page code that asks vantageCaptureHeld sees the picture begin');
+  assert.throws(() => hold(), {message: 'Another vantage capture is in progress'});
   const reached = [];
   for (const type of HELD_TYPES) window.addEventListener(type, () => reached.push(type), {capture: true});
   for (const type of HELD_TYPES) assert.equal(press(type, node()).defaultPrevented, true, `a ${type} on the borrowed canvas waits`);
@@ -545,6 +552,7 @@ test('while a picture holds the viewport, presses on its canvases wait before pa
   assert.equal(button.disabled, true);
   release();
   assert.deepEqual(held, [true, false], 'and sees it end');
+  hold()();
   assert.equal(press('pointerdown', node()).defaultPrevented, false, 'the canvas answers again after the picture');
   assert.equal(button.disabled, false);
 });
@@ -750,8 +758,7 @@ async function orbitFixture() {
   };
   const touch = (type, id, x = 400) => deliver(type, {pointerId: id, pointerType: 'touch', button: 0, clientX: x, clientY: 300, pageX: x, pageY: 300});
   const button = {disabled: false};
-  const hold = fromIndex('holdViewportForVantage', {authoringBusy: false, vantageCaptureHeld: false, setVantageCaptureHeld() {}, viewportEl, window,
-    document: {getElementById: id => (id === 'composition-capture' ? button : null)}});
+  const hold = pageHold({viewportEl, window, document: {getElementById: id => (id === 'composition-capture' ? button : null)}});
   const busy = fromIndexLive('vantageBusy', {authoringBusy: false, scenePlacementTools: {edits: {state: () => ({active: null, replaying: false})}},
     sceneNavigation: {state: () => ({gesture: null})}, transformGizmoDragging: false, transformControls: {dragging: false}, splatCorrectionMode: null,
     greenroomPreviewIsActive: () => false, window: {kaminosSelection: {boxing: () => false}}, controls});
