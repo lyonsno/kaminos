@@ -2,6 +2,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
+import {mkdtempSync,readdirSync,rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
 import {createSceneEnvironmentState} from '../src/scene-environment-state.mjs';
 import {loadSceneAppearance} from './helpers/load-scene-appearance.mjs';
 import {readPageSource} from './helpers/page-source.mjs';
@@ -22,6 +25,11 @@ function fixture(){
  return {shell,scene,renderer,state,entries,targets,raw,prepared,get generator(){return generator;},setArrival:v=>arrival=v,setLighting:v=>lighting=v,setGround:v=>ground=v,
   failTarget:v=>failTarget=v,setGenerator:v=>generator=v,setLoad:v=>load=v};
 }
+test('loading the appearance module leaves nothing in the folder it was built in',async()=>{
+ const outputRoot=mkdtempSync(join(tmpdir(),'kaminos-appearance-root-'));
+ try{const api=await loadSceneAppearance({outputRoot});assert.equal(typeof api.createSceneAppearanceResources,'function');assert.deepEqual(readdirSync(outputRoot),[]);}
+ finally{rmSync(outputRoot,{recursive:true,force:true});}
+});
 test('actual environment parameters apply without page DOM and use live accepted values',()=>{
  const f=fixture();assert.equal(typeof document,'undefined');f.state.patch({exposure:2,intensity:.4,rotation:.8});f.shell.applyEnvironment();
  assert.equal(f.renderer.toneMappingExposure,2);assert.equal(f.scene.environmentIntensity,.4);assert.equal(f.scene.environmentRotation.y,.8);
