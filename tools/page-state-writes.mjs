@@ -8,7 +8,8 @@
 // It also compares what a created-once name starts at in the page with what it starts at in the stage.
 //
 // Around the page it reports two more things:
-// - a file that imports the stage and is not index.html, in src/page/ or in src/workbench-host/ (or a test);
+// - a file that imports the stage and is not index.html, in src/page/, in src/workbench-host/ or in
+//   src/workbench-wiring/ (or a test);
 // - names in the stage that no module outside the page reads, when this branch adds them or takes their last reader
 //   away. What main already had without a reader is a note.
 // It notes each name that one family's module alone reads, and each module that takes the stage as a whole object, so
@@ -37,7 +38,10 @@ export const STAGE = 'src/workbench-state/stage.mjs';
 const PAGE = 'index.html';
 // Code that several families share, and so no family's own module.
 const SHARED = 'src/page/shared.mjs';
-const mayImport = file => file === PAGE || file === STAGE || file.startsWith('src/page/') || file.startsWith('src/workbench-host/');
+// The folders whose files may import the stage: the page's modules, and the files the page's Workbench is composed from.
+// Those ask the page by name only for what it declares itself; tools/workbench-host-check.mjs sends them here for the rest.
+const PLACES = ['src/page/', 'src/workbench-host/', 'src/workbench-wiring/'];
+const mayImport = file => file === PAGE || file === STAGE || PLACES.some(place => file.startsWith(place));
 const isTest = file => /(^|\/)tests\//.test(file) || /\.test\.\w+$/.test(file);
 
 // The shared analysis reads `x++` as a read; here it is an assignment.
@@ -203,7 +207,7 @@ export async function findStageUse(root, stage, { acorn = loadAcorn() } = {}) {
   catch (error) { return { findings: [{ kind: 'not-checked', message: `the files that import ${STAGE} were not checked: ${error.message}; run this in a Git checkout` }], notes, read: null }; }
   for (const { file, line, why } of unchecked) findings.push({ kind: 'parse-error', file, lines: [line], message: `${file}:${line} does not parse, so what it does with ${STAGE} was not checked: ${why}; fix the file` });
   for (const { file, lines } of users.filter(user => !mayImport(user.file))) {
-    findings.push({ kind: 'outside-import', file, lines, message: `${lines.map(line => `${file}:${line}`).join(' and ')} imports ${STAGE}, which only ${PAGE}, src/page/ and src/workbench-host/ may; `
+    findings.push({ kind: 'outside-import', file, lines, message: `${lines.map(line => `${file}:${line}`).join(' and ')} imports ${STAGE}, which only ${[PAGE, ...PLACES.slice(0, -1)].join(', ')} and ${PLACES.at(-1)} may; `
       + 'in an experiment, reach the scene through host; in any other module, take what it needs as an argument' });
   }
   const readers = allowed(users), unread = withoutReader(names, readers);
