@@ -3724,6 +3724,7 @@ let fireUnitSceneDepthProvider=null;
 let sceneBurning = null;
 let sceneAshAtmosphereSettings={density:0,color:[0,0,0],displayColor:[0,0,0]};
 const flameFeature=createAuthoredFlameFeature({runtime:()=>volumePrototype,composed:()=>!!activeSceneComposition,visible:()=>isSceneItemVisible('flame-field')});
+if(typeof publishStage==='function')publishStage({flameFeature});
 const syncAuthoredFireActivity=flameFeature.sync;
 let ownerVolumeReady = null;
 let annularBurner = null;

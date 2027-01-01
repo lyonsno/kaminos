@@ -29,7 +29,7 @@ test('every exported name is created-once state, replaced state with its setter,
   assert.deepEqual(exported.filter(name => !setters.includes(name) && !replaced.includes(name)).sort(), [...stage.stageNames].sort());
   assert.equal(new Set(stage.stageNames).size, stage.stageNames.length);
   assert.ok(Object.isFrozen(stage.stageNames));
-  for (const name of ['scene', 'camera', 'controls', 'workingScene']) assert.ok(stage.stageNames.includes(name), name);
+  for (const name of ['scene', 'camera', 'controls', 'workingScene', 'flameFeature']) assert.ok(stage.stageNames.includes(name), name);
 });
 
 test('a module that imported a name before the hand-over reads the object after it', () => {
