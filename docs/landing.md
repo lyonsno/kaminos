@@ -92,7 +92,7 @@ git merge-file legacy-page-remainder.mjs "$out/moved-base/legacy-page-remainder.
 git add index.html legacy-page-remainder.mjs
 ```
 
-Rebasing onto main, at each commit that stops on `index.html`: the same, with `--base REBASE_HEAD~1 --branch REBASE_HEAD` and `git checkout --ours index.html` (in a rebase, "ours" is main with the commits replayed so far), then `git rebase --continue`.
+Rebasing onto main, at each commit that stops on `index.html`: the same, with `--base REBASE_HEAD~1 --branch REBASE_HEAD` and `git checkout --ours index.html` (in a rebase, "ours" is main with the commits replayed so far), then `git rebase --continue`. A rebase started with the scene worker helper above stops on `index.html` as on any source conflict: carry the change the same way, and continue with `node tools/integrate-scene-worker.mjs --repo-root "$PWD" --continue` in place of `git rebase --continue`.
 
 The tool prints `identical: N hunks (M to legacy-page-remainder.mjs, K to index.html)` and exits 0 when the change was carried; `--check` makes it also move the branch's own page and require the same bytes. It exits 1 and says why when it cannot carry the change; stop there and ask, because a hand resolution of that conflict is how a page change gets lost. `git merge-file` exits with the number of conflicts it left. Zero is the usual answer. A positive number is a conflict the branch had with main before the move too, now marked in the file its text lives in; resolve it there as any other.
 
