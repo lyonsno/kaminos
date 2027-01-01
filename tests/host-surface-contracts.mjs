@@ -243,3 +243,4 @@ const published = shared.publishKaminosHostSurfaceState({ hostSurface: genericSt
 assert.deepEqual(published, { ...genericState, status: 'loading' }, 'a packet that wraps its host surface publishes the surface, with the status given');
 assert.equal(shared.kaminosHostSurfaceState, published, 'importers see the new state');
 assert.equal(window.__kaminosHostSurfaceDebugState, published, 'and so does the debug name on window');
+assert.deepEqual(shared.publishKaminosHostSurfaceState(genericState), { ...genericState, status: 'loaded' }, 'an unwrapped surface is published as it is, and counts as loaded unless told otherwise');
