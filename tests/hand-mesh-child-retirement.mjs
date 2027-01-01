@@ -36,8 +36,8 @@ async function retryDetector() {
 }
 
 async function fixture({ now, detector = tinyDetector } = {}) {
-  const buffers = [], fault = {}, releases = [];
-  const weights = [mesh, detector].map(model => model.source.metadata.resources[0].manifest.modelId + '@');
+  const buffers = [], weights = [], fault = {}, releases = [];
+  const weightPrefixes = [mesh, detector].map(model => model.source.metadata.resources[0].manifest.modelId + '@');
   const device = {
     lost: new Promise(() => {}), destroy() { assert.fail('borrowed device destroyed'); },
     queue: { submit() {}, copyExternalImageToTexture() {}, writeBuffer() {},
@@ -52,16 +52,18 @@ async function fixture({ now, detector = tinyDetector } = {}) {
     createCommandEncoder() { return { copyBufferToBuffer() {}, finish() {},
       beginComputePass() { return { setPipeline() {}, setBindGroup() {}, dispatchWorkgroups() {}, end() {} }; } }; },
     createBuffer({ label = 'staging', size }) {
-      const record = { label, destroyed: 0 };
-      if (!weights.some(prefix => label.startsWith(prefix))) buffers.push(record);
-      return { size, async mapAsync() { if (fault.map) throw fault.setup; record.mapped = true; }, unmap() {},
+      const buffer = { label, size, destroyed: 0,
+        async mapAsync() { if (fault.map) throw fault.setup; buffer.mapped = true; }, unmap() {},
         getMappedRange() {
           return size === 1538 * 12 ? Uint32Array.from({ length: size / 4 }, (_, i) => i % 778).buffer : new ArrayBuffer(size);
         },
         destroy() {
           if (label === fault.destroy) throw fault.cleanup;
-          record.destroyed++;
+          buffer.destroyed++;
         } };
+      // Published weights belong to session residency, not the child graph.
+      (weightPrefixes.some(prefix => label.startsWith(prefix)) ? weights : buffers).push(buffer);
+      return buffer;
     },
   };
   const host = createAppGpuHost({ sharedGpu: { device },
@@ -96,13 +98,87 @@ async function fixture({ now, detector = tinyDetector } = {}) {
   async function replace() {
     retired();
     const next = await open(true);
+    assert.equal(next.device, device);
+    assert.equal(next.session, borrowed);
+    assert.equal(next.routeId, 'hand');
     assert.equal(leases(), 2);
     assert.equal((await next.infer({ source: {}, width: 8, height: 8 })).hasHand, false);
     await next.destroy();
     retired();
     await host.retire();
+    for (const b of weights) assert.equal(b.destroyed, 1, b.label);
   }
-  return { host, open, fault, buffers, releases, leases, replace };
+  return { host, open, fault, buffers, weights, releases, leases, replace };
+}
+
+for (const child of ['mobrecon', 'wilor-hand-detector']) {
+  test(`${child} retains the failed first weight write until the original queue settles`, async () => {
+    const h = await fixture(), app = await h.open(false);
+    const { device, queue } = h.host;
+    const originalFence = queue.onSubmittedWorkDone;
+    const label = `${child}@fixture:weights`;
+    const write = Error('first weight write failed'), fence = Error('unsafe upload');
+    const writes = [], draws = [];
+    const draw = requestId => h.host.requester({ requestId, run(service) {
+      service.submit([requestId]);
+      draws.push(requestId);
+    } }).completion;
+    let held, pending, beforeFence;
+    queue.writeBuffer = buffer => {
+      if (buffer.label !== label) return;
+      writes.push(buffer);
+      if (writes.length > 1) return;
+      held = h.host.unsettledRuns();
+      pending = draw('pending');
+      throw write;
+    };
+    queue.onSubmittedWorkDone = async () => {
+      if (!writes.length) return;
+      beforeFence ??= writes[0].destroyed;
+      throw fence;
+    };
+    await assert.rejects(app.load(), error => error.gpuRouteHeld && error.errors.includes(fence)
+      && error.errors.some(e => e === write || e.cause === write));
+    const [partial] = writes;
+    assert.ok(h.weights.includes(partial));
+    assert.equal(held.length, 1);
+    assert.deepEqual(h.host.unsettledRuns(), held);
+    await assert.rejects(h.host.retire(), { gpuRouteHeld: true });
+
+    // A resolving replacement queue cannot cover the failed write.
+    device.queue = { async onSubmittedWorkDone() {} };
+    await assert.rejects(app.destroy(), { gpuRouteHeld: true });
+    const gate = Promise.withResolvers();
+    let requested = false;
+    queue.onSubmittedWorkDone = () => { requested = true; return gate.promise; };
+    const closing = app.destroy();
+    await tick();
+    assert.equal(requested, true);
+    const later = draw('later');
+    await tick();
+    assert.deepEqual(draws, ['pending', 'later']);
+    for (const receipt of await Promise.all([pending, later])) {
+      assert.equal(receipt.status, 'completed');
+      assert.equal(receipt.submissionCount, 1);
+    }
+    assert.deepEqual(h.host.unsettledRuns(), held);
+    assert.equal(h.leases(), child === 'mobrecon' ? 0 : 1);
+    assert.deepEqual(h.releases, []);
+    // Keep the timing evidence so the same run also exercises first reuse.
+    const waiting = partial.destroyed;
+    for (const b of h.weights) if (b !== partial) assert.equal(b.destroyed, 0, b.label);
+    gate.resolve();
+    await closing;
+    assert.equal(partial.destroyed, 1);
+    assert.deepEqual(h.releases, child === 'mobrecon' ? [] : ['hand:mobrecon']);
+    assert.equal(writes.length, 1);
+    device.queue = queue;
+    queue.onSubmittedWorkDone = originalFence;
+    await h.replace();
+    assert.equal(writes.length, 2, 'replacement must upload the failed allocation again');
+    assert.notEqual(writes[1], partial);
+    assert.deepEqual({ beforeFence, waiting }, { beforeFence: 0, waiting: 0 }, label);
+  });
 }
 
 test('a failed letterbox disposal retries the unfinished buffer before releasing detector weights', async () => {
@@ -183,7 +259,7 @@ for (const [stage, leases] of [['mobrecon:', 1], ['topology', 1], ['hand-detecto
     assert.equal(h.leases(), leases);
     assert.deepEqual(h.releases, []);
     assert.ok(h.buffers.length);
-    for (const b of h.buffers) assert.equal(b.destroyed, b.mapped ? 1 : 0, b.label);
+    for (const b of [...h.buffers, ...h.weights]) assert.equal(b.destroyed, b.mapped ? 1 : 0, b.label);
     delete h.fault.fence; delete h.fault.pipeline; delete h.fault.map;
     await app.destroy();
     await h.replace();
