@@ -4985,8 +4985,16 @@ function setFlameDomainTranslation(next, scale = flameDomainScale) {
 function setFlameDomainFollowSource(value){flameDomainFollowSource=value;}
 // The runtime has moved the flame domain by itself, after an object it follows. The page catches up and does not ask it to move again.
 function followFlameDomain(translation) {
+  const previous=[flameDomainTranslation,flameDomainFollowSource,flameDomainDraft];
   flameDomainTranslation=[...translation];flameDomainFollowSource=false;flameDomainDraft=null;
-  writeAuthoredFlameEmitterPose(flameEmitterPose);refreshFlameDomainPreview();return volumePrimitivesInFlameDomain();
+  const place=()=>{writeAuthoredFlameEmitterPose(flameEmitterPose);refreshFlameDomainPreview();};
+  try{place();return volumePrimitivesInFlameDomain();}
+  catch(error){
+    // The runtime goes back to where the domain was when this throws, so the page does too.
+    [flameDomainTranslation,flameDomainFollowSource,flameDomainDraft]=previous;
+    try{place();}catch{/* The first failure is the one reported. */}
+    throw error;
+  }
 }
 function settleAuthoredFlameDomain(event) {
   writeFlameDomainPreview(event.after);
