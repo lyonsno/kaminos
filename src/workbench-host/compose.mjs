@@ -19,12 +19,21 @@
 // `writes`, so the two lists stay the whole account of what a capability takes
 // from the page and what it changes there.
 //
-// Page bindings are the bridge to what still lives in the page. A capability
-// imports from src/ whatever can be imported and names a page binding only for
-// the rest, so the bridge shrinks as regions leave the page.
+// Page bindings are the bridge to what the page module itself declares. A name
+// the page only imports is imported here too, from the same place, and never
+// asked of the page, so the bridge shrinks as regions leave the page.
 import {checkMember} from './contract.mjs';
 
 const IDENTIFIER=/^[A-Za-z_$][\w$]*$/;
+// Words a module cannot use as the name of a binding, though they look like one.
+const RESERVED=new Set(('arguments await break case catch class const continue debugger default delete do else enum eval export extends false finally for function if '+
+  'implements import in instanceof interface let new null package private protected public return static super switch this throw true try typeof var void while with yield').split(' '));
+/** Could this be the name of a page binding? The page reaches one by evaluating its name, so nothing else may get that far. */
+export const isBindingName=name=>typeof name==='string'&&IDENTIFIER.test(name)&&!RESERVED.has(name);
+/** Throws unless every entry of a file's `needs` and `writes` could name a page binding. */
+export function checkBindingNames(source,names,label){
+  for(const name of names)if(!isBindingName(name))throw Error(`${label}: ${source} names ${JSON.stringify(name)}, which is not a binding name`);
+}
 const SEGMENT=/^[A-Za-z_$][\w$]*$/;
 
 /** Symbol under which a composed host carries its declarations: {'scene.open': {kind, …, source}}. */
@@ -39,24 +48,29 @@ export function bindingsFrom(values){
   });
 }
 
-function pageView(source,needs,writes,bind){
+/**
+ * The live view of page bindings one file gets: the names in `needs` can be
+ * read and the names in `writes` assigned, and nothing else. `label` begins
+ * the messages ('Workbench host', 'Workbench wiring').
+ */
+export function pageView(source,needs,writes,bind,label='Workbench host'){
   const accessors=new Map();
+  checkBindingNames(source,[...needs,...writes],label);
   for(const name of new Set([...needs,...writes])){
-    if(typeof name!=='string'||!IDENTIFIER.test(name))throw Error(`Workbench host: ${source} names ${JSON.stringify(name)}, which is not a binding name`);
     let accessor;
     try{accessor=bind(name);void accessor.value;}
-    catch(error){throw Error(`Workbench host: ${source} needs the page binding ${name}: ${error.message}`,{cause:error});}
+    catch(error){throw Error(`${label}: ${source} needs the page binding ${name}: ${error.message}`,{cause:error});}
     accessors.set(name,accessor);
   }
   const readable=new Set(needs),writable=new Set(writes);
   return new Proxy(Object.create(null),{
     get(_target,name){
       if(typeof name==='symbol')return undefined;
-      if(!readable.has(name))throw Error(`Workbench host: ${source} reads the page binding ${name} without naming it in needs`);
+      if(!readable.has(name))throw Error(`${label}: ${source} reads the page binding ${name} without naming it in needs`);
       return accessors.get(name).value;
     },
     set(_target,name,value){
-      if(!writable.has(name))throw Error(`Workbench host: ${source} assigns the page binding ${String(name)} without naming it in writes`);
+      if(!writable.has(name))throw Error(`${label}: ${source} assigns the page binding ${String(name)} without naming it in writes`);
       accessors.get(name).value=value;return true;
     },
     has:(_target,name)=>accessors.has(name),

@@ -1,8 +1,9 @@
 // Workbench host: controls. Everything here is the page's own interface.
 import {live,mount,snapshot} from './contract.mjs';
+import {installRelativeNumberDrag} from '../scene-control-history.mjs';
 
 export const group='controls';
-export const needs=['document','installRelativeNumberDrag','sceneOwnerControls','transformPreferences','sceneComponents'];
+export const needs=['document','sceneOwnerControls','transformPreferences','sceneComponents'];
 export const members={
   document:live('the page Document'),
   installNumberDrag:mount('binds drag-to-change to a number input in the page'),
@@ -13,7 +14,7 @@ export const members={
 export function install(page){
   return {
     document:page.document,
-    installNumberDrag:page.installRelativeNumberDrag,
+    installNumberDrag:installRelativeNumberDrag,
     mountObject:page.sceneOwnerControls.mount,
     transformSettings:()=>({...page.transformPreferences}),
     components:{register:(id,adapter)=>page.sceneComponents.register(id,adapter)},

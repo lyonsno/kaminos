@@ -50,6 +50,7 @@ test('model phases map to a few plain stages',()=>{
   assert.equal(trellisPageStage('shape-conditioned-texture-sampling'),'Texture');
   assert.equal(trellisPageStage('post-model-uv-unwrap'),'Unwrapping UVs');
   assert.equal(trellisPageStage('something-new'),'Generating');
+  assert.equal(trellisPageStage('weight-download'),'Downloading the model');
 });
 
 test('a release failure while stopping is reported as a failure, not a clean stop',async()=>{
@@ -71,26 +72,27 @@ test('page TRELLIS is reserved from its first step to its end (index.html wrappe
     loadModule:async()=>lease,unsettled:[],appGpuHost:async()=>({unsettledRuns:()=>ctx.unsettled}),
     // The server's Greenroom lease: held for the run, released after it.
     fetch:async(_,{body})=>{const b=JSON.parse(body);events.push(b.action);return {ok:true,json:async()=>b.action==='claim'?{status:'held',leaseId:'kaminos-page-run-1',ttlSeconds:120}:{status:'released'}};},
+    trellisOperation:{async prepare(){events.push('weights');}},
     trellisPageRunInner:()=>{events.push('run');return new Promise((res,rej)=>{release=()=>fail?rej(Error('boom')):res({generation:{runId:'r'}});});}};
   vm.runInNewContext(html.slice(a,b)+'\nthis.run=trellisPageRun;',ctx);
   const first=ctx.run({});assert.equal(meshRunning.trellisPage,true,'reserved before any await');
   await assert.rejects(ctx.run({}),/Another model/);
   while(!release)await new Promise(r=>setTimeout(r,0));
   release();const done=await first;assert.equal(meshRunning.trellisPage,false);
-  assert.deepEqual(events,['claim','run','release'],'the run happens inside a held Greenroom lease');
+  assert.deepEqual(events,['weights','claim','run','release'],'weights arrive first; the run happens inside a held Greenroom lease');
   assert.deepEqual(JSON.parse(JSON.stringify(done.generation.gpuLease)),{status:'held',leaseId:'kaminos-page-run-1'},'the generation records its lease');
   fail=true;release=null;events.length=0;const second=ctx.run({});while(!release)await new Promise(r=>setTimeout(r,0));
   release();await assert.rejects(second,/boom/);assert.equal(meshRunning.trellisPage,false,'released on failure too');
-  assert.deepEqual(events,['claim','run','release'],'and the lease is released on failure');
+  assert.deepEqual(events,['weights','claim','run','release'],'and the lease is released on failure');
   // A model run the app GPU host still counts unsettled keeps Greenroom blocked, whatever the error looks like.
   fail=true;release=null;events.length=0;ctx.unsettled=['trellis-frame-run'];const held=ctx.run({});while(!release)await new Promise(r=>setTimeout(r,0));
-  release();await assert.rejects(held,/boom/);assert.deepEqual(events,['claim','run'],'no release while the host has an unsettled run');ctx.unsettled=[];
+  release();await assert.rejects(held,/boom/);assert.deepEqual(events,['weights','claim','run'],'no release while the host has an unsettled run');ctx.unsettled=[];
   // A server with no Greenroom: the run goes ahead unleased, and says so when it starts, not afterwards.
   const infos=[];ctx.setInfo=m=>infos.push(m);fail=false;release=null;events.length=0;
   ctx.fetch=async(_,{body})=>{const b=JSON.parse(body);events.push(b.action);return {ok:true,json:async()=>({status:'unconfigured'})};};
   const third=ctx.run({});while(!release)await new Promise(r=>setTimeout(r,0));
   assert.ok(infos.some(m=>/without a Greenroom lease/.test(m)),'announced before the run finishes');
-  release();assert.equal((await third).generation.gpuLease.status,'unconfigured');assert.deepEqual(events,['claim','run']);
+  release();assert.equal((await third).generation.gpuLease.status,'unconfigured');assert.deepEqual(events,['weights','claim','run']);
 });
 
 test('the service prepares its own input and shows the cutout it used',async()=>{
@@ -163,4 +165,23 @@ test('a stopped run saves nothing, even with surfels attached',async()=>{
   const {s}=service({runPage:async({signal})=>{await new Promise(r=>setTimeout(r,5));throw Object.assign(signal.reason??new DOMException('stopped','AbortError'),{trellisSurfelsRun:finishingFailure().trellisSurfelsRun});},
     persist:async()=>{persisted++;return {};}});
   const running=s.run(input);s.stop();assert.equal(await running,null);assert.equal(persisted,0);
+});
+
+test('Generate is offered with published weights when none are installed, and never replaces a broken installation',async()=>{
+  const {trellisPageAvailability,readTrellisPageAvailability}=await import('../src/authoring-trellis-operation.mjs');
+  const missing={trellisPage:null,modelAvailability:{trellisPage:{status:'not-installed',reason:'TRELLIS is not installed.'}}};
+  const hosted=trellisPageAvailability(missing);assert.equal(hosted.status,'available');assert.equal(hosted.weights,'hosted');
+  assert.equal(trellisPageAvailability({trellisPage:{mounted:true}}).weights,'server');
+  for(const status of ['disabled','invalid-configuration','unavailable'])
+    assert.deepEqual(trellisPageAvailability({trellisPage:null,modelAvailability:{trellisPage:{status,reason:'why'}}}),{status:'unavailable',message:'why'});
+  assert.equal(trellisPageAvailability({trellisPage:{mounted:false}}).status,'unavailable');
+  assert.equal(trellisPageAvailability(missing,{webgpu:false}).status,'unavailable');
+  let gpu=false;const read=reply=>readTrellisPageAvailability({webgpu:()=>gpu,request:async()=>{gpu=true;return reply();}});
+  assert.equal((await read(()=>Response.json(missing))).weights,'hosted','WebGPU that starts during the request counts');
+  for(const reply of [()=>new Response('{}',{status:500}),()=>{throw Error('offline');}])assert.match((await read(reply)).message,/^TRELLIS availability: (HTTP 500|offline)$/);
+  const shown=[];
+  const service=createTrellisPageAuthoringGeneration({availability:()=>hosted,changed:s=>shown.push(s.progress),persist:async()=>({}),
+    runPage:async({onPhase})=>{onPhase({phase:'weight-download',doneBytes:2.5e9,totalBytes:11e9});return {glb:new ArrayBuffer(12),generation:{}};}});
+  assert.match(service.read().progress,/first run downloads 11 GB/);
+  await service.run({source:'/a.png',name:'a.png'});assert.ok(shown.some(p=>/^Downloading the model 2\.5 of 11\.0 GB/.test(p)),shown.join('|'));
 });

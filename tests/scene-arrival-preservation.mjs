@@ -6,8 +6,9 @@ import vm from 'node:vm';
 import * as THREE from '../lib/three.core.js';
 import {planArrivalStudioLights,resolveStudioLook,inspectArrivalMaterialProfile,resolveEarlyLowLodMeshSha} from '../src/asset-arrival.mjs';
 import {createCoarseRepetition} from '../src/scene-lod-startup.mjs';
-import {sceneItemVisible,withViewportVisibility} from '../src/scene-visibility.mjs';
+import {withViewportVisibility} from '../src/scene-visibility.mjs';
 import {prepareSceneAssetBatch} from '../src/scene-asset-preparation.mjs';
+import {pageModules} from './helpers/page-modules.mjs';
 const html=readFileSync(new URL('../index.html',import.meta.url),'utf8');
 const section=(start,end)=>{const a=html.indexOf(start),b=html.indexOf(end,a);assert.ok(a>=0&&b>a,start);return html.slice(a,b);};
 
@@ -26,7 +27,9 @@ test('ordinary bounds refresh preserves saved studio lights and rig; explicit lo
 
 test('coarse and replacement roots obey saved object/group visibility',async()=>{
  const sha='a'.repeat(64),records=['hidden','grouped','visible'].map(id=>({id,type:'glb',source:`/api/read?root=generated-meshes&path=${sha}.glb`}));
- const groups=[{id:'shelf',objectIds:['grouped']}],c={THREE,createCoarseRepetition,resolveEarlyLowLodMeshSha,scene:new THREE.Scene(),workingScene:{objects:[],groups:[]},sceneSpotLights:new Map(),activeSceneComposition:null,waterFeature:{setup:null},viewportDisplay:{hiddenIds:['hidden','@group:shelf']},itemVisible:sceneItemVisible,GLTFLoader:class{},loadPreparedLod:async()=>new THREE.Group().add(new THREE.Mesh(new THREE.BoxGeometry(),new THREE.MeshBasicMaterial())),fetch:async()=>({ok:true,json:async()=>({choice:{sha256:sha},levels:[]})}),sceneLoadRequests:{isCurrent:()=>true},sceneEnvironment:{read:()=>({intensity:1})},disposeObjectTree(){},window:{}};
+ const groups=[{id:'shelf',objectIds:['grouped']}],c={THREE,createCoarseRepetition,resolveEarlyLowLodMeshSha,scene:new THREE.Scene(),workingScene:{objects:[],groups:[]},sceneSpotLights:new Map(),activeSceneComposition:null,coarseSceneGroups:[],GLTFLoader:class{},loadPreparedLod:async()=>new THREE.Group().add(new THREE.Mesh(new THREE.BoxGeometry(),new THREE.MeshBasicMaterial())),fetch:async()=>({ok:true,json:async()=>({choice:{sha256:sha},levels:[]})}),sceneLoadRequests:{isCurrent:()=>true},sceneEnvironment:{read:()=>({intensity:1})},disposeObjectTree(){},window:{}};
+ const {load,stage}=pageModules({workingScene:c.workingScene,waterFeature:{setup:null},viewportDisplay:{hiddenIds:['hidden','@group:shelf']}});
+ Object.assign(c,{publishStage:stage.publishStage,isSceneItemVisible:load('src/page/shared.mjs').isSceneItemVisible,setCoarseSceneGroups:value=>{c.coarseSceneGroups=value;stage.setCoarseSceneGroups(value);}});
  vm.createContext(c);vm.runInContext(section('let sceneLoadingStandInGroup = null;', 'async function showGLB(')+section('function viewportVisibilityObjects(', 'function isSceneItemEditable('),c);
  await c.stageSceneLowLodStandIns(records,1,groups);
  assert.equal(c.window.kaminosLoadingStandIns.state().mountedCount,3,'all synthetic proxies must mount before testing visibility');
@@ -54,7 +57,7 @@ test('preparation preserves the fallback when no coarse asset root reaches its p
   const c={THREE,createCoarseRepetition,resolveEarlyLowLodMeshSha,prepareSceneAssetBatch,
    sceneMaterials:{sync(){}},createSceneLifecycle:x=>x,workingScene:{objects:[record],groups:[]},scene:new THREE.Scene(),
    disposeObjectTree(){},disposePreparedAsset(){},setSceneObjectMounted(){},addSceneObjectFromSource(){},restoreLoadedSceneRecord(){},setSceneGroupsFromRecords(){},setSceneSelection(){},setActiveSceneObject(){},setActiveSceneGroup(){},retireSceneFlame(){},clearSceneEditingState(){},clearSceneDomains(){},clearSceneTransient(){},projectClearedScene(){},
-   sceneArrivalState:{},sceneAssetPreparationOwner:null,setSceneAssetPreparationActive(){},lodPreparationContext:()=>({}),readAuthoredCameraView:()=>({}),renderer:{domElement:{width:128,height:128}},sceneBeautyLods:null,cachedLodPreparation:()=>new Map(),fullSceneAssetPool:{acquire:async()=>({scene:new THREE.Group()})},prepareArrivedMeshMaterials(){},seedInitialBeautyLevels(){},
+   coarseSceneGroups:[],setCoarseSceneGroups:value=>{c.coarseSceneGroups=value;},sceneArrivalState:{},sceneAssetPreparationOwner:null,setSceneAssetPreparationActive(){},lodPreparationContext:()=>({}),readAuthoredCameraView:()=>({}),renderer:{domElement:{width:128,height:128}},sceneBeautyLods:null,cachedLodPreparation:()=>new Map(),fullSceneAssetPool:{acquire:async()=>({scene:new THREE.Group()})},prepareArrivedMeshMaterials(){},seedInitialBeautyLevels(){},
    sceneGeometryPreview:{present:async()=>calls.push('gray')},ASH_OBJECT_TYPE:'retained-ash',sceneColliderCollection:{},
    GLTFLoader:class{},fetch:async()=>({ok:true,json:async()=>({choice:{sha256:sha,faces:12},levels:[]})}),
    loadPreparedLod:async()=>{if(mode==='failed-lod')throw Error('LOD unavailable');return new THREE.Group().add(new THREE.Mesh(new THREE.BoxGeometry(),new THREE.MeshBasicMaterial({color:'#a04020'})));},

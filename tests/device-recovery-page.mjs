@@ -14,7 +14,7 @@ async function fixture({loading=false,fail=false,present=true,offscreen=false}={
   setSize:(width,height,updateStyle=true)=>{if(offscreen)assert.equal(updateStyle,false,'recovery on an offscreen canvas must not write CSS style');},
   dispose:()=>events.push('renderer-dispose'),init:async()=>{}};}
  const volume=()=>({isActive:()=>true,debugState:()=>({simulationPaused:false}),retireLostDevice:no,setActive:async()=>{},dispose:async()=>{},setSceneCompositionPresentation:no,relocateOrdinaryDomain:no,setVolumePrimitives:no,setSimulationPaused:no});
- const ctx={console,URLSearchParams,Error,createSceneRecoveryResourceCallbacks,deviceRecovery:null,createDeviceRecovery:o=>(hooks=o,{}),renderer:renderer({destroy:no}),
+ const ctx={console,URLSearchParams,Error,createSceneRecoveryResourceCallbacks,setVolumePrototype:value=>{ctx.volumePrototype=value;},setRenderer:value=>{ctx.renderer=value;},deviceRecovery:null,createDeviceRecovery:o=>(hooks=o,{}),renderer:renderer({destroy:no}),
  volumePrototype:volume(),flameFeature:{present,setActive:async()=>{if(fail)throw Error('late activation failure');}},activeSceneComposition:null,
  waterFeature:{host:null,paused:false,setup:{},recoveryRequested:loading,isLoading:()=>loading,restart(){events.push('water-retire');this.host=null;},async recover(){this.host={device:ctx.renderer.backend.device};return true;}},
  environmentLoader:{invalidateResources:no},transportPrototype:null,authoredWaterFlameTransportActive:false,authoredFlameHDRActive:false,frameComposition:{setForegroundServiceActive:no},

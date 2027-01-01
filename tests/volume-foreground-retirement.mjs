@@ -136,7 +136,7 @@ function authoredField(f){
  const initial={composition:{schema:'test'},sourcePresent:true,settings:{id:'old'},route:{volume_light_field:'1'}};
  const context={URL,URLSearchParams,structuredClone,burnerGraphWriting:false,
   location:{href:'http://localhost/#volume_light_field=1'},history:{state:null,replaceState(_,__,url){context.location.href=String(url);}},
-  writes:[],activeSceneComposition:initial.composition,authoredFlamePresent:true,settings:initial.settings,workingScene:createWorkingScene(),
+  writes:[],activeSceneComposition:initial.composition,setActiveSceneComposition:value=>{context.activeSceneComposition=value;},authoredFlamePresent:true,settings:initial.settings,workingScene:createWorkingScene(),
   volumePrototype:{...f.api,setSceneCompositionPresentation(){assert.equal(f.api.isActive(),false,'pause before changing scene presentation');}},
   firstFlameFieldState:()=>({composition:context.activeSceneComposition,sourcePresent:context.authoredFlamePresent,settings:context.settings,
    route:Object.fromEntries(new URL(context.location.href).hash.slice(1)?new URLSearchParams(new URL(context.location.href).hash.slice(1)):[])}),

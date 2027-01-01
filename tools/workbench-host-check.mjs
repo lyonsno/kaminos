@@ -8,18 +8,32 @@
 // 2. Page bindings: every binding a capability file names in `needs` or
 //    `writes` is declared at the top level of the page module, the ones it
 //    writes can be assigned, and the page's own binder, run as written,
-//    reaches each of them.
+//    reaches each of them. A name the page only imports is a warning that
+//    does not fail the check: the file can import it too.
 // 3. Uses: every use of the host in experiments/, src/ and tests/fixtures/
 //    names a member the composed host has. Files are parsed, so a comment or
 //    a string is not code and a name means what its scope says it means.
+// 4. Wiring: every src/workbench-wiring/**/*.wiring.mjs loads, names only
+//    hooks the entry has, and at most one of them claims the first open.
+//    Wiring files are not installed here, since installing one does its
+//    work; what they declare is what is checked. The page bindings they name
+//    are held to the page with the capability files' in step 2. Where several
+//    files take one hook the order they run in is printed, and it is a warning
+//    that does not fail the check when the hook uses only the first answer.
 //
-// It also prints how many distinct page bindings capability files reach by
-// name: the size of the bridge to what still lives in the page.
+// 5. The entry function: installOwnerWorkbenchEntry in the page holds only the
+//    statements listed in ENTRY_STATEMENTS. One it does not list is a step
+//    kept in the page, and a warning that does not fail the check.
+//
+// It also prints how many distinct page bindings capability and wiring files
+// reach by name, the size of the bridge to what still lives in the page, and
+// how many `window` names wiring files assign, counted as tools/page-debt.mjs
+// counts the page's own.
 //
 // Each problem is also given as one line that names the file, the member or
 // binding, and what to do about it (`warnings` in the JSON report).
 //
-// Exit 0 when all three hold, 1 when any does not, 2 on bad arguments, 3 when
+// Exit 0 when all four hold, 1 when any does not, 2 on bad arguments, 3 when
 // Node's parser cannot be loaded. The parser is the Acorn inside Node, as in
 // tools/index-html-unresolved-names.mjs; run as a command, this tool restarts
 // itself under --expose-internals to reach it.
@@ -29,10 +43,13 @@ import vm from 'node:vm';
 import {spawnSync} from 'node:child_process';
 import {createRequire} from 'node:module';
 import {fileURLToPath,pathToFileURL} from 'node:url';
-import {composeWorkbenchHost,workbenchHostMembers} from '../src/workbench-host/compose.mjs';
+import {composeWorkbenchHost,isBindingName,workbenchHostMembers} from '../src/workbench-host/compose.mjs';
+import {checkWorkbenchWiring,FIRST_ANSWER_HOOKS} from '../src/workbench-wiring/compose.mjs';
 import {ACORN_INTERNAL_PATH,loadAcorn} from './index-html-unresolved-names.mjs';
+import {assignedWindowNames} from './page-debt.mjs';
 
 export const HOST_DIRECTORY='src/workbench-host';
+export const WIRING_DIRECTORY='src/workbench-wiring';
 /** Names a capability may read that the browser provides, not the page module. */
 export const PAGE_GLOBALS=new Set(['window','document']);
 /** The page module function through which capability files reach page bindings by name. */
@@ -49,6 +66,7 @@ const walk=(directory,keep,found=[])=>{
   return found;
 };
 const relative=(root,file)=>path.relative(root,file).split(path.sep).join('/');
+const oneLine=text=>String(text).replace(/\s+/g,' ').trim();
 
 export function listHostModules(root){
   return walk(path.join(root,HOST_DIRECTORY),file=>file.endsWith('.host.mjs')).map(file=>relative(root,file)).sort();
@@ -58,6 +76,27 @@ export async function loadHostContributions(root){
   const contributions=[];
   for(const source of listHostModules(root))contributions.push({source,module:await import(pathToFileURL(path.join(root,source)).href)});
   return contributions;
+}
+
+export function listWiringModules(root){
+  return walk(path.join(root,WIRING_DIRECTORY),file=>file.endsWith('.wiring.mjs')).map(file=>relative(root,file)).sort();
+}
+
+/**
+ * Loads the checkout's wiring files and checks what they declare, without
+ * installing any. No files, or no directory, is an ordinary checkout.
+ * Returns {ok, files, hooks, firstOpen} or {ok:false, error}, and the
+ * contributions that loaded, for the page-binding check.
+ */
+export async function checkWiringFromCheckout(root){
+  const contributions=[];
+  try{
+    for(const source of listWiringModules(root)){
+      try{contributions.push({source,module:await import(pathToFileURL(path.join(root,source)).href)});}
+      catch(error){throw Error(`Workbench wiring: ${source} did not load: ${oneLine(error.message)}`);}
+    }
+    return {wiring:{ok:true,...checkWorkbenchWiring(contributions)},contributions};
+  }catch(error){return {wiring:{ok:false,error:error.message},contributions};}
 }
 
 /** Stands in for any page value: readable, callable and constructible to any depth. */
@@ -93,6 +132,41 @@ export function findPageBinder(pageModule,{acorn=loadAcorn()}={}){
   const program=acorn.parse(pageModule,{ecmaVersion:'latest',sourceType:'module'});
   const binder=program.body.find(node=>node.type==='FunctionDeclaration'&&node.id?.name===PAGE_BINDER);
   return binder?pageModule.slice(binder.start,binder.end):null;
+}
+
+/** The names the page module imports, each with the specifier it comes from. */
+export function pageImports(pageModule,{acorn=loadAcorn()}={}){
+  const program=acorn.parse(pageModule,{ecmaVersion:'latest',sourceType:'module'}),imports=new Map();
+  for(const node of program.body)if(node.type==='ImportDeclaration')for(const {local} of node.specifiers)imports.set(local.name,node.source.value);
+  return imports;
+}
+
+const ENTRY_FUNCTION='installOwnerWorkbenchEntry';
+/** What the entry function does on its own. Everything else around the entry is a wiring file's. */
+export const ENTRY_STATEMENTS=[
+  'if(ownerExperimentEntry)return;',
+  "sceneOwnerControls??=createSceneOwnerControls({document,viewport:document.getElementById('viewport'),inspector:document.getElementById('transform-inspector'),selected:ownerControlsSelection,onContext:value=>sharedWorkbench?.setOwnerControlsActive(value)});",
+  "const root=document.getElementById('experiment-owner-slot');",
+  'const {host,wiring}=await loadWorkbench({bind:workbenchHostBinding,entry:{document,root,location,history,experiments:()=>ownerExperimentEntry}});',
+  'workbenchWiring=wiring;',
+  'ownerExperimentEntry=await installOwnerExperimentEntry({document,root,host,...wiring.listeners});',
+  'window.kaminosWorkbenchExperiments=ownerExperimentEntry;',
+  'return wiring.firstOpen();',
+];
+
+/**
+ * The statements and parameters the page's entry function has beyond ENTRY_STATEMENTS, as written. They are
+ * compared as code, so spacing and comments do not count. A page without the function has none.
+ */
+export function entryStepsInPage(pageModule,{acorn=loadAcorn()}={}){
+  const options={ecmaVersion:'latest',sourceType:'module'},program=acorn.parse(pageModule,options);
+  const entry=program.body.find(node=>node.type==='FunctionDeclaration'&&node.id?.name===ENTRY_FUNCTION);
+  if(!entry)return {found:false,own:[]};
+  const code=text=>[...acorn.tokenizer(text,{...options,allowAwaitOutsideFunction:true})].map(token=>text.slice(token.start,token.end)).join(' ').replace(/ ;$/,'');
+  const known=new Set(ENTRY_STATEMENTS.map(code)),written=node=>oneLine(pageModule.slice(node.start,node.end));
+  const own=entry.body.body.filter(node=>!known.has(code(pageModule.slice(node.start,node.end)))).map(written);
+  if(entry.params.length)own.unshift(`(${entry.params.map(written).join(', ')})`);
+  return {found:true,own};
 }
 
 /**
@@ -139,17 +213,18 @@ export async function pageBindingProblems({pageModule,contributions,transform,ac
     catch(error){if(!error.errors)throw error;return error.errors.map(e=>e.text);}
   };
   const problems=[];
-  const undeclared=new Set();
+  const undeclared=new Set(),imports=pageImports(pageModule,{acorn});
   for(const text of await probe(pageModule+'\nexport {'+names.map((name,i)=>`${name} as __needs_${i}`).join(',')+'};\n')){
     const match=/^"([^"]+)" is not declared in this file$/.exec(text);
     if(match)undeclared.add(match[1]);else problems.push({kind:'page-module',message:text});
   }
   for(const name of names)if(undeclared.has(name))problems.push({kind:'undeclared',name,sources:sources(name),message:`the page module does not declare ${name}`});
-  for(const [name,files] of writers){
+  for(const [name,entries] of writers){
+    const files=[...new Set(entries)];
     if(PAGE_GLOBALS.has(name)){problems.push({kind:'unwritable',name,sources:files,provider:'browser',message:`the browser provides ${name}, which cannot be assigned`});continue;}
     if(undeclared.has(name))continue;
     const errors=await probe(pageModule+`\n${name}=${name};\n`);
-    if(errors.length)problems.push({kind:'unwritable',name,sources:files,provider:'page',message:`the page module does not allow assigning ${name}: ${errors[0]}`});
+    if(errors.length)problems.push({kind:'unwritable',name,sources:files,provider:imports.has(name)?'import':'page',from:imports.get(name),message:`the page module does not allow assigning ${name}: ${errors[0]}`});
   }
   const binder=findPageBinder(pageModule,{acorn});
   let probed=0;
@@ -159,9 +234,10 @@ export async function pageBindingProblems({pageModule,contributions,transform,ac
     const reason=binderReaches(binder,name,{read:readers.has(name),write:writers.has(name)});
     if(reason)problems.push({kind:'shadowed',name,sources:sources(name),reason,message:`${PAGE_BINDER} does not reach ${name}: ${reason}`});
   }
+  const imported=[...readers.keys()].filter(name=>imports.has(name)).sort().map(name=>({name,from:imports.get(name),sources:[...new Set(readers.get(name))]}));
   const rank=problem=>KIND_ORDER.indexOf(problem.kind),named=problem=>problem.name??'';
   problems.sort((a,b)=>rank(a)-rank(b)||(named(a)<named(b)?-1:named(a)>named(b)?1:0));
-  return {problems,names:all,probed,binder:{found:binder!==null,source:binder}};
+  return {problems,imported,names:all,probed,binder:{found:binder!==null,source:binder}};
 }
 
 // ---------------------------------------------------------------------------
@@ -179,6 +255,9 @@ export async function pageBindingProblems({pageModule,contributions,transform,ac
 //
 // A chain is the members written after such a name (`host.scene.open`) or
 // named by a pattern that takes it apart (`const {scene:{open}}=host`). A
+// member taken apart by a pattern that names no key of it (`const [first]=
+// host.scene.objects`, `{}`, `{...rest}`, `{[key]:name}`), or put into a
+// member of another object (`({open:holder.open}=host.scene)`), is one too. A
 // group or namespace kept under another name (`const {scene}=host`,
 // `const fire=host.fire`) is counted as handed on and its later uses are not
 // followed; neither are `this.host`, `x.host` or a key written in brackets.
@@ -236,6 +315,8 @@ export function findHostChains(text,{acorn=loadAcorn()}={}){
   // `value` is the path, from the host, of what is being taken apart, or null.
   const pattern=(node,scope,value,{parameter=false,declare=true,report=true}={})=>{
     if(!node)return;
+    // A pattern that names no key of a member it takes apart still reads that member.
+    const whole=()=>{if(report&&value?.length)emit(value,node);};
     switch(node.type){
       case 'Identifier':
         if(report&&value?.length)emit(value,node);
@@ -243,15 +324,19 @@ export function findHostChains(text,{acorn=loadAcorn()}={}){
         return;
       case 'AssignmentPattern':pattern(node.left,scope,value,{parameter,declare,report});return;
       case 'RestElement':pattern(node.argument,scope,null,{declare,report});return;
-      case 'ArrayPattern':for(const element of node.elements)pattern(element,scope,null,{declare,report});return;
-      case 'ObjectPattern':
+      case 'ArrayPattern':whole();for(const element of node.elements)pattern(element,scope,null,{declare,report});return;
+      case 'ObjectPattern':{
+        let named=false;
         for(const property of node.properties){
           if(property.type==='RestElement'){pattern(property.argument,scope,null,{declare,report});continue;}
           const key=keyName(property);
+          if(key!==null)named=true;
           pattern(property.value,scope,key===null?null:value?[...value,key]:key===HOST_NAME?[]:null,{declare,report});
         }
+        if(!named)whole(); // {}, {...rest} and {[key]:name} name no key
         return;
-      default:return; // a member expression as an assignment target declares nothing
+      }
+      default:whole();return; // a member expression as an assignment target declares nothing, and takes what it is given
     }
   };
   // Defaults and computed keys inside a pattern are expressions of their own.
@@ -406,31 +491,45 @@ export function checkUses(root,memberPaths,{acorn=loadAcorn()}={}){
 }
 
 const DOCS='docs/workbench-common-main.md, "Adding a host capability"';
-const oneLine=text=>String(text).replace(/\s+/g,' ').trim();
+const WIRING_DOCS='docs/workbench-common-main.md, "Adding a step at the entry"';
 const listed=files=>files.length?files.join(' and '):'a capability file';
 
 /** One line per problem: the file, the member or binding, and what to do about it. */
 export function warningsFor(report){
   const lines=[],say=(what,remedy)=>lines.push(oneLine(`Workbench host: ${what}. Remedy: ${remedy}`));
-  const {composition,bindings,uses}=report;
+  const {composition,bindings,uses,wiring}=report;
+  if(wiring&&!wiring.ok)lines.push(oneLine(`${wiring.error}. Remedy: correct the file the message names (${WIRING_DOCS}). Until then the page cannot wire its entry and experiments do not open.`));
   if(!composition.ok)say(`the capability files in ${HOST_DIRECTORY} do not compose: ${composition.error}`,'correct the file the message names. Until then the page cannot build its host and experiments do not open.');
   if(bindings.error)say(`the page bindings could not be checked: ${bindings.error}`,'restore the page module in index.html, or bring tools/workbench-host-check.mjs up to date if the page module has moved.');
   for(const problem of bindings.problems??[]){
     const files=listed(problem.sources??[]),{name}=problem;
-    if(problem.kind==='undeclared')say(`${files} names the page binding ${name}, which the page module does not declare at its top level`,`name a binding the page module declares at its top level, or import what the capability uses from src/ instead of reaching into the page (${DOCS}).`);
+    if(problem.kind==='undeclared')say(`${files} names the page binding ${name}, which the page module does not declare at its top level`,`name a binding the page module declares at its top level, or import what the file uses from src/ instead of reaching into the page (${DOCS}).`);
     else if(problem.kind==='unwritable'&&problem.provider==='browser')say(`${files} lists ${name} in writes, but the browser provides ${name} and it cannot be assigned`,`take ${name} out of writes and set a property on it instead.`);
-    else if(problem.kind==='unwritable')say(`${files} lists ${name} in writes, but the page declares it as a constant or an import`,`take ${name} out of writes and change what it holds through its own methods, or declare it with let in the page.`);
+    else if(problem.kind==='unwritable'&&problem.provider==='import')say(`${files} lists ${name} in writes, but the page imports it from ${problem.from}, and only that module can assign it`,`take ${name} out of writes, and import and call the function that module exports for changing it; add one there if it has none (${DOCS}).`);
+    else if(problem.kind==='unwritable')say(`${files} lists ${name} in writes, but the page declares it as a constant`,`take ${name} out of writes and change what it holds through its own methods, or declare it with let in the page.`);
     else if(problem.kind==='shadowed')say(`${files} names the page binding ${name}, which the page's ${PAGE_BINDER} cannot reach (${problem.reason})`,`rename what ${PAGE_BINDER} declares for itself in index.html so that it cannot match a page binding.`);
     else if(problem.kind==='binder')say(`index.html has no ${PAGE_BINDER} function at the top level of the page module, so capability files cannot reach page bindings`,`restore the function beside installOwnerWorkbenchEntry, or bring tools/workbench-host-check.mjs up to date if the bridge to the page has gone.`);
     else say(`the page module could not be read as a module: ${problem.message}`,'correct the page module in index.html.');
   }
+  for(const {name,from,sources} of bindings.imported??[])say(`${listed(sources)} names the page binding ${name}, which the page itself imports from ${from}`,`import it in the file from the same place and take it out of needs; page bindings are for names the page module declares (${DOCS}).`);
+  for(const [hook,files] of Object.entries(wiring?.hooks??{}))if(FIRST_ANSWER_HOOKS.has(hook)&&files.length>1)
+    lines.push(oneLine(`Workbench wiring: ${files.slice(0,-1).join(', ')} and ${files.at(-1)} ${files.length>2?'all':'both'} answer ${hook}, which uses the first answer that is set, so ${files[0]} is asked first because of its name. Remedy: if that is not the order wanted, rename a file; if it is, the files' owners say so in ${WIRING_DOCS}.`));
+  const own=report.entry?.own??[];
+  if(own.length)lines.push(oneLine(`Workbench entry: ${ENTRY_FUNCTION} in index.html has ${own.length===1?'a step':own.length+' steps'} of its own: ${own.map(step=>step.length>160?step.slice(0,160)+' …':step).join(' | ')}. Remedy: put the step in a file in ${WIRING_DIRECTORY}/, or the capability in one in ${HOST_DIRECTORY}/, and leave the function as it is on main (${WIRING_DOCS}). If the function itself is meant to change, change ENTRY_STATEMENTS in tools/workbench-host-check.mjs with it.`));
   for(const use of uses.unresolved??[])say(`${use.file}:${use.line} uses ${use.chain}: ${use.reason}`,`use a member that a file in ${HOST_DIRECTORY} provides, or add a capability file that provides it (${DOCS}). If this is not the Workbench host, give the variable another name.`);
   for(const entry of uses.unparsed??[])say(`${entry.file} could not be parsed, so its uses of the host are not checked: ${entry.error}`,'correct the syntax, or bring the parser in tools/workbench-host-check.mjs up to date if the syntax is newer than it knows.');
   return lines;
 }
 
 export async function checkWorkbenchHost({root,transform,acorn=loadAcorn()}={}){
-  const report={schema:'kaminos.workbench-host-check.v1',root,ok:false,composition:{ok:false},bindings:{ok:false},bridge:{count:0,names:[]},uses:{ok:false},warnings:[]};
+  const report={schema:'kaminos.workbench-host-check.v1',root,ok:false,composition:{ok:false},bindings:{ok:false},bridge:{count:0,names:[]},windowNames:{count:0,names:[]},uses:{ok:false},wiring:{ok:false},entry:{found:false,own:[]},warnings:[]};
+  const wired=await checkWiringFromCheckout(root);report.wiring=wired.wiring;
+  // A file that cannot be read has already failed the wiring check by name.
+  const text=file=>{try{return fs.readFileSync(path.join(root,file),'utf8');}catch{return '';}};
+  const assigned=[...new Set(listWiringModules(root).flatMap(file=>assignedWindowNames(text(file))))].sort();
+  // A page that cannot be read or parsed is reported with the page bindings below.
+  try{report.entry=entryStepsInPage(readPageModule(root),{acorn});}catch{}
+  report.windowNames={count:assigned.length,names:assigned};
   let composed;
   try{
     composed=await composeFromCheckout(root);
@@ -439,22 +538,29 @@ export async function checkWorkbenchHost({root,transform,acorn=loadAcorn()}={}){
       pageOnly:members.filter(member=>composed.members[member].pageOnly!==false).length,
       groups:[...new Set(members.map(member=>member.split('.')[0]))]};
   }catch(error){report.composition={ok:false,error:error.message};report.warnings=warningsFor(report);return report;}
-  const named=[...new Set(composed.contributions.flatMap(c=>[...(c.module.needs??[]),...(c.module.writes??[])]))].sort();
+  // An entry of a wiring file's needs or writes that could not name a binding has already failed the wiring
+  // check. It is left out here, so that the page is not blamed for it and the file's other names are still checked.
+  const bindable=list=>Array.isArray(list)?list.filter(isBindingName):[];
+  const reaching=[...composed.contributions,...wired.contributions.map(({source,module})=>({source,module:{needs:bindable(module.needs),writes:bindable(module.writes)}}))];
+  const named=[...new Set(reaching.flatMap(c=>[...(c.module.needs??[]),...(c.module.writes??[])]))].sort();
   report.bridge={count:named.length,names:named};
   try{
-    const {problems,probed,binder}=await pageBindingProblems({pageModule:readPageModule(root),contributions:composed.contributions,transform,acorn});
-    report.bindings={ok:!problems.length,names:named.length,probed,binder,problems};
+    const {problems,imported,probed,binder}=await pageBindingProblems({pageModule:readPageModule(root),contributions:reaching,transform,acorn});
+    report.bindings={ok:!problems.length,names:named.length,probed,binder,problems,imported};
   }catch(error){report.bindings={ok:false,names:named.length,probed:0,error:error.message,problems:[]};}
   const uses=checkUses(root,new Set(Object.keys(composed.members)),{acorn});
   report.uses={ok:!uses.unresolved.length&&!uses.unparsed.length,...uses};
-  report.ok=report.composition.ok&&report.bindings.ok&&report.uses.ok;
+  report.ok=report.composition.ok&&report.bindings.ok&&report.uses.ok&&report.wiring.ok;
   report.warnings=warningsFor(report);
   return report;
 }
 
 export function formatReport(report){
   const lines=[];
-  const {composition,bindings,bridge,uses}=report;
+  const {composition,bindings,bridge,uses,wiring,windowNames}=report;
+  const taken=Object.entries(wiring.hooks??{}).map(([name,files])=>`${name} ${files.length}`);
+  const wiringLine=!wiring.ok?`wiring  FAILED  ${wiring.error}`:!wiring.files.length?'wiring  OK  no wiring files'
+    :`wiring  OK  ${wiring.files.length} ${wiring.files.length===1?'file':'files'}${taken.length?': '+taken.join(', '):', no hooks'}`;
   lines.push(composition.ok?`composition  OK  ${composition.modules.length} modules, ${composition.members} members in ${composition.groups.length} groups (${composition.pageOnly} page-only)`:`composition  FAILED  ${composition.error}`);
   if(composition.ok){
     lines.push(bindings.ok?`page bindings  OK  ${bindings.names} names resolve in the page module and through its ${PAGE_BINDER}`:`page bindings  FAILED  ${bindings.error??bindings.problems.length+' problem(s)'}`);
@@ -463,6 +569,9 @@ export function formatReport(report){
     lines.push(uses.ok?`uses  OK  ${uses.checked} host chains in ${uses.files} files resolve`:uses.unresolved.length?`uses  FAILED  ${uses.unresolved.length} of ${uses.checked} host chains do not resolve`:`uses  FAILED  ${problems} file(s) could not be parsed`);
     if(uses.passedAlong.length)lines.push(`  ${uses.passedAlong.length} place(s) hand a whole group or namespace on, so its members are not followed: ${[...new Set(uses.passedAlong.map(use=>use.file))].join(', ')}`);
   }
+  lines.push(wiringLine);
+  for(const [hook,files] of Object.entries(wiring.hooks??{}))if(files.length>1)lines.push(`  ${hook} runs ${files.join(', then ')}`);
+  lines.push(`window names  ${windowNames.count} assigned from wiring files${windowNames.count?': '+windowNames.names.join(', '):''}`);
   for(const warning of report.warnings)lines.push('  '+warning);
   lines.push(report.ok?'OK':'FAILED');
   return lines.join('\n');

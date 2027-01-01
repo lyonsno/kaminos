@@ -1,5 +1,5 @@
 # kaminos-test: python
-"""The server lists Workbench host capability modules from the directory itself."""
+"""The server lists Workbench host capability modules and entry wiring files from the directories themselves."""
 import importlib.util
 import io
 import json
@@ -13,11 +13,19 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 MODULE = ROOT / 'server/workbench_host.py'
 
 
-def discover(root, **kwargs):
+def load():
     spec = importlib.util.spec_from_file_location('workbench_host', MODULE)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
-    return module.discover_host_modules(root, **kwargs)
+    return module
+
+
+def discover(root, **kwargs):
+    return load().discover_host_modules(root, **kwargs)
+
+
+def discover_wiring(root, **kwargs):
+    return load().discover_wiring_modules(root, **kwargs)
 
 
 class HostDiscoveryTests(unittest.TestCase):
@@ -65,15 +73,59 @@ class HostDiscoveryTests(unittest.TestCase):
             self.assertIn(f'/src/workbench-host/{group}.host.mjs', modules)
 
 
-class HostRouteTests(unittest.TestCase):
-    """GET /api/workbench-host through the server's own request handler."""
+class WiringDiscoveryTests(unittest.TestCase):
+    def test_a_new_wiring_file_is_listed_without_any_other_edit(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            wiring = root / 'src' / 'workbench-wiring'
+            wiring.mkdir(parents=True)
+            (wiring / 'compose.mjs').write_text('export {}')
+            (wiring / 'paint.wiring.mjs').write_text('export const hooks = []')
+            self.assertEqual(discover_wiring(root), ['/src/workbench-wiring/paint.wiring.mjs'])
+            (wiring / 'library').mkdir()
+            (wiring / 'library' / 'material library.wiring.mjs').write_text('export const hooks = []')
+            (wiring / 'admission.wiring.mjs').write_text('export const hooks = []')
+            self.assertEqual(discover_wiring(root), [
+                '/src/workbench-wiring/admission.wiring.mjs',
+                '/src/workbench-wiring/library/material%20library.wiring.mjs',
+                '/src/workbench-wiring/paint.wiring.mjs'])
 
-    def get(self, root):
+    def test_no_directory_and_no_files_are_an_ordinary_checkout(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            self.assertEqual(discover_wiring(root), [])
+            wiring = root / 'src' / 'workbench-wiring'
+            wiring.mkdir(parents=True)
+            (wiring / 'compose.mjs').write_text('export {}')
+            self.assertEqual(discover_wiring(root), [])
+
+    def test_wiring_files_outside_the_checkout_are_refused(self):
+        with tempfile.TemporaryDirectory() as directory, tempfile.TemporaryDirectory() as other:
+            root = pathlib.Path(directory)
+            with self.assertRaisesRegex(ValueError, 'within'):
+                discover_wiring(root, directory=other)
+            target = pathlib.Path(other) / 'outside.wiring.mjs'
+            target.write_text('export const hooks = []')
+            wiring = root / 'src' / 'workbench-wiring'
+            wiring.mkdir(parents=True)
+            (wiring / target.name).symlink_to(target)
+            with self.assertRaisesRegex(ValueError, 'outside'):
+                discover_wiring(root)
+
+    def test_this_checkout_lists_only_wiring_files(self):
+        for module in discover_wiring(ROOT):
+            self.assertRegex(module, r'^/src/workbench-wiring/.+\.wiring\.mjs$')
+
+
+class HostRouteTests(unittest.TestCase):
+    """GET /api/workbench-host and /api/workbench-wiring through the server's own request handler."""
+
+    def get(self, root, path='/api/workbench-host'):
         sys.path.insert(0, str(ROOT))
         import serve
         handler = serve.KaminosHandler.__new__(serve.KaminosHandler)
-        handler.path = '/api/workbench-host'
-        handler.command, handler.request_version, handler.requestline = 'GET', 'HTTP/1.1', 'GET /api/workbench-host HTTP/1.1'
+        handler.path = path
+        handler.command, handler.request_version, handler.requestline = 'GET', 'HTTP/1.1', f'GET {path} HTTP/1.1'
         handler.client_address = ('127.0.0.1', 50000)
         handler.headers = {}
         handler.wfile = io.BytesIO()
@@ -102,6 +154,24 @@ class HostRouteTests(unittest.TestCase):
             (host / 'paint.host.mjs').write_text('export const group = "paint"')
             status, body = self.get(directory)
             self.assertEqual((status, json.loads(body)), (200, {'modules': ['/src/workbench-host/paint.host.mjs']}))
+
+    def test_the_wiring_route_answers_with_the_wiring_files_and_with_none(self):
+        status, body = self.get(ROOT, '/api/workbench-wiring')
+        self.assertEqual((status, json.loads(body)), (200, {'modules': discover_wiring(ROOT)}))
+        with tempfile.TemporaryDirectory() as directory, tempfile.TemporaryDirectory() as other:
+            status, body = self.get(directory, '/api/workbench-wiring')
+            self.assertEqual((status, json.loads(body)), (200, {'modules': []}))
+            wiring = pathlib.Path(directory) / 'src' / 'workbench-wiring'
+            wiring.mkdir(parents=True)
+            (wiring / 'paint.wiring.mjs').write_text('export const hooks = []')
+            status, body = self.get(directory, '/api/workbench-wiring')
+            self.assertEqual((status, json.loads(body)), (200, {'modules': ['/src/workbench-wiring/paint.wiring.mjs']}))
+            target = pathlib.Path(other) / 'outside.wiring.mjs'
+            target.write_text('export const hooks = []')
+            (wiring / target.name).symlink_to(target)
+            status, body = self.get(directory, '/api/workbench-wiring')
+            self.assertEqual(status, 500)
+            self.assertIn(b'outside', body)
 
 
 if __name__ == '__main__':

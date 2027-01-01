@@ -15,7 +15,7 @@ function mount({fire=true,existing=false,refused=true}={}) {
  const writes=[],messages=[],fields=new Map(),runtime={active:true,simGridDimensions:[96,192,96],gridHeight:{admitted:!refused,heightCells:384}};
  const preset={domControls:{'volume-resolution':{value:96},'volume-grid-height-ratio':{value:refused?4:2}},rendererControls:{},presentationControls:{},route:{}};
  const c=sceneContext({window:{},authoringWorkspace:null,readOwnerExperimentAddress,fireShadowSceneRoute,URLSearchParams,structuredClone,authoringBusy:false,vantageCaptureHeld:false,currentSceneFile:null,
-  activeSceneComposition:existing?{}:null,volumePrototype:{debugState:()=>runtime,isActive:()=>runtime.active,setActive:async value=>{runtime.active=value;}},scenePlacementTools:null,
+  activeSceneComposition:existing?{}:null,setActiveSceneComposition:value=>{c.activeSceneComposition=value;},volumePrototype:{debugState:()=>runtime,isActive:()=>runtime.active,setActive:async value=>{runtime.active=value;}},scenePlacementTools:null,
   sceneSaveBlockedByFailedRestore:false,planSceneRestore:data=>({objects:data.objects}),greenroomPreviewIsActive:()=>false,isFireLightFieldRoute:()=>fire,
   sceneObjects:[{id:'kiln',type:'glb'}],volumePrimitives:[],localLiquidSetup:null,sceneCameras:null,
   document:{getElementById:id=>{if(!fields.has(id))fields.set(id,{value:id==='composition-label'?'Fresh fire':'0',checked:false,disabled:false,dataset:{}});return fields.get(id);}},
@@ -33,7 +33,7 @@ function mount({fire=true,existing=false,refused=true}={}) {
  vm.runInContext(section('async function collectSceneComposition()','async function withAuthoringAction('),c);
  vm.runInContext(section('async function withAuthoringAction(','async function changeCompositionBasin('),c);
  vm.runInContext(section('async function saveToServer(','function sceneIsEmpty()'),c);
- vm.runInContext(section('// Save: overwrite current scene file','function applyMaterialStateToObject('),c);
+ vm.runInContext(section('// Save: overwrite current scene file','function applyMaterialState('),c);
  vm.runInContext(section('window.captureComposition =',"document.getElementById('composition-capture').onclick"),c);
  return{c,writes,messages,runtime,preset};
 }

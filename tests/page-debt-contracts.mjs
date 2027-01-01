@@ -4,7 +4,8 @@
 //   - test files that read the page's text, split into those that extract
 //     code from it and run it and those that assert on its text;
 //   - lines in the page's inline module;
-//   - distinct window names that module assigns.
+//   - distinct window names assigned in that module or in a source file under
+//     src/, generated bundles left out, and how many of them only under src/.
 //
 // Every run writes one line per count to this test's log,
 //   page debt: <count>; this branch adds <n>
@@ -23,7 +24,7 @@
 // they would make it count this file as one more reader of the page.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -89,12 +90,12 @@ test('a page without the module template, or with no module script in it, has no
 });
 
 test('the three counts come from the page and every test source file under tests/', () => {
-  assert.deepEqual(baseline(), { extractAndRun: ['tests/extract.mjs'], assertOnText: ['tests/helpers/pin.py', 'tests/pin.mjs'], moduleLines: 6, windowNames: ['kaminosOther', 'kaminosThing'] });
+  assert.deepEqual(baseline(), { extractAndRun: ['tests/extract.mjs'], assertOnText: ['tests/helpers/pin.py', 'tests/pin.mjs'], moduleLines: 6, windowNames: ['kaminosOther', 'kaminosThing'], windowNamesOutsidePage: [] });
   // A tree with no page, or a page with no module, has no module counts: null,
   // never zero, with the reason.
-  assert.deepEqual(measurePageDebt({ page: null, tests: [] }), { extractAndRun: [], assertOnText: [], moduleLines: null, windowNames: null, moduleNotFound: 'index.html is not in the tree' });
+  assert.deepEqual(measurePageDebt({ page: null, tests: [] }), { extractAndRun: [], assertOnText: [], moduleLines: null, windowNames: null, windowNamesOutsidePage: null, moduleNotFound: 'index.html is not in the tree' });
   assert.deepEqual(measurePageDebt({ page: page([], { template: [], after: CLASSIC }), tests: TESTS }),
-    { extractAndRun: ['tests/extract.mjs'], assertOnText: ['tests/helpers/pin.py', 'tests/pin.mjs'], moduleLines: null, windowNames: null, moduleNotFound: NO_TEMPLATE });
+    { extractAndRun: ['tests/extract.mjs'], assertOnText: ['tests/helpers/pin.py', 'tests/pin.mjs'], moduleLines: null, windowNames: null, windowNamesOutsidePage: null, moduleNotFound: NO_TEMPLATE });
 });
 
 test('a branch that adds a text pin reads "this branch adds 1" and names the file', () => {
@@ -103,7 +104,7 @@ test('a branch that adds a text pin reads "this branch adds 1" and names the fil
   assert.deepEqual(pageDebtLines({ current, base: { sha: BASE, debt: baseline() } }), [
     'page debt: 4 test files read index.html text (1 extract and run code, 3 assert on text); this branch adds 1 (extract and run +0, assert on text +1) since its merge-base with main abc1234d: now counted tests/new-pin.mjs; prefer a test that imports a module and exercises it (docs/testing.md)',
     "page debt: index.html's inline module is 6 lines; this branch adds 0",
-    'page debt: the inline module assigns 2 distinct window names; this branch adds 0',
+    "page debt: the page's module and src/, without generated bundles, assign 2 distinct window names, 0 of them only in src/; this branch adds 0",
   ]);
 });
 
@@ -112,7 +113,7 @@ test('a branch that changes nothing prints the same lines whatever its merge-bas
   assert.deepEqual(lines, [
     'page debt: 3 test files read index.html text (1 extract and run code, 2 assert on text); this branch adds 0',
     "page debt: index.html's inline module is 6 lines; this branch adds 0",
-    'page debt: the inline module assigns 2 distinct window names; this branch adds 0',
+    "page debt: the page's module and src/, without generated bundles, assign 2 distinct window names, 0 of them only in src/; this branch adds 0",
   ]);
   assert.deepEqual(pageDebtLines({ current: baseline(), base: { sha: 'f'.repeat(40), debt: baseline() } }), lines);
 });
@@ -122,8 +123,37 @@ test('growth in the module and its window names is counted and named; a retired 
   assert.deepEqual(pageDebtLines({ current, base: { sha: BASE, debt: baseline() } }), [
     'page debt: 2 test files read index.html text (0 extract and run code, 2 assert on text); this branch removes 1 (extract and run -1, assert on text +0) since its merge-base with main abc1234d: no longer counted tests/extract.mjs',
     "page debt: index.html's inline module is 8 lines; this branch adds 2 since its merge-base with main abc1234d; put new code in a module under src/ and import it",
-    'page debt: the inline module assigns 3 distinct window names; this branch adds 1 since its merge-base with main abc1234d: new window.kaminosNew; prefer a module export to a new window name',
+    "page debt: the page's module and src/, without generated bundles, assign 3 distinct window names, 0 of them only in src/; this branch adds 1 since its merge-base with main abc1234d: new window.kaminosNew; prefer a module export to a new window name",
   ]);
+});
+
+// Code leaves the page for a file under src/ with its window names.
+const FAMILY = { path: 'src/page/family.mjs', text: ['export function installFamily() {', '  window.kaminosOther = window.kaminosOther || {};', '}', ''].join('\n') };
+const withoutOther = MODULE.filter(line => !line.includes('kaminosOther'));
+
+test('a window name that moves from the page into a file under src/ is still counted, and is not reported as gone', () => {
+  const moved = measurePageDebt({ page: page(withoutOther), sources: [FAMILY], tests: TESTS });
+  assert.deepEqual([moved.windowNames, moved.windowNamesOutsidePage], [['kaminosOther', 'kaminosThing'], ['kaminosOther']]);
+  assert.equal(pageDebtLines({ current: moved, base: { sha: BASE, debt: baseline() } })[2],
+    "page debt: the page's module and src/, without generated bundles, assign 2 distinct window names, 1 of them only in src/; this branch adds 0 since its merge-base with main abc1234d: now only in src/ window.kaminosOther");
+  // Once the move is on main it is no longer this branch's doing.
+  assert.equal(pageDebtLines({ current: moved, base: { sha: BASE, debt: moved } })[2],
+    "page debt: the page's module and src/, without generated bundles, assign 2 distinct window names, 1 of them only in src/; this branch adds 0");
+  // A name the page and a module both assign is one name, and it has not left the page.
+  const both = measurePageDebt({ page: page(MODULE), sources: [FAMILY], tests: TESTS });
+  assert.deepEqual([both.windowNames, both.windowNamesOutsidePage], [['kaminosOther', 'kaminosThing'], []]);
+  // When the page stops assigning such a name, nothing moved: the line says where the name still is, which is true either way.
+  assert.match(pageDebtLines({ current: moved, base: { sha: BASE, debt: both } })[2], /, 1 of them only in src\/; this branch adds 0 since its merge-base with main abc1234d: now only in src\/ window\.kaminosOther$/);
+});
+
+test('a window name is gone when neither the page nor a file under src/ assigns it, and new when such a file is the first to', () => {
+  const moved = measurePageDebt({ page: page(withoutOther), sources: [FAMILY], tests: TESTS }), base = { sha: BASE, debt: moved };
+  const retired = measurePageDebt({ page: page(withoutOther), sources: [{ ...FAMILY, text: 'export function installFamily() {}\n' }], tests: TESTS });
+  assert.equal(pageDebtLines({ current: retired, base })[2],
+    "page debt: the page's module and src/, without generated bundles, assign 1 distinct window names, 0 of them only in src/; this branch removes 1 since its merge-base with main abc1234d: gone window.kaminosOther");
+  const added = measurePageDebt({ page: page(withoutOther), sources: [FAMILY, { path: 'src/another.js', text: 'window.kaminosNew = 1;\n' }], tests: TESTS });
+  assert.equal(pageDebtLines({ current: added, base })[2],
+    "page debt: the page's module and src/, without generated bundles, assign 3 distinct window names, 2 of them only in src/; this branch adds 1 since its merge-base with main abc1234d: new window.kaminosNew; prefer a module export to a new window name");
 });
 
 test('a test that moves between the two kinds, and one pin swapped for another, show in the detail though the total is unchanged', () => {
@@ -138,7 +168,7 @@ test('without a merge-base the lines give the counts and call the comparison unk
   assert.deepEqual(lines, [
     'page debt: 3 test files read index.html text (1 extract and run code, 2 assert on text); what this branch adds is unknown',
     "page debt: index.html's inline module is 6 lines; what this branch adds is unknown",
-    'page debt: the inline module assigns 2 distinct window names; what this branch adds is unknown',
+    "page debt: the page's module and src/, without generated bundles, assign 2 distinct window names, 0 of them only in src/; what this branch adds is unknown",
     `page debt not compared: ${why}; what this branch adds is unknown; git fetch origin main, with its history, makes the comparison possible`,
   ]);
   for (const line of lines) assert.doesNotMatch(line, /this branch (adds|removes) \d/);
@@ -157,7 +187,7 @@ test('a module the merge-base did not have is counted, and what the branch adds 
   assert.deepEqual(pageDebtLines({ current: baseline(), base: { sha: BASE, debt: before } }), [
     'page debt: 3 test files read index.html text (1 extract and run code, 2 assert on text); this branch adds 0',
     "page debt: index.html's inline module is 6 lines; what this branch adds is unknown",
-    'page debt: the inline module assigns 2 distinct window names; what this branch adds is unknown',
+    "page debt: the page's module and src/, without generated bundles, assign 2 distinct window names, 0 of them only in src/; what this branch adds is unknown",
     `page debt: module not compared: at the merge-base with main abc1234d, ${NO_TEMPLATE}; what this branch adds to the module's lines and window names is unknown`,
   ]);
 });
@@ -193,7 +223,7 @@ test('in a checkout the working tree, committed or not, is compared with the mer
   assert.deepEqual(unchanged.lines, [
     'page debt: 1 test file reads index.html text (0 extract and run code, 1 assert on text); this branch adds 0',
     "page debt: index.html's inline module is 6 lines; this branch adds 0",
-    'page debt: the inline module assigns 2 distinct window names; this branch adds 0',
+    "page debt: the page's module and src/, without generated bundles, assign 2 distinct window names, 0 of them only in src/; this branch adds 0",
   ]);
   // Nothing raised, nothing to warn about: the lines are for the log.
   assert.deepEqual(unchanged.warnings, []);
@@ -206,13 +236,13 @@ test('in a checkout the working tree, committed or not, is compared with the mer
   await writeFile(path.join(repo, 'tests', 'helpers', 'extract.mjs'), EXTRACT);
   await writeFile(path.join(repo, 'index.html'), page([...MODULE, 'window.kaminosNew = 1;']));
   const report = pageDebtReport({ repoRoot: repo });
-  assert.deepEqual(report.base, { ref: 'main', sha: main, debt: { extractAndRun: [], assertOnText: ['tests/pin.mjs'], moduleLines: 6, windowNames: ['kaminosOther', 'kaminosThing'] } });
-  assert.deepEqual(report.current, { extractAndRun: ['tests/helpers/extract.mjs'], assertOnText: ['tests/pin.mjs', 'tests/second-pin.mjs'], moduleLines: 7, windowNames: ['kaminosNew', 'kaminosOther', 'kaminosThing'] });
+  assert.deepEqual(report.base, { ref: 'main', sha: main, debt: { extractAndRun: [], assertOnText: ['tests/pin.mjs'], moduleLines: 6, windowNames: ['kaminosOther', 'kaminosThing'], windowNamesOutsidePage: [] } });
+  assert.deepEqual(report.current, { extractAndRun: ['tests/helpers/extract.mjs'], assertOnText: ['tests/pin.mjs', 'tests/second-pin.mjs'], moduleLines: 7, windowNames: ['kaminosNew', 'kaminosOther', 'kaminosThing'], windowNamesOutsidePage: [] });
   const at = main.slice(0, 8);
   assert.deepEqual(report.lines, [
     `page debt: 3 test files read index.html text (1 extract and run code, 2 assert on text); this branch adds 2 (extract and run +1, assert on text +1) since its merge-base with main ${at}: now counted tests/helpers/extract.mjs, tests/second-pin.mjs; prefer a test that imports a module and exercises it (docs/testing.md)`,
     `page debt: index.html's inline module is 7 lines; this branch adds 1 since its merge-base with main ${at}; put new code in a module under src/ and import it`,
-    `page debt: the inline module assigns 3 distinct window names; this branch adds 1 since its merge-base with main ${at}: new window.kaminosNew; prefer a module export to a new window name`,
+    `page debt: the page's module and src/, without generated bundles, assign 3 distinct window names, 0 of them only in src/; this branch adds 1 since its merge-base with main ${at}: new window.kaminosNew; prefer a module export to a new window name`,
   ]);
   // Each of the three counts rose, so each line is a warning.
   assert.deepEqual(report.warnings, report.lines);
@@ -239,6 +269,91 @@ test('a branch that lowers the counts, or swaps one pin for another, has its lin
   const raised = pageDebtReport({ repoRoot: repo });
   assert.match(raised.lines[0], /; this branch adds 1 \(extract and run \+0, assert on text \+1\) /);
   assert.deepEqual(raised.warnings, [raised.lines[0]]);
+});
+
+test('in a checkout every source file under src/ is read on disk and at the merge-base, a generated bundle is not; a new name warns, a move does not', async t => {
+  const repo = await checkout(t);
+  const put = async (name, text) => { await mkdir(path.dirname(path.join(repo, name)), { recursive: true }); await writeFile(path.join(repo, name), text); };
+  git(repo, 'checkout', '-q', '-b', 'cc/lane');
+  await put(FAMILY.path, FAMILY.text);
+  // A source file is no test, whatever its text looks like.
+  await put('src/page/reader.mjs', PIN);
+  // What a build writes repeats the names of its sources and brings its libraries' own. Files that are not source assign nothing.
+  for (const name of ['src/worker.entry.bundle.mjs', 'src/scene/worker.bundle.js', 'src/notes.md']) await put(name, 'window.kaminosBuilt = 1;\n');
+  await put('index.html', page(withoutOther));
+  const moved = pageDebtReport({ repoRoot: repo });
+  assert.match(moved.lines[2], /the page's module and src\/, without generated bundles, assign 2 distinct window names, 1 of them only in src\/; this branch adds 0 since its merge-base with main [0-9a-f]{8}: now only in src\/ window\.kaminosOther$/);
+  assert.deepEqual(moved.warnings, []);
+  git(repo, 'add', '-A');
+  git(repo, 'commit', '-q', '-m', 'the move');
+  git(repo, 'update-ref', 'refs/heads/main', 'HEAD');
+  const landed = pageDebtReport({ repoRoot: repo });
+  assert.deepEqual([landed.base.debt.windowNames, landed.base.debt.windowNamesOutsidePage], [['kaminosOther', 'kaminosThing'], ['kaminosOther']]);
+  assert.deepEqual([landed.current.assertOnText, landed.base.debt.assertOnText], [['tests/pin.mjs'], ['tests/pin.mjs']]);
+  assert.match(landed.lines[2], /; this branch adds 0$/);
+  // From one folder under src/ to another it has not gone anywhere.
+  await rename(path.join(repo, FAMILY.path), path.join(repo, 'src', 'family.cjs'));
+  assert.match(pageDebtReport({ repoRoot: repo }).lines[2], /; this branch adds 0$/);
+  // A new name warns wherever it is: in the folders code leaves the page for, in any other, and in a file with "bundle" in its name that no build writes.
+  for (const name of ['src/page/added.mjs', 'src/workbench-wiring/added.wiring.mjs', 'src/workbench-host/added.host.mjs', 'src/scene-steps/added.step.mjs', 'src/added.js', 'src/added.cjs', 'src/particle-bundle.mjs']) {
+    await put(name, 'window.kaminosNew = 1;\n');
+    const raised = pageDebtReport({ repoRoot: repo });
+    assert.match(raised.lines[2], /, 2 of them only in src\/; this branch adds 1 since its merge-base with main [0-9a-f]{8}: new window\.kaminosNew; /, name);
+    assert.deepEqual(raised.warnings, [raised.lines[2]], name);
+    await rm(path.join(repo, name));
+  }
+});
+
+// A file that cannot be read would make its names look gone.
+test('a source file under src/ that cannot be read stops the measurement, and the one warning names it', async t => {
+  const repo = await checkout(t);
+  await mkdir(path.join(repo, 'src', 'page'), { recursive: true });
+  await symlink('nowhere.mjs', path.join(repo, FAMILY.path));
+  const report = pageDebtReport({ repoRoot: repo });
+  assert.equal(report.current, null);
+  assert.deepEqual(report.lines, ['page debt not measured: src/page/family.mjs could not be read: ENOENT; node tools/page-debt.mjs --repo-root . reruns the count']);
+  assert.deepEqual(report.warnings, report.lines);
+});
+
+// The same for a folder of them. src and the folder below it are both on main here, so names left out would be reported as
+// gone. Only a checkout with no src at all has no source files.
+test('a folder under src/ that cannot be read, or is a link, stops the measurement too; no src at all does not', async t => {
+  const repo = await checkout(t), folder = path.join(repo, 'src'), below = path.join(folder, 'page'), aside = path.join(repo, 'aside');
+  await mkdir(below, { recursive: true });
+  await writeFile(path.join(below, 'family.mjs'), 'window.kaminosBelow = 1;\n');
+  git(repo, 'add', '-A');
+  git(repo, 'commit', '-q', '-m', 'a family in a folder of its own');
+  const stops = (name, why) => {
+    const report = pageDebtReport({ repoRoot: repo });
+    assert.deepEqual([report.current, report.lines], [null, [`page debt not measured: ${why}; node tools/page-debt.mjs --repo-root . reruns the count`]], name);
+    assert.deepEqual(report.warnings, report.lines, name);
+  };
+  assert.deepEqual(pageDebtReport({ repoRoot: repo }).current.windowNamesOutsidePage, ['kaminosBelow']);
+  // Permissions do not stop root.
+  if (process.getuid?.() !== 0) for (const [at, name] of [[path.join(below, 'family.mjs'), 'src/page/family.mjs'], [below, 'src/page'], [folder, 'src']]) {
+    await chmod(at, 0);
+    try { stops(`${name} is closed`, `${name} could not be read: EACCES`); } finally { await chmod(at, 0o755); }
+  }
+  // git records a link as a link, so the modules behind one are in no commit.
+  await rename(below, aside);
+  await symlink(aside, below);
+  stops('a folder below is a link', 'src/page is a link to a folder');
+  await rm(below);
+  await symlink('nowhere', below);
+  stops('a folder below is a link to nothing', 'src/page could not be read: ENOENT');
+  await rm(folder, { recursive: true });
+  await symlink(aside, folder);
+  stops('src is a link', 'src is a link to a folder');
+  await rm(folder);
+  await symlink('nowhere', folder);
+  stops('src is a link to nothing', 'src could not be read: ENOENT');
+  await rm(folder);
+  await writeFile(folder, '');
+  stops('src is a file', 'src could not be read: ENOTDIR');
+  await rm(folder);
+  const report = pageDebtReport({ repoRoot: repo });
+  assert.deepEqual([report.current.windowNamesOutsidePage, report.warnings], [[], []]);
+  assert.match(report.lines[2], /: gone window\.kaminosBelow$/);
 });
 
 test('origin/main is the main compared with when the checkout has one; a lane\'s local main may be stale', async t => {
@@ -270,7 +385,7 @@ test('a checkout with no main, and a directory that is not a checkout, log their
     assert.deepEqual(report.lines.slice(0, 3), [
       'page debt: 1 test file reads index.html text (0 extract and run code, 1 assert on text); what this branch adds is unknown',
       "page debt: index.html's inline module is 6 lines; what this branch adds is unknown",
-      'page debt: the inline module assigns 2 distinct window names; what this branch adds is unknown',
+      "page debt: the page's module and src/, without generated bundles, assign 2 distinct window names, 0 of them only in src/; what this branch adds is unknown",
     ]);
     assert.equal(report.lines.length, 4);
     assert.match(report.lines[3], /^page debt not compared: no merge-base with main \(origin\/main: .+; main: .+\); what this branch adds is unknown; git fetch origin main, with its history, makes the comparison possible$/);
@@ -286,7 +401,7 @@ test('a checkout whose page has lost the module warns that the module was not me
   const repo = await checkout(t);
   await writeFile(path.join(repo, 'index.html'), page([], { template: [], after: CLASSIC }));
   const moved = pageDebtReport({ repoRoot: repo });
-  assert.deepEqual(moved.current, { extractAndRun: [], assertOnText: ['tests/pin.mjs'], moduleLines: null, windowNames: null, moduleNotFound: NO_TEMPLATE });
+  assert.deepEqual(moved.current, { extractAndRun: [], assertOnText: ['tests/pin.mjs'], moduleLines: null, windowNames: null, windowNamesOutsidePage: null, moduleNotFound: NO_TEMPLATE });
   assert.deepEqual(moved.lines, [
     'page debt: 1 test file reads index.html text (0 extract and run code, 1 assert on text); this branch adds 0',
     `page debt: module not measured: ${NO_TEMPLATE}; tools/page-debt.mjs looks for the page's module there and nowhere else, so its lines and window names are not counted; if the module has moved, the tool must be taught where it went`,

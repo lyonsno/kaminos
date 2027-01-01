@@ -20,7 +20,7 @@ import {releaseInitialBeautyLevels} from '../src/scene-lod-budget.mjs';
 
 const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
 const disposeStart = html.indexOf('function disposeObjectTree(');
-const disposeEnd = html.indexOf('function shouldClearSceneForImport(', disposeStart);
+const disposeEnd = html.indexOf('\n}', disposeStart) + 2;
 assert.ok(disposeStart >= 0 && disposeEnd > disposeStart, 'production object disposal must be extractable');
 const disposeSource = html.slice(disposeStart, disposeEnd);
 
@@ -335,9 +335,9 @@ test('geometry replacement after membership Undo survives release of the old roo
     clearActiveSceneObjectSelection:()=>workingScene.clearSelection(),
     renderSceneObjectList(){}, updateTransformInspector(){}, setInfo(){}, window:{},
   });
+  vm.runInContext(disposeSource, context);
   // Exercise the production adapter and geometry replacement path together.
   for (const [first,last] of [
-    ['function disposeObjectTree(', 'function shouldClearSceneForImport('],
     ['function createPageSceneMembershipOperations(', 'const sceneMembership ='],
     ['function checkedObjectData(', 'function addProceduralMesh('],
     ['function mountProceduralMesh(', 'function readBurnerGraph('],

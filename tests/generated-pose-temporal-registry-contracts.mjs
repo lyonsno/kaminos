@@ -3,10 +3,14 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import {
+  DEFAULT_GENERATED_POSE_TEMPORAL_REGISTRY_URL,
   buildGeneratedPoseTemporalHarness,
   generatedPoseTemporalClipById,
   normalizeGeneratedPoseTemporalRegistry,
 } from '../src/motion-core.js';
+import { createGeneratedPoseTemporalScene, loadGeneratedPoseTemporalRegistry } from '../src/page/motion-panel.mjs';
+import { publishStage } from '../src/workbench-state/stage.mjs';
+import { Scene } from '../lib/three.webgpu.js';
 
 const root = new URL('..', import.meta.url).pathname;
 const registryPath = join(root, 'fixtures/generated-pose-temporal/kimodo-matrix.v0.json');
@@ -48,11 +52,33 @@ assert.match(harness.sourceRoute, /01_a_person_sneaks_forward_very_cautiously_cr
 assert.notEqual(harness.sourceRoute, bow.sourceRoute, 'harness must consume the selected clip rather than falling back to bow');
 
 const index = readFileSync(indexPath, 'utf8');
-assert.match(index, /kaminos_generated_pose_temporal_clip/, 'browser route accepts a generated-pose temporal clip id');
-assert.match(index, /loadGeneratedPoseTemporalRegistry/, 'browser loads the temporal clip registry seam');
-assert.match(index, /generatedPoseTemporalClipById/, 'browser selects temporal clip by source-preserving id');
+// The loader is run from the Motion tab's module. fetch is stood in for by one that serves the registry fixture
+// and writes down what was asked for.
+const fetched = [];
+globalThis.fetch = async (url, options) => {
+  fetched.push([url, options]);
+  return url === 'missing.json' ? { ok: false, status: 404 } : { ok: true, status: 200, json: async () => JSON.parse(readFileSync(registryPath, 'utf8')) };
+};
+const loadedRegistry = normalizeGeneratedPoseTemporalRegistry(await loadGeneratedPoseTemporalRegistry());
+assert.deepEqual(loadedRegistry.clips.map(clip => clip.id), registry.clips.map(clip => clip.id), 'browser loads the temporal clip registry seam');
+assert.deepEqual(fetched, [[DEFAULT_GENERATED_POSE_TEMPORAL_REGISTRY_URL, { cache: 'no-store' }]], 'from the default registry address, uncached');
+await loadGeneratedPoseTemporalRegistry();
+assert.equal(fetched.length, 1, 'the same registry address is fetched once');
+await assert.rejects(loadGeneratedPoseTemporalRegistry('missing.json'), /Generated pose temporal registry fetch failed 404: missing\.json/, 'a registry that cannot be fetched is an error, not an empty registry');
+// The route itself, built by the module on a real scene. The info bar and the ground label's canvas are stood in for.
+const infoBar = {}, labelContext = { clearRect() {}, fillRect() {}, strokeRect() {}, fillText() {} };
+globalThis.document = { getElementById: id => id === 'info-bar' ? infoBar : null, createElement: () => ({ getContext: () => labelContext }) };
+globalThis.window = globalThis;
+publishStage({ scene: new Scene() });
+const routeFor = search => { globalThis.location = { search }; return createGeneratedPoseTemporalScene({ force: true }); };
+assert.equal((await routeFor('')).registryClipId, bow.id, 'without a clip id the route plays the bow');
+const sneakRoute = await routeFor('?kaminos_generated_pose_temporal_clip=kimodo_cautious_sneak_temporal_v0');
+assert.equal(sneakRoute.registryClipId, 'kimodo_cautious_sneak_temporal_v0', 'browser route accepts a generated-pose temporal clip id');
+assert.equal(sneakRoute.harness.sourceRoute, sneak.sourceRoute, 'browser selects temporal clip by source-preserving id');
 assert.match(index, /kimodo_cautious_sneak_temporal_v0/, 'browser exposes non-bow temporal clips for operator experimentation');
-assert.match(index, /horizontalDisplayScale/, 'browser route auto-scales high-travel temporal clips for smokeable framing');
+const danceRoute = await routeFor('?kaminos_generated_pose_temporal_clip=kimodo_energetic_dance_temporal_v0');
+assert.ok(sneakRoute.harness.metrics.rootTravel > danceRoute.harness.metrics.rootTravel * 1.5, 'the sneak travels much further than the dance');
+for (const route of [sneakRoute, danceRoute]) assert.ok(Math.abs(route.harness.metrics.rootTravel * route.horizontalDisplayScale - 1.65) < 1e-9, 'browser route auto-scales high-travel temporal clips for smokeable framing');
 
 const witness = readFileSync(witnessPath, 'utf8');
 assert.match(witness, /kaminos_generated_pose_temporal_clip/, 'motion witness preserves requested temporal clip id');

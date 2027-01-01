@@ -8,9 +8,9 @@ import { readFileSync } from 'node:fs';
 // real index.html wiring and the real prototype (stubbed DOM, no GPU).
 const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
 const routeStart = html.indexOf('function createPageVolumePrototype()');
-const constructAt = html.indexOf('volumePrototype = createKaminosVolumePrototype({', routeStart);
+const constructAt = html.indexOf('setVolumePrototype(createKaminosVolumePrototype({', routeStart);
 assert.ok(routeStart >= 0 && constructAt > routeStart, 'volume route constructs the prototype');
-const contextLine = html.slice(constructAt, html.indexOf('\n  });', constructAt)).match(/sharedGpuContext:\s*([^\n]+?),\n/);
+const contextLine = html.slice(constructAt, html.indexOf('\n  }));', constructAt)).match(/sharedGpuContext:\s*([^\n]+?),\n/);
 assert.ok(contextLine, 'prototype construction passes a sharedGpuContext expression');
 const contextFor = (compositionRequested, sharedGpu) => new Function('fingerFluidPyroCompositionRequested', 'sharedGpu',
   `return (${contextLine[1]});`)(() => compositionRequested, sharedGpu);

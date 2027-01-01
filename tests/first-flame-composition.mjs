@@ -87,7 +87,7 @@ test('first-field writes await lighting synchronization before resuming, includi
   const events=[],location={href:'http://localhost/#authoring=1'};
   const context={burnerGraphWriting:false,isSceneItemVisible:()=>true,syncAuthoredFireActivity:async()=>{},URL,URLSearchParams,structuredClone,location,history:{state:null,replaceState(a,b,url){location.href=String(url);}},
     volumePrototype:{setActive:async value=>events.push(['active',value]),setSceneCompositionPresentation(){}},
-    activeSceneComposition:null,authoredFlamePresent:false,workingScene:createWorkingScene(),
+    activeSceneComposition:null,setActiveSceneComposition:value=>{context.activeSceneComposition=value;},authoredFlamePresent:false,workingScene:createWorkingScene(),
     writeFlameSettingsState(){},ensureAuthoredFlameEmitter(){},renderSceneObjectList(){},refreshRenderingControls(){},flameInspector:null,
     fireLightFieldRouteParams:()=>new URLSearchParams(),window:{},async syncSceneRadianceRoute(){await Promise.resolve();events.push(['lighting',!!context.activeSceneComposition]);}};
   const start=source.indexOf('async function writeFirstFlameFieldStateUnchecked('),end=source.indexOf('async function addFirstFlameField',start);

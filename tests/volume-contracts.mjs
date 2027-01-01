@@ -8,6 +8,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import vm from 'node:vm';
 import {createSceneRenderResources} from '../src/scene-render-resources.mjs';
+import {createVolumePrimitiveFixture,fireLightFieldRouteParams,isFireLightFieldRoute} from '../src/page/shared.mjs';
 
 const root = new URL('..', import.meta.url).pathname;
 const index = readFileSync(join(root, 'index.html'), 'utf8');
@@ -113,10 +114,13 @@ assert.match(index, /volume-main-renderer-bridge-v0/, 'volume main-renderer brid
 assert.match(index, /volumeBridge\.update/, 'render loop refreshes the volume bridge before main renderer draw');
 assert.doesNotMatch(index, /#kaminos-volume-canvas\.active \{ display: block; \}/, 'volume canvas active route must not rely on the stale display-block overlay rule');
 assert.match(index, /#kaminos-volume-canvas\.active \{[^}]*opacity:\s*1;[^}]*z-index:\s*3;[^}]*\}/, 'volume route must make the native WebGPU canvas visible for landing smoke');
-assert.match(index, /createLamellarHookVolumePrimitiveFixture/, 'URL fixture can seed a Lamellar-derived volume primitive');
-assert.match(index, /couplingSource:\s*'lamellar'/, 'Lamellar volume primitives preserve coupling source identity');
-assert.match(index, /targetHookId:\s*'lamellar-0-0-selected'/, 'Lamellar volume primitives preserve target hook identity');
-assert.match(index, /temporary-aesthetic-composition-primitive-not-final-lamellar-topology/, 'Lamellar fixture preserves the placeholder topology contract');
+const lamellarPrimitive = createVolumePrimitiveFixture('lamellar_hook');
+assert.equal(lamellarPrimitive.kind, 'lamellar_hook_emitter', 'URL fixture can seed a Lamellar-derived volume primitive');
+assert.deepEqual([lamellarPrimitive.couplingSource, lamellarPrimitive.coupling.couplingSource], ['lamellar', 'lamellar'], 'Lamellar volume primitives preserve coupling source identity');
+assert.deepEqual([lamellarPrimitive.targetHookId, lamellarPrimitive.coupling.targetHookId], ['lamellar-0-0-selected', 'lamellar-0-0-selected'], 'Lamellar volume primitives preserve target hook identity');
+for (const part of [lamellarPrimitive, lamellarPrimitive.coupling, lamellarPrimitive.lamellarHook]) {
+  assert.equal(part.placeholderContract, 'temporary-aesthetic-composition-primitive-not-final-lamellar-topology', 'Lamellar fixture preserves the placeholder topology contract');
+}
 assert.match(index, /VOLUME_PRIMITIVE_SCHEMA/, 'scene data names the volume primitive schema explicitly');
 assert.match(index, /volumePrimitives/, 'scene data persists authored volume primitives');
 assert.match(index, /setVolumePrimitivesState/, 'scene loading can restore authored volume primitives');
@@ -1792,7 +1796,7 @@ class RecordedRenderer{
   constructor(options){this.options=options;this.backend={device:options.device};this.shadowMap={};this.domElement={};}
   setSize(){} setPixelRatio(){} async init(){} dispose(){}
 }
-const recordedBootstrap=await vm.runInNewContext(`(async()=>{let renderer;${index.slice(rendererStart,rendererEnd)};return {renderer,sceneRenderBootstrap};})()`,{
+const recordedBootstrap=await vm.runInNewContext(`(async()=>{let renderer;const setRenderer=value=>{renderer=value;};${index.slice(rendererStart,rendererEnd)};return {renderer,sceneRenderBootstrap};})()`,{
   createSceneRenderResources,THREE:{WebGPURenderer:RecordedRenderer,PMREMGenerator:class{}},scene:{},camera:{},
   sharedGpu:{device:sharedRendererDevice,queue:sharedRendererDevice.queue},samHostContext:null,
   readSceneViewport:()=>({width:100,height:100,pixelRatio:1}),sceneEnvironment:{read:()=>({exposure:1})},
@@ -1888,8 +1892,18 @@ assert.match(receiver, /baseStrength \* Math\.pow\(2, passState\.gainStops \|\| 
 // mirroring the composition-module seam: those routes reject unexpected
 // volume_* query parameters, so query-only reading would make the light field
 // unreachable on exactly the composed routes that need it.
-assert.match(index, /function fireLightFieldRouteParams\(\)[\s\S]*?window\.location\.hash/, 'light-field route params merge the URL hash');
-assert.match(index, /function isFireLightFieldRoute\(params = fireLightFieldRouteParams\(\)\)/, 'light-field route detection reads the merged params');
+const pageWindow = globalThis.window;
+try {
+  globalThis.window = { location: { search: '?volume_light_field=0&kept=1', hash: '#volume_light_field=1&volume_other=1' } };
+  const merged = fireLightFieldRouteParams();
+  assert.equal(merged.get('volume_light_field'), '1', 'light-field route params merge the URL hash');
+  assert.deepEqual([merged.get('kept'), merged.has('volume_other')], ['1', false], 'and take only light-field entries from it');
+  assert.equal(isFireLightFieldRoute(), true, 'light-field route detection reads the merged params');
+  globalThis.window.location.hash = '';
+  assert.equal(isFireLightFieldRoute(), false, 'and the query alone when the hash says nothing');
+} finally {
+  if (pageWindow === undefined) delete globalThis.window; else globalThis.window = pageWindow;
+}
 assert.doesNotMatch(index, /isFireLightFieldIsolateRoute\(params = new URLSearchParams\(window\.location\.search\)\)/, 'no light-field helper reads the query alone');
 
 // On emissive-transport basins the legacy radiance/glow gains are zero and

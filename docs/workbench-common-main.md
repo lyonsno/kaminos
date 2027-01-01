@@ -190,19 +190,27 @@ export function install(page){return {camera:()=>page.camera};}
 ```
 
 - Naming page bindings is a bridge to code that has not left the page yet, not
-  the way capabilities are meant to get their dependencies. Use `needs` only
-  for what cannot be imported. When a region of the page becomes a module, the
-  capabilities that named its bindings import from it instead and drop those
-  names, so the bridge shrinks as the page does. The check below prints how
-  many distinct page bindings are reached this way.
+  the way capabilities are meant to get their dependencies. `needs` and
+  `writes` are for names the page module itself declares; `needs` may also hold
+  `window` and `document`. A name the page only imports is imported by the file
+  that wants it, from the same place. When a region of the page becomes a
+  module, the capabilities that named its bindings import from it instead and
+  drop those names, so the bridge shrinks as the page does. The check below
+  prints how many distinct page bindings are reached this way, and warns about
+  a name in `needs` that the page only imports.
 - `needs` names every page binding the file reads. `page.<name>` is the live
   binding, read at the moment of use; reading a name that is not in `needs`
   throws. A binding has to be declared at the top level of the page's module
   to be named.
 - `writes` names the page bindings the file assigns, and is the exception: it
-  replaces a page variable from outside the page. A file that needs it says
-  why in a comment beside the list. A binding the file both reads and assigns
-  is named in both lists.
+  replaces a page variable from outside the page. No capability file does it
+  today. When a capability has to change something the page keeps, the code
+  that owns it offers a function for that, and the file names the function in
+  `needs` (`followFlameDomain` in `volume.host.mjs`). Such a function moves out
+  of the page with its owner, and then the file imports it. A file that still
+  needs `writes` says why in a comment beside the list. A binding the file both
+  reads and assigns is named in both lists. A name the page imports cannot be
+  assigned from here at all: only the module that exports it can change it.
 - `members` declares each member the file provides, keyed by its path under the
   group (`'materials.create'`). The kinds are in
   `src/workbench-host/contract.mjs`: `mount` and `live` members are page-only
@@ -231,6 +239,99 @@ followed. `tests/workbench-host.test.mjs` runs the command on this checkout and
 prints each finding as a warning, which does not fail the test run (see
 [Warnings](testing.md#warnings)); it asserts the command's behaviour on small
 checkouts that each hold one fault.
+
+### Adding a step at the entry
+
+What happens around the experiment entry — a listener for each change, a step
+when the entry is wired, what is told when an experiment is mounted or
+about to close, another answer for the owner controls' selected context, what
+the first open is — is composed from the `*.wiring.mjs` files under
+`src/workbench-wiring/`. To add a step, add a file there; leave
+`installOwnerWorkbenchEntry` in `index.html` and the other wiring files as they
+are. `serve.py` lists the directory at `/api/workbench-wiring`. A checkout with
+no wiring files is an ordinary one.
+
+```js
+// src/workbench-wiring/closed-notice.wiring.mjs
+export const needs=['setInfo'];           // the status line is still written by the page
+export const hooks=['firstOpened','changed'];
+export function install(page,entry){
+  let opened=false;
+  return {
+    firstOpened({id}){opened=Boolean(id);},
+    changed({id}){if(opened&&!id)page.setInfo('Experiment closed');opened=Boolean(id);},
+  };
+}
+```
+
+- `hooks` names the points the file takes part in, and `install(page, entry)`
+  returns one function for each. It runs once, after the host is composed and
+  before the experiment entry is installed. A file with no hooks is a step
+  that runs then.
+- `page` is what a capability file gets: `needs` and `writes` are the whole
+  account of what the file takes from the page, and the same rule applies: a
+  name the page only imports, an installer for instance, is imported here.
+- `entry` holds `host`, `document`, `root` (where the entry is mounted),
+  `location`, `history`, `experiments()` (the experiment entry's API, `null`
+  until it is installed) and `open(id, inputs, context)`.
+- Within one hook, files run in the order of their names. The check prints the
+  order for every hook that more than one file takes.
+
+| Hook | When, and what the answer does |
+| --- | --- |
+| `selectedBefore()`, `selectedAfter()` | Asked for the owner controls' selected context, before and after the page's own placement selection. The first answer that is not `null` or `undefined` is used; with none, the last one asked. |
+| `allowFirstOpen()` | Return `false` to refuse the first open. Any file may. |
+| `firstOpen({id, inputsText, open})` | Decides what the first open is. `id` and `inputsText` are what the address names (`id` is `null` when it names nothing) and `open()` opens that. One file only. |
+| `firstOpened({id})` | After a first open that was allowed and did not fail. `id` is the experiment that is open, or `null`. |
+| `firstOpenSettled({id, refused, error})` | When the first open is over, however it ended: made, refused by a file (`refused` is true) or failed (`error` is what was thrown, and is still thrown). |
+| `address(change, {url, state})` | Before the address is rewritten for a change. Return `false` to refuse the rewrite. A file may edit `url` and put its own keys into `state`, which are added to `history.state`. |
+| `changed(change, {rewritten})` | After it, whether or not the address was rewritten. |
+| `mounted(experiment, context)` | An experiment was mounted and shown. `context` is the third argument `open` was given. |
+| `beforeClose(experiment)` | Awaited before an open experiment is disposed, on close and on opening another. Throw to refuse the close: the experiment stays open and the call rejects with what was thrown. An open refused this way writes the reason to the status line; a close leaves that to whoever asked for it. |
+
+Two decisions have one answer, and the rule for each is fixed:
+
+- Any file may refuse an address rewrite. The other files are still asked and
+  `changed` still runs, with `rewritten` false.
+- Only one file may take `firstOpen`. Two is an error that names both, raised
+  before any file is installed. Refusing the first open is `allowFirstOpen`,
+  which any number of files may take alongside the one that decides it. A
+  refusal wins: the file that decides the first open is then not asked. This
+  rule was set on 2027-01-01 by the owner of the campaign that is breaking up
+  the page; ask them if your feature needs it otherwise.
+
+Two files may both take `selectedBefore`, or both `selectedAfter`, and only the
+first answer that is set is used, so their names decide which is asked first.
+The check warns about it. If that order is not the one wanted, rename a file; if
+it is, the files' owners say so here.
+
+Two files that put the same key into `state` are refused when the address is
+next rewritten, with a message that names both and the key.
+
+`installOwnerExperimentEntry` itself takes `onMounted(experiment, context)` and
+`beforeClose(experiment)` beside `onChange`, so a shell that builds its own
+entry can listen the same way.
+
+`node tools/workbench-host-check.mjs --repo-root "$PWD"` also loads the wiring
+files. It reports a file that does not load, names a hook the entry does not
+have or leaves out `needs`, `hooks` or `install`; two files that claim the
+first open; an entry of `needs` or `writes` that could not be a binding's name;
+and a page binding a wiring file names that the page does not declare or cannot
+assign. It also prints how many `window` names wiring files assign, counted as
+`tools/page-debt.mjs` counts the page's own, so a name moved out of the page
+into a wiring file is still seen. It does not install them, since installing a
+wiring file does its work, so a file whose `install` returns different hooks
+from the ones it declares is refused in the browser when the entry is wired,
+and by a test of that file.
+
+It also warns about a step kept in the entry function. The statements
+`installOwnerWorkbenchEntry` has on main are listed in `ENTRY_STATEMENTS` in the
+tool, and any other statement, and any parameter, is reported with the folder it
+belongs in. This is what a branch sees after resolving a merge by keeping its
+own side of the function. The warning never fails the check. It does not see a
+step placed outside that function, one written into
+`src/owner-experiment-entry.mjs`, or a statement of main's that was taken out.
+To change the function itself, change the list with it.
 
 ## Application API
 

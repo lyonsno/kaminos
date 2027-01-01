@@ -1,7 +1,12 @@
-# TRELLIS.2 WebGPU: first image to textured GLB
+# TRELLIS.2 WebGPU: developer guide
 
-The shortest path is to prepare the original checkpoints once, register the
-package, and generate from an image in Kaminos. The image encoder, shape and
+**To generate a model, you do not need this guide.** [Open the page](https://lyonsno.github.io/kaminos/inference-kit/trellis2/)
+or call [`createTrellisApp()`](README.md#use-it-in-your-app): both download
+[ready-made weights](https://huggingface.co/BasinShapers/trellis2-webgpu).
+
+This guide is for preparing your own checkpoint package, which the 1024 profile
+needs, and for working on the port. Prepare the original checkpoints once, register
+the package, and generate from an image in Kaminos. The image encoder, shape and
 material models run on WebGPU beside the application renderer. The browser
 also prepares the image and finishes the mesh, UVs and textures.
 
@@ -37,7 +42,8 @@ You obtain weights under their own terms: [Microsoft TRELLIS.2](https://huggingf
 [the TRELLIS occupancy decoder](https://huggingface.co/microsoft/TRELLIS-image-large),
 and [Meta DINOv3 ViT-L/16](https://huggingface.co/facebook/dinov3-vitl16-pretrain-lvd1689m).
 DINOv3 has its own license and gated access. Obtain access with your Hugging Face
-account before downloading it. Kaminos does not distribute these weights.
+account before downloading it. The [published browser package](https://huggingface.co/BasinShapers/trellis2-webgpu)
+contains converted copies for the 512 profile, with each license included.
 
 ## 1. Check out the code and obtain checkpoints
 
@@ -227,7 +233,23 @@ can compact an existing expanded per-image package. Retained-field finishing
 can still use `finalize-retained-generation.mjs`, but the ordinary application
 finishes in the browser and does not call that MLX command.
 
+## Publishing a browser package
+
+To host weights for `createTrellisApp()`, pack a prepared 512 checkpoint package:
+
+~~~sh
+node models/trellis2/build-hosted-checkpoints.mjs --package "$TRELLIS_WEIGHTS" --out /path/to/hosted
+~~~
+
+It writes an index and files of about 64 MB in the order generation reads them. Any
+static host works if it allows cross-origin requests. Pass its address and the index's
+SHA-256 as `weights: { baseUrl, indexFile, indexSha256 }`. The model licenses apply to
+your copy.
+
 ## Embedding generation in a browser application
+
+Most applications want [`createTrellisApp()`](README.md#use-it-in-your-app). Use the
+parts below when your application already runs its own inference-kit route.
 
 The model uses a registered inference-kit **route**, which groups model work
 on an existing WebGPU device. Queue one invocation through that route, then
@@ -346,7 +368,12 @@ on local storage and start with the 512 profile before spending on 1024.
 Generation time and memory grow with settings and the complexity of the
 generated surface; simultaneous rendering also consumes GPU time.
 
-A recorded 512 sneaker run peaked at about 6.27 GiB of WebGPU buffers. The
+On December 31, 2026, the public page's 512 run of the helmet sample peaked at
+about 9.6 GB across Chrome's processes on an M4 Max, sampled every 10 seconds.
+Its live WebGPU buffers peaked at 6.95 GB, part of that total, and the largest
+single buffer was 553 MB. Buffers grow with the object's surface.
+
+An earlier 512 sneaker run peaked at about 6.27 GiB of WebGPU buffers. The
 sampled sum of browser/runner process footprints reached about 16.4 GiB.
 Those counters measure different allocations and must not be added together;
 the process sum is not unique physical RAM usage. This historical sample does

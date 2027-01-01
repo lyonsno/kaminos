@@ -194,7 +194,7 @@ The kit connects a growing family of browser model ports: generate an image from
 | Model Port | What You Can Build | Integration |
 | --- | --- | --- |
 | [FLUX.2 [klein] 4B](https://github.com/lyonsno/kaminos/tree/main/models/flux2-klein) | Images from a text prompt, generated on the visitor's GPU ([live demo](https://lyonsno.github.io/kaminos/inference-kit/klein/)) | The text encoder, 4-step transformer and image decoder all run in the browser, with int4 weights cached after the first download. GPU work is submitted in duties sized to measured throughput, so the application keeps rendering, and the inference control can pause, resume or stop a run. |
-| [TRELLIS 2](https://github.com/lyonsno/kaminos/tree/main/models/trellis2) | Textured 3D meshes from an image, exported as a GLB | Browser image-to-3D generation, stage-by-stage model loading, and a shared GPU device with the application renderer. |
+| [TRELLIS 2](https://github.com/lyonsno/kaminos/tree/main/models/trellis2) | Textured 3D meshes from an image, exported as a GLB ([live demo](https://lyonsno.github.io/kaminos/inference-kit/trellis2/)) | Background removal, generation, mesh cleanup, UVs and textures all run in the browser from one call, with weights kept after the first download. Runs can be paused, resumed or stopped, and can share the application renderer's GPU device. |
 | [UniMate](https://github.com/lyonsno/kaminos/tree/main/models/unimate) | Skeletal animation from a text prompt, generated for any rigged skeleton (a robot dog, a cat, a parrot, your own creature) | The Flan-T5 text encoder, the motion transformer, an adaptive ODE sampler and the decode to joint rotations all run in the browser. Each network evaluation is submitted as duties sized to measured throughput, so the application keeps rendering, and a run can be paused, resumed or stopped. |
 | [Hand reconstruction](https://github.com/lyonsno/kaminos/blob/main/models/mobrecon/GETTING_STARTED.md) | Live hand meshes and landmarks from camera frames | WiLoR detection and MobRecon reconstruction use the shared application runner. The hand guide supplies checkout integration and model setup. |
 | [SuperMat](https://github.com/lyonsno/kaminos/tree/main/demos/material-photo) · [Application guide](https://github.com/lyonsno/kaminos/blob/main/models/supermat/GETTING_STARTED.md) | Albedo, roughness and metalness for relighting a photograph | Shared-device material inference with reusable resources and queued invocations, composed with MoGe geometry and a live renderer. |
@@ -207,15 +207,11 @@ The kit connects a growing family of browser model ports: generate an image from
 
 Choose a port by its input, useful output and integration guide. Model implementations live either in this repository or in the linked standalone repositories; both use the same runtime family. Application interfaces, model setup and supported routes are described by each model guide. The kit package supplies the shared runtime; model packages and weights are installed separately.
 
-TRELLIS 2 generates a textured 3D mesh from an image using WebGPU. It supports
-512-resolution previews and higher-detail 1024-resolution generation, with
-local tools for background removal, mesh simplification and texture baking.
-Its model adapter can share the host application's GPU device and make room
-for rendering between model operations.
-The [TRELLIS model guide](https://github.com/lyonsno/kaminos/tree/main/models/trellis2)
-explains the current developer setup and integration interfaces. The TRELLIS
-model code is in the Kaminos repository; its weights and local finishing tools
-are separate from this npm runtime.
+TRELLIS 2 turns one picture into a textured 3D model.
+[Try it in your browser](https://lyonsno.github.io/kaminos/inference-kit/trellis2/),
+or call `createTrellisApp()` from the Kaminos repository. The
+[TRELLIS model guide](https://github.com/lyonsno/kaminos/tree/main/models/trellis2)
+covers both. Its weights download separately from this npm runtime.
 
 The [SAM 3 image detector](./docs/sam-semantic-demo.md) finds object instances
 from an image and a text prompt. It runs in the browser, keeps reusable model
