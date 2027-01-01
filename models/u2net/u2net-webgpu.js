@@ -90,19 +90,38 @@ const elements=shape=>shape.reduce((a,b)=>a*b,1);
 // Dispatches per foreground segment: the 314-dispatch network yields about ten times.
 const SEGMENT=32;
 
-export async function loadU2NetPackage(baseUrl,{fetchImpl=globalThis.fetch,signal}={}){
+// The 176 MB of weights stay in the browser's Cache API, so they download once and then work offline.
+export const U2NET_WEIGHT_CACHE='u2net-weights-v1';
+
+export async function loadU2NetPackage(baseUrl,{fetchImpl=globalThis.fetch,signal,cacheStorage=globalThis.caches}={}){
   const base=new URL(baseUrl.endsWith('/')?baseUrl:baseUrl+'/',globalThis.location?.href);
-  const graphResponse=await fetchImpl(new URL('graph.json',base),{signal});
-  if(!graphResponse.ok)throw Error(`U2Net graph: HTTP ${graphResponse.status}`);
-  const graph=await graphResponse.json();
+  const cache=await Promise.resolve(cacheStorage?.open?.(U2NET_WEIGHT_CACHE)).catch(()=>null)??null;
+  const keep=(key,body)=>cache?.put(key,new Response(body)).catch(()=>{});
+  const graphUrl=new URL('graph.json',base),stored=key=>cache?.match(key).catch(()=>null);
+  let graph;
+  try{
+    const response=await fetchImpl(graphUrl,{signal});
+    if(!response.ok)throw Error(`U2Net graph: HTTP ${response.status}`);
+    graph=await response.json();
+  }catch(error){
+    signal?.throwIfAborted();
+    const copy=await stored(graphUrl.href);if(!copy)throw error;
+    graph=await copy.json();
+  }
   if(graph.schema!=='kaminos.u2net-package.v0')throw Error('kaminos.u2net-package.v0 graph required');
-  const weightResponse=await fetchImpl(new URL(graph.weights.file,base),{signal});
-  if(!weightResponse.ok)throw Error(`U2Net weights: HTTP ${weightResponse.status}`);
-  const bytes=await weightResponse.arrayBuffer();
-  if(bytes.byteLength!==graph.weights.floats*4)throw Error('complete U2Net weights required');
-  const digest=await crypto.subtle.digest('SHA-256',bytes);
-  const hex=[...new Uint8Array(digest)].map(b=>b.toString(16).padStart(2,'0')).join('');
-  if(hex!==graph.weights.sha256)throw Error('U2Net weights do not match the package');
+  const matches=async bytes=>[...new Uint8Array(await crypto.subtle.digest('SHA-256',bytes))].map(b=>b.toString(16).padStart(2,'0')).join('')===graph.weights.sha256;
+  // Keyed by content, and checked on every read: a damaged copy is downloaded again.
+  const key=`https://weights.kaminos.invalid/u2net/${graph.weights.sha256}`;
+  let bytes=await Promise.resolve(stored(key)).then(copy=>copy?.arrayBuffer()).catch(()=>null);
+  signal?.throwIfAborted();
+  if(!bytes||bytes.byteLength!==graph.weights.floats*4||!await matches(bytes)){
+    const weightResponse=await fetchImpl(new URL(graph.weights.file,base),{signal});
+    if(!weightResponse.ok)throw Error(`U2Net weights: HTTP ${weightResponse.status}`);
+    bytes=await weightResponse.arrayBuffer();
+    if(bytes.byteLength!==graph.weights.floats*4)throw Error('complete U2Net weights required');
+    if(!await matches(bytes))throw Error('U2Net weights do not match the package');
+    await keep(key,bytes);await keep(graphUrl.href,JSON.stringify(graph));
+  }
   return {graph,weights:new Float32Array(bytes)};
 }
 
