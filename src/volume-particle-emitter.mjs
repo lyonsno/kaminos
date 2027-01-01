@@ -67,7 +67,7 @@ fn nozzleExit(position:vec3<f32>,pitch:f32)->NozzleExit{
  let radius=emitter.immersed_source_b.w;
  let radial=plane/r;
  let tangent=cross(axis,radial);
- // Lip inset = roughness * radius * (1 + cos(3 theta)) / 2.
+ // The triple-angle identity gives the lip three fixed lobes, with maximum inset roughness * radius.
  // Its derivative tilts the normal in azimuth as well as toward the axis.
  let c=clamp(dot(radial,emitter.immersed_source_e.xyz),-1.0,1.0);
  let s=-dot(tangent,emitter.immersed_source_e.xyz);

@@ -102,7 +102,7 @@ export function particleReactionFromSimulation(config){
 const particleBufferAbi=(extraOptions="")=>/* wgsl */`
 // Motion: measured fuel burn per reference step (0 unmeasured, -1 measured zero), vertical rise, optional Fine stretch rate (0 unmeasured, -1 measured no stretch), survival.
 struct Particle {anchor:vec4<f32>, source:vec4<f32>, emission:vec4<f32>, motion:vec4<f32>, shape:vec4<f32>, state:vec4<f32>}
-struct Options {vp:mat4x4<f32>, inverse:mat4x4<f32>, size:vec4<u32>, time:vec4<f32>, reaction:vec4<f32>, shape:vec4<f32>, transport:vec4<f32>, fine:vec4<f32>, gain:vec4<f32>, raster:vec4<f32>, support:vec4<f32>, acquisition:vec4<u32>, lighting:vec4<f32>, seed:vec4<f32>, visibility:vec4<f32>,chemistry:vec4<f32>,material:vec4<f32>,appearance:vec4<f32>,lives:vec4<f32>,lifeControl:vec4<f32>,kernelE:vec4<f32>,kernelT:vec4<f32>,oxidation:vec4<f32>,work:vec4<f32>,workExtra:vec4<f32>,reservedWork:vec4<f32>,viewProj:mat4x4<f32>,viewRaster:vec4<f32>,patchStart:vec4<f32>,patchDims:vec4<u32>,patchLo:vec4<f32>,patchHi:vec4<f32>${extraOptions}}
+struct Options {vp:mat4x4<f32>, inverse:mat4x4<f32>, size:vec4<u32>, time:vec4<f32>, reaction:vec4<f32>, shape:vec4<f32>, transport:vec4<f32>, fine:vec4<f32>, gain:vec4<f32>, raster:vec4<f32>, support:vec4<f32>, acquisition:vec4<u32>, lighting:vec4<f32>, seed:vec4<f32>, visibility:vec4<f32>,chemistry:vec4<f32>,material:vec4<f32>,appearance:vec4<f32>,lives:vec4<f32>,lifeControl:vec4<f32>,kernelE:vec4<f32>,kernelT:vec4<f32>,oxidation:vec4<f32>,work:vec4<f32>,workExtra:vec4<f32>,reservedWork:vec4<f32>,viewProj:mat4x4<f32>,viewRaster:vec4<f32>${extraOptions}}
 struct SourceOptions {vp:mat4x4<f32>,size:vec4<u32>,policy:vec4<f32>,life:vec4<f32>,flow:vec4<f32>,worldLo:vec4<f32>,worldDims:vec4<f32>,worldMap:vec4<f32>,middleLo:vec4<f32>,middleDims:vec4<f32>,middleMap:vec4<f32>,arenaOffsets:vec4<u32>}
 `;
 export const PARTICLE_BUFFER_ABI_WGSL=particleBufferAbi();
@@ -228,7 +228,8 @@ fn particleFineVelocity(p:vec3<f32>)->vec3<f32>{
   }return result*pitch;
 }
 `;
-const liveParticleAbi=particleBufferAbi(',reactingFade:vec4<f32>,fadeAfterglow:u32,carryVelocity:u32,velocityDecay:f32,velocityMemory:f32,groupingDims:vec3<u32>');
+// Packet and cohort consumers bind only the shared 592-byte prefix.
+const liveParticleAbi=particleBufferAbi(',patchStart:vec4<f32>,patchDims:vec4<u32>,patchLo:vec4<f32>,patchHi:vec4<f32>,reactingFade:vec4<f32>,fadeAfterglow:u32,carryVelocity:u32,velocityDecay:f32,velocityMemory:f32,groupingDims:vec3<u32>');
 const liveOptionsBytes=176*4;
 export const PARTICLE_COMPUTE_WGSL=/* wgsl */`${liveParticleAbi}
 @group(0) @binding(0) var<storage,read_write> particles:array<Particle>;

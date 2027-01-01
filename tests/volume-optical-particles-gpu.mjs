@@ -190,7 +190,7 @@ async function opticalFixture(d,run,view={}){
  const camera=new Float32Array([1,0,0,0,0,1,0,0,0,0,1,0,0,1,1,0,0,0,1,0]);const source={buffer:births,uniform,width:4,height:4,pixels:n,outputWidth:outputSize,outputHeight:outputSize,step:0,backtrace:view.backtrace??0,reactionStepScale:view.stepScale??1,viewProj:view.vp??identity};
  const seed=rows=>{d.queue.writeBuffer(births,0,rows);owner.reset();};
  const draw=async(step=0,settings={})=>{source.step=step;let publish;const e=d.createCommandEncoder();if(view.background){const bg=e.beginRenderPass({colorAttachments:[{view:target.createView(),loadOp:"clear",storeOp:"store",clearValue:view.background}]});bg.end();}const dp=e.beginRenderPass({colorAttachments:[],depthStencilAttachment:{view:depth.createView(),depthLoadOp:'clear',depthClearValue:view.depth??1,depthStoreOp:'store'}});dp.end();const measured=view.trace||view.passTrace||view.occlusion?new Proxy(e,{get(target,key){if(key==='beginRenderPass')return desc=>{view.passTrace?.push(desc.label);const queried=!!view.occlusion&&desc.label==='spatial material support'&&desc.colorAttachments[0].loadOp==='clear';const pass=target.beginRenderPass(queried?{...desc,occlusionQuerySet:view.occlusion.query}:desc);if(queried)pass.beginOcclusionQuery(0);return desc.label==='spatial material support'?new Proxy(pass,{get(p,k){const value=p[k];return typeof value==='function'?function(...args){if(k==='draw'||k==='drawIndexed')view.trace?.push({method:k,args});if(k==='end'&&queried)p.endOcclusionQuery();return value.apply(p,args);}:value;}}):pass;};const value=target[key];return typeof value==='function'?value.bind(target):value;}}):e;owner.encode(measured,{inspectionPaused:view.inspectionPaused,view:target.createView(),format:'rgba8unorm',source,fine,reactants,dims:[2,2,2],invViewProj:view.inverse??identity,depthZeroToOne:view.depthZeroToOne??false,settings:{enabled:true,refresh:0,exchangeStrength:0,stateLife:0,smokeHandoffSteps:0,smokeHandoffSupport:0,smokeHandoffAge:0,...settings},cameraValues:camera,depth,identity:'fixture',incident:view.incident,material:view.material,gridExtinction:view.gridExtinction,allowUnavailableGridExtinction:view.allowUnavailableGridExtinction,...(view.materialQuery?{materialTransform:{scale:1,translate:[0,0,0]},afterMaterialSubmit:fn=>{publish=fn;}}:{}),profileWrites:label=>{view.profiles?.push(label);return {};}});if(view.occlusion){e.resolveQuerySet(view.occlusion.query,0,1,view.occlusion.result,0);e.copyBufferToBuffer(view.occlusion.result,0,view.occlusion.read,0,8);}const read=d.createBuffer({size:256*outputSize,usage:GPUBufferUsage.COPY_DST|GPUBufferUsage.MAP_READ});e.copyTextureToBuffer({texture:target},{buffer:read,bytesPerRow:256},[outputSize,outputSize]);d.queue.submit([e.finish()]);publish?.();await read.mapAsync(GPUMapMode.READ);const pixels=new Uint8Array(read.getMappedRange().slice(0));read.unmap();read.destroy();return pixels;};
- try{await run({owner,seed,draw,setMaterial:grid.upload,upload:rows=>d.queue.writeBuffer(births,0,rows)});}finally{owner.dispose();births.destroy();uniform.destroy();grid.dispose();target.destroy();depth.destroy();}
+ try{await run({owner,seed,draw,hold:()=>{source.held=true;},setMaterial:grid.upload,upload:rows=>d.queue.writeBuffer(births,0,rows)});}finally{owner.dispose();births.destroy();uniform.destroy();grid.dispose();target.destroy();depth.destroy();}
 }
 test('grouping view uses allocated bins at the closed upper wall even when two pitches round to the same float',async()=>{
  await withKaminosGpu(async({device:d})=>opticalFixture(d,async({owner,seed,draw})=>{
@@ -1349,7 +1349,7 @@ test('production coverage curves change footprint and depth opacity on held carr
 });
 
 test('reacting fade hides a lone luminous sooty carrier and retains an equally bright supported pair in the held render',async()=>{
- await withKaminosGpu(async({device})=>opticalFixture(device,async({owner,draw})=>{
+ await withKaminosGpu(async({device})=>opticalFixture(device,async({owner,draw,hold})=>{
   const cfg={capacity:3,acquisitionMode:1,exchangeStrength:1,exchangeSpacing:.25,reactingFadeFull:.005,
    updateEnabled:false,birthsEnabled:false,depthMode:1,depthScale:1,depthSlices:4,radius:.8,stretch:1};
   await draw(0,cfg);
@@ -1361,7 +1361,13 @@ test('reacting fade hides a lone luminous sooty carrier and retains an equally b
    device.queue.writeBuffer(frame.birthGenerations,0,new Uint32Array([1,1,1]));
   }).available);
   const pixels=async (strength,extra={})=>draw(1,{...cfg,reactingFadeWeakBurn:0,reactingFadeStrength:strength,...extra});
+  // The first draw at step 1 gathers the exchange field. Only subsequent draws hold that state.
+  await pixels(1);
+  const held=(await owner.sample()).records;
+  assert.equal(owner.read().materialHeld,false);
+  hold();
   const hidden=await pixels(1),visible=await pixels(0),partial=await pixels(.5);
+  assert.equal(owner.read().materialHeld,true);
   const channels=(image,left)=>{const sums=[0,0];for(let y=0;y<32;y++)for(let x=left?0:16;x<(left?16:32);x++){
    const i=y*256+x*4;sums[0]+=image[i];sums[1]+=image[i+3];
   }return sums;};
@@ -1371,7 +1377,7 @@ test('reacting fade hides a lone luminous sooty carrier and retains an equally b
   assert.deepEqual(channels(await pixels(1,{reactingFadeWeakBurn:.1}),true),full,'legacy protection preserves a very weak burn');
   assert.ok(channels(hidden,false).every(v=>v>0));
   assert.deepEqual(channels(hidden,false),channels(visible,false),'the supported tongue holds its light and opacity');
-  assert.deepEqual((await owner.sample()).records,records,'held presentation edits preserve carried state');
+  assert.deepEqual((await owner.sample()).records,held,'held presentation edits preserve carried state');
   assert.ok(owner.submitMaterialQuery(1,(_encoder,frame)=>device.queue.writeBuffer(frame.particles,48,new Float32Array([-1]))).available);
   assert.deepEqual(channels(await pixels(1),true),full,'measured afterglow is normally visible');
   assert.deepEqual(channels(await pixels(1,{reactingFadeAfterglow:true}),true),[0,0],'afterglow can opt in to the same fade');
