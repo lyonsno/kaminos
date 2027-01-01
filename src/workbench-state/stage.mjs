@@ -35,15 +35,10 @@
 // The worker route (?scene_worker=1) never starts the page module, so nothing on that route loads this file.
 
 // Page constants, handed over while the page module loads.
-export let GLTFLoader, workingScene, sceneMaterials, authoredAsh, sceneRecords, sceneLodAssetPool, sceneDocument,
-  hybridSplatOverlayState, hybridMeshSplatRoute, sceneMembership, sceneLifecycle, volumeRebuildApplied,
-  volumeRebuildPending;
+export let workingScene, hybridSplatOverlayState, hybridMeshSplatRoute, volumeRebuildApplied, volumeRebuildPending;
 
 // Assigned once during startup. The page declares these with no value.
 export let scene, camera, controls;
-
-// Assigned once during startup. The page starts this at null, so it starts at null here too.
-export let sceneBurning = null;
 
 // Replaced while the page runs. One home, here; the page writes through the setter.
 
@@ -54,23 +49,14 @@ export function setVolumePrototype(value) { volumePrototype = value; }
 
 // Created once: what publishStage accepts, and how it writes each binding.
 const assign = {
-  GLTFLoader(value) { GLTFLoader = value; },
   workingScene(value) { workingScene = value; },
-  sceneMaterials(value) { sceneMaterials = value; },
-  authoredAsh(value) { authoredAsh = value; },
-  sceneRecords(value) { sceneRecords = value; },
-  sceneLodAssetPool(value) { sceneLodAssetPool = value; },
-  sceneDocument(value) { sceneDocument = value; },
   hybridSplatOverlayState(value) { hybridSplatOverlayState = value; },
   hybridMeshSplatRoute(value) { hybridMeshSplatRoute = value; },
-  sceneMembership(value) { sceneMembership = value; },
   scene(value) { scene = value; },
   camera(value) { camera = value; },
   controls(value) { controls = value; },
-  sceneLifecycle(value) { sceneLifecycle = value; },
   volumeRebuildApplied(value) { volumeRebuildApplied = value; },
   volumeRebuildPending(value) { volumeRebuildPending = value; },
-  sceneBurning(value) { sceneBurning = value; },
 };
 const handedOver = new Map();
 

@@ -3358,7 +3358,6 @@ import { seedInitialBeautyLevels, releaseInitialBeautyLevels, createSceneBeautyL
 import { giProxySettingFor, checkedGiProxySetting, canHaveGiProxy } from './src/scene-gi-proxy-settings.mjs';
 // Every GLB this page loads understands TRELLIS surfel assets (src/trellis-surfels.mjs); other GLBs are unaffected.
 const GLTFLoader=createSceneGltfLoaderClass({THREE,readRenderer:()=>renderer});
-if(typeof publishStage==='function')publishStage({GLTFLoader});
 // Surfel detail follows the drawing buffer's real height (backing pixels), read at every LOD update.
 configureSurfelRendering({ viewportHeight: () => { try { return renderer?.domElement?.height || 0; } catch { return 0; } } });
 import { RGBELoader } from 'three/addons/loaders/RGBELoader.js';
@@ -4099,9 +4098,7 @@ const workingScene = createWorkingScene();
 if(typeof publishStage==='function')publishStage({workingScene});
 let materialInspector=null,restoreSceneReflectionSettings=null;
 const sceneMaterials=createSceneMaterials({entries:()=>[...workingScene.objects,...workingScene.suspendedObjects()],definitions:sceneMaterialPrograms,retainedEntries:()=>workingScene.retainedObjects(),representations:entry=>sceneBeautyLods?.materialRoots(entry.object)??[],changed:()=>{window._kaminosDirty?.();materialInspector?.sync();}});
-if(typeof publishStage==='function')publishStage({sceneMaterials});
 const authoredAsh = new Map();
-if(typeof publishStage==='function')publishStage({authoredAsh});
 let ashInspector=null,ashSourceInspector=null;
 const ashEditTargets=new Set();
 const sceneRecords = createSceneRecordOperations({
@@ -4128,7 +4125,6 @@ const sceneRecords = createSceneRecordOperations({
     async glb(record,{activate,loadRequestId,preparedAsset}){const object=await showGLB(record.source,{clear:false,activate,normalize:false,metadata:record,preparedAsset,isCurrent:loadRequestId==null?undefined:()=>sceneLoadRequests.isCurrent(loadRequestId)});const leveling=normalizeArrivalLeveling(record.arrivalLeveling);if(leveling)object.userData.kaminosLeveling=leveling;return object;},
   },
 });
-if(typeof publishStage==='function')publishStage({sceneRecords});
 
 let sceneNavigation = null;
 // GI proxy handles (src/scene-gi-proxies.mjs): a stored low tier of each TRELLIS object's hero, loaded off the frame
@@ -4147,7 +4143,6 @@ const fullSceneAssetPool=createPreparedAssetPool({load:async source=>{
   catch(error){disposePreparedAsset(asset);throw error;}
 }});
 const sceneLodAssetPool=createPreparedAssetPool();
-if(typeof publishStage==='function')publishStage({sceneLodAssetPool});
 const parseGiProxyGlb=async bytes => (await new GLTFLoader().register(parser => ({
     name: 'KaminosUntexturedGiProxy',
     beforeRoot() {
@@ -4334,7 +4329,6 @@ function createPageSceneDocumentSession(options = {}) {
   });
 }
 const sceneDocument = createPageSceneDocumentSession();
-if(typeof publishStage==='function')publishStage({sceneDocument});
 
 const waterFeature = createAuthoredWaterFeature({
   loadExperiment:createAuthoredWaterExperimentHost,
@@ -10416,7 +10410,6 @@ function createPageSceneMembershipOperations() {
   });
 }
 const sceneMembership = createPageSceneMembershipOperations();
-if(typeof publishStage==='function')publishStage({sceneMembership});
 
 // Existing authoring entrances share the same operations as owner sessions.
 
@@ -12081,7 +12074,6 @@ async function restoreSceneFlame(options,route=fireLightFieldRouteParams()){
   return flameFeature.restore(options);
 }
 const sceneLifecycle=createPageSceneLifecycle();
-if(typeof publishStage==='function')publishStage({sceneLifecycle});
 function clearScene(options={}) {return sceneLifecycle.clear(options);}
 function clearSceneEditingState(){
   for(const target of ashEditTargets)scenePlacementTools?.edits.unregister(target);ashEditTargets.clear();
@@ -24064,7 +24056,6 @@ function installSceneConstruction() {
   sceneBurning=createSceneBurning({objects:()=>workingScene.objects,retained:()=>[...workingScene.retainedObjects(),...workingScene.suspendedObjects()],runtime:()=>activeSceneComposition?volumePrototype:null,
     createGas:createLogGasSourceGpu,createBody:entry=>createSceneBurnBody({entry,renderer,scene,document,kelvinPerHeat:()=>Number(document.getElementById('volume-physical-kelvin-per-heat').value),ground:()=>({center:[groundPlane.position.x,groundPlane.position.y,groundPlane.position.z],height:groundPlane.position.y,radius:5,visible:groundPlane.visible}),onFrame:workbenchSceneFrames.onFrame,beautyLods:()=>sceneBeautyLods,resolveSurfaceGeometry:(e,opts)=>sceneColliderCollection.resolveBurnableSurface(e,opts)}),
     onError:error=>{setInfo('Combustion: '+error.message);console.error('Scene combustion',error);},dirty:()=>window._kaminosDirty?.()});
-  if(typeof publishStage==='function')publishStage({sceneBurning});
   workbenchSceneFrames.onFrame(()=>void sceneBurning.sync().then(syncBurnableStatus));
   // Automatic shadow proxies and viewport LOD controls, with the effective beauty readout.
   const renderPanel=document.createElement('section');renderPanel.id='selected-render-properties';renderPanel.hidden=true;
