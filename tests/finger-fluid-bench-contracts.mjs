@@ -470,7 +470,7 @@ assert.match(indexSource, /window\.kaminosFingerFluidBenchDebugState/, 'fluid be
 {
   assert.equal(await requestFingerFluidBenchDiagnostics(), null, 'a diagnostics request before the solver exists reports nothing');
   const runtime = { diagnosticsRequestCount: 0, diagnosticsCompletionCount: 0, diagnosticsLastDurationMs: 2.5 };
-  const { bench } = await startBench('', {
+  const { bench, restore } = await startBench('', {
     solver: {
       requestDiagnostics: async () => { runtime.diagnosticsRequestCount += 1; runtime.diagnosticsCompletionCount += 1; return { stepCount: 42 }; },
       getDebugState: () => runtime,
@@ -482,6 +482,8 @@ assert.match(indexSource, /window\.kaminosFingerFluidBenchDebugState/, 'fluid be
     { diagnosticsStepCount: 42, diagnosticsRequestCount: 1, diagnosticsCompletionCount: 1, diagnosticsLastDurationMs: 2.5 },
     'full diagnostics remain available through an explicit operator/witness request',
   );
+  restore();
+  assert.equal(globalThis.window, undefined, 'the checks that follow run without the stand-in page');
 }
 assert.match(indexSource, /window\.kaminosFingerFluidBenchRequestDiagnostics = requestFingerFluidBenchDiagnostics/, 'the explicit full-diagnostics hook is addressable from the witness surface');
 for (const benchSource of [indexSource, benchModuleSource]) assert.doesNotMatch(benchSource, /now - fingerFluidBenchDiagnosticsRequestedAt > 1800/, 'ordinary operator frames must not schedule periodic full-population readback');
@@ -490,7 +492,7 @@ assert.equal(benchRouteConfig('finger_fluid_color_mode=speed').effectiveColorMod
 assert.equal(benchRouteConfig('finger_fluid_renderer=sphere_debug').requestedRendererMode, 'sphere_debug', 'native route accepts an explicit renderer mode');
 {
   // Every mode is asked for, and the solver runs another one: the state names both.
-  const { bench } = await startBench([
+  const { bench, restore } = await startBench([
     'finger_fluid_renderer=sphere_debug', 'finger_fluid_optical_lighting=bounded_ggx', 'finger_fluid_optical_debug=thickness',
     'finger_fluid_color_mode=speed', 'finger_fluid_particle_shift=0.5', 'finger_fluid_truth_scene=dam_break', 'finger_fluid_chemistry_diffusion=0.25',
   ].join('&'), { solverState: {
@@ -509,14 +511,16 @@ assert.equal(benchRouteConfig('finger_fluid_renderer=sphere_debug').requestedRen
   assert.equal(runtime.effectiveTruthScene, 'playground', 'native debug state preserves effective fluid-truth scene identity');
   assert.equal(runtime.requestedChemistryDiffusion, 0.25, 'native config records requested tracer diffusion');
   assert.equal(runtime.effectiveChemistryDiffusion, 0.05, 'native config records effective tracer diffusion');
+  restore();
 }
 assert.match(benchModuleSource, /requestedRendererModeLabel[\s\S]*effectiveRendererModeLabel[\s\S]*finger-fluid-bench-renderer/, 'human-visible renderer readout names exact requested and effective modes');
 assert.match(benchModuleSource, /requestedOpticalLightingModeLabel[\s\S]*effectiveOpticalLightingModeLabel[\s\S]*finger-fluid-bench-lighting-requested[\s\S]*finger-fluid-bench-lighting-effective/, 'human-visible optical readout names exact requested and effective lighting modes');
 {
-  const { bench, solver } = await startBench('finger_fluid_optical_lighting=moonlight');
+  const { bench, solver, restore } = await startBench('finger_fluid_optical_lighting=moonlight');
   const { requestedOpticalLightingMode, effectiveOpticalLightingMode } = bench.fingerFluidBenchState.renderer;
   assert.deepEqual([requestedOpticalLightingMode, effectiveOpticalLightingMode], ['moonlight', 'config_rejected'], 'config rejection preserves the exact unsupported request and reports no executed lighting mode');
   assert.equal(solver.options, null, 'a rejected config builds no solver');
+  restore();
 }
 assert.match(indexSource, /finger-fluid-bench-renderer-route[\s\S]*grid-column:\s*1\s*\/\s*-1/, 'requested/effective renderer identities remain fully visible in the two-column bench readout');
 assert.equal(benchRouteConfig('finger_fluid_renderer=sphere_debug').effectiveRendererMode, 'sphere_debug', 'native route preserves the current sphere renderer as explicit debug mode');

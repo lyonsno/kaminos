@@ -229,11 +229,12 @@ assert.equal(benchRouteConfig('finger_fluid_witness_target_step=240').requestedW
 assert.equal(benchRouteConfig('finger_fluid_max_speed=9').requestedMaxFluidSpeed, 9);
 {
   // The bench stops its solver on the target step by itself and keeps drawing the stopped state.
-  const { bench, solver } = await startBench('finger_fluid_witness_target_step=3', { frames: 5 });
+  const { bench, solver, restore } = await startBench('finger_fluid_witness_target_step=3', { frames: 5 });
   const { requestedWitnessTargetStep, effectiveWitnessTargetStep, witnessTargetAutoPaused, witnessStartAutoPaused } = bench.fingerFluidBenchState.runtime;
   assert.deepEqual([requestedWitnessTargetStep, effectiveWitnessTargetStep], [3, 3]);
   assert.deepEqual([solver.steps.length, solver.renders.length], [3, 5]);
   assert.deepEqual([witnessTargetAutoPaused, witnessStartAutoPaused], [true, false]);
+  restore();
 }
 {
   const { bench, solver } = await startBench('finger_fluid_witness_target_step=5&finger_fluid_witness_start_step=2', { frames: 5 });

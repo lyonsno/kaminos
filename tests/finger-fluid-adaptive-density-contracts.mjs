@@ -225,9 +225,10 @@ assert.doesNotMatch(
 assert.equal(benchRouteConfig('finger_fluid_adaptive_density=1').requestedAdaptiveDensity, true, 'the operator route requests adaptive density explicitly');
 {
   // A solver that turned adaptive density down: the state keeps the request and reports what ran.
-  const { bench } = await startBench('finger_fluid_adaptive_density=1', { solverState: { adaptiveDensity: false } });
+  const { bench, restore } = await startBench('finger_fluid_adaptive_density=1', { solverState: { adaptiveDensity: false } });
   assert.equal(bench.fingerFluidBenchState.runtime.requestedAdaptiveDensity, true, 'route identity preserves the requested adaptive-density state');
   assert.equal(bench.fingerFluidBenchState.runtime.effectiveAdaptiveDensity, false, 'runtime identity preserves the effective adaptive-density state');
+  restore();
 }
 assert.match(witnessSource, /requestedAdaptiveDensity/, 'the witness independently resolves the requested adaptive-density route');
 assert.match(witnessSource, /adaptive base-population disagreement rejected/, 'the witness rejects stale requested/base population identity');

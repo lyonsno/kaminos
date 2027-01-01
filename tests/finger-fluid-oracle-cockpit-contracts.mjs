@@ -173,12 +173,13 @@ assert.match(indexSource, /finger-fluid-oracle-cockpit\.js/, 'app shell imports 
 assert.match(indexSource, /finger-fluid-oracle-cockpit-panel/, 'app shell provides compact cockpit markup');
 assert.match(indexSource, /kaminosFingerFluidOracleCockpitDebugState/, 'app exposes cockpit route/config debug state');
 {
-  const { bench, solver } = await startBench('finger_fluid_truth_scene=waterfall_resolution_oracle&finger_fluid_waterfall_oracle_cockpit=1&finger_fluid_oracle_resolution=baseline');
+  const { bench, solver, restore } = await startBench('finger_fluid_truth_scene=waterfall_resolution_oracle&finger_fluid_waterfall_oracle_cockpit=1&finger_fluid_oracle_resolution=baseline');
   const running = solver.options;
   bench.updateFingerFluidOracleControlValue('resolutionPreset', 'high');
   assert.equal(solver.options, running, 'a structural cockpit edit leaves the running bench alone');
   await bench.restartFingerFluidBenchForOracleCockpit();
   assert.equal(solver.options.waterfallOraclePreset, 'high', 'structural cockpit edits restart the bench explicitly');
+  restore();
 }
 for (const cockpitSource of [indexSource, benchModuleSource]) {
   assert.doesNotMatch(cockpitSource, /FINGER_FLUID_ORACLE_COCKPIT_ADAPTER\.presets\.standard/, 'fixed-camera control must reference an actual oracle preset');
