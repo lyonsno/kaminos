@@ -193,10 +193,11 @@ assert.doesNotMatch(witnessSource, /const expectedPulseControlReadout = cutoffSt
 assert.match(witnessSource, /unsupportedSheetStrength !== 2/);
 assert.match(witnessSource, /kaminos\.finger-fluid\.pulse-drainage-witness\.v0/);
 {
-  const { bench, element } = await startBench('finger_fluid_inlet_cutoff_step=2&finger_fluid_truth_scene=laminar_inlets', { frames: 3 });
+  const { bench, element, restore } = await startBench('finger_fluid_inlet_cutoff_step=2&finger_fluid_truth_scene=laminar_inlets', { frames: 3 });
   const { text } = bench.fingerFluidBenchState.runtime.pulseControlReadout;
   assert.match(text, /^STEP 3\nSOURCE CUT @ 2 /);
   assert.equal(element('finger-fluid-bench-pulse-control').textContent, text, 'the operator reads the readout the state carries');
+  restore();
 }
 assert.match(indexSource, /id="finger-fluid-bench-pulse-control"/);
 

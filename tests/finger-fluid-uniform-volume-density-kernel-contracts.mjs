@@ -56,8 +56,9 @@ assert.throws(
 );
 assert.equal(benchRouteConfig('finger_fluid_uniform_volume_density_kernel=1').requestedUniformVolumeDensityKernel, true, 'the browser URL has an independent comparison switch');
 for (const [query, effective] of [['finger_fluid_uniform_volume_density_kernel=1', true], ['finger_fluid_uniform_volume_density_kernel=1&finger_fluid_adaptive_density=1', false]]) {
-  const { solver } = await startBench(query, { frames: 0 });
+  const { solver, restore } = await startBench(query, { frames: 0 });
   assert.equal(solver.options.uniformVolumeDensityKernel, effective, 'the browser forwards the effective switch');
+  restore();
 }
 assert.deepEqual(
   ['finger_fluid_uniform_volume_density_kernel=1', 'finger_fluid_uniform_volume_density_kernel=1&finger_fluid_adaptive_density=1']

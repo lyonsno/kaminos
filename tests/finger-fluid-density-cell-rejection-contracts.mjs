@@ -24,8 +24,9 @@ for (const [name, stage] of [['lambda', lambda], ['correction', delta]]) {
 assert.match(shaderSource, /view\.setUint32\(188, safeDensityCellRejection \? 1 : 0, true\)/, 'effective route selection reaches the shader uniform');
 assert.equal(benchRouteConfig('finger_fluid_density_cell_rejection=1').requestedDensityCellRejection, true, 'the browser route exposes the comparison switch');
 for (const [query, effective] of [['finger_fluid_density_cell_rejection=1', true], ['finger_fluid_density_cell_rejection=1&finger_fluid_adaptive_density=1', false]]) {
-  const { solver } = await startBench(query, { frames: 0 });
+  const { solver, restore } = await startBench(query, { frames: 0 });
   assert.equal(solver.options.densityCellRejection, effective, 'the browser forwards the effective switch to the solver');
+  restore();
 }
 assert.deepEqual(
   ['finger_fluid_density_cell_rejection=1', 'finger_fluid_density_cell_rejection=1&finger_fluid_adaptive_density=1']
@@ -34,9 +35,10 @@ assert.deepEqual(
   'adaptive-density route explicitly downgrades the uniform-volume cull',
 );
 {
-  const { bench } = await startBench('finger_fluid_density_cell_rejection=1', { solverState: { densityCellRejection: false } });
+  const { bench, restore } = await startBench('finger_fluid_density_cell_rejection=1', { solverState: { densityCellRejection: false } });
   const { requestedDensityCellRejection, effectiveDensityCellRejection } = bench.fingerFluidBenchState.runtime;
   assert.deepEqual([requestedDensityCellRejection, effectiveDensityCellRejection], [true, false], 'debug evidence reports the effective route');
+  restore();
 }
 assert.equal(resolveFingerFluidPressureOptimizations({adaptiveDensity:true,densityCellRejection:true}).densityCellRejection,false,'adaptive density bypasses the cull');
 assert.equal(resolveFingerFluidPressureOptimizations({pressureSolver:'ipbf',densityCellRejection:true}).densityCellRejection,false,'IPBF preserves its full support search');

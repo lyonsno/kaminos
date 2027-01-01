@@ -143,11 +143,15 @@ assert.match(
   /kaminosFingerFluidBenchSetCameraForWitness[\s\S]*KAMINOS_FINGER_FLUID_LIVE_INLET_WITNESS_CAMERA/,
   'the live-inlet witness must publish the canonical source-focused camera before collecting pixels',
 );
-assert.deepEqual(
-  (await startBench('finger_fluid_truth_scene=live_hand_inlets', { frames: 0 })).bench.fingerFluidBenchCamera,
-  { ...KAMINOS_FINGER_FLUID_LIVE_INLET_WITNESS_CAMERA, target: [...KAMINOS_FINGER_FLUID_LIVE_INLET_WITNESS_CAMERA.target] },
-  'the operator bench and automated witness must share the same live-inlet framing contract',
-);
+{
+  const { bench, restore } = await startBench('finger_fluid_truth_scene=live_hand_inlets', { frames: 0 });
+  assert.deepEqual(
+    bench.fingerFluidBenchCamera,
+    { ...KAMINOS_FINGER_FLUID_LIVE_INLET_WITNESS_CAMERA, target: [...KAMINOS_FINGER_FLUID_LIVE_INLET_WITNESS_CAMERA.target] },
+    'the operator bench and automated witness must share the same live-inlet framing contract',
+  );
+  restore();
+}
 assert.match(
   source,
   /liveInletActivated = currentLiveInletEconomics\.effectiveActiveInletCount > 0/,

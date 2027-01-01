@@ -67,7 +67,7 @@ assert.match(coreSource, /stageCapture\.querySet,[\s\S]{0,140}stageQueryBase \+ 
   'each dynamically planned solver dispatch group uses standard pass-begin/pass-end timestamp writes');
 {
   // Both halves of the frame cost the CPU 4 ms here, so an estimate that left one out would be under 8.
-  const { bench, solver, draw } = await startBench('', { frames: 0 });
+  const { bench, solver, draw, restore } = await startBench('', { frames: 0 });
   const spend = milliseconds => { const until = performance.now() + milliseconds; while (performance.now() < until); };
   const { step, render } = solver;
   solver.step = function (seconds) { spend(4); step.call(this, seconds); };
@@ -75,6 +75,7 @@ assert.match(coreSource, /stageCapture\.querySet,[\s\S]{0,140}stageQueryBase \+ 
   draw();
   assert.ok(bench.fingerFluidBenchState.solver.frameTimeMsEstimate >= 8,
     'visible frame CPU estimate reports the complete synchronous bench-frame work');
+  restore();
 }
 assert.match(benchSource, /kaminosFingerFluidBenchBeginSolverStageTimestampCaptureForWitness[\s\S]*?armSolverStageGpuTimestampCaptureForWitness/,
   'bench witness exposes opt-in stage capture');

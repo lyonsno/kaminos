@@ -65,11 +65,11 @@ assert.equal(
     .requestedFixedVolumeReferenceParticleCount,
   80_000,
   'the live bench route exposes the fixed-volume comparison reference');
-assert.equal(
-  (await startBench('finger_fluid_particle_count=20000&finger_fluid_fixed_volume_reference_count=80000', { frames: 0 }))
-    .solver.options.fixedVolumeReferenceParticleCount,
-  80_000,
-  'the live bench forwards the requested fixed-volume reference into the solver');
+{
+  const { solver, restore } = await startBench('finger_fluid_particle_count=20000&finger_fluid_fixed_volume_reference_count=80000', { frames: 0 });
+  assert.equal(solver.options.fixedVolumeReferenceParticleCount, 80_000, 'the live bench forwards the requested fixed-volume reference into the solver');
+  restore();
+}
 assert.match(solverSource,
   /initialTopologyFloats\[refinementOffset\] = index < safeBaseParticleCount[\s\S]*population\?\.particleVolumeScale/,
   'the solver assigns represented particle volume before its first density projection');

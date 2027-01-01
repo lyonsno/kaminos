@@ -271,9 +271,9 @@ assert.match(indexSource, /#finger-fluid-bench-operator-panel\[data-pyro-composi
     controls: { target: vector(), update() {} },
   });
   const solver = { getLiquidFireContactDescriptor: () => descriptor };
-  await startBench('', { solver });
+  (await startBench('', { solver })).restore();
   assert.deepEqual(given.descriptors, [], 'the composition route is explicit and inspectable');
-  const { bench, draw, element } = await startBench('finger_fluid_pyro_composition=1', { solver });
+  const { bench, draw, element, restore } = await startBench('finger_fluid_pyro_composition=1', { solver });
   const state = () => bench.fingerFluidPyroCompositionState;
   assert.equal(given.descriptors.length, 1, 'the route hands the descriptor to the real Pyro simulator');
   assert.equal(given.descriptors[0], descriptor, 'the route binds the live solver-owned sparse descriptor');
@@ -313,6 +313,7 @@ assert.match(indexSource, /#finger-fluid-bench-operator-panel\[data-pyro-composi
   const wheel = deltaY => { panel.dispatch('wheel', { deltaY, preventDefault() {}, target: { closest: () => null } }); return view.distance; };
   assert.deepEqual([wheel(1e5), wheel(-1e5)], [14, 4], 'composition wheel input changes bounded camera distance');
   assert.equal(state().camera.controls, 'composition-camera-orbit-wheel-zoom-v0', 'camera evidence names the effective orbit and wheel-zoom contract');
+  restore();
 }
 assert.match(volumeSource, /setLiquidFireContactTransferEnabled\(enabled/, 'Pyro exposes an explicit liquid contact transfer gate');
 assert.match(volumeSource, /updateVolumePrimitiveTransform\(id,\s*nextTransform\)/, 'Pyro exposes a live primitive transform path for physical contact choreography');

@@ -423,7 +423,7 @@ assert.match(witnessSource, /capturedTargetStep/);
 assert.equal(benchRouteConfig('finger_fluid_particle_count=98304').requestedParticleCount, 98_304);
 {
   // A solver that allocated fewer particles than the route asked for.
-  const { bench, solver, draw } = await startBench('finger_fluid_particle_count=98304', { solverState: { particleCount: 65_536 } });
+  const { bench, solver, draw, restore } = await startBench('finger_fluid_particle_count=98304', { solverState: { particleCount: 65_536 } });
   assert.equal(solver.options.particleCount, 98_304, 'the route-selected population reaches the actual GPU solver allocation');
   assert.equal(bench.fingerFluidBenchState.runtime.requestedParticleCount, 98_304);
   assert.equal(bench.fingerFluidBenchState.runtime.effectiveParticleCount, 65_536);
@@ -431,9 +431,10 @@ assert.equal(benchRouteConfig('finger_fluid_particle_count=98304').requestedPart
   draw();
   assert.deepEqual(solver.steps, [core.KAMINOS_FINGER_FLUID_FIXED_STEP_SECONDS, core.KAMINOS_FINGER_FLUID_FIXED_STEP_SECONDS],
     'bench simulation horizons advance at a deterministic physical timestep');
+  restore();
 }
-assert.doesNotMatch(
-  benchModuleSource,
+for (const benchSource of [indexSource, benchModuleSource]) assert.doesNotMatch(
+  benchSource,
   /fingerFluidBenchSolver\.step\(Math\.min\([\s\S]*?drawFingerFluidBenchFrame\.lastNow/,
   'browser scheduling jitter cannot change physical time per witness step',
 );

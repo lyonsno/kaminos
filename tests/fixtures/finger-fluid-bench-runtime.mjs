@@ -7,7 +7,8 @@ let started = 0;
 /** Starts the bench on the route that `query` describes and draws `frames` frames.
  * The stand-in solver keeps its options, steps and renders, and reports its options back as its effective state,
  * with `solverState` on top; `solver` adds or replaces methods on it. `draw()` runs the next requested frame.
- * Every call starts from a fresh bench module. */
+ * Every call starts from a fresh bench module. `restore()` puts back the globals the stand-ins replaced; call it when
+ * the file goes on to check something else. */
 export async function startBench(query = '', { solverState = {}, solver: solverMethods = {}, frames = 1 } = {}) {
   const elements = new Map();
   const element = id => {
@@ -24,12 +25,20 @@ export async function startBench(query = '', { solverState = {}, solver: solverM
     };
   };
   const requested = [];
+  const replaced = ['window', 'document', 'requestAnimationFrame', 'cancelAnimationFrame']
+    .map(name => [name, Object.getOwnPropertyDescriptor(globalThis, name)]);
+  const restore = () => {
+    for (const [name, before] of replaced) {
+      if (before) Object.defineProperty(globalThis, name, before);
+      else delete globalThis[name];
+    }
+  };
   const page = globalThis.window = {
     location: new URL(`http://kaminos.test/?kaminos_finger_fluid_bench=1&${query}`),
     devicePixelRatio: 1,
     history: { replaceState(state, title, url) { page.location = new URL(url, page.location); } },
   };
-  globalThis.document = {
+  const pageDocument = globalThis.document = {
     getElementById(id) { if (!elements.has(id)) elements.set(id, element(id)); return elements.get(id); },
     createElement: element,
   };
@@ -55,5 +64,5 @@ export async function startBench(query = '', { solverState = {}, solver: solverM
   await bench.startFingerFluidBench();
   const draw = () => requested.shift()?.(performance.now());
   for (let frame = 0; frame < frames; frame += 1) draw();
-  return { bench, solver, draw, element: id => globalThis.document.getElementById(id) };
+  return { bench, solver, draw, element: id => pageDocument.getElementById(id), restore };
 }
