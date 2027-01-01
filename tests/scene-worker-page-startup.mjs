@@ -10,14 +10,19 @@ const continuation=source.indexOf('sceneInitialization.then(async () => {',bootE
 const catchStart=source.indexOf('}).catch(async err => {',continuation);
 const catchEnd=source.indexOf('\n});',catchStart);
 assert.ok(bootStart>=0&&bootEnd>bootStart&&catchEnd>catchStart);
-test('the existing worker page startup selects the worker owner instead of page GPU initialization',async()=>{
+// src/scene-page-entry.mjs never starts this module on the worker route (tests/scene-page-entry.mjs). Were it started there
+// all the same, it has to stop before it builds a page GPU owner, and the worker route must not get a second one.
+const guard=source.indexOf('function assertLegacyPageGpuOwner() {'),init=source.indexOf('async function initScene() {');
+assert.ok(guard>=0&&init>=0);
+test('the page module starts its own scene, and on the worker route stops before it builds anything',async()=>{
+ const upTo=(text,from)=>source.slice(from,source.indexOf(text,from)+text.length);
  for(const worker of [false,true]){
   const calls=[],admission={data:{label:'authored input'},plan:null};
-  const context={sceneWorkerRequested:worker,startupSceneAdmission:Promise.resolve(admission),startupSceneRedirect:Symbol(),
-   initScene:()=>{calls.push('page-gpu');return 'legacy';},initSceneWorkerPage:value=>{assert.equal(value,admission);calls.push('worker');return 'worker';}};
-  vm.runInNewContext(source.slice(bootStart,bootEnd)+';globalThis.result=sceneInitialization;',context);
-  assert.equal(await context.result,worker?'worker':'legacy');
-  assert.deepEqual(calls,[worker?'worker':'page-gpu']);
+  const context={calls,sceneWorkerRequested:worker,startupSceneAdmission:Promise.resolve(admission),startupSceneRedirect:Symbol()};
+  // The first statement of initScene is the page's own; what follows it stands for everything the scene builds.
+  vm.runInNewContext(`${upTo('\n}',guard)}\n${upTo(';',init)}calls.push('page-gpu');return 'legacy';}\n${source.slice(bootStart,bootEnd)};globalThis.result=sceneInitialization;`,context);
+  if(worker)await assert.rejects(context.result,/page GPU construction is disabled on the worker route/);else assert.equal(await context.result,'legacy');
+  assert.deepEqual([...calls],worker?[]:['page-gpu']);
  }
 });
 test('the worker owner bypasses the old successful GPU and authoring continuation',async()=>{
