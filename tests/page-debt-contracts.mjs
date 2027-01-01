@@ -165,10 +165,11 @@ test('the helper and its own test are not counted, whatever their text; the same
   assert.deepEqual(current.extractAndRun, baseline().extractAndRun);
   assert.equal(pageDebtLines({ current, base: { sha: BASE, debt: baseline() } })[0],
     'page debt: 3 test files read index.html text (1 extract and run code, 2 assert on text); this branch adds 0');
-  // The test of the tools that moved the module writes small pages of its own,
-  // named as the page is, and reads what the tools made of them: by its text
-  // it too would be counted, and it reads no page of this checkout.
-  assert.deepEqual(measure(MODULE, [...TESTS, { path: 'tests/page-module-move.mjs', text: PIN }]).assertOnText, baseline().assertOnText);
+  // The tests of the tools that moved the module and carry a branch across
+  // write small pages of their own, named as the page is, and read what the
+  // tools made of them: by their text they too would be counted, and they read
+  // no page of this checkout.
+  assert.deepEqual(measure(MODULE, [...TESTS, { path: 'tests/page-module-move.mjs', text: PIN }, { path: 'tests/page-module-carry.mjs', text: PIN }]).assertOnText, baseline().assertOnText);
   assert.deepEqual(measure(MODULE, [...TESTS, { path: 'tests/page-module-move-more.mjs', text: PIN }]).assertOnText, ['tests/helpers/pin.py', 'tests/page-module-move-more.mjs', 'tests/pin.mjs']);
   const elsewhere = [{ path: 'tests/other/page-source.mjs', text: PIN }, { path: 'tests/helpers/page-source-more.mjs', text: HELPER_PIN }, { path: 'tests/page-source-more.mjs', text: HELPER_EXTRACT }];
   const counted = measure(MODULE, [...TESTS, ...elsewhere]);

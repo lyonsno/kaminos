@@ -259,7 +259,7 @@ test('each tool runs when it is started through a link, to its checkout or to it
   const dir = mkdtempSync(join(tmpdir(), 'kaminos-page-move-link-'));
   try {
     symlinkSync(root, join(dir, 'checkout'));
-    for (const name of ['page-module-move.mjs', 'page-module-port.mjs', 'page-module-port-proof.mjs']) {
+    for (const name of ['page-module-move.mjs', 'page-module-port.mjs', 'page-module-port-proof.mjs', 'page-module-carry.mjs']) {
       symlinkSync(join(root, 'tools', name), join(dir, name));
       for (const [how, path] of [['its real path', join(root, 'tools', name)], ['a link to the checkout', join(dir, 'checkout', 'tools', name)], ['a link to the file', join(dir, name)]]) {
         await t.test(`${name} by ${how}`, () => {

@@ -48,11 +48,11 @@ export function zeroContextDiff(repo, fromBlob, toBlob, algorithm = 'myers') {
 
 // A three-way merge of one file's text. `conflicts` is the number of regions
 // git could not merge; `text` carries its markers when there are any.
-export function mergeText({ ours, base, theirs }) {
+export function mergeText({ ours, base, theirs, labels = ['main', 'base', 'branch'], algorithm = null }) {
   const dir = mkdtempSync(join(tmpdir(), 'kaminos-page-move-merge-'));
   try {
     for (const [name, text] of Object.entries({ ours, base, theirs })) writeFileSync(join(dir, name), text);
-    const run = spawnSync('git', ['merge-file', '-p', '--diff3', '-L', 'main', '-L', 'base', '-L', 'branch', join(dir, 'ours'), join(dir, 'base'), join(dir, 'theirs')], { maxBuffer: 1 << 30 });
+    const run = spawnSync('git', ['merge-file', '-p', '--diff3', ...(algorithm ? [`--diff-algorithm=${algorithm}`] : []), ...labels.flatMap(label => ['-L', label]), join(dir, 'ours'), join(dir, 'base'), join(dir, 'theirs')], { maxBuffer: 1 << 30 });
     if (run.error) throw new Error(`git merge-file: ${run.error.message}`);
     if (run.status < 0 || run.status > 127) throw new Error(`git merge-file exited ${run.status}: ${run.stderr.toString().trim().slice(-400)}`);
     return { conflicts: run.status, text: run.stdout.toString('utf8') };

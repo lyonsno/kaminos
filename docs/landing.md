@@ -79,21 +79,21 @@ The receipt is written whenever it can be, for a landing, a refusal, an error or
 
 ## Carrying a page change across the module's move
 
-The page's application module used to be text inside `index.html`. It is now `legacy-page-remainder.mjs` at the repository root: the same lines, unchanged, started by `src/scene-page-entry.mjs`. A branch cut before that move, with its own edits to the module, stops on `index.html` when it takes main, with one conflict over the whole region: git sees main deleting 24,000 lines the branch edited. Do not resolve that by hand. `tools/page-module-port.mjs` re-expresses the branch's page change against the two files. It comes with main, so it is in the checkout as soon as the merge or rebase has started.
-
-Merging main into the branch, when the merge stops on `index.html`:
+The page's application module used to be text inside `index.html`. It is now `legacy-page-remainder.mjs` at the repository root: the same lines, unchanged, started by `src/scene-page-entry.mjs`. A branch cut before that move, with its own edits to the module, stops on `index.html` when it takes main, with one conflict over the whole region: git sees main deleting 24,000 lines the branch edited. Do not resolve that by hand. Merge or rebase as you always do, and when it stops on `index.html` run one command:
 
 ```sh
-out=$(mktemp -d)
-node tools/page-module-port.mjs --base "$(git merge-base HEAD MERGE_HEAD)" --branch HEAD --out "$out" --check
-git checkout --theirs index.html
-git merge-file index.html "$out/moved-base/index.html" "$out/index.html"
-git merge-file legacy-page-remainder.mjs "$out/moved-base/legacy-page-remainder.mjs" "$out/legacy-page-remainder.mjs"
-git add index.html legacy-page-remainder.mjs
+node tools/page-module-carry.mjs --repo-root "$PWD"
 ```
 
-Rebasing onto main, at each commit that stops on `index.html`: the same, with `--base REBASE_HEAD~1 --branch REBASE_HEAD` and `git checkout --ours index.html` (in a rebase, "ours" is main with the commits replayed so far), then `git rebase --continue`. A rebase started with the scene worker helper above stops on `index.html` as on any source conflict: carry the change the same way, and continue with `node tools/integrate-scene-worker.mjs --repo-root "$PWD" --continue` in place of `git rebase --continue`.
+It comes with main, so it is in the checkout as soon as the merge or rebase has started. In a rebase it carries the stopped commit's page change to the two files, continues, and does the same at every later commit that stops there: one run takes the whole rebase to its end. In a merge it carries the change, stages everything and leaves `git commit` to you. It runs the scene worker helper above where the generated bundle is in conflict and once at the end, where a stale bundle becomes a commit of its own, and it finishes a rebase that helper started as well as one plain Git started.
 
-The tool prints `identical: N hunks (M to legacy-page-remainder.mjs, K to index.html)` and exits 0 when the change was carried; `--check` makes it also move the branch's own page and require the same bytes. It exits 1 and says why when it cannot carry the change; stop there and ask, because a hand resolution of that conflict is how a page change gets lost. `git merge-file` exits with the number of conflicts it left. Zero is the usual answer. A positive number is a conflict the branch had with main before the move too, now marked in the file its text lives in; resolve it there as any other.
+It exits 0 when the rebase is finished or the merge is staged. It exits 1 when it needs you, and says which of these it is:
+
+- Files to resolve, by name. They are conflicts the branch had with main before the move too, marked in the file their text now lives in, so a conflict in the page's script is in `legacy-page-remainder.mjs`; `git status` lists them. Resolve them, `git add` them and run the same command again. It does not carry a commit twice.
+- A change that `was not carried`, and why. `index.html` is still in conflict and nothing is staged. Stop there and ask: a hand resolution of that conflict is how a page change gets lost.
+- A scene worker that does not build from the result, with the builder's own message. The carried page changes are in place.
+- `index.html` marked resolved while the branch's change to the module is in neither file, which is that loss about to happen. It says how to put the conflict back.
+
+Each carried change is checked before it is written: it must equal, byte for byte, the branch's own page moved by the tool that moved main's. `tools/page-module-port.mjs` does that step alone, for a base and a branch you name, into a directory of your own.
 
 A merge that does not stop on `index.html` has nothing to carry. A test the branch added that opens `index.html` itself no longer finds the module's text there: it gets the page from `readPageSource()` in `tests/helpers/page-source.mjs`, as every other test does (see [testing.md](testing.md)), and the page-debt warning names such a file. A tool or witness that records `index.html` among its sources records `legacy-page-remainder.mjs` beside it.

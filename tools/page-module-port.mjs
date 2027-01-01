@@ -14,9 +14,11 @@
 //          must be byte-identical to it.
 //
 // Exit 0 when the change was carried (and, with --check, matches), 1 when it
-// was refused or differs, 2 for a usage error. To apply the result to a
-// checkout already on the moved layout, three-way merge each ported file with
-// moved-base/ as the base (git merge-file <checkout file> <moved-base file> <ported file>).
+// was refused or differs, 2 for a usage error. A lane taking main runs
+// tools/page-module-carry.mjs, which uses this at each stop. To apply the
+// result by hand to a checkout already on the moved layout, three-way merge
+// each ported file with moved-base/ as the base (git merge-file <checkout file>
+// <moved-base file> <ported file>).
 
 import { mkdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
