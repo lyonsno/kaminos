@@ -1,9 +1,102 @@
 // The Motion tab: its harness scenes, the generated-pose preview with its source skeleton, and the current-view export.
 import * as THREE from '../../lib/three.webgpu.js';
-import { DEFAULT_DECISION_MOTION_PLAN, DEFAULT_MOTION_PHRASE_CONTROLS, DEFAULT_GENERATED_POSE_TEMPORAL_REGISTRY_URL, applyMotionPhraseControls, normalizeMotionPhraseControls } from '../motion-core.js';
-import { camera, controls } from '../workbench-state/stage.mjs';
+import { DEFAULT_DECISION_MOTION_PLAN, DEFAULT_MOTION_PHRASE_CONTROLS, DEFAULT_GENERATED_POSE_TEMPORAL_REGISTRY_URL, applyMotionPhraseControls, buildMotionPhraseControlHarness, buildGeneratedPoseTemporalBehaviorState, interpolateGeneratedPoseTemporalSample, motionPhraseBodyScale, normalizeMotionPhraseControls, sampleGeneratedPoseTemporalMotion, sampleMotionClip, sampleMotionPlan, sampleMotionTrack } from '../motion-core.js';
+import { scene, camera, controls } from '../workbench-state/stage.mjs';
+
+export let motionAgencyState = null;
+export function setMotionAgencyState(value) { motionAgencyState = value; }
+export let motionDecisionState = null;
+export function setMotionDecisionState(value) { motionDecisionState = value; }
+export let motionPhraseControlState = null;
+export function setMotionPhraseControlState(value) { motionPhraseControlState = value; }
+export let motionTrackState = null;
+export function setMotionTrackState(value) { motionTrackState = value; }
+export let motionOutputMapState = null;
+export function setMotionOutputMapState(value) { motionOutputMapState = value; }
+export let motionTemporalState = null;
+export function setMotionTemporalState(value) { motionTemporalState = value; }
 
 let generatedPoseTemporalRegistryPromise = null;
+
+export function disposeMotionAgencyScene() {
+  if (!motionAgencyState?.root) return;
+  scene.remove(motionAgencyState.root);
+  motionAgencyState.root.traverse(object => {
+    if (object.geometry) object.geometry.dispose?.();
+    if (object.material) {
+      if (Array.isArray(object.material)) object.material.forEach(material => material.dispose?.());
+      else object.material.dispose?.();
+    }
+  });
+  motionAgencyState.active = false;
+}
+
+export function disposeMotionDecisionScene() {
+  if (!motionDecisionState?.root) return;
+  scene.remove(motionDecisionState.root);
+  motionDecisionState.root.traverse(object => {
+    if (object.geometry) object.geometry.dispose?.();
+    if (object.material) {
+      if (Array.isArray(object.material)) object.material.forEach(material => material.dispose?.());
+      else object.material.dispose?.();
+    }
+  });
+  motionDecisionState.active = false;
+}
+
+export function disposeMotionPhraseControlScene() {
+  if (!motionPhraseControlState?.root) return;
+  scene.remove(motionPhraseControlState.root);
+  motionPhraseControlState.root.traverse(object => {
+    if (object.geometry) object.geometry.dispose?.();
+    if (object.material) {
+      if (Array.isArray(object.material)) object.material.forEach(material => material.dispose?.());
+      else object.material.dispose?.();
+    }
+  });
+  motionPhraseControlState.active = false;
+}
+
+export function disposeMotionTrackScene() {
+  if (!motionTrackState?.root) return;
+  scene.remove(motionTrackState.root);
+  motionTrackState.root.traverse(object => {
+    if (object.geometry) object.geometry.dispose?.();
+    if (object.material) {
+      if (Array.isArray(object.material)) object.material.forEach(material => material.dispose?.());
+      else object.material.dispose?.();
+    }
+  });
+  motionTrackState.active = false;
+}
+
+export function disposeMotionOutputMapScene() {
+  if (!motionOutputMapState?.root) return;
+  scene.remove(motionOutputMapState.root);
+  motionOutputMapState.root.traverse(object => {
+    if (object.geometry) object.geometry.dispose?.();
+    if (object.material) {
+      if (Array.isArray(object.material)) object.material.forEach(material => material.dispose?.());
+      else object.material.dispose?.();
+    }
+  });
+  motionOutputMapState.active = false;
+}
+
+export function disposeMotionTemporalScene() {
+  if (!motionTemporalState?.root) return;
+  scene.remove(motionTemporalState.root);
+  motionTemporalState.root.traverse(object => {
+    if (object.geometry) object.geometry.dispose?.();
+    if (object.material) {
+      if (Array.isArray(object.material)) object.material.forEach(material => material.map?.dispose?.());
+      else object.material.map?.dispose?.();
+      if (Array.isArray(object.material)) object.material.forEach(material => material.dispose?.());
+      else object.material.dispose?.();
+    }
+  });
+  motionTemporalState.active = false;
+}
 
 export function updateMotionAgencyReadout() {
   const temporalDebug = window.kaminosGeneratedPoseTemporalDebugState?.();
@@ -99,6 +192,28 @@ export function updateMotionPhraseControlLabels() {
 
 export function currentMotionPhraseControlledPlan(controls = motionPhraseControlsFromInputs()) {
   return applyMotionPhraseControls(DEFAULT_DECISION_MOTION_PLAN, controls);
+}
+
+export function refreshMotionPhraseControlledPlan(controls = motionPhraseControlsFromInputs()) {
+  if (!motionPhraseControlState) return null;
+  const controlled = currentMotionPhraseControlledPlan(controls);
+  const simulation = buildMotionPhraseControlHarness({
+    presets: [{
+      id: 'live_controlled',
+      label: 'Live Controlled',
+      color: '#ff7a66',
+      controls: controlled.effectiveControls,
+    }],
+    duration: controlled.plan.duration,
+    fps: 12,
+  }).variants[0].simulation;
+  motionPhraseControlState.controlled = controlled;
+  motionPhraseControlState.metrics = simulation.metrics;
+  motionPhraseControlState.visual.plan = controlled.plan;
+  motionPhraseControlState.duration = controlled.plan.duration;
+  motionPhraseControlState.harness = buildMotionPhraseControlHarness({ duration: 7.2, fps: 12 });
+  updateMotionAgencyReadout();
+  return controlled;
 }
 
 export function makeGeneratedPoseOutputMapVisual(harness) {
@@ -628,6 +743,419 @@ export function updateMotionSourceGhostFrame(sourceGhost, result, sourceFrame = 
   };
   sourceGhost.lastDebug = debug;
   return debug;
+}
+
+export function updateMotionAgencyFrame(nowSeconds = performance.now() / 1000) {
+  if (!motionAgencyState?.active) return false;
+  const localTime = nowSeconds - motionAgencyState.startedAt;
+  motionAgencyState.frameCount += 1;
+  const nextActors = [];
+  for (const visual of motionAgencyState.actorVisuals) {
+    const sample = sampleMotionClip(visual.clip, localTime);
+    const rootPosition = new THREE.Vector3(
+      visual.actor.origin[0] + sample.root[0],
+      visual.actor.origin[1] + sample.root[1] + 0.16,
+      visual.actor.origin[2] + sample.root[2],
+    );
+    const attention = new THREE.Vector3(
+      visual.actor.origin[0] + sample.attention[0],
+      visual.actor.origin[1] + sample.attention[1] + 0.16,
+      visual.actor.origin[2] + sample.attention[2],
+    );
+    const facing = new THREE.Vector3(...sample.facing).normalize();
+    visual.group.position.copy(rootPosition);
+    visual.group.lookAt(attention);
+    const effortScale = 0.9 + sample.effort * 0.34;
+    visual.body.scale.set(0.92 + sample.effort * 0.12, effortScale, 0.92 + sample.effort * 0.24);
+    visual.eye.position.copy(facing.multiplyScalar(0.18));
+    visual.body.material.emissive.copy(visual.baseColor).multiplyScalar(0.12 + sample.effort * 0.32);
+    motionAgencyState.maxEffort = Math.max(motionAgencyState.maxEffort, sample.effort);
+    nextActors.push({
+      id: visual.actor.id,
+      label: visual.actor.label,
+      requestedClipId: visual.actor.requestedClipId,
+      effectiveClipId: visual.actor.effectiveClipId,
+      fallbackUsed: visual.actor.fallbackUsed,
+      fallbackReason: visual.actor.fallbackReason,
+      intent: visual.actor.effectiveClipIntent,
+      root: rootPosition.toArray().map(value => Number(value.toFixed(5))),
+      facing: sample.facing.map(value => Number(value.toFixed(5))),
+      attention: attention.toArray().map(value => Number(value.toFixed(5))),
+      effort: Number(sample.effort.toFixed(5)),
+      scale: Number(sample.scale.toFixed(5)),
+      color: visual.actor.color,
+    });
+  }
+  motionAgencyState.lastActors = nextActors;
+  updateMotionAgencyReadout();
+  return true;
+}
+
+export function updateMotionDecisionFrame(nowSeconds = performance.now() / 1000) {
+  if (!motionDecisionState?.active) return false;
+  const duration = motionDecisionState.comparison.duration;
+  const localTime = (nowSeconds - motionDecisionState.startedAt) % duration;
+  motionDecisionState.frameCount += 1;
+  const nextActors = [];
+  for (const visual of motionDecisionState.actorVisuals) {
+    const sample = sampleMotionPlan(visual.plan, localTime);
+    const rootPosition = new THREE.Vector3(
+      visual.origin[0] + sample.root[0],
+      visual.origin[1] + sample.root[1] + 0.2,
+      visual.origin[2] + sample.root[2],
+    );
+    const attention = new THREE.Vector3(
+      visual.origin[0] + sample.attention[0],
+      visual.origin[1] + sample.attention[1] + 0.18,
+      visual.origin[2] + sample.attention[2],
+    );
+    const facing = new THREE.Vector3(...sample.facing).normalize();
+    const displayedFacing = attention.clone().sub(rootPosition).normalize();
+    visual.group.position.copy(rootPosition);
+    visual.group.lookAt(attention);
+    const effort = sample.effort;
+    visual.body.scale.fromArray(motionPhraseBodyScale(sample));
+    visual.group.updateMatrixWorld(true);
+    const faceCueWorld = rootPosition.clone().add(displayedFacing.multiplyScalar(0.21 + effort * 0.025));
+    visual.eye.position.copy(visual.group.worldToLocal(faceCueWorld));
+    visual.body.material.emissive.copy(visual.baseColor).multiplyScalar(0.12 + effort * 0.34);
+    visual.target.scale.setScalar(sample.phase === 'notice' || sample.phase === 'anticipate' ? 1.35 : 1);
+    for (let i = 0; i < visual.trail.length; i++) {
+      const trailTime = Math.max(0, localTime - (i + 1) * 0.12);
+      const trailSample = sampleMotionPlan(visual.plan, trailTime);
+      const dot = visual.trail[i];
+      dot.visible = true;
+      dot.position.set(
+        trailSample.root[0] - sample.root[0],
+        trailSample.root[1] - sample.root[1],
+        trailSample.root[2] - sample.root[2],
+      );
+      dot.material.opacity = Math.max(0.04, 0.26 - i * 0.026);
+    }
+    motionDecisionState.maxEffort = Math.max(motionDecisionState.maxEffort, effort);
+    nextActors.push({
+      id: visual.id,
+      label: visual.label,
+      planId: visual.plan.id,
+      intent: visual.plan.intent,
+      phase: sample.phase,
+      root: rootPosition.toArray().map(value => Number(value.toFixed(5))),
+      facing: sample.facing.map(value => Number(value.toFixed(5))),
+      displayFacing: attention.clone().sub(rootPosition).normalize().toArray().map(value => Number(value.toFixed(5))),
+      attention: attention.toArray().map(value => Number(value.toFixed(5))),
+      effort: Number(effort.toFixed(5)),
+      scale: Number(sample.scale.toFixed(5)),
+      color: visual.color,
+    });
+  }
+  motionDecisionState.lastActors = nextActors;
+  updateMotionAgencyReadout();
+  return true;
+}
+
+export function updateMotionPhraseControlFrame(nowSeconds = performance.now() / 1000) {
+  if (!motionPhraseControlState?.active) return false;
+  const state = motionPhraseControlState;
+  const visual = state.visual;
+  const duration = Math.max(0.1, state.duration || state.controlled.plan.duration);
+  const localTime = (nowSeconds - state.startedAt) % duration;
+  state.frameCount += 1;
+  const sample = sampleMotionPlan(visual.plan, localTime);
+  const rootPosition = new THREE.Vector3(
+    visual.origin[0] + sample.root[0],
+    visual.origin[1] + sample.root[1] + 0.2,
+    visual.origin[2] + sample.root[2],
+  );
+  const attention = new THREE.Vector3(
+    visual.origin[0] + sample.attention[0],
+    visual.origin[1] + sample.attention[1] + 0.18,
+    visual.origin[2] + sample.attention[2],
+  );
+  const facing = new THREE.Vector3(...sample.facing).normalize();
+  visual.group.position.copy(rootPosition);
+  visual.group.lookAt(attention);
+  const effort = sample.effort;
+  visual.body.scale.fromArray(motionPhraseBodyScale(sample));
+  visual.eye.position.copy(facing.multiplyScalar(0.21 + effort * 0.025));
+  visual.body.material.emissive.copy(visual.baseColor).multiplyScalar(0.12 + effort * 0.34);
+  visual.target.scale.setScalar(sample.phase === 'notice' || sample.phase === 'anticipate' ? 1.35 : 1);
+  for (let i = 0; i < visual.trail.length; i++) {
+    const trailTime = Math.max(0, localTime - (i + 1) * 0.12);
+    const trailSample = sampleMotionPlan(visual.plan, trailTime);
+    const dot = visual.trail[i];
+    dot.visible = true;
+    dot.position.set(
+      trailSample.root[0] - sample.root[0],
+      trailSample.root[1] - sample.root[1],
+      trailSample.root[2] - sample.root[2],
+    );
+    dot.material.opacity = Math.max(0.04, 0.26 - i * 0.026);
+  }
+  state.maxEffort = Math.max(state.maxEffort, effort);
+  state.lastActors = [{
+    id: visual.id,
+    label: visual.label,
+    planId: visual.plan.id,
+    intent: visual.plan.intent,
+    phase: sample.phase,
+    root: rootPosition.toArray().map(value => Number(value.toFixed(5))),
+    facing: sample.facing.map(value => Number(value.toFixed(5))),
+    attention: attention.toArray().map(value => Number(value.toFixed(5))),
+    effort: Number(effort.toFixed(5)),
+    scale: Number(sample.scale.toFixed(5)),
+    color: visual.color,
+  }];
+  updateMotionAgencyReadout();
+  return true;
+}
+
+export function updateGeneratedPoseOutputMapFrame(nowSeconds = performance.now() / 1000) {
+  if (!motionOutputMapState?.active) return false;
+  const state = motionOutputMapState;
+  const visual = state.visual;
+  const localTime = (nowSeconds - state.startedAt) % state.duration;
+  const frameIndex = Math.min(
+    state.harness.frames.length - 1,
+    Math.max(0, Math.round(localTime * state.harness.fps)),
+  );
+  const actor = state.harness.frames[frameIndex].actors[0];
+  const rootPosition = new THREE.Vector3(actor.root[0], actor.root[1], actor.root[2]);
+  const attention = new THREE.Vector3(actor.attention[0], actor.attention[1], actor.attention[2]);
+  const facing = new THREE.Vector3(...actor.facing).normalize();
+  visual.group.position.copy(rootPosition);
+  visual.group.lookAt(attention);
+  visual.group.rotation.z += actor.bodyLean;
+  visual.body.scale.set(actor.bodyScale[0], actor.bodyScale[1], actor.bodyScale[2]);
+  visual.group.updateMatrixWorld(true);
+  const faceCueWorld = rootPosition.clone().add(facing.multiplyScalar(0.25 + actor.faceCueLead * 0.12));
+  visual.eye.position.copy(visual.group.worldToLocal(faceCueWorld));
+  visual.aura.scale.setScalar(actor.auraRadius);
+  visual.aura.material.opacity = Math.min(0.36, 0.1 + actor.auraRadius * 0.08 + actor.eventPulse * 0.08);
+  visual.footfall.scale.setScalar(0.75 + actor.footfallPulse * 1.15);
+  visual.footfall.material.opacity = Math.min(0.86, 0.24 + actor.footfallPulse * 0.48);
+  visual.body.material.emissive.copy(visual.baseColor).multiplyScalar(0.12 + actor.trailAccent * 0.28);
+  visual.target.position.copy(attention);
+  visual.target.scale.setScalar(0.8 + actor.faceCueLead * 0.72 + actor.eventPulse * 0.32);
+  visual.target.material.opacity = Math.min(0.95, 0.34 + actor.faceCueLead * 0.6);
+  for (let i = 0; i < visual.trail.length; i++) {
+    const trailIndex = Math.max(0, frameIndex - (i + 1) * 3);
+    const trailActor = state.harness.frames[trailIndex].actors[0];
+    const dot = visual.trail[i];
+    dot.visible = true;
+    dot.position.set(trailActor.root[0], trailActor.root[1], trailActor.root[2]);
+    dot.scale.setScalar(0.72 + actor.trailAccent * 1.5);
+    dot.material.opacity = Math.max(0.035, actor.trailAccent * (0.42 - i * 0.032));
+  }
+  state.frameCount += 1;
+  state.lastActors = [{
+    id: actor.id,
+    label: actor.label,
+    intent: actor.intent,
+    status: actor.status,
+    root: actor.root,
+    facing: actor.facing,
+    attention: actor.attention,
+    scale: actor.scale,
+    bodyScale: actor.bodyScale,
+    bodyLean: actor.bodyLean,
+    auraRadius: actor.auraRadius,
+    trailAccent: actor.trailAccent,
+    footfallPulse: actor.footfallPulse,
+    faceCueLead: actor.faceCueLead,
+    eventPulse: actor.eventPulse,
+    event: actor.event,
+    color: actor.color,
+  }];
+  updateMotionAgencyReadout();
+  return true;
+}
+
+export function updateGeneratedPoseTemporalFrame(nowSeconds = performance.now() / 1000) {
+  if (!motionTemporalState?.active) return false;
+  const state = motionTemporalState;
+  const visual = state.visual;
+  state.timeScale = motionPanelSpeedFromInputs();
+  const localTime = ((nowSeconds - state.startedAt) * state.timeScale) % state.duration;
+  const sample = sampleGeneratedPoseTemporalMotion(state.track, localTime);
+  const temporalSample = sample.temporalSample || interpolateGeneratedPoseTemporalSample(state.track, localTime);
+  const compression = Number(temporalSample?.bowCompression || 0);
+  const horizontalDisplayScale = Number(state.horizontalDisplayScale || 2.2);
+  const verticalDisplayScale = Number(state.verticalDisplayScale || 5.0);
+  const rootPosition = new THREE.Vector3(sample.root[0] * horizontalDisplayScale, sample.root[1] * verticalDisplayScale + 0.24, sample.root[2] * horizontalDisplayScale);
+  const attention = new THREE.Vector3(sample.attention[0] * horizontalDisplayScale, sample.attention[1] * Math.min(2.2, verticalDisplayScale) + 0.24, sample.attention[2] * horizontalDisplayScale);
+  const displayedFacing = attention.clone().sub(rootPosition).normalize();
+  visual.group.position.copy(rootPosition);
+  visual.group.lookAt(attention);
+  visual.group.rotation.z += (temporalSample?.chestRoot?.[0] || 0) * 1.8;
+  visual.body.scale.set(1 + compression * 0.18, 1.14 - compression * 0.34, 1 + compression * 0.46);
+  visual.group.updateMatrixWorld(true);
+  const faceCueWorld = rootPosition.clone().add(displayedFacing.multiplyScalar(0.22 + sample.effort * 0.02));
+  visual.eye.position.copy(visual.group.worldToLocal(faceCueWorld));
+  visual.body.material.emissive.copy(visual.baseColor).multiplyScalar(0.12 + sample.effort * 0.22 + compression * 0.24);
+  visual.target.position.copy(attention);
+  visual.target.material.opacity = 0.34 + compression * 0.58;
+  visual.target.scale.setScalar(0.68 + compression * 1.1);
+  visual.compressionRing.scale.setScalar(0.75 + compression * 1.7);
+  visual.compressionRing.material.opacity = 0.18 + compression * 0.58;
+  for (let i = 0; i < visual.trail.length; i++) {
+    const trailTime = Math.max(0, localTime - (i + 1) * 0.12);
+    const trailSample = sampleGeneratedPoseTemporalMotion(state.track, trailTime);
+    const dot = visual.trail[i];
+    dot.visible = true;
+    dot.position.set(
+      trailSample.root[0] * horizontalDisplayScale - sample.root[0] * horizontalDisplayScale,
+      trailSample.root[1] * verticalDisplayScale - sample.root[1] * verticalDisplayScale,
+      trailSample.root[2] * horizontalDisplayScale - sample.root[2] * horizontalDisplayScale,
+    );
+    dot.material.opacity = Math.max(0.04, 0.32 - i * 0.03);
+  }
+  state.frameCount += 1;
+  state.maxEffort = Math.max(state.maxEffort, sample.effort);
+  state.lastTemporalSample = temporalSample;
+  const behaviorState = buildGeneratedPoseTemporalBehaviorState({
+    track: state.track,
+    sample,
+    temporalSample,
+    target: state.targetContext,
+    anchor: state.anchorContext,
+  });
+  state.lastBehaviorState = behaviorState;
+  const behaviorReadout = updateWorldSpaceBehaviorReadout(
+    visual.behaviorReadout,
+    behaviorState,
+    rootPosition,
+    displayedFacing,
+    sample.effort,
+  );
+  state.lastBehaviorReadout = behaviorReadout;
+  const sourceGhost = state.sourceGhost
+    ? updateMotionSourceGhostFrame(state.sourceGhost, state.sourceResult, temporalSample?.sourceFrame ?? 0, {
+      mode: motionPanelSourceGhostModeFromInputs(),
+      opacity: motionPanelSourceGhostOpacityFromInputs(),
+      rootPosition,
+      orbSourceFrame: temporalSample?.sourceFrame ?? null,
+    })
+    : {
+      schema: 'kaminos.motion-source-ghost.v0',
+      available: false,
+      visible: false,
+      mode: motionPanelSourceGhostModeFromInputs(),
+      opacity: motionPanelSourceGhostOpacityFromInputs(),
+      sourceFrame: temporalSample?.sourceFrame ?? null,
+      sourceFrameSharedWithOrb: false,
+    };
+  state.lastSourceGhost = sourceGhost;
+  state.lastActors = [{
+    id: visual.id,
+    label: visual.label,
+    intent: state.track.intent,
+    behaviorState,
+    behaviorReadout,
+    sourceGhost,
+    behaviorStateLabel: behaviorState.state,
+    phase: sample.phase,
+    root: rootPosition.toArray().map(value => Number(value.toFixed(5))),
+    facing: sample.facing.map(value => Number(value.toFixed(5))),
+    displayFacing: displayedFacing.toArray().map(value => Number(value.toFixed(5))),
+    attention: attention.toArray().map(value => Number(value.toFixed(5))),
+    effort: Number(sample.effort.toFixed(5)),
+    scale: Number(sample.scale.toFixed(5)),
+    bowCompression: Number(compression.toFixed(5)),
+    sourceFrame: temporalSample?.sourceFrame ?? null,
+    sourceTime: temporalSample?.time ?? null,
+    sourceBracket: temporalSample?.bracket ?? null,
+    sourceInterpolation: temporalSample?.interpolation ?? null,
+    timeScale: Number(state.timeScale.toFixed(5)),
+    horizontalDisplayScale: Number(horizontalDisplayScale.toFixed(5)),
+    verticalDisplayScale: Number(verticalDisplayScale.toFixed(5)),
+    color: visual.color,
+    sampler: temporalSample?.sampler ?? null,
+  }];
+  updateMotionAgencyReadout();
+  return true;
+}
+
+export function updateMotionTrackFrame(nowSeconds = performance.now() / 1000) {
+  if (!motionTrackState?.active) return false;
+  const state = motionTrackState;
+  const duration = Math.max(0.1, state.duration || state.track.duration);
+  const localTime = (nowSeconds - state.startedAt) % duration;
+  state.frameCount += 1;
+  const nextActors = [];
+  for (const visual of state.actorVisuals) {
+    const variant = visual.variant;
+    const track = variant.track || state.track;
+    const verticalDisplayScale = Number(variant.verticalDisplayScale || 1);
+    const sample = variant.id === 'phrase_baseline'
+      ? sampleMotionPlan(DEFAULT_DECISION_MOTION_PLAN, localTime)
+      : sampleMotionTrack(track, localTime, { mode: visual.mode });
+    const displayedRootY = visual.origin[1] + sample.root[1] * verticalDisplayScale + 0.2;
+    const displayedAttentionY = visual.origin[1]
+      + sample.root[1] * verticalDisplayScale
+      + (sample.attention[1] - sample.root[1])
+      + 0.18;
+    const rootPosition = new THREE.Vector3(
+      visual.origin[0] + sample.root[0],
+      displayedRootY,
+      visual.origin[2] + sample.root[2],
+    );
+    const attention = new THREE.Vector3(
+      visual.origin[0] + sample.attention[0],
+      displayedAttentionY,
+      visual.origin[2] + sample.attention[2],
+    );
+    const facing = new THREE.Vector3(...sample.facing).normalize();
+    const displayedFacing = attention.clone().sub(rootPosition).normalize();
+    visual.group.position.copy(rootPosition);
+    visual.group.lookAt(attention);
+    const effort = sample.effort;
+    visual.body.scale.fromArray(motionPhraseBodyScale(sample));
+    visual.group.updateMatrixWorld(true);
+    const faceCueWorld = rootPosition.clone().add(displayedFacing.multiplyScalar(0.21 + effort * 0.025));
+    visual.eye.position.copy(visual.group.worldToLocal(faceCueWorld));
+    visual.body.material.emissive.copy(visual.baseColor).multiplyScalar(0.12 + effort * 0.34);
+    visual.target.position.copy(attention);
+    const emphasizedTarget = variant.id === 'track_mass_attention' || variant.id === 'generated_dip_wave';
+    visual.target.material.opacity = emphasizedTarget ? 0.92 : 0.34;
+    visual.target.scale.setScalar(emphasizedTarget ? 1.3 : 0.68);
+    for (let i = 0; i < visual.trail.length; i++) {
+      const trailTime = Math.max(0, localTime - (i + 1) * 0.12);
+      const trailSample = variant.id === 'phrase_baseline'
+        ? sampleMotionPlan(DEFAULT_DECISION_MOTION_PLAN, trailTime)
+        : sampleMotionTrack(track, trailTime, { mode: visual.mode });
+      const dot = visual.trail[i];
+      dot.visible = true;
+      dot.position.set(
+        trailSample.root[0] - sample.root[0],
+        (trailSample.root[1] - sample.root[1]) * verticalDisplayScale,
+        trailSample.root[2] - sample.root[2],
+      );
+      dot.material.opacity = Math.max(0.04, 0.26 - i * 0.026);
+    }
+    state.maxEffort = Math.max(state.maxEffort, effort);
+    nextActors.push({
+      id: visual.id,
+      label: visual.label,
+      variantId: variant.id,
+      intent: variant.id === 'phrase_baseline' ? DEFAULT_DECISION_MOTION_PLAN.intent : track.intent,
+      phase: sample.phase,
+      root: rootPosition.toArray().map(value => Number(value.toFixed(5))),
+      facing: sample.facing.map(value => Number(value.toFixed(5))),
+      displayFacing: attention.clone().sub(rootPosition).normalize().toArray().map(value => Number(value.toFixed(5))),
+      attention: attention.toArray().map(value => Number(value.toFixed(5))),
+      effort: Number(effort.toFixed(5)),
+      scale: Number(sample.scale.toFixed(5)),
+      verticalDisplayScale,
+      rawRoot: sample.root,
+      rawAttention: sample.attention,
+      headRootSeparation: Number(sample.headRootSeparation || 0),
+      attentionMassContrast: Number(sample.attentionMassContrast || 0),
+      color: visual.color,
+    });
+  }
+  state.lastActors = nextActors;
+  updateMotionAgencyReadout();
+  return true;
 }
 
 export function setMotionPanelTemporalStatus(message, color = '#777') {
