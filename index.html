@@ -3218,6 +3218,7 @@ import {PROCEDURAL_MESH_TYPE,PROCEDURAL_MESH_SOURCE,checkedProceduralMesh,checke
 import {canCollideWithFire,checkedObjectCollision,createSceneColliderCollection} from './src/scene-collider.mjs';
 import {GROUP_TYPE,checkedGroupPose,checkedGroupEdit,moveGroupMembers,identityGroupPose} from './src/scene-group.mjs';
 import { BURNER_DEFAULTS, normalizeBurner, burnerSource, createAnnularBurner } from './src/annular-burner.mjs';
+import { worldChamberReceiptSourceLabel, previewBenchPayloadUrlFromRoute, sourceFromRoute, worldChamberReceiptUrlFromRoute, loadWorldChamberReceiptFromUrl } from './src/page/world-chambers.mjs';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import {
   FORGE_HOST_REGISTRY_SNAPSHOT_SCHEMA,
@@ -13068,13 +13069,6 @@ function initKaminosFingerJuiceHostRoute() {
   }
 }
 
-function worldChamberReceiptSourceLabel(receiptSource) {
-  if (!receiptSource) return 'receipt unavailable';
-  if (receiptSource.label) return receiptSource.label;
-  if (receiptSource.requestedUrl) return receiptSource.requestedUrl;
-  return receiptSource.mode || 'receipt source unknown';
-}
-
 function lermsActorMotionPayloadUrlFromRoute(params) {
   const directUrl = params.get('lerms_actor_motion_payload_url');
   if (directUrl) return { url: directUrl, mode: 'external_url' };
@@ -13107,34 +13101,6 @@ function lermsActorMotionTimelineUrlFromRoute(params) {
     };
   }
   return null;
-}
-
-function previewBenchPayloadUrlFromRoute(params) {
-  const directUrl = params.get('preview_bench_payload_url');
-  if (directUrl) return { url: directUrl, mode: 'external_url' };
-  const root = params.get('preview_bench_payload_root');
-  const path = params.get('preview_bench_payload_path');
-  if (root && path) {
-    const query = new URLSearchParams({ root, path }).toString();
-    return {
-      url: `/api/read?${query}`,
-      mode: 'server_file',
-      root,
-      path,
-    };
-  }
-  return null;
-}
-
-function sourceFromRoute(route) {
-  return {
-    mode: route.mode,
-    label: route.mode === 'server_file' ? `${route.root}/${route.path}` : route.url,
-    requestedUrl: route.url,
-    effectiveUrl: new URL(route.url, window.location.href).href,
-    root: route.root,
-    path: route.path,
-  };
 }
 
 function renderWorldChambersPanel() {
@@ -13242,37 +13208,6 @@ function renderWorldChambersPanel() {
     chip.textContent = preset.id;
     cameraList.append(chip);
   }
-}
-
-function worldChamberReceiptUrlFromRoute(params) {
-  const directUrl = params.get('world_chamber_receipt_url');
-  if (directUrl) return { url: directUrl, mode: 'external_url' };
-  const root = params.get('world_chamber_receipt_root');
-  const path = params.get('world_chamber_receipt_path');
-  if (root && path) {
-    const query = new URLSearchParams({ root, path }).toString();
-    return {
-      url: `/api/read?${query}`,
-      mode: 'server_file',
-      root,
-      path,
-    };
-  }
-  return null;
-}
-
-async function loadWorldChamberReceiptFromUrl(url) {
-  const resp = await fetch(url);
-  let payload = null;
-  try {
-    payload = await resp.json();
-  } catch (error) {
-    throw new Error(`receipt response was not JSON: ${error.message || error}`);
-  }
-  if (!resp.ok || payload?.error) {
-    throw new Error(payload?.error || `HTTP ${resp.status}`);
-  }
-  return payload;
 }
 
 async function initWorldChambersRoute() {

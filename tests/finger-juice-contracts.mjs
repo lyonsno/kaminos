@@ -308,8 +308,6 @@ assert.match(indexSource, /id="tab-finger-juice"/, 'Kaminos app shell contains F
 assert.match(indexSource, /kaminos_lerms_finger_juice=1/, 'Kaminos route can open directly into the Finger Juice primitive tab');
 assert.match(indexSource, /id="finger-juice-viewport-frame"/, 'Finger Juice tab embeds the existing smoke route in an inspectable viewport frame');
 assert.match(indexSource, /lerms-finger-juice\.html\?lerms_world_finger_juice=1/, 'Finger Juice tab embeds the source-honest standalone smoke route instead of duplicating solver code');
-assert.match(indexSource, /preview_bench_payload_root/, 'Kaminos Preview Bench supports generic source payload file roots');
-assert.match(indexSource, /preview_bench_payload_path/, 'Kaminos Preview Bench supports generic source payload file paths');
 assert.match(indexSource, /kaminos\.preview-bench\.payload-state\.v0/, 'Kaminos Preview Bench preserves source payload state identity');
 assert.match(previewBenchDocsSource, /kaminos\.preview-bench\.payload-report\.v0/, 'Preview Bench docs define the generic payload report envelope');
 assert.match(previewBenchDocsSource, /preview_bench_payload_root/, 'Preview Bench docs name generic root/path route params');
