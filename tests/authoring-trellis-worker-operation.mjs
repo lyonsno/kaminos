@@ -102,3 +102,13 @@ test('a server without a checkpoint package uses the hosted weights, downloaded 
  assert.equal(h.calls.find(x=>x[0]==='run')[1].provenance.checkpointManifestSha256,'hosted');assert.equal(out.glb,glb);
  await assert.rejects(h.operation.run({pixels:'package'}),/no prepared image/);
 });
+
+test('a server error is reported, never answered with an 11 GB download',async()=>{
+ const h=fixture({request:async()=>({ok:false,status:503,json:async()=>({})}),loadHostedWeights:()=>assert.fail('hosted weights are for a server that says it has none')});
+ await assert.rejects(h.operation.prepare({}),/configuration HTTP 503/);
+});
+test('Stop reaches weight reads that have to go to the network',async()=>{
+ const stop=new AbortController(),seen=[];const pack={manifest:{pipelineType:'512'},manifestSha256:'hosted',download:async()=>{},fetchTensor:async(name,options)=>{seen.push(options?.signal);return pixels;}};
+ const h=fixture({request:async()=>({ok:true,json:async()=>({})}),loadHostedWeights:async({signal})=>{assert.equal(signal,stop.signal);return pack;}});
+ await h.operation.run({pixels,signal:stop.signal});await h.calls.find(x=>x[0]==='run')[1].fetchTensor('a');assert.deepEqual(seen,[stop.signal]);
+});

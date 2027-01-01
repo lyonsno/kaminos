@@ -13,8 +13,8 @@ export function trellisPageAvailability(config,{webgpu=true}={}){
 
 // The ordinary page and scene worker use this same model composition.
 export function createTrellisAuthoringOperation({appGpuHost,request=globalThis.fetch,history=null,capture=()=>{},target='this-page',
- loadModule=specifier=>import(specifier),WorkerClass=globalThis.Worker,loadHostedWeights=async()=>{
-  const {createTrellisHostedCheckpoints,TRELLIS_HOSTED_WEIGHTS}=await loadModule('../models/trellis2/hosted-checkpoints.js');return createTrellisHostedCheckpoints(TRELLIS_HOSTED_WEIGHTS);}}={}){
+ loadModule=specifier=>import(specifier),WorkerClass=globalThis.Worker,loadHostedWeights=async({signal}={})=>{
+  const {createTrellisHostedCheckpoints,TRELLIS_HOSTED_WEIGHTS}=await loadModule('../models/trellis2/hosted-checkpoints.js');return createTrellisHostedCheckpoints({...TRELLIS_HOSTED_WEIGHTS,signal});}}={}){
  if(typeof appGpuHost!=='function')throw TypeError('TRELLIS requires the actual application GPU host');
  let u2netRunner=null;
  function backgroundRunner(appGpu){
@@ -29,10 +29,11 @@ export function createTrellisAuthoringOperation({appGpuHost,request=globalThis.f
  }
   let hosted=null;
   async function checkpoints({signal,onPhase}={}){
-    const response=await request('/api/runtime-config',{cache:'no-store'}),config=response.ok?await response.json():{},source=trellisPageAvailability(config);
+    const response=await request('/api/runtime-config',{cache:'no-store'});if(!response.ok)throw Error(`TRELLIS configuration HTTP ${response.status}`);
+    const config=await response.json(),source=trellisPageAvailability(config);
     if(source.status!=='available')throw Error(source.message);
     if(source.weights==='server'){const {createTrellisPageCheckpoints}=await loadModule('./authoring-trellis-page.mjs');return createTrellisPageCheckpoints({config:config.trellisPage,fetch:request});}
-    const pending=hosted??=loadHostedWeights();
+    const pending=hosted??=loadHostedWeights({signal});
     let pack;try{pack=await pending;}catch(error){if(hosted===pending)hosted=null;throw error;}
     await pack.download({signal,onProgress:progress=>onPhase?.({phase:'weight-download',...progress})});return pack;
   }
@@ -99,7 +100,7 @@ export function createTrellisAuthoringOperation({appGpuHost,request=globalThis.f
     const bakeMaterial=createBrowserMaterialBaker({WorkerClass,signal,projectPositions:postprocessMesh.projectMaterialPositions,
       withCpu:postprocessMesh.withCpu});
     try{
-      const result=await runTrellisInPage({appGpu,runId,manifest:pack.manifest,fetchTensor:pack.fetchTensor,pixelValues,highResolutionPixelValues,signal,onPhase,...(history||onPreview?{onPreview:previewForProduct}:{}),scheduling,decoderActivationStorage:'f16',finishMesh:finishMesh!==false,textureSize,
+      const result=await runTrellisInPage({appGpu,runId,manifest:pack.manifest,fetchTensor:name=>pack.fetchTensor(name,{signal}),pixelValues,highResolutionPixelValues,signal,onPhase,...(history||onPreview?{onPreview:previewForProduct}:{}),scheduling,decoderActivationStorage:'f16',finishMesh:finishMesh!==false,textureSize,
         // Stop reaches the finishing providers too (cleanup and UV in workers where supported).
         finishing:{postprocessMesh,bakeMaterial,unwrapMesh:createWasmXatlasUnwrapper({WorkerClass,signal,normalMode:finishingMode==='original-remesh'?'source-original':'post-uv'})},
         provenance:{checkpointManifestSha256:pack.manifestSha256,

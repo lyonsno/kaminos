@@ -16,7 +16,7 @@ const STAGES=[['Read the image',/^(image-preparation|checkpoint-loading|load-din
 // ?weights= points at another host of the same package, for a mirror or a local copy.
 const mirror=new URLSearchParams(location.search).get('weights');
 const weightSource=mirror?{...TRELLIS_HOSTED_WEIGHTS,baseUrl:new URL(mirror,location.href).href}:TRELLIS_HOSTED_WEIGHTS;
-let viewer=null,app=null,weights=null,image=null,running=null,saved=null,lock=null;
+let viewer=null,app=null,weights=null,image=null,running=null,saved=null,lock=null,stopping=null,onStage=false;
 const fail=message=>{$('error').textContent=message;$('error').hidden=!message;};
 
 async function choose(file,name=file.name){
@@ -26,7 +26,7 @@ async function choose(file,name=file.name){
   if($('input').src)URL.revokeObjectURL($('input').src);
   $('input').src=URL.createObjectURL(file);$('input').hidden=false;$('prompt').hidden=true;fail('');ready();
 }
-function ready(){$('go').disabled=!weights||!image||!!running;$('go').textContent=running?'Working…':image?'Make it 3D':'Choose an image to start';}
+function ready(){document.body.classList.toggle('working',!!running);$('go').disabled=!weights||!image||!!running;$('go').textContent=running?'Working…':image?'Make it 3D':'Choose an image to start';}
 
 async function describeWeights(){
   const state=await weights.status(),free=await navigator.storage?.estimate?.().then(e=>e.quota-e.usage).catch(()=>null);
@@ -39,7 +39,7 @@ async function describeWeights(){
 
 function show(glb,name,caption){
   return viewer.showGlb(glb).then(({triangles})=>{
-    $('poster').hidden=true;$('caption').textContent=caption??`${triangles.toLocaleString()} triangles`;
+    onStage=true;$('poster').hidden=true;$('caption').textContent=caption??`${triangles.toLocaleString()} triangles`;
     if(!name)return;
     if(saved)URL.revokeObjectURL(saved);saved=URL.createObjectURL(new Blob([glb],{type:'model/gltf-binary'}));
     Object.assign($('save'),{href:saved,download:`${name}.glb`,hidden:false});
@@ -55,12 +55,13 @@ async function restore(){
 
 // The model's coarse grid lives on its GPU; copy it out while it is still current.
 function showShape(preview){
-  const size=preview.count*12,read=preview.device.createBuffer({size,usage:GPUBufferUsage.COPY_DST|GPUBufferUsage.MAP_READ});
-  const encoder=preview.device.createCommandEncoder();encoder.copyBufferToBuffer(preview.coordinates.buffer,0,read,0,size);preview.device.queue.submit([encoder.finish()]);
+  const run=running,size=preview.count*12,read=preview.device.createBuffer({size,usage:GPUBufferUsage.COPY_DST|GPUBufferUsage.MAP_READ});
+  const encoder=preview.device.createCommandEncoder();encoder.copyBufferToBuffer(preview.coordinates.buffer,preview.coordinates.bufferOffset??0,read,0,size);preview.device.queue.submit([encoder.finish()]);
   return read.mapAsync(GPUMapMode.READ).then(()=>{
-    viewer?.showCells(new Int32Array(read.getMappedRange().slice(0)),preview.grid.dimensions[0],preview.spatial.sourceToGltf);read.destroy();
-    $('poster').hidden=true;$('caption').textContent='The rough shape. Detail and color come next.';
-  });
+    if(running!==run)return;
+    viewer?.showCells(new Int32Array(read.getMappedRange().slice(0)),preview.grid.dimensions[0],preview.spatial.sourceToGltf);
+    onStage=true;$('poster').hidden=true;$('caption').textContent='The rough shape. Detail and color come next.';
+  }).finally(()=>read.destroy());
 }
 
 function trackStages(){
@@ -89,10 +90,11 @@ async function generate(){
   const {file,name}=image,stages=trackStages(),download=trackDownload(),began=performance.now();let generated=0;
   fail('');$('clear').hidden=true;$('save').hidden=true;$('progress').hidden=false;$('pause').textContent='Pause';$('pause').disabled=true;$('caption').textContent='';
   navigator.storage?.persist?.().catch(()=>{});
+  const stop=stopping=new AbortController();
   running=(async()=>{
     app??=await createTrellisApp({weights});
     lock=await navigator.wakeLock?.request('screen').catch(()=>null);
-    return app.generate({image:file,onPreview:showShape,onPhase:event=>{
+    return app.generate({image:file,signal:stop.signal,onPreview:showShape,onPhase:event=>{
       if(event.phase==='weight-download')return download(event);
       $('download').hidden=true;$('pause').disabled=false;generated||=performance.now();stages.enter(event.phase);}});
   })();ready();
@@ -120,7 +122,7 @@ addEventListener('beforeunload',e=>{if(running)e.preventDefault();});
 document.addEventListener('visibilitychange',async()=>{if(running&&document.visibilityState==='visible')lock=await navigator.wakeLock?.request('screen').catch(()=>null);});
 $('go').addEventListener('click',generate);
 $('clear').addEventListener('click',async()=>{$('clear').hidden=true;await weights.clear();await describeWeights();});
-$('stop').addEventListener('click',()=>{app?.stop();});
+$('stop').addEventListener('click',()=>{stopping?.abort(new DOMException('Stopped','AbortError'));});
 $('pause').addEventListener('click',async()=>{
   const paused=app.snapshot().control?.pauseRequested;$('pause').disabled=true;
   try{await (paused?app.resume():app.pause());$('pause').textContent=paused?'Pause':'Resume';}catch{/* the run ended first */}
@@ -133,7 +135,7 @@ for(const [file,label] of SAMPLES){
 
 async function start(){
   const adapter=await navigator.gpu?.requestAdapter({powerPreference:'high-performance'});
-  $('poster').src=asset('example.jpg');$('poster').hidden=false;$('caption').textContent=EXAMPLE.caption;
+  $('poster').onload=()=>{$('poster').hidden=onStage;};$('poster').src=asset('example.jpg');$('caption').textContent=EXAMPLE.caption;
   if(!adapter){$('go').textContent='WebGPU is not available';fail('This browser has no WebGPU. Use a current desktop Chrome or Edge.');return;}
   viewer=await createTrellisViewer($('view'));window.trellisViewer=viewer;
   restore().then(async had=>{if(had||running)return;const r=await fetch(EXAMPLE.glb);if(r.ok&&!running&&!saved)await show(await r.arrayBuffer(),null,EXAMPLE.caption);}).catch(()=>{});

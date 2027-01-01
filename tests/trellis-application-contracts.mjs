@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import {createAppGpuHost} from '../src/app-gpu-host.mjs';
 import * as kit from '../webgpu-inference-kit/src/core.js';
 import {createTrellisApp} from '../models/trellis2/trellis-app.js';
+import {createTrellisOccupancyPreview} from '../models/trellis2/occupancy-coordinates.js';
 
 const deferred=()=>{let resolve;const promise=new Promise(r=>resolve=r);return{promise,resolve};};
 const glb=new Uint32Array([0x46546c67,2,12]).buffer;
@@ -179,6 +180,36 @@ test('an app result is the GLB, without the surfel scene asset only Kaminos uses
   const plain=await app.generate();assert.equal('surfels' in plain,false);
   const asked=await app.generate({surfels:true});assert.ok('surfels' in asked);
   await app.destroy();session.close();await f.appGpu.foreground.dispose();
+});
+test('the coarse-shape preview is delivered with the identities of the real run',async()=>{
+  const f=fixture(),support=new Map(),seen=[];
+  const coordinates={shape:[2,3],dtype:'i32',byteLength:24,usage:0x84,buffer:support};
+  const plan={resolution:64,outputResolution:32,candidateRows:32**3,threshold:0,downsample:'2-cubed-max-any',coordinateOrder:'z-y-x-lexicographic'};
+  const produce=f.deps.createTrellisImageGenerationAdapter;
+  f.deps.createTrellisImageGenerationAdapter=o=>({...produce(o),async run(invocation){
+    o.onPreview(createTrellisOccupancyPreview({runtime:{device:f.device},coordinates,plan,runId:o.runId,routeId:o.route.routeId,steps:8,invocation,isCurrent:()=>true}));
+    return produce(o).run(invocation);}});
+  const app=await createTrellisApp(options(f)),{runId}=await app.generate({onPreview:p=>{seen.push(p);}});
+  assert.equal(seen.length,1);assert.equal(seen[0].runId,runId);assert.equal(seen[0].jobId,runId);assert.equal(seen[0].count,2);
+  await app.destroy();await close(f);
+});
+test('the image and the background model are read before the weights and before the GPU is taken',async()=>{
+  const f=fixture(),store=weights({hold:deferred()}),{manifest:_,fetchTensor:__,pixelValues:___,...rest}=options(f),was={fetch:globalThis.fetch,ImageDecoder:globalThis.ImageDecoder};
+  const asked=[];globalThis.fetch=async url=>{asked.push(String(url));assert.equal(f.appGpu.unsettledRuns().length,0,'a download must not hold the GPU');return new Response('',{status:503});};
+  globalThis.ImageDecoder=class{async decode(){return {complete:true,image:{format:'RGBA',codedWidth:1,codedHeight:1,async copyTo(d){d.fill(255);},close(){}}};}close(){}};
+  try{
+    const app=await createTrellisApp({...rest,weights:store});
+    await assert.rejects(app.generate({image:new Uint8Array([0xff,0xd8,0xff,0xe0])}),/U2Net graph: HTTP 503/);
+    assert.equal(asked.length,1);assert.deepEqual(store.calls,[],'no 11 GB download for a run that cannot start');
+    await app.destroy();
+  }finally{Object.assign(globalThis,was);}
+  await close(f);
+});
+test('a wrong option fails before anything is downloaded',async()=>{
+  const f=fixture(),store=weights({hold:deferred()}),{manifest:_,fetchTensor:__,...rest}=options(f),app=await createTrellisApp({...rest,weights:store});
+  await assert.rejects(app.generate({textureSize:.5}),/texture size/);await assert.rejects(app.generate({onPreview:1}),/preview observer/);
+  await assert.rejects(app.generate({decoderActivationStorage:'f8'}),/f32 or f16/);assert.deepEqual(store.calls,[]);
+  await app.destroy();await close(f);
 });
 test('one image is required, and a missing WebGPU says so',async()=>{
   const f=fixture(),{pixelValues:_,...rest}=options(f),app=await createTrellisApp(rest);

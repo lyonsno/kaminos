@@ -25712,7 +25712,7 @@ function setupAuthoringAssets(){
   let trellisPageAvailability=null,authoringTrellisPageGenerator=null;
   const trellisPage=()=>{
     if(!authoringTrellisPageGenerator){
-      fetch('/api/runtime-config',{cache:'no-store'}).then(r=>r.json()).then(config=>{
+      fetch('/api/runtime-config',{cache:'no-store'}).then(r=>{if(!r.ok)throw Error(`HTTP ${r.status}`);return r.json();}).then(config=>{
         trellisPageAvailability=describeTrellisWeights(config,{webgpu:!!sharedGpu?.device});redraw();
       }).catch(error=>{trellisPageAvailability={status:'unavailable',message:`TRELLIS availability: ${error.message}`};redraw();});
       authoringTrellisPageGenerator=createTrellisPageAuthoringGeneration({availability:()=>trellisPageAvailability,changed:()=>redraw(),

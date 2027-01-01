@@ -2,7 +2,7 @@ import {createWebGpuApplicationRunner,createWebGpuForegroundService,createWebGpu
 import {GENERATION_ROUTE} from './sparse-generation-witness-checks.js';
 import {createTrellisFrameAwareSleep} from './frame-aware-yield.js';
 import {createTrellisHostedCheckpoints,TRELLIS_HOSTED_WEIGHTS} from './hosted-checkpoints.js';
-import {createTrellisAssetRun,trellisModelDeps,validateTrellisRun} from './trellis-run.js';
+import {createTrellisAssetRun,trellisModelDeps,validateTrellisOptions,validateTrellisRun} from './trellis-run.js';
 
 const U2NET_WEIGHTS='https://huggingface.co/BasinShapers/u2net-webgpu/resolve/f4f82a54b6e8d7ffd4321005dbff1cb03198c78b/f32/';
 
@@ -65,7 +65,7 @@ export async function createTrellisApp({appGpu,session:lentSession,foreground:le
   if(appGpu&&(appGpu.queue!==queue||typeof appGpu.beginRun!=='function'))throw Error('TRELLIS needs the actual app foreground owner');
   if(!appGpu&&(foreground.device!==device||foreground.queue!==queue))throw Error('TRELLIS needs the session host foreground service');
 
-  let destroyed=false,fatal=null,closing=null,settled=true,foregroundHeld=false,activeSignal,modelFailure,work=null,request=null,sleep=null,u2net=null;
+  let destroyed=false,fatal=null,closing=null,settled=true,foregroundHeld=false,activeSignal,modelFailure,work=null,request=null,sleep=null,u2net=null,u2netPackage=null;
   const assertOpen=()=>{if(destroyed)throw Error('TRELLIS app destroyed');if(fatal)throw fatal;
     if(session.snapshot().status!=='active')throw Error('TRELLIS session is not active');};
   const held=error=>error.gpuRouteHeld?error:Object.assign(Error(`TRELLIS GPU route was not released: held (${error.message})`,{cause:error}),{gpuRouteHeld:true});
@@ -117,16 +117,23 @@ export async function createTrellisApp({appGpu,session:lentSession,foreground:le
     // buffers. That held-resource contract belongs to this model, not to the host.
     unregisterRoute(id){if(id===routeId&&!settled)throw held(Error('GPU settlement is unproved'));return session.unregisterRoute(id);}};
 
+  // The CPU and network half of the input, before the GPU is taken: a bad image also fails here.
+  async function readInput(options,signal){
+    const {decodeImageForTrellis}=await import('./image-input.js'),decoded=await decodeImageForTrellis(await readImage(options.image,signal));checkSignal(signal);
+    if(!decoded.hasAlpha&&!u2net&&!u2netPackage)
+      u2netPackage=await (await import('../u2net/u2net-webgpu.js')).loadU2NetPackage(options.backgroundWeightsUrl??U2NET_WEIGHTS,{signal});
+    return decoded;
+  }
   async function prepareInput(options,schedule){
     const {signal}=schedule;
     const [{prepareImageForTrellis},{prepareTrellisAlphaRgba},{normalizePreparedTrellisRgb}]=await Promise.all([
       import('./image-input.js'),import('./alpha-preparation.js'),import('./generation-inputs.js')]);
     const highResolution=options.manifest.pipelineType!=='512';
-    const prepared=await prepareImageForTrellis({...await readImage(options.image,signal),signal,prepareTrellisAlphaRgba,highResolution,
+    const prepared=await prepareImageForTrellis({decoded:options.decoded,signal,highResolution,
+      prepareTrellisAlphaRgba:input=>schedule.withForeground('trellis-image-preparation',()=>prepareTrellisAlphaRgba(input)),
       runner:async()=>{
         if(!u2net){
-          const {loadU2NetPackage,createU2NetRunner}=await import('../u2net/u2net-webgpu.js');
-          u2net=createU2NetRunner({device,...await loadU2NetPackage(options.backgroundWeightsUrl??U2NET_WEIGHTS,{signal})});
+          u2net=(await import('../u2net/u2net-webgpu.js')).createU2NetRunner({device,...u2netPackage});u2netPackage=null;
         }
         return u2net;
       },
@@ -138,10 +145,12 @@ export async function createTrellisApp({appGpu,session:lentSession,foreground:le
   const runner=createWebGpuApplicationRunner({session:modelSession,foreground:frames,routeId,label:'TRELLIS generation',
     phase:'generating',runtimeLabel:'trellis-app',scheduling,assertOpen,getError:()=>fatal,
     onFatal:error=>{fatal=settled&&!foregroundHeld?error:held(error);},
-    // Before the GPU is taken: another model can run while the weights arrive.
+    // Before the GPU is taken: another model can run while the image is read and the weights arrive.
     async prepare(signal){
-      activeSignal=signal;const {options}=request;if(options.manifest)return;
+      activeSignal=signal;
       try{
+        if(!request.options.pixelValues)request.options={...request.options,decoded:await readInput(request.options,signal)};
+        const {options}=request;if(options.manifest)return;
         const state=await load({signal,onProgress:progress=>options.onPhase?.({phase:'weight-download',...progress})});
         const pack=await checkpoints();
         request.options={...options,manifest:pack.manifest,fetchTensor:name=>pack.fetchTensor(name,{signal}),weights:{manifestSha256:pack.manifestSha256,...pack.source,stored:state?.complete??null}};
@@ -149,7 +158,9 @@ export async function createTrellisApp({appGpu,session:lentSession,foreground:le
     },
     async execute(_options,schedule){
       if(!schedule)throw Error('TRELLIS requires cooperative application execution');
-      const {invocation,runtime:base,control}=schedule,runId=invocation.invocationId;let options=request.options,finishing;
+      const {runtime:base,control}=schedule,runId=schedule.invocation.invocationId;
+      // The admitted job is named after the run; previews and captures report both.
+      const invocation=Object.freeze({...schedule.invocation,jobId:runId});let options=request.options,finishing;
       const attributed=value=>{
         if(value.schedulerInvocation&&value.schedulerInvocation!==invocation)throw Error('TRELLIS requires its actual admitted invocation');
         return {...value,schedulerInvocation:invocation};
@@ -166,7 +177,7 @@ export async function createTrellisApp({appGpu,session:lentSession,foreground:le
             const result=await encode(()=>{base.settleCommandDuty(duty,{status:'encoded'});encoded=true;});
             if(!encoded)throw Error('finishing GPU duty did not encode its command');
             await base.yieldToBrowser({reason:`${phase}.post-submit`},invocation);return result;
-          }catch(error){if(!encoded)base.settleCommandDuty(duty,{status:'failed-before-encode',error});throw error;}
+          }catch(error){if(!encoded)base.settleCommandDuty(duty,{status:'failed-before-encode',phase,error});throw error;}
         })};
       try{
         // From here GPU buffers may exist, so settlement must be proved before the route is released.
@@ -196,7 +207,7 @@ export async function createTrellisApp({appGpu,session:lentSession,foreground:le
     if(cooperative===false)throw Error('TRELLIS requires cooperative application execution');
     const merged={...defaults,...options};
     if(!merged.image===!merged.pixelValues)throw TypeError('TRELLIS needs one image (or prepared pixelValues)');
-    request={options:merged};modelFailure=null;
+    validateTrellisOptions(merged,device);request={options:merged};modelFailure=null;
     try{
       const result=await runner.run({signal,...(runScheduling?{scheduling:runScheduling}:{})});
       return {...result,receiptValidation:{ok:true,by:'trellis-application',checks:['route-released',...(result.glb?['glb-magic']:[])]}};

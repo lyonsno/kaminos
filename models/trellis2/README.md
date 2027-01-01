@@ -72,7 +72,7 @@ is no npm package yet.
 | Choose mesh and texture size | `generate({ image, targetFaces: 100000, textureSize: 2048 })` |
 | Show the rough shape early | `generate({ image, onPreview })` |
 | Share your renderer's GPU device | `createTrellisApp({ session, foreground })` |
-| Serve the weights yourself | copy [the package](https://huggingface.co/BasinShapers/trellis2-webgpu), then `createTrellisApp({ weights: { ...TRELLIS_HOSTED_WEIGHTS, baseUrl } })` |
+| Serve the weights yourself | copy [the package](https://huggingface.co/BasinShapers/trellis2-webgpu), then `createTrellisApp({ weights: { ...TRELLIS_HOSTED_WEIGHTS, baseUrl } })`; both come from `trellis-app.js` |
 
 The [page's own source](trellis-demo.js) is a complete example.
 

@@ -18,6 +18,14 @@ export function readGlb(glb){
     matrix:gltf.nodes?.[0]?.matrix??null,color:image(material.baseColorTexture),metallicRoughness:image(material.metallicRoughnessTexture)};
 }
 
+// Replace what is shown, centred and at one size. Measured before it is attached, so the previous
+// model's scale has no part in it.
+export function placeInView(content,object){
+  for(const old of [...content.children]){content.remove(old);old.traverse(o=>{o.geometry?.dispose();o.material?.map?.dispose();o.material?.metalnessMap?.dispose();o.material?.dispose();});}
+  object.updateMatrixWorld(true);
+  const box=new Box3().setFromObject(object),center=box.getCenter(new Vector3()),scale=1.55/(box.getSize(new Vector3()).length()||1);
+  content.add(object);content.scale.setScalar(scale);content.position.copy(center).multiplyScalar(-scale);
+}
 export async function createTrellisViewer(canvas){
   const renderer=new WebGPURenderer({canvas,antialias:true,alpha:true});await renderer.init();
   renderer.toneMapping=ACESFilmicToneMapping;renderer.setClearColor(0,0);
@@ -51,12 +59,7 @@ export async function createTrellisViewer(canvas){
     if(step){e.preventDefault();spin=false;yaw+=step[0];pitch=Math.max(-1.45,Math.min(1.45,pitch+step[1]));render();}});
   const observer=new ResizeObserver(render);observer.observe(canvas);
 
-  function show(object){
-    for(const old of [...content.children]){content.remove(old);old.traverse(o=>{o.geometry?.dispose();o.material?.map?.dispose();o.material?.metalnessMap?.dispose();o.material?.dispose();});}
-    content.add(object);object.updateMatrixWorld(true);
-    const box=new Box3().setFromObject(object),center=box.getCenter(new Vector3()),size=box.getSize(new Vector3()).length()||1;
-    content.scale.setScalar(1.55/size);content.position.copy(center).multiplyScalar(-1.55/size);render();
-  }
+  function show(object){placeInView(content,object);render();}
   async function texture(blob,colorSpace){const t=new Texture(await createImageBitmap(blob,{colorSpaceConversion:'none',premultiplyAlpha:'none'}));t.flipY=false;t.colorSpace=colorSpace;t.anisotropy=8;t.needsUpdate=true;return t;}
   return {
     async showGlb(glb){

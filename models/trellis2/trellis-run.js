@@ -9,17 +9,21 @@ export const trellisModelDeps=async()=>{
     createTrellisAssetAdapter:material.createTrellisAssetAdapter,createTrellisMeshAdapter:mesh.createTrellisMeshAdapter};
 };
 
-export function validateTrellisRun({pixelValues,finishing,finishMesh=true,textureSize=1024,decoderActivationStorage,onPreview,runId},device){
+// What can be refused before any download.
+export function validateTrellisOptions({textureSize=1024,decoderActivationStorage,onPreview},device){
   if(!Number.isSafeInteger(textureSize)||textureSize<1||!Number.isSafeInteger(textureSize**2))
     throw TypeError('positive representable texture size required');
+  if(onPreview!==undefined&&typeof onPreview!=='function')throw TypeError('preview observer must be a function');
+  if(decoderActivationStorage!==undefined&&!['f32','f16'].includes(decoderActivationStorage))throw TypeError('f32 or f16 decoder activation storage');
+  if(decoderActivationStorage==='f16'&&device?.features?.has?.('shader-f16')===false)throw Error('f16 decoder activations need shader-f16 on the page device');
+}
+export function validateTrellisRun({pixelValues,finishing,finishMesh=true,runId,...options},device){
+  validateTrellisOptions(options,device);
   if(!(pixelValues instanceof Float32Array)||pixelValues.length!==512*512*3)
     throw TypeError('TRELLIS needs the selected image as prepared 512x512 RGB pixels');
-  if(onPreview!==undefined&&typeof onPreview!=='function')throw TypeError('preview observer must be a function');
   if(typeof runId!=='string'||!runId.trim())throw TypeError('nonblank runId required');
   if(finishMesh&&(typeof finishing?.postprocessMesh!=='function'||typeof finishing?.unwrapMesh!=='function'))
     throw TypeError('TRELLIS page finishing needs mesh cleanup and UV providers');
-  if(decoderActivationStorage!==undefined&&!['f32','f16'].includes(decoderActivationStorage))throw TypeError('f32 or f16 decoder activation storage');
-  if(decoderActivationStorage==='f16'&&device?.features?.has?.('shader-f16')===false)throw Error('f16 decoder activations need shader-f16 on the page device');
 }
 
 // Hold the result until the run is released, then dispose(). produce() takes runModel, which runs the
