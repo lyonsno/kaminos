@@ -7,6 +7,7 @@ import {
 } from '../src/finger-fluid-webgpu-core.js';
 import { loadFingerFluidBenchFeature } from '../src/finger-fluid-feature.mjs';
 import { fingerFluidBenchConfigFromRoute, receiveFingerFluidBenchFeature } from '../src/page/finger-fluid-bench.mjs';
+import { startBench } from './fixtures/finger-fluid-bench-runtime.mjs';
 
 const coarse = createFingerFluidTruthScenePopulation(24_576, 'multi_regime_playground', {
   referenceParticleCount: 36_864,
@@ -55,7 +56,6 @@ assert.throws(
 );
 
 const root = new URL('..', import.meta.url).pathname;
-const indexSource = readFileSync(join(root, 'index.html'), 'utf8');
 const solverSource = readFileSync(join(root, 'src/finger-fluid-webgpu-core.js'), 'utf8');
 // The bench module takes the solver runtime the way the page hands it over, so its reading of the route runs here.
 receiveFingerFluidBenchFeature(await loadFingerFluidBenchFeature(new URLSearchParams('kaminos_finger_fluid_bench=1')));
@@ -65,8 +65,10 @@ assert.equal(
     .requestedFixedVolumeReferenceParticleCount,
   80_000,
   'the live bench route exposes the fixed-volume comparison reference');
-assert.match(indexSource,
-  /fixedVolumeReferenceParticleCount: fingerFluidBenchConfig\.requestedFixedVolumeReferenceParticleCount/,
+assert.equal(
+  (await startBench('finger_fluid_particle_count=20000&finger_fluid_fixed_volume_reference_count=80000', { frames: 0 }))
+    .solver.options.fixedVolumeReferenceParticleCount,
+  80_000,
   'the live bench forwards the requested fixed-volume reference into the solver');
 assert.match(solverSource,
   /initialTopologyFloats\[refinementOffset\] = index < safeBaseParticleCount[\s\S]*population\?\.particleVolumeScale/,

@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import * as core from '../src/finger-fluid-webgpu-core.js';
 import { loadFingerFluidBenchFeature } from '../src/finger-fluid-feature.mjs';
 import { fingerFluidBenchConfigFromRoute, receiveFingerFluidBenchFeature } from '../src/page/finger-fluid-bench.mjs';
+import { startBench } from './fixtures/finger-fluid-bench-runtime.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, '..');
@@ -191,7 +192,12 @@ assert.match(witnessSource, /const expectedPulseControlReadout = createFingerFlu
 assert.doesNotMatch(witnessSource, /const expectedPulseControlReadout = cutoffStep === null \? null/, 'no-cut routes cannot erase exact-step pulse readout identity');
 assert.match(witnessSource, /unsupportedSheetStrength !== 2/);
 assert.match(witnessSource, /kaminos\.finger-fluid\.pulse-drainage-witness\.v0/);
-assert.match(indexSource, /pulseControlReadout/);
-assert.match(indexSource, /finger-fluid-bench-pulse-control/);
+{
+  const { bench, element } = await startBench('finger_fluid_inlet_cutoff_step=2&finger_fluid_truth_scene=laminar_inlets', { frames: 3 });
+  const { text } = bench.fingerFluidBenchState.runtime.pulseControlReadout;
+  assert.match(text, /^STEP 3\nSOURCE CUT @ 2 /);
+  assert.equal(element('finger-fluid-bench-pulse-control').textContent, text, 'the operator reads the readout the state carries');
+}
+assert.match(indexSource, /id="finger-fluid-bench-pulse-control"/);
 
 console.log('finger fluid pulse drainage contracts passed');

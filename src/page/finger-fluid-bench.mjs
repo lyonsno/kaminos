@@ -1,9 +1,11 @@
-// The finger-fluid bench and the Finger Juice host tabs: their state, readouts, witness hooks and the
-// helpers of the bench's frame loop. The frame loop itself and the route start-up are still in the page.
+// The finger-fluid bench and the Finger Juice host tabs: their state, readouts, witness hooks, camera and frame
+// loop. The functions that start the three routes are still in the page, because they switch its tabs.
+import { VOLUME_SCENE_PRESETS } from '../volume-builtin-presets.mjs';
 import { BIG_PAPA_FINGER_JUICE_HOST_PACKET_SCHEMA, BIG_PAPA_FINGER_JUICE_HOST_PACKET_ROUTE, KAMINOS_FINGER_JUICE_HOST_ROUTE, KAMINOS_FINGER_JUICE_HOST_STATE_SCHEMA } from '../finger-juice-host-core.js';
 import { BIG_PAPA_FLUID_SOURCE_SCHEMA, KAMINOS_FINGER_FLUID_BENCH_ROUTE, createFingerFluidBenchState } from '../finger-fluid-bench-core.js';
-import { createFingerFluidOracleABReplayUrls, createFingerFluidOracleCockpitState, fingerFluidOracleRequestedConfigFromParams, isFingerFluidOracleCockpitRoute } from '../finger-fluid-oracle-cockpit.js';
-import { volumePrototype } from '../workbench-state/stage.mjs';
+import { FINGER_FLUID_ORACLE_COCKPIT_ADAPTER, clearFingerFluidOracleRestartRequired, createFingerFluidOracleABReplayUrls, createFingerFluidOracleCockpitState, fingerFluidOracleRequestedConfigFromParams, isFingerFluidOracleCockpitRoute, updateFingerFluidOracleCockpitUrl } from '../finger-fluid-oracle-cockpit.js';
+import { camera, controls, flameFeature, volumePrototype } from '../workbench-state/stage.mjs';
+import { createVolumePrimitiveFixture, setInfo, fingerFluidPyroCompositionRequested } from './shared.mjs';
 
 // The page loads the bench feature only when the route asks for the bench, and hands its exports over here.
 // On every other route these stay undefined.
@@ -14,8 +16,9 @@ let createFingerFluidAnalyticJetDescriptor, measureFingerFluidAnalyticJetFirstIm
     KAMINOS_FINGER_FLUID_BENCH_TIME_INTEGRATION_CONTRACT, KAMINOS_FINGER_FLUID_DEFAULT_SUPPORT_FRICTION,
     KAMINOS_FINGER_FLUID_DEFAULT_THIN_SHEET_VORTICITY_ATTENUATION,
     KAMINOS_FINGER_FLUID_DEFAULT_UNSUPPORTED_SHEET_STRENGTH, KAMINOS_FINGER_FLUID_LIVE_INLET_AGE_CONTRACT,
-    createFingerFluidAnalyticCarrierOpticalGeometry, createFingerFluidPulseControlReadout,
-    createFingerFluidWaterfallOracleConfig, measureFingerFluidLiveInletReleasePlan, planFingerFluidLiveInletEconomics,
+    KAMINOS_FINGER_FLUID_LIVE_INLET_WITNESS_CAMERA, createFingerFluidAnalyticCarrierOpticalGeometry,
+    createFingerFluidPulseControlReadout, createFingerFluidWaterfallOracleConfig,
+    measureFingerFluidLiveInletReleasePlan, planFingerFluidLiveInletEconomics, createWebGPUFingerFluidSolver,
     resolveFingerFluidEnergyDiagnosticsMode, resolveFingerFluidColorMode, resolveFingerFluidTruthScene,
     resolveFingerFluidRendererMode, resolveFingerFluidOpticalDebugMode, resolveFingerFluidOpticalLightingMode,
     resolveFingerFluidOpticalFootprintMode, resolveFingerFluidTransmissionFootprintMode,
@@ -34,8 +37,9 @@ export function receiveFingerFluidBenchFeature(feature) {
     KAMINOS_FINGER_FLUID_BENCH_TIME_INTEGRATION_CONTRACT, KAMINOS_FINGER_FLUID_DEFAULT_SUPPORT_FRICTION,
     KAMINOS_FINGER_FLUID_DEFAULT_THIN_SHEET_VORTICITY_ATTENUATION,
     KAMINOS_FINGER_FLUID_DEFAULT_UNSUPPORTED_SHEET_STRENGTH, KAMINOS_FINGER_FLUID_LIVE_INLET_AGE_CONTRACT,
-    createFingerFluidAnalyticCarrierOpticalGeometry, createFingerFluidPulseControlReadout,
-    createFingerFluidWaterfallOracleConfig, measureFingerFluidLiveInletReleasePlan, planFingerFluidLiveInletEconomics,
+    KAMINOS_FINGER_FLUID_LIVE_INLET_WITNESS_CAMERA, createFingerFluidAnalyticCarrierOpticalGeometry,
+    createFingerFluidPulseControlReadout, createFingerFluidWaterfallOracleConfig,
+    measureFingerFluidLiveInletReleasePlan, planFingerFluidLiveInletEconomics, createWebGPUFingerFluidSolver,
     resolveFingerFluidEnergyDiagnosticsMode, resolveFingerFluidColorMode, resolveFingerFluidTruthScene,
     resolveFingerFluidRendererMode, resolveFingerFluidOpticalDebugMode, resolveFingerFluidOpticalLightingMode,
     resolveFingerFluidOpticalFootprintMode, resolveFingerFluidTransmissionFootprintMode,
@@ -81,21 +85,14 @@ export function setFingerJuiceHostRouteInitialized(value) { fingerJuiceHostRoute
 export let fingerFluidBenchRouteInitialized = false;
 export function setFingerFluidBenchRouteInitialized(value) { fingerFluidBenchRouteInitialized = value; }
 export let fingerFluidBenchAnimationFrame = null;
-export function setFingerFluidBenchAnimationFrame(value) { fingerFluidBenchAnimationFrame = value; }
 export let fingerFluidBenchFrameStartedAt = performance.now();
-export function setFingerFluidBenchFrameStartedAt(value) { fingerFluidBenchFrameStartedAt = value; }
 export let fingerFluidBenchLastFrameMs = 26.5;
-export function setFingerFluidBenchLastFrameMs(value) { fingerFluidBenchLastFrameMs = value; }
 export let fingerFluidBenchSolver = null;
-export function setFingerFluidBenchSolver(value) { fingerFluidBenchSolver = value; }
 export let fingerFluidBenchSolverPromise = null;
-export function setFingerFluidBenchSolverPromise(value) { fingerFluidBenchSolverPromise = value; }
 export let fingerFluidBenchRunning = false;
-export function setFingerFluidBenchRunning(value) { fingerFluidBenchRunning = value; }
 export let fingerFluidBenchSimulationPaused = false;
 export function setFingerFluidBenchSimulationPaused(value) { fingerFluidBenchSimulationPaused = value; }
 export let fingerFluidBenchCamera = { yaw: -0.62, pitch: 0.52, distance: 6.2, target: [0, -0.48, 0.2] };
-export function setFingerFluidBenchCamera(value) { fingerFluidBenchCamera = value; }
 export const FINGER_FLUID_ANALYTIC_CARRIER_MODES = Object.freeze([
   'particle_only',
   'analytic_carrier_only',
@@ -150,7 +147,6 @@ export let fingerFluidBenchAnalyticCarrierState = {
   failurePhase: null,
   lastTrustworthyEvidence: 'route-not-requested',
 };
-export function setFingerFluidBenchAnalyticCarrierState(value) { fingerFluidBenchAnalyticCarrierState = value; }
 export const FINGER_FLUID_PYRO_PRE_CONTACT_CAPTURE_MIN_SIM_STEPS = 180;
 export const FINGER_FLUID_PYRO_SOURCE_MOTION_START_STEP = 220;
 export const FINGER_FLUID_PYRO_SOURCE_MOTION_END_STEP = 230;
@@ -158,11 +154,8 @@ export const FINGER_FLUID_PYRO_SOURCE_DRY_POSITION = [0.65, -0.35, 0.51];
 export const FINGER_FLUID_PYRO_SOURCE_WET_POSITION = [0.54, -0.81, 0.29];
 export const FINGER_FLUID_PYRO_SOURCE_WET_POSITION_PROVENANCE = 'step-238-stable-contact-record-v0';
 export let fingerFluidBenchConfig = null;
-export function setFingerFluidBenchConfig(value) { fingerFluidBenchConfig = value; }
 export let fingerFluidOracleCockpitState = null;
-export function setFingerFluidOracleCockpitState(value) { fingerFluidOracleCockpitState = value; }
 export let fingerFluidOracleCockpitControlsInstalled = false;
-export function setFingerFluidOracleCockpitControlsInstalled(value) { fingerFluidOracleCockpitControlsInstalled = value; }
 export let fingerFluidPyroCompositionState = {
   schema: 'kaminos.finger-fluid-pyro-composition.v0',
   requestedRoute: 'finger_fluid_pyro_composition=1',
@@ -173,9 +166,7 @@ export let fingerFluidPyroCompositionState = {
 };
 export function setFingerFluidPyroCompositionState(value) { fingerFluidPyroCompositionState = value; }
 export let fingerFluidPyroCompositionActivatedAtMs = null;
-export function setFingerFluidPyroCompositionActivatedAtMs(value) { fingerFluidPyroCompositionActivatedAtMs = value; }
 export let fingerFluidPyroCompositionSourceTrajectoryEnabled = true;
-export function setFingerFluidPyroCompositionSourceTrajectoryEnabled(value) { fingerFluidPyroCompositionSourceTrajectoryEnabled = value; }
 
 export function resolveFingerFluidAnalyticCarrierMode(value) {
   if (value === null || value === undefined || value === '') return 'not_requested';
@@ -386,7 +377,10 @@ export let fingerFluidBenchState = createFingerFluidBenchState({
   activeRatio: 0.42,
   frameTimeMsEstimate: fingerFluidBenchLastFrameMs,
 });
-export function setFingerFluidBenchState(value) { fingerFluidBenchState = value; }
+// The page calls this while it loads, before the route start-up replaces the hook with the full debug state.
+export function installFingerFluidBenchStateHook() {
+window.__kaminosFingerFluidBenchDebugState = () => fingerFluidBenchState;
+}
 
 export function ensureFingerJuiceTabFrameLoaded() {
   const fingerJuiceFrame = document.getElementById('finger-juice-viewport-frame');
@@ -612,6 +606,13 @@ export function updateFingerJuiceTabReadout() {
   return state;
 }
 
+export function reloadFingerJuiceTabFrame() {
+  const fingerJuiceFrame = document.getElementById('finger-juice-viewport-frame');
+  fingerJuiceFrame.dataset.src = FINGER_JUICE_STANDALONE_ROUTE;
+  fingerJuiceFrame.src = FINGER_JUICE_STANDALONE_ROUTE;
+  setInfo('Finger Juice primitive reloaded');
+}
+
 export function updateFingerFluidBenchReadout() {
   const state = fingerFluidBenchState;
   const sourceEl = document.getElementById('finger-fluid-bench-source-schema');
@@ -677,6 +678,23 @@ export function replaceFingerFluidOracleUrl(nextUrl) {
   window.history.replaceState(null, '', `${next.pathname}${next.search}${next.hash}`);
 }
 
+export function updateFingerFluidOracleControlValue(control, value) {
+  const edit = updateFingerFluidOracleCockpitUrl({
+    url: window.location.href,
+    control,
+    value,
+  });
+  replaceFingerFluidOracleUrl(edit.url);
+  if (control === 'paused') {
+    fingerFluidBenchSimulationPaused = value === true;
+  }
+  if (control === 'fixedCamera' && value === true) {
+    const preset = fingerFluidOracleCockpitState?.requested?.resolutionPreset || 'baseline';
+    setFingerFluidBenchCameraForWitness(FINGER_FLUID_ORACLE_COCKPIT_ADAPTER.presets[preset].camera);
+  }
+  updateFingerFluidOracleCockpitState(fingerFluidBenchSolver?.getDebugState?.() || fingerFluidBenchState.runtime || {});
+}
+
 export function renderFingerFluidOracleCockpit() {
   const panel = document.getElementById('finger-fluid-oracle-cockpit-panel');
   if (!panel) return;
@@ -726,12 +744,81 @@ export function updateFingerFluidOracleCockpitState(runtime = {}) {
   return fingerFluidOracleCockpitState;
 }
 
+export async function restartFingerFluidBenchForOracleCockpit() {
+  const clearedUrl = clearFingerFluidOracleRestartRequired(window.location.href);
+  replaceFingerFluidOracleUrl(clearedUrl);
+  stopFingerFluidBench();
+  fingerFluidBenchSolver = null;
+  fingerFluidBenchSolverPromise = null;
+  fingerFluidBenchConfig = null;
+  fingerFluidOracleCockpitState = null;
+  await startFingerFluidBench();
+  return updateFingerFluidOracleCockpitState(fingerFluidBenchSolver?.getDebugState?.() || {});
+}
+
+export async function resetFingerFluidBenchForOracleCockpit() {
+  const replayInput = document.getElementById('finger-fluid-oracle-replay');
+  const baseReplay = replayInput?.value || fingerFluidOracleCockpitState?.requested?.replayId || 'waterfall-oracle';
+  updateFingerFluidOracleControlValue('replayId', `${baseReplay}-reset`);
+  await restartFingerFluidBenchForOracleCockpit();
+}
+
+export function installFingerFluidOracleCockpitControls() {
+  if (fingerFluidOracleCockpitControlsInstalled) return;
+  fingerFluidOracleCockpitControlsInstalled = true;
+  const bindings = [
+    ['finger-fluid-oracle-resolution', 'resolutionPreset'],
+    ['finger-fluid-oracle-spacing', 'particleSpacing'],
+    ['finger-fluid-oracle-kernel', 'kernelScale'],
+    ['finger-fluid-oracle-flux', 'sourceFlux'],
+    ['finger-fluid-oracle-pressure', 'pressureIterations'],
+    ['finger-fluid-oracle-viscosity', 'viscosity'],
+    ['finger-fluid-oracle-cohesion', 'cohesion'],
+    ['finger-fluid-oracle-sheet-support', 'unsupportedSheetStrength'],
+    ['finger-fluid-oracle-replay', 'replayId'],
+  ];
+  for (const [id, control] of bindings) {
+    const el = document.getElementById(id);
+    el?.addEventListener('change', () => updateFingerFluidOracleControlValue(control, el.value));
+  }
+  document.getElementById('finger-fluid-oracle-pause')?.addEventListener('click', () => {
+    const paused = !(fingerFluidOracleCockpitState?.requested?.paused === true);
+    updateFingerFluidOracleControlValue('paused', paused);
+  });
+  document.getElementById('finger-fluid-oracle-fixed-camera')?.addEventListener('click', () => {
+    const fixedCamera = !(fingerFluidOracleCockpitState?.requested?.fixedCamera === true);
+    updateFingerFluidOracleControlValue('fixedCamera', fixedCamera);
+  });
+  document.getElementById('finger-fluid-oracle-restart')?.addEventListener('click', () => {
+    restartFingerFluidBenchForOracleCockpit().catch(error => setInfo(error.message || String(error)));
+  });
+  document.getElementById('finger-fluid-oracle-reset')?.addEventListener('click', () => {
+    resetFingerFluidBenchForOracleCockpit().catch(error => setInfo(error.message || String(error)));
+  });
+}
+
 export function ensureFingerFluidBenchCanvasSize(canvas) {
   const rect = canvas.getBoundingClientRect();
   const pixelRatio = Math.min(window.devicePixelRatio || 1, 1.5);
   const width = Math.max(1, Math.floor(rect.width * pixelRatio));
   const height = Math.max(1, Math.floor(rect.height * pixelRatio));
   return { width, height };
+}
+
+export function syncFingerFluidCompositionCamera() {
+  if (!fingerFluidPyroCompositionRequested() || !camera || !controls) return;
+  const { yaw, pitch, distance, target } = fingerFluidBenchCamera;
+  const cp = Math.cos(pitch);
+  camera.position.set(
+    target[0] + Math.sin(yaw) * cp * distance,
+    target[1] + Math.sin(pitch) * distance,
+    target[2] + Math.cos(yaw) * cp * distance,
+  );
+  camera.fov = 180 / 3.15;
+  camera.updateProjectionMatrix();
+  controls.target.set(target[0], target[1], target[2]);
+  camera.up.set(0, 1, 0);
+  controls.update();
 }
 
 export function fingerFluidCompositionCameraState() {
@@ -743,6 +830,22 @@ export function fingerFluidCompositionCameraState() {
     distance: fingerFluidBenchCamera.distance,
     target: [...fingerFluidBenchCamera.target],
   };
+}
+
+export function setFingerFluidBenchCameraForWitness(nextCamera = {}) {
+  const yaw = Number(nextCamera.yaw);
+  const pitch = Number(nextCamera.pitch);
+  const distance = Number(nextCamera.distance);
+  const target = Array.isArray(nextCamera.target) ? nextCamera.target.slice(0, 3).map(Number) : [];
+  if (![yaw, pitch, distance, ...target].every(Number.isFinite) || target.length !== 3) {
+    throw new Error('Finger Fluid witness camera requires finite yaw, pitch, distance, and three-component target');
+  }
+  if (pitch < -0.2 || pitch > 1.25 || distance < 2.5 || distance > 14) {
+    throw new RangeError('Finger Fluid witness camera exceeds the operator orbit bounds');
+  }
+  fingerFluidBenchCamera = { yaw, pitch, distance, target };
+  syncFingerFluidCompositionCamera();
+  return fingerFluidCompositionCameraState();
 }
 
 export function setFingerFluidPyroCompositionPilotEnabled(enabled) {
@@ -789,6 +892,105 @@ export function setFingerFluidPyroCompositionSourcePosition(position) {
     position: [...updated.transform.position],
     simulationReset: false,
   };
+}
+
+export function installFingerFluidCompositionCameraControls(panel) {
+  if (!panel || panel.dataset.compositionCameraControls === 'installed') return;
+  panel.dataset.compositionCameraControls = 'installed';
+  let pointer = null;
+  panel.addEventListener('pointerdown', event => {
+    if (!fingerFluidPyroCompositionRequested() || event.target.closest('#finger-fluid-bench-overlay')) return;
+    pointer = { id: event.pointerId, x: event.clientX, y: event.clientY };
+    try { panel.setPointerCapture(event.pointerId); } catch { /* Synthetic witness input has no browser capture session. */ }
+  });
+  panel.addEventListener('pointermove', event => {
+    if (!pointer || pointer.id !== event.pointerId) return;
+    fingerFluidBenchCamera.yaw -= (event.clientX - pointer.x) * 0.006;
+    fingerFluidBenchCamera.pitch = Math.max(-0.2, Math.min(1.25, fingerFluidBenchCamera.pitch + (event.clientY - pointer.y) * 0.006));
+    pointer.x = event.clientX;
+    pointer.y = event.clientY;
+  });
+  const releasePointer = event => {
+    if (pointer?.id === event.pointerId) pointer = null;
+  };
+  panel.addEventListener('pointerup', releasePointer);
+  panel.addEventListener('pointercancel', releasePointer);
+  panel.addEventListener('wheel', event => {
+    if (!fingerFluidPyroCompositionRequested() || event.target.closest('#finger-fluid-bench-overlay')) return;
+    event.preventDefault();
+    fingerFluidBenchCamera.distance = Math.max(4.0, Math.min(14, fingerFluidBenchCamera.distance * Math.exp(event.deltaY * 0.0012)));
+  }, { passive: false });
+}
+
+export async function activateFingerFluidPyroComposition() {
+  if (!fingerFluidPyroCompositionRequested() || !fingerFluidBenchSolver?.available || !volumePrototype) return false;
+  if (fingerFluidPyroCompositionState.effectiveRoute === 'same-device-liquid-contact-pyro-near-field-v0') return true;
+  const descriptor = fingerFluidBenchSolver.getLiquidFireContactDescriptor();
+  fingerFluidPyroCompositionSourceTrajectoryEnabled = true;
+  const binding = volumePrototype.setLiquidFireContactDescriptor(descriptor);
+  const panel = document.getElementById('finger-fluid-bench-operator-panel');
+  const volumeCanvas = volumePrototype.canvasElement();
+  installFingerFluidCompositionCameraControls(panel);
+  panel.prepend(volumeCanvas);
+  panel.dataset.pyroComposition = 'active';
+  volumeCanvas.dataset.liquidFireComposition = 'true';
+  const compositionSourcePrimitive = createVolumePrimitiveFixture('fire_sphere');
+  compositionSourcePrimitive.id = 'finger-fluid-downstream-burner';
+  compositionSourcePrimitive.transform = {
+    ...compositionSourcePrimitive.transform,
+    position: [...FINGER_FLUID_PYRO_SOURCE_DRY_POSITION],
+  };
+  compositionSourcePrimitive.simulation = {
+    ...compositionSourcePrimitive.simulation,
+    sourceRadius: VOLUME_SCENE_PRESETS.flame.inputRadius,
+    flowRate: VOLUME_SCENE_PRESETS.flame.flowRate,
+  };
+  volumePrototype.setVolumePrimitives([compositionSourcePrimitive]);
+  volumePrototype.setLiquidFireContactTransferEnabled(true, { reason: 'physical-contact-from-start' });
+  setFingerFluidPyroCompositionPilotEnabled(false);
+  volumePrototype.setControls({
+    volumeScene: 'tall_plume',
+    ...VOLUME_SCENE_PRESETS.flame,
+    resolution: 96,
+    renderScale: 0.85,
+    fireRenderMode: 'stock',
+    quenchVapor: 0,
+  });
+
+  syncFingerFluidCompositionCamera();
+  await flameFeature.setActive(true);
+  fingerFluidPyroCompositionActivatedAtMs = performance.now();
+  fingerFluidPyroCompositionState = {
+    schema: 'kaminos.finger-fluid-pyro-composition.v0',
+    requestedRoute: 'finger_fluid_pyro_composition=1',
+    effectiveRoute: 'same-device-liquid-contact-pyro-near-field-v0',
+    requestedVolumeScene: 'tall_plume',
+    effectiveVolumeScene: volumePrototype.debugState().volumeScene,
+    requestedRenderComposition: 'raymarch-only-v0',
+    camera: fingerFluidCompositionCameraState(),
+    preContactCaptureMinSimSteps: FINGER_FLUID_PYRO_PRE_CONTACT_CAPTURE_MIN_SIM_STEPS,
+    contactPhase: 'physical-contact-awaiting-overlap',
+    contactTransferEnabled: true,
+    contactActivatedAtMs: fingerFluidPyroCompositionActivatedAtMs,
+    sourcePrimitiveId: compositionSourcePrimitive.id,
+    sourcePrimitivePosition: [...compositionSourcePrimitive.transform.position],
+    sourceWetPositionProvenance: FINGER_FLUID_PYRO_SOURCE_WET_POSITION_PROVENANCE,
+    sourceTrajectory: 'simulation-step-dry-ridge-to-obstacle-channel-v0',
+    sourceTrajectoryProgress: 0,
+    sourceTrajectoryStep: 0,
+    sourcePilotEnabled: false,
+    source: descriptor.schema,
+    sourcePacking: descriptor.packing,
+    sourceGeneration: descriptor.allocationGeneration,
+    sourceEpoch: descriptor.epoch,
+    sourceFrameHash: descriptor.sourceFrameHash,
+    sourceFrameId: descriptor.sourceFrameId,
+    receiverTransformId: binding.receiverTransformId,
+    consumer: binding.schema,
+    sameDevice: binding.sameDevice,
+  };
+  window.__kaminosFingerFluidPyroCompositionState = fingerFluidPyroCompositionState;
+  return true;
 }
 
 export async function sampleFingerFluidPyroComposition() {
@@ -1242,6 +1444,13 @@ export function setFingerFluidBenchReflectionMeshPhaseForWitness(phase) {
   return fingerFluidBenchSolver.setReflectionMeshPhaseForWitness(phase);
 }
 
+export function resumeFingerFluidBenchAfterWitness() {
+  if (!fingerFluidBenchSolver?.available || fingerFluidBenchAnimationFrame) return;
+  fingerFluidBenchRunning = true;
+  drawFingerFluidBenchFrame.lastNow = performance.now() - 16.7;
+  fingerFluidBenchAnimationFrame = requestAnimationFrame(drawFingerFluidBenchFrame);
+}
+
 export function advanceFingerFluidBenchToStepForWitness(targetStep) {
   if (!fingerFluidBenchSolver?.available) {
     throw new Error('Finger Fluid solver unavailable for exact-step witness advance');
@@ -1313,6 +1522,403 @@ export function advanceFingerFluidBenchToStepForWitness(targetStep) {
     exact: endStep === targetStep,
     fixedTimeStepSeconds: KAMINOS_FINGER_FLUID_FIXED_STEP_SECONDS,
   };
+}
+
+export function drawFingerFluidBenchFrame(now = performance.now()) {
+  const canvas = document.getElementById('finger-fluid-bench-canvas');
+  const panel = document.getElementById('finger-fluid-bench-operator-panel');
+  if (!canvas || !panel || panel.hidden || !fingerFluidBenchRunning) {
+    fingerFluidBenchAnimationFrame = null;
+    return;
+  }
+  const frameStart = performance.now();
+  syncFingerFluidCompositionCamera();
+  const { width, height } = ensureFingerFluidBenchCanvasSize(canvas);
+  const t = (now - fingerFluidBenchFrameStartedAt) * 0.001;
+  if (!fingerFluidBenchSolver?.available) {
+    fingerFluidBenchAnimationFrame = requestAnimationFrame(drawFingerFluidBenchFrame);
+    return;
+  }
+  if (!fingerFluidBenchSimulationPaused) {
+    fingerFluidBenchSolver.step(KAMINOS_FINGER_FLUID_FIXED_STEP_SECONDS);
+    const submittedState = fingerFluidBenchSolver.getDebugState();
+    const autoPauseStep = fingerFluidBenchConfig.effectiveWitnessStartStep
+      ?? fingerFluidBenchConfig.effectiveWitnessTargetStep;
+    if (autoPauseStep !== null && submittedState.stepCount >= autoPauseStep) {
+      fingerFluidBenchSimulationPaused = true;
+    }
+  }
+  drawFingerFluidBenchFrame.lastNow = now;
+  fingerFluidBenchSolver.render({
+    width: canvas.clientWidth,
+    height: canvas.clientHeight,
+    pixelRatio: Math.min(window.devicePixelRatio || 1, 1.5),
+    rendererMode: fingerFluidBenchConfig.effectiveRendererMode,
+    opticalDebugMode: fingerFluidBenchConfig.effectiveOpticalDebugMode,
+    opticalLightingMode: fingerFluidBenchConfig.requestedOpticalLightingMode,
+    opticalFootprintMode: fingerFluidBenchConfig.requestedOpticalFootprintMode,
+    transmissionFootprintMode: fingerFluidBenchConfig.requestedTransmissionFootprintMode,
+    bodyTransportMode: fingerFluidBenchConfig.requestedBodyTransportMode,
+    interfaceFrequencyMode: fingerFluidBenchConfig.requestedInterfaceFrequencyMode,
+    ...fingerFluidBenchCamera,
+  });
+  const gpuState = applyFingerFluidAnalyticCarrierRuntimeEvidence(
+    fingerFluidBenchSolver.getDebugState(),
+  );
+  // The pyro composition source moves with the fire volume's steps; a page without fire has no volume.
+  if (volumePrototype) advanceFingerFluidPyroCompositionSource(volumePrototype.debugState().simStepCount);
+  gpuState.requestedColorMode = fingerFluidBenchConfig.requestedColorMode;
+  gpuState.effectiveColorMode = gpuState.colorMode;
+  gpuState.requestedTruthScene = fingerFluidBenchConfig.requestedTruthScene;
+  gpuState.effectiveTruthScene = gpuState.truthScene;
+  gpuState.requestedRendererMode = fingerFluidBenchConfig.requestedRendererMode;
+  gpuState.requestedOpticalDebugMode = fingerFluidBenchConfig.requestedOpticalDebugMode;
+  gpuState.effectiveOpticalDebugMode = gpuState.opticalDebugMode;
+  gpuState.requestedOpticalLightingMode = fingerFluidBenchConfig.requestedOpticalLightingMode;
+  gpuState.requestedOpticalFootprintMode = fingerFluidBenchConfig.requestedOpticalFootprintMode;
+  gpuState.requestedTransmissionFootprintMode = fingerFluidBenchConfig.requestedTransmissionFootprintMode;
+  gpuState.requestedBodyTransportMode = fingerFluidBenchConfig.requestedBodyTransportMode;
+  gpuState.requestedInterfaceFrequencyMode = fingerFluidBenchConfig.requestedInterfaceFrequencyMode;
+  gpuState.requestedParticleShiftStrength = fingerFluidBenchConfig.requestedParticleShiftStrength;
+  gpuState.effectiveParticleShiftStrength = gpuState.particleShiftStrength;
+  gpuState.requestedSupportFriction = fingerFluidBenchConfig.requestedSupportFriction;
+  gpuState.effectiveSupportFriction = gpuState.supportFriction;
+  gpuState.requestedChemistryDiffusion = fingerFluidBenchConfig.requestedChemistryDiffusion;
+  gpuState.effectiveChemistryDiffusion = gpuState.chemistryDiffusion;
+  gpuState.requestedCapillaryStrength = fingerFluidBenchConfig.requestedCapillaryStrength;
+  gpuState.effectiveCapillaryStrength = gpuState.capillaryStrength;
+  gpuState.requestedThinSheetVorticityAttenuation = fingerFluidBenchConfig.requestedThinSheetVorticityAttenuation;
+  gpuState.effectiveThinSheetVorticityAttenuation = gpuState.thinSheetVorticityAttenuation;
+  gpuState.requestedFreeFlightViscosityBoost = fingerFluidBenchConfig.requestedFreeFlightViscosityBoost;
+  gpuState.effectiveFreeFlightViscosityBoost = gpuState.freeFlightViscosityBoost;
+  gpuState.requestedParticleCount = fingerFluidBenchConfig.requestedParticleCount;
+  gpuState.effectiveParticleCount = gpuState.particleCount;
+  gpuState.requestedPressureIterations = fingerFluidBenchConfig.requestedPressureIterations;
+  gpuState.effectivePressureIterations = fingerFluidBenchConfig.effectivePressureIterations;
+  gpuState.requestedUnsupportedSheetStrength = fingerFluidBenchConfig.requestedUnsupportedSheetStrength;
+  gpuState.effectiveUnsupportedSheetStrength = fingerFluidBenchConfig.effectiveUnsupportedSheetStrength;
+  gpuState.requestedMaxFluidSpeed = fingerFluidBenchConfig.requestedMaxFluidSpeed;
+  gpuState.effectiveMaxFluidSpeed = gpuState.maxFluidSpeed;
+  gpuState.requestedAdaptiveDensity = fingerFluidBenchConfig.requestedAdaptiveDensity;
+  gpuState.effectiveAdaptiveDensity = gpuState.adaptiveDensity;
+  gpuState.requestedDensityCellRejection = fingerFluidBenchConfig.requestedDensityCellRejection;
+  gpuState.effectiveDensityCellRejection = gpuState.densityCellRejection;
+  gpuState.densityCellRejectionBypassReason = fingerFluidBenchConfig.densityCellRejectionBypassReason;
+  gpuState.requestedUniformVolumeDensityKernel = fingerFluidBenchConfig.requestedUniformVolumeDensityKernel;
+  gpuState.effectiveUniformVolumeDensityKernel = gpuState.uniformVolumeDensityKernel;
+  gpuState.uniformVolumeDensityKernelBypassReason = fingerFluidBenchConfig.uniformVolumeDensityKernelBypassReason;
+  gpuState.requestedWitnessTargetStep = fingerFluidBenchConfig.requestedWitnessTargetStep;
+  gpuState.effectiveWitnessTargetStep = fingerFluidBenchConfig.effectiveWitnessTargetStep;
+  gpuState.requestedWitnessStartStep = fingerFluidBenchConfig.requestedWitnessStartStep;
+  gpuState.effectiveWitnessStartStep = fingerFluidBenchConfig.effectiveWitnessStartStep;
+  gpuState.witnessStartAutoPaused = fingerFluidBenchConfig.effectiveWitnessStartStep !== null
+    && fingerFluidBenchSimulationPaused
+    && gpuState.stepCount === fingerFluidBenchConfig.effectiveWitnessStartStep;
+  gpuState.witnessTargetAutoPaused = fingerFluidBenchConfig.effectiveWitnessTargetStep !== null
+    && fingerFluidBenchSimulationPaused
+    && gpuState.stepCount === fingerFluidBenchConfig.effectiveWitnessTargetStep;
+  gpuState.pulseControlReadout = fingerFluidBenchConfig.effectiveInletCutoffStep !== null
+    || fingerFluidBenchConfig.effectiveWitnessTargetStep !== null
+    ? createFingerFluidPulseControlReadout({
+        stepCount: gpuState.stepCount,
+        inletCutoffStep: fingerFluidBenchConfig.effectiveInletCutoffStep,
+        witnessTargetStep: fingerFluidBenchConfig.effectiveWitnessTargetStep,
+        paused: fingerFluidBenchSimulationPaused,
+      })
+    : null;
+  gpuState.oracleCockpitAdapterSchema = fingerFluidBenchConfig.oracleCockpitRequested ? FINGER_FLUID_ORACLE_COCKPIT_ADAPTER.schema : null;
+  if (fingerFluidBenchConfig.oracleCockpitRequested) {
+    gpuState.requestedOracleCockpitConfig = fingerFluidBenchConfig.oracleCockpitRequested;
+  }
+  gpuState.timeIntegrationContract = KAMINOS_FINGER_FLUID_BENCH_TIME_INTEGRATION_CONTRACT;
+  gpuState.fixedTimeStepSeconds = KAMINOS_FINGER_FLUID_FIXED_STEP_SECONDS;
+  fingerFluidBenchLastFrameMs = performance.now() - frameStart;
+  fingerFluidBenchState = createFingerFluidBenchState({
+    status: 'running',
+    viewport: { width, height },
+    timeSeconds: gpuState.stepCount * KAMINOS_FINGER_FLUID_FIXED_STEP_SECONDS,
+    basinFillRatio: 0.44,
+    activeRatio: 0.34,
+    frameTimeMsEstimate: fingerFluidBenchLastFrameMs,
+    solverBackend: gpuState.solver_backend,
+    renderBackend: gpuState.render_backend,
+    rendererIdentity: gpuState.effectiveRenderer,
+    requestedRendererMode: gpuState.requestedRendererMode,
+    effectiveRendererMode: gpuState.effectiveRendererMode,
+    requestedRenderer: gpuState.requestedRenderer,
+    effectiveRenderer: gpuState.effectiveRenderer,
+    rendererFallbackReason: gpuState.fallbackReason,
+    requestedOpticalLightingMode: gpuState.requestedOpticalLightingMode,
+    effectiveOpticalLightingMode: gpuState.effectiveOpticalLightingMode,
+    requestedOpticalLightingRoute: gpuState.requestedOpticalLightingRoute,
+    effectiveOpticalLightingRoute: gpuState.effectiveOpticalLightingRoute,
+    opticalLightingFallbackReason: gpuState.opticalLightingFallbackReason,
+    requestedOpticalFootprintMode: gpuState.requestedOpticalFootprintMode,
+    effectiveOpticalFootprintMode: gpuState.effectiveOpticalFootprintMode,
+    requestedOpticalFootprintRoute: gpuState.requestedOpticalFootprintRoute,
+    effectiveOpticalFootprintRoute: gpuState.effectiveOpticalFootprintRoute,
+    opticalFootprintFallbackReason: gpuState.opticalFootprintFallbackReason,
+    requestedTransmissionFootprintMode: gpuState.requestedTransmissionFootprintMode,
+    effectiveTransmissionFootprintMode: gpuState.effectiveTransmissionFootprintMode,
+    requestedTransmissionFootprintRoute: gpuState.requestedTransmissionFootprintRoute,
+    effectiveTransmissionFootprintRoute: gpuState.effectiveTransmissionFootprintRoute,
+    transmissionFootprintFallbackReason: gpuState.transmissionFootprintFallbackReason,
+    requestedBodyTransportMode: gpuState.requestedBodyTransportMode,
+    effectiveBodyTransportMode: gpuState.effectiveBodyTransportMode,
+    requestedBodyTransportRoute: gpuState.requestedBodyTransportRoute,
+    effectiveBodyTransportRoute: gpuState.effectiveBodyTransportRoute,
+    bodyTransportFallbackReason: gpuState.bodyTransportFallbackReason,
+    requestedInterfaceFrequencyMode: gpuState.requestedInterfaceFrequencyMode,
+    effectiveInterfaceFrequencyMode: gpuState.effectiveInterfaceFrequencyMode,
+    requestedInterfaceFrequencyRoute: gpuState.requestedInterfaceFrequencyRoute,
+    effectiveInterfaceFrequencyRoute: gpuState.effectiveInterfaceFrequencyRoute,
+    interfaceFrequencyFallbackReason: gpuState.interfaceFrequencyFallbackReason,
+    rendererSurface: gpuState.effectiveRendererMode === 'sphere_debug'
+      ? 'direct_webgpu_particle_sphere_billboards_debug_in_kaminos_viewport'
+      : gpuState.effectiveRendererMode === 'screen_space_refraction'
+        ? 'screen_space_scene_color_snell_fresnel_beer_lambert_refraction'
+        : 'screen_space_particle_depth_optical_thickness_smooth_normals_fresnel_absorption',
+    particleCount: gpuState.particleCount,
+    gridDimensions: gpuState.gridDimensions,
+    neighborGridContract: gpuState.neighborGridContract,
+    densityContract: gpuState.densityContract,
+    boundaryPressureContract: gpuState.boundaryPressureContract,
+    supportFrictionContract: gpuState.supportFrictionContract,
+    supportFriction: gpuState.supportFriction,
+    energyLedgerContract: gpuState.energyLedgerContract,
+    energyDiagnostics: gpuState.energyDiagnostics,
+    energyLedger: gpuState.energyLedger,
+    vorticityConfinementContract: gpuState.vorticityConfinementContract,
+    freeSurfaceContract: gpuState.freeSurfaceContract,
+    restStateContract: gpuState.restStateContract,
+    supportTransportContract: gpuState.supportTransportContract,
+    topologyContract: gpuState.topologyContract,
+    particleShiftContract: gpuState.particleShiftContract,
+    particleShiftStrength: gpuState.particleShiftStrength,
+    particleShiftPassCount: gpuState.particleShiftPassCount,
+    chemistryContract: gpuState.chemistryContract,
+    chemistryDiffusion: gpuState.chemistryDiffusion,
+    chemistryDiffusionPassCount: gpuState.chemistryDiffusionPassCount,
+    waterfallContinuityContract: gpuState.waterfallContinuityContract,
+    capillaryStrength: gpuState.capillaryStrength,
+    thinSheetVorticityAttenuation: gpuState.thinSheetVorticityAttenuation,
+    freeFlightViscosityBoost: gpuState.freeFlightViscosityBoost,
+    unsupportedSheetContract: gpuState.unsupportedSheetContract,
+    unsupportedSheetStrength: gpuState.unsupportedSheetStrength,
+    sheetSupportPassCount: gpuState.sheetSupportPassCount,
+    colorMode: gpuState.colorMode,
+    config: fingerFluidBenchConfig,
+    playgroundContract: gpuState.playgroundContract,
+    interfaceCarrierSchema: gpuState.interfaceCarrierSchema,
+    obstacleContract: gpuState.obstacleContract,
+    stepCount: gpuState.stepCount,
+    linkedCellGridBuildCount: gpuState.linkedCellGridBuildCount,
+    densityIterationCount: gpuState.densityIterationCount,
+    vorticityPassCount: gpuState.vorticityPassCount,
+    postProjectionGridRefreshCount: gpuState.postProjectionGridRefreshCount,
+    freeSurfaceClassificationPassCount: gpuState.freeSurfaceClassificationPassCount,
+    surfaceCohesionPassCount: gpuState.surfaceCohesionPassCount,
+    interfaceCompactionPassCount: gpuState.interfaceCompactionPassCount,
+    directRenderFrameCount: gpuState.directRenderFrameCount,
+    sphereDebugRenderFrameCount: gpuState.sphereDebugRenderFrameCount,
+    screenSpaceSurfaceRenderFrameCount: gpuState.screenSpaceSurfaceRenderFrameCount,
+    screenSpaceRefractionRenderFrameCount: gpuState.screenSpaceRefractionRenderFrameCount,
+    requestedOpticalDebugMode: gpuState.requestedOpticalDebugMode,
+    effectiveOpticalDebugMode: gpuState.effectiveOpticalDebugMode,
+    opticalTransportRoute: gpuState.opticalTransportRoute,
+    supportGeometryCount: gpuState.playground?.supportGeometryCount,
+    playground: gpuState.playground,
+    playgroundZoneDiagnostics: gpuState.playgroundZoneDiagnostics,
+    laminarInletDiagnostics: gpuState.laminarInletDiagnostics,
+    waterfallContinuityDiagnostics: gpuState.waterfallContinuityDiagnostics,
+    interfaceCarrier: gpuState.interfaceCarrier,
+    activeExtent3d: gpuState.diagnostics?.activeExtent3d || null,
+  });
+  fingerFluidBenchState.runtime = gpuState;
+  updateFingerFluidBenchReadout();
+  fingerFluidBenchAnimationFrame = requestAnimationFrame(drawFingerFluidBenchFrame);
+}
+
+export async function startFingerFluidBench() {
+  fingerFluidBenchRunning = true;
+  if (!fingerFluidBenchSolverPromise) {
+    const canvas = document.getElementById('finger-fluid-bench-canvas');
+    try {
+      fingerFluidBenchConfig = fingerFluidBenchConfigFromRoute();
+      if (fingerFluidBenchConfig.effectiveTruthScene === 'laminar_inlets') {
+        fingerFluidBenchCamera = { yaw: -0.46, pitch: 0.38, distance: 5.35, target: [0, -0.28, -0.72] };
+      }
+      if (fingerFluidBenchConfig.effectiveTruthScene === 'waterfall_resolution_oracle') {
+        const camera = fingerFluidBenchConfig.waterfallOracleConfig.camera;
+        fingerFluidBenchCamera = { ...camera, target: [...camera.target] };
+      }
+      if (fingerFluidBenchConfig.effectiveTruthScene === 'live_hand_inlets') {
+        const camera = KAMINOS_FINGER_FLUID_LIVE_INLET_WITNESS_CAMERA;
+        fingerFluidBenchCamera = { ...camera, target: [...camera.target] };
+      }
+      if (fingerFluidBenchConfig.oracleCockpitRequested) {
+        fingerFluidBenchSimulationPaused = fingerFluidBenchConfig.oracleCockpitRequested.paused;
+        if (fingerFluidBenchConfig.oracleCockpitRequested.fixedCamera) {
+          const camera = FINGER_FLUID_ORACLE_COCKPIT_ADAPTER.presets[fingerFluidBenchConfig.effectiveWaterfallOraclePreset].camera;
+          fingerFluidBenchCamera = { ...camera, target: [...camera.target] };
+        }
+      }
+    } catch (error) {
+      const rejectedParams = new URLSearchParams(window.location.search);
+      const rejectedOpticalLightingMode = rejectedParams.get('finger_fluid_optical_lighting') || 'transport_only';
+      const rejectedOpticalFootprintMode = rejectedParams.get('finger_fluid_optical_footprint') || 'resolved_detail';
+      const rejectedTransmissionFootprintMode = rejectedParams.get('finger_fluid_transmission_footprint') || 'resolved_exit';
+      const rejectedBodyTransportMode = rejectedParams.get('finger_fluid_body_transport') || 'geometric_slab';
+      const rejectedInterfaceFrequencyMode = rejectedParams.get('finger_fluid_interface_frequency') || 'coupled_detail';
+      const rejectedOpticalLightingRoute = {
+        transport_only: 'wgsl-liquid-transport-only-lighting-v0',
+        bounded_ggx: 'wgsl-liquid-bounded-ggx-lighting-v0',
+        legacy_shading: 'wgsl-liquid-legacy-shading-v0',
+      }[rejectedOpticalLightingMode] || `unsupported-optical-lighting-mode:${rejectedOpticalLightingMode}`;
+      const rejectedOpticalFootprintRoute = {
+        resolved_detail: 'wgsl-liquid-resolved-detail-reflection-footprint-v0',
+        variance_filtered: 'wgsl-liquid-dense-variance-filtered-reflection-footprint-v0',
+      }[rejectedOpticalFootprintMode] || `unsupported-optical-footprint-mode:${rejectedOpticalFootprintMode}`;
+      const rejectedTransmissionFootprintRoute = {
+        resolved_exit: 'wgsl-liquid-resolved-exit-transmission-footprint-v0',
+        dense_exit_filtered: 'wgsl-liquid-dense-variance-filtered-exit-transmission-footprint-v0',
+      }[rejectedTransmissionFootprintMode] || `unsupported-transmission-footprint-mode:${rejectedTransmissionFootprintMode}`;
+      const rejectedBodyTransportRoute = {
+        geometric_slab: 'wgsl-liquid-geometric-slab-body-transport-v0',
+        robust_dense_body: 'wgsl-liquid-robust-dense-body-transport-v1',
+      }[rejectedBodyTransportMode] || `unsupported-body-transport-mode:${rejectedBodyTransportMode}`;
+      const rejectedInterfaceFrequencyRoute = {
+        coupled_detail: 'wgsl-liquid-coupled-detail-interface-frequency-v0',
+        macro_micro_separated: 'wgsl-liquid-macro-micro-interface-frequency-v1',
+      }[rejectedInterfaceFrequencyMode] || `unsupported-interface-frequency-mode:${rejectedInterfaceFrequencyMode}`;
+      fingerFluidBenchState = createFingerFluidBenchState({
+        status: 'error',
+        solverBackend: 'config_rejected',
+        renderBackend: 'config_rejected',
+        requestedOpticalLightingMode: rejectedOpticalLightingMode,
+        effectiveOpticalLightingMode: 'config_rejected',
+        requestedOpticalLightingRoute: rejectedOpticalLightingRoute,
+        effectiveOpticalLightingRoute: 'not-executed-config-rejected-v0',
+        opticalLightingFallbackReason: `config_rejected:${error.message || String(error)}`,
+        requestedOpticalFootprintMode: rejectedOpticalFootprintMode,
+        effectiveOpticalFootprintMode: 'config_rejected',
+        requestedOpticalFootprintRoute: rejectedOpticalFootprintRoute,
+        effectiveOpticalFootprintRoute: 'not-executed-config-rejected-v0',
+        opticalFootprintFallbackReason: `config_rejected:${error.message || String(error)}`,
+        requestedTransmissionFootprintMode: rejectedTransmissionFootprintMode,
+        effectiveTransmissionFootprintMode: 'config_rejected',
+        requestedTransmissionFootprintRoute: rejectedTransmissionFootprintRoute,
+        effectiveTransmissionFootprintRoute: 'not-executed-config-rejected-v0',
+        transmissionFootprintFallbackReason: `config_rejected:${error.message || String(error)}`,
+        requestedBodyTransportMode: rejectedBodyTransportMode,
+        effectiveBodyTransportMode: 'config_rejected',
+        requestedBodyTransportRoute: rejectedBodyTransportRoute,
+        effectiveBodyTransportRoute: 'not-executed-config-rejected-v0',
+        bodyTransportFallbackReason: `config_rejected:${error.message || String(error)}`,
+        requestedInterfaceFrequencyMode: rejectedInterfaceFrequencyMode,
+        effectiveInterfaceFrequencyMode: 'config_rejected',
+        requestedInterfaceFrequencyRoute: rejectedInterfaceFrequencyRoute,
+        effectiveInterfaceFrequencyRoute: 'not-executed-config-rejected-v0',
+        interfaceFrequencyFallbackReason: `config_rejected:${error.message || String(error)}`,
+        downgrades: [`finger_fluid_route_config_rejected:${error.message || String(error)}`],
+      });
+      fingerFluidBenchState.runtime = { available: false, configError: error.message || String(error) };
+      updateFingerFluidBenchReadout();
+      return;
+    }
+    fingerFluidBenchState = createFingerFluidBenchState({ status: 'loading', solverBackend: 'loading', renderBackend: 'loading' });
+    updateFingerFluidBenchReadout();
+    fingerFluidBenchSolverPromise = createWebGPUFingerFluidSolver({
+      canvas,
+      particleCount: fingerFluidBenchConfig.effectiveParticleCount,
+      fixedVolumeReferenceParticleCount: fingerFluidBenchConfig.requestedFixedVolumeReferenceParticleCount,
+      densityIterations: fingerFluidBenchConfig.effectivePressureIterations,
+      densityCellRejection: fingerFluidBenchConfig.effectiveDensityCellRejection,
+      uniformVolumeDensityKernel: fingerFluidBenchConfig.effectiveUniformVolumeDensityKernel,
+      energyDiagnosticsMode: fingerFluidBenchConfig.effectiveEnergyDiagnosticsMode,
+      substeps: 1,
+      truthScene: fingerFluidBenchConfig.effectiveTruthScene,
+      colorMode: fingerFluidBenchConfig.effectiveColorMode,
+      rendererMode: fingerFluidBenchConfig.effectiveRendererMode,
+      opticalDebugMode: fingerFluidBenchConfig.effectiveOpticalDebugMode,
+      opticalLightingMode: fingerFluidBenchConfig.effectiveOpticalLightingMode,
+      opticalFootprintMode: fingerFluidBenchConfig.effectiveOpticalFootprintMode,
+      transmissionFootprintMode: fingerFluidBenchConfig.effectiveTransmissionFootprintMode,
+      bodyTransportMode: fingerFluidBenchConfig.effectiveBodyTransportMode,
+      interfaceFrequencyMode: fingerFluidBenchConfig.effectiveInterfaceFrequencyMode,
+      particleShiftStrength: fingerFluidBenchConfig.effectiveParticleShiftStrength,
+      supportFriction: fingerFluidBenchConfig.effectiveSupportFriction,
+      chemistryDiffusion: fingerFluidBenchConfig.effectiveChemistryDiffusion,
+      capillaryStrength: fingerFluidBenchConfig.effectiveCapillaryStrength,
+      thinSheetVorticityAttenuation: fingerFluidBenchConfig.effectiveThinSheetVorticityAttenuation,
+      freeFlightViscosityBoost: fingerFluidBenchConfig.effectiveFreeFlightViscosityBoost,
+      unsupportedSheetStrength: fingerFluidBenchConfig.effectiveUnsupportedSheetStrength,
+      maxFluidSpeed: fingerFluidBenchConfig.effectiveMaxFluidSpeed,
+      adaptiveDensity: fingerFluidBenchConfig.effectiveAdaptiveDensity,
+      inletCutoffStep: fingerFluidBenchConfig.effectiveInletCutoffStep,
+      waterfallOraclePreset: fingerFluidBenchConfig.effectiveWaterfallOraclePreset,
+      liveInletPacket: fingerFluidBenchConfig.effectiveAnalyticCarrierMode !== 'not_requested'
+        ? FINGER_FLUID_ANALYTIC_CARRIER_SMOKE_PACKET
+        : null,
+      transparentBackground: fingerFluidPyroCompositionRequested(),
+    });
+    fingerFluidBenchSolver = await fingerFluidBenchSolverPromise;
+    if (!fingerFluidBenchSolver.available) {
+      fingerFluidBenchState = createFingerFluidBenchState({
+        status: 'error',
+        solverBackend: fingerFluidBenchSolver.solver_backend,
+        renderBackend: fingerFluidBenchSolver.render_backend,
+        downgrades: [`webgpu_solver_unavailable_no_fallback_accepted:${fingerFluidBenchSolver.reason}`],
+      });
+      fingerFluidBenchState.runtime = {
+        available: false,
+        reason: fingerFluidBenchSolver.reason,
+        requestedParticleCount: fingerFluidBenchSolver.requestedParticleCount
+          ?? fingerFluidBenchConfig.requestedParticleCount,
+        effectiveParticleCount: fingerFluidBenchSolver.effectiveParticleCount ?? null,
+        particleAllocationCapacity: fingerFluidBenchSolver.particleAllocationCapacity || null,
+        particleAllocationPreflight: fingerFluidBenchSolver.particleAllocationPreflight || null,
+      };
+      updateFingerFluidBenchReadout();
+      return;
+    }
+    try {
+      configureFingerFluidAnalyticCarrierSmoke();
+    } catch (error) {
+      fingerFluidBenchRunning = false;
+      fingerFluidBenchAnalyticCarrierState = {
+        schema: 'kaminos.finger-fluid.analytic-carrier-browser-route.v1',
+        requestedMode: fingerFluidBenchConfig.effectiveAnalyticCarrierMode,
+        effectiveMode: 'failed_before_primary_output',
+        requestedRoute: fingerFluidBenchConfig.effectiveAnalyticCarrierMode,
+        effectiveRoute: null,
+        fallbackRoute: null,
+        status: 'failed_before_primary_output',
+        primaryOutputWritten: false,
+        failurePhase: error?.report?.phase || 'carrier-browser-admission',
+        lastTrustworthyEvidence: error?.report?.lastTrustworthyEvidence
+          || 'solver-source-published-carrier-not-admitted',
+        error: error?.message || String(error),
+      };
+      fingerFluidBenchState = createFingerFluidBenchState({
+        status: 'error',
+        solverBackend: fingerFluidBenchSolver.solver_backend,
+        renderBackend: fingerFluidBenchSolver.render_backend,
+        downgrades: [`analytic_carrier_admission_failed_no_fallback:${error?.message || String(error)}`],
+      });
+      fingerFluidBenchState.runtime = applyFingerFluidAnalyticCarrierRuntimeEvidence(
+        fingerFluidBenchSolver.getDebugState(),
+      );
+      updateFingerFluidBenchReadout();
+      return;
+    }
+  }
+  await activateFingerFluidPyroComposition();
+  if (!fingerFluidBenchAnimationFrame && fingerFluidBenchRunning) {
+    fingerFluidBenchFrameStartedAt = performance.now();
+    drawFingerFluidBenchFrame.lastNow = performance.now() - 16.7;
+    fingerFluidBenchAnimationFrame = requestAnimationFrame(drawFingerFluidBenchFrame);
+  }
 }
 
 export function stopFingerFluidBench() {

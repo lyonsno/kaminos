@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import * as fingerFluidBench from '../src/page/finger-fluid-bench.mjs';
+import { VOLUME_SCENE_PRESETS } from '../src/volume-builtin-presets.mjs';
+import { publishStage, setVolumePrototype } from '../src/workbench-state/stage.mjs';
+import { startBench } from './fixtures/finger-fluid-bench-runtime.mjs';
 
 const consumerUrl = new URL('../src/liquid-fire-contact-consumer.mjs', import.meta.url);
 const coreUrl = new URL('../src/volume-core.js', import.meta.url);
@@ -243,26 +246,74 @@ assert.match(volumeSource, /setLiquidFireContactDescriptor\(descriptor/, 'Pyro e
 assert.match(volumeSource, /encodeSim\(encoder\);[\s\S]*encodeLiquidFireContactTransfer\(encoder\);[\s\S]*prepareSharedSceneConsumers\(encoder\)/, 'liquid transfer is ordered after simulation and before current render preparation');
 assert.match(volumeSource, /setPipeline\(gpuPipelines.resolve\(liquidFireContactApplyPipeline\)\)[\s\S]*dispatchWorkgroups\(Math\.ceil\(gridCellCount\(gridSize\) \/ 64\)\)[\s\S]*setPipeline\(gpuPipelines.resolve\(liquidFireContactFinalizePipeline\)\)[\s\S]*dispatchWorkgroups\(1\)/, 'a separate one-thread finalize dispatch runs after every apply workgroup');
 assert.match(volumeSource, /device\s*!==\s*descriptor\.device[\s\S]*same GPUDevice/, 'Pyro rejects a descriptor from another device');
-assert.match(indexSource, /finger_fluid_pyro_composition/, 'the composition route is explicit and inspectable');
 assert.match(indexSource, /transparentCanvas:\s*fingerFluidPyroCompositionRequested\(\)/, 'composition route requests transparent Pyro output explicitly');
-assert.match(indexSource, /getLiquidFireContactDescriptor\(\)/, 'the route binds the live solver-owned sparse descriptor');
-assert.match(indexSource, /volumePrototype\.setLiquidFireContactDescriptor/, 'the route hands the descriptor to the real Pyro simulator');
-assert.match(indexSource, /flameFeature\.setActive\(true\)/, 'the route runs the Pyro simulator for visual smoke');
-const compositionActivationSource = indexSource.match(/async function activateFingerFluidPyroComposition\(\)[\s\S]*?\n}\n/)?.[0] || '';
-assert.match(compositionActivationSource, /volumeScene:\s*'tall_plume'/, 'composition requests the only currently valid Pyro fire preset');
-assert.match(compositionActivationSource, /\.\.\.VOLUME_SCENE_PRESETS\.flame/, 'composition installs the complete canonical tall-plume preset instead of retaining stale compact-plume controls');
-assert.match(compositionActivationSource, /resolution:\s*96[\s\S]*renderScale:\s*0\.85/, 'composition keeps its proven shared-scene resolution and render budget instead of importing the standalone 160-cubed basin cost');
-assert.match(compositionActivationSource, /fireRenderMode:\s*'stock'/, 'composition bypasses the topology-shell diagnostic and renders the actual tall-plume fire field');
-assert.doesNotMatch(compositionActivationSource, /bonfire_plume/, 'composition cannot silently retain the invalid bonfire preset');
-assert.match(indexSource, /requestedVolumeScene:\s*'tall_plume'/, 'composition state records the requested fire preset');
-assert.match(indexSource, /effectiveVolumeScene:\s*volumePrototype\.debugState\(\)\.volumeScene/, 'composition state records the effective simulator preset');
-assert.match(indexSource, /requestedRenderComposition:\s*'raymarch-only-v0'/, 'composition state records the non-double-counted renderer composition');
-assert.match(indexSource, /installFingerFluidCompositionCameraControls\(panel\)/, 'camera controls bind to the top-level composition surface instead of the occluded liquid canvas');
 assert.match(indexSource, /#finger-fluid-bench-operator-panel\[data-pyro-composition="active"\] #kaminos-volume-canvas\.active\s*\{[^}]*pointer-events:\s*auto;/, 'the visible Pyro composition canvas is the physical browser hit target');
-assert.equal(fingerFluidBench.fingerFluidCompositionCameraState().controls, 'composition-camera-orbit-wheel-zoom-v0', 'camera evidence names the effective orbit and wheel-zoom contract');
-assert.match(indexSource, /fingerFluidBenchCamera\.yaw\s*-=/, 'composition pointer drag changes camera yaw');
-assert.match(indexSource, /fingerFluidBenchCamera\.pitch\s*=\s*Math\.max/, 'composition pointer drag changes camera pitch');
-assert.match(indexSource, /fingerFluidBenchCamera\.distance\s*=\s*Math\.max/, 'composition wheel input changes bounded camera distance');
+{
+  // The composition itself, started against a stand-in liquid solver, Pyro simulator and camera that record what they are given.
+  const { FINGER_FLUID_PYRO_SOURCE_DRY_POSITION: dry, FINGER_FLUID_PYRO_SOURCE_WET_POSITION: wet, FINGER_FLUID_PYRO_SOURCE_MOTION_START_STEP, FINGER_FLUID_PYRO_SOURCE_MOTION_END_STEP } = fingerFluidBench;
+  const descriptor = { schema: 'stand-in.descriptor' };
+  const given = { descriptors: [], primitives: [], transfers: [], controls: [], moves: [], flameActive: [] };
+  let simStepCount = 0;
+  setVolumePrototype({
+    setLiquidFireContactDescriptor(value) { given.descriptors.push(value); return { schema: 'stand-in.binding', sameDevice: true, receiverTransformId: 'stand-in' }; },
+    canvasElement: () => ({ id: 'kaminos-volume-canvas', dataset: {} }),
+    setVolumePrimitives(value) { given.primitives.push(value); },
+    setLiquidFireContactTransferEnabled(...value) { given.transfers.push(value); },
+    setLiquidFireSourcePilotEnabled: enabled => ({ enabled }),
+    setControls(value) { given.controls.push(value); },
+    updateVolumePrimitiveTransform(id, { position }) { given.moves.push(position); return { id, transform: { position } }; },
+    debugState: () => ({ volumeScene: 'the scene that runs', simStepCount }),
+  });
+  const vector = () => ({ set(...value) { this.value = value; } });
+  publishStage({
+    flameFeature: { setActive: async active => { given.flameActive.push(active); } },
+    camera: { position: vector(), up: vector(), updateProjectionMatrix() {} },
+    controls: { target: vector(), update() {} },
+  });
+  const solver = { getLiquidFireContactDescriptor: () => descriptor };
+  await startBench('', { solver });
+  assert.deepEqual(given.descriptors, [], 'the composition route is explicit and inspectable');
+  const { bench, draw, element } = await startBench('finger_fluid_pyro_composition=1', { solver });
+  const state = () => bench.fingerFluidPyroCompositionState;
+  assert.equal(given.descriptors.length, 1, 'the route hands the descriptor to the real Pyro simulator');
+  assert.equal(given.descriptors[0], descriptor, 'the route binds the live solver-owned sparse descriptor');
+  assert.deepEqual(given.flameActive, [true], 'the route runs the Pyro simulator for visual smoke');
+  const [controls] = given.controls;
+  assert.equal(controls.volumeScene, 'tall_plume', 'composition requests the only currently valid Pyro fire preset');
+  assert.deepEqual(controls, { ...VOLUME_SCENE_PRESETS.flame, volumeScene: 'tall_plume', resolution: 96, renderScale: 0.85, fireRenderMode: 'stock', quenchVapor: 0 }, 'composition installs the complete canonical tall-plume preset instead of retaining stale compact-plume controls');
+  assert.deepEqual([controls.resolution, controls.renderScale], [96, 0.85], 'composition keeps its proven shared-scene resolution and render budget instead of importing the standalone 160-cubed basin cost');
+  assert.equal(controls.fireRenderMode, 'stock', 'composition bypasses the topology-shell diagnostic and renders the actual tall-plume fire field');
+  assert.equal(state().requestedVolumeScene, 'tall_plume', 'composition state records the requested fire preset');
+  assert.equal(state().effectiveVolumeScene, 'the scene that runs', 'composition state records the effective simulator preset');
+  assert.equal(state().requestedRenderComposition, 'raymarch-only-v0', 'composition state records the non-double-counted renderer composition');
+  assert.equal(state().sourceWetPositionProvenance, fingerFluidBench.FINGER_FLUID_PYRO_SOURCE_WET_POSITION_PROVENANCE, 'composition state exposes the effective wet endpoint provenance to the witness');
+  assert.deepEqual(given.transfers, [[true, { reason: 'physical-contact-from-start' }]], 'composition enables physical transfer from startup');
+
+  const [[source]] = given.primitives;
+  assert.deepEqual(source.transform.position, dry, 'composition authors a downstream source position so first contact is delayed by geometry');
+  assert.deepEqual([source.simulation.sourceRadius, source.simulation.flowRate], [VOLUME_SCENE_PRESETS.flame.inputRadius, VOLUME_SCENE_PRESETS.flame.flowRate], 'downstream geometry preserves the valid tall-plume source dynamics');
+  const sourceAt = step => { simStepCount = step; draw(); return given.moves.at(-1); };
+  assert.deepEqual([sourceAt(FINGER_FLUID_PYRO_SOURCE_MOTION_START_STEP), sourceAt(FINGER_FLUID_PYRO_SOURCE_MOTION_END_STEP)], [dry, wet], 'the Pyro simulation clock drives source geometry in the same domain as flame maturity');
+  assert.equal(given.primitives.length, 1, 'the burner trajectory moves the live source without rebuilding the established Pyro field');
+  bench.setFingerFluidPyroCompositionSourcePosition([1, 2, 3]);
+  assert.deepEqual(sourceAt(FINGER_FLUID_PYRO_SOURCE_MOTION_END_STEP), [1, 2, 3], 'explicit source placement cannot be overwritten by the authored one-shot trajectory');
+  const pilot = [state().sourcePilotEnabled, bench.setFingerFluidPyroCompositionPilotEnabled(true).enabled, state().sourcePilotEnabled];
+  assert.deepEqual(pilot, [false, true, true], 'composition mirrors the live pilot receipt into its operator-facing summary authority');
+
+  const panel = element('finger-fluid-bench-operator-panel');
+  const view = bench.fingerFluidBenchCamera;
+  const before = { ...view };
+  const at = (clientX, clientY) => ({ pointerId: 1, clientX, clientY, target: { closest: () => null } });
+  panel.dispatch('pointerdown', at(0, 0));
+  panel.dispatch('pointermove', at(50, 20));
+  assert.ok(view.yaw < before.yaw, 'composition pointer drag changes camera yaw');
+  assert.ok(view.pitch > before.pitch, 'composition pointer drag changes camera pitch');
+  panel.dispatch('pointermove', at(50, 20_000));
+  assert.equal(view.pitch, 1.25, 'composition pointer drag keeps the camera pitch in bounds');
+  const wheel = deltaY => { panel.dispatch('wheel', { deltaY, preventDefault() {}, target: { closest: () => null } }); return view.distance; };
+  assert.deepEqual([wheel(1e5), wheel(-1e5)], [14, 4], 'composition wheel input changes bounded camera distance');
+  assert.equal(state().camera.controls, 'composition-camera-orbit-wheel-zoom-v0', 'camera evidence names the effective orbit and wheel-zoom contract');
+}
 assert.match(volumeSource, /setLiquidFireContactTransferEnabled\(enabled/, 'Pyro exposes an explicit liquid contact transfer gate');
 assert.match(volumeSource, /updateVolumePrimitiveTransform\(id,\s*nextTransform\)/, 'Pyro exposes a live primitive transform path for physical contact choreography');
 const livePrimitiveTransformSource = volumeSource.match(/updateVolumePrimitiveTransform\(id,\s*nextTransform\)[\s\S]*?\n\s*},\n\s*setLiquidFireContactDescriptor/)?.[0] || '';
@@ -310,30 +361,22 @@ assert.match(volumeSource, /setLiquidFireSourcePilotEnabled\(enabled\)/, 'Pyro e
 const livePilotControlSource = volumeSource.match(/setLiquidFireSourcePilotEnabled\(enabled\)[\s\S]*?\n\s*},\n\s*setLiquidFireContactTransferEnabled/)?.[0] || '';
 assert.match(livePilotControlSource, /sourcePilotEnabled\s*=\s*enabled\s*===\s*true/, 'live pilot control normalizes its policy input');
 assert.doesNotMatch(livePilotControlSource, /rebuildFluidState/, 'changing pilot policy cannot reset the established fluid or Pyro field');
-assert.match(benchModuleSource, /function setFingerFluidPyroCompositionPilotEnabled\(enabled\)[\s\S]*setLiquidFireSourcePilotEnabled\(enabled\s*===\s*true\)[\s\S]*fingerFluidPyroCompositionState\.sourcePilotEnabled\s*=\s*receipt\.enabled/, 'composition mirrors the live pilot receipt into its operator-facing summary authority');
 assert.match(indexSource, /kaminosFingerFluidPyroSetPilotEnabled\s*=\s*enabled\s*=>\s*setFingerFluidPyroCompositionPilotEnabled\(enabled\)/, 'composition exposes the state-coherent pilot policy to the dynamic witness and operator');
 assert.match(indexSource, /kaminosFingerFluidPyroSetSourcePosition\s*=\s*position\s*=>\s*setFingerFluidPyroCompositionSourcePosition\(position\)/, 'composition exposes live source placement for a dry same-field pilot recovery witness');
-assert.match(benchModuleSource, /fingerFluidPyroCompositionSourceTrajectoryEnabled\s*=\s*false/, 'explicit source placement cannot be overwritten by the authored one-shot trajectory');
 assert.match(volumeSource, /sourceCombustionResponse\s*=\s*select\(0\.028,\s*0\.020,/, 'source extinction has a visibly progressive multi-frame response horizon');
 assert.match(volumeSource, /flame\s*=\s*flame\s*\*\s*\(1\.0\s*-\s*localQuenchSuppression\s*\*\s*0\.025\)/, 'persistent wetness decays local flame without outrunning the continuous source state');
-assert.match(indexSource, /setLiquidFireContactTransferEnabled\(true,\s*\{\s*reason:\s*'physical-contact-from-start'/, 'composition enables physical transfer from startup');
 for (const compositionSource of [indexSource, benchModuleSource]) assert.doesNotMatch(compositionSource, /FINGER_FLUID_PYRO_CONTACT_DELAY_MS|FINGER_FLUID_PYRO_CONTACT_MIN_SIM_STEPS/, 'composition no longer substitutes a clock gate for physical contact timing');
 assert.equal(fingerFluidBench.FINGER_FLUID_PYRO_PRE_CONTACT_CAPTURE_MIN_SIM_STEPS, 180, 'pre-contact capture still waits for a materially established flame without delaying physical transfer');
-assert.match(compositionActivationSource, /compositionSourcePrimitive\.transform\s*=\s*\{[\s\S]*position:\s*\[[^\]]+\]/, 'composition authors a downstream source position so first contact is delayed by geometry');
 assert.equal(fingerFluidBench.FINGER_FLUID_PYRO_SOURCE_MOTION_START_STEP, 220, 'the burner remains on its dry ridge after the mature pre-contact witness threshold');
 assert.equal(fingerFluidBench.FINGER_FLUID_PYRO_SOURCE_MOTION_END_STEP, 230, 'the burner enters the liquid through a bounded continuous trajectory that is insensitive to wall-clock GPU contention');
 assert.deepEqual(fingerFluidBench.FINGER_FLUID_PYRO_SOURCE_DRY_POSITION, [0.65, -0.35, 0.51], 'the pre-contact burner stays inside the tall-plume envelope while remaining laterally separated from early liquid spray');
 assert.deepEqual(fingerFluidBench.FINGER_FLUID_PYRO_SOURCE_WET_POSITION, [0.54, -0.81, 0.29], 'the trajectory ends inside the mature stable support neighborhood observed by full-population GPU diagnostics');
 assert.equal(fingerFluidBench.FINGER_FLUID_PYRO_SOURCE_WET_POSITION_PROVENANCE, 'step-238-stable-contact-record-v0', 'the authored contact endpoint preserves the diagnostic evidence that selected it');
-assert.match(compositionActivationSource, /sourceWetPositionProvenance:\s*FINGER_FLUID_PYRO_SOURCE_WET_POSITION_PROVENANCE/, 'composition state exposes the effective wet endpoint provenance to the witness');
-assert.match(indexSource, /advanceFingerFluidPyroCompositionSource\(volumePrototype\.debugState\(\)\.simStepCount\)/, 'the Pyro simulation clock drives source geometry in the same domain as flame maturity');
-assert.match(benchModuleSource, /volumePrototype\.updateVolumePrimitiveTransform\([\s\S]*position/, 'the burner trajectory moves the live source without rebuilding the established Pyro field');
 assert.match(indexSource, /kaminosFingerFluidPyroCompositionDebugState/, 'composition exposes cheap live state without forcing a GPU readback');
 assert.match(volumeSource, /setSimulationPaused\(paused\)/, 'Pyro exposes a compute-only pause that leaves composed rendering active');
 assert.match(indexSource, /kaminosFingerFluidPyroSetSimulationPaused/, 'composition exposes an explicit render-live witness checkpoint control');
 assert.match(witnessSource, /kaminosFingerFluidPyroCompositionDebugState[\s\S]*kaminosFingerFluidPyroSetSimulationPaused\(true\)/, 'visual witness pauses Pyro compute from cheap state before the mature dry frame can be skipped');
 assert.match(witnessSource, /kaminosFingerFluidPyroSetSimulationPaused\(false\)[\s\S]*progressionDeadline/, 'visual witness resumes the unchanged simulation before waiting for physical contact');
-assert.match(compositionActivationSource, /sourceRadius:\s*VOLUME_SCENE_PRESETS\.flame\.inputRadius[\s\S]*flowRate:\s*VOLUME_SCENE_PRESETS\.flame\.flowRate/, 'downstream geometry preserves the valid tall-plume source dynamics');
 assert.match(volumeSource, /const sourceContactRadius\s*=\s*Math\.max\(0\.12,\s*sourcePrimitive\.radius \* 1\.5\)[\s\S]*sourceQuenchRadius:\s*sourceContactRadius/, 'burner contact follows source scale with only a bounded sparse-carrier support margin');
 assert.match(volumeSource, /sourceContactRadius:\s*state\.liquidFireSourceContactRadius/, 'composition witness exposes the effective physical burner neighborhood');
 assert.match(witnessSource, /sourceContactWetness[^\n]+0/, 'visual witness detects the first actual burner contact instead of waiting on a clock gate');

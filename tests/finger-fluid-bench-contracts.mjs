@@ -10,8 +10,9 @@ import {
   fingerFluidBenchConfigFromRoute,
   receiveFingerFluidBenchFeature,
   requestFingerFluidBenchDiagnostics,
-  setFingerFluidBenchSolver,
+  setFingerFluidBenchCameraForWitness,
 } from '../src/page/finger-fluid-bench.mjs';
+import { startBench } from './fixtures/finger-fluid-bench-runtime.mjs';
 
 const root = new URL('..', import.meta.url).pathname;
 const benchCorePath = join(root, 'src/finger-fluid-bench-core.js');
@@ -469,31 +470,54 @@ assert.match(indexSource, /window\.kaminosFingerFluidBenchDebugState/, 'fluid be
 {
   assert.equal(await requestFingerFluidBenchDiagnostics(), null, 'a diagnostics request before the solver exists reports nothing');
   const runtime = { diagnosticsRequestCount: 0, diagnosticsCompletionCount: 0, diagnosticsLastDurationMs: 2.5 };
-  setFingerFluidBenchSolver({
-    available: true,
-    requestDiagnostics: async () => { runtime.diagnosticsRequestCount += 1; runtime.diagnosticsCompletionCount += 1; return { stepCount: 42 }; },
-    getDebugState: () => runtime,
+  const { bench } = await startBench('', {
+    solver: {
+      requestDiagnostics: async () => { runtime.diagnosticsRequestCount += 1; runtime.diagnosticsCompletionCount += 1; return { stepCount: 42 }; },
+      getDebugState: () => runtime,
+    },
+    frames: 0,
   });
-  try {
-    assert.deepEqual(
-      await requestFingerFluidBenchDiagnostics(),
-      { diagnosticsStepCount: 42, diagnosticsRequestCount: 1, diagnosticsCompletionCount: 1, diagnosticsLastDurationMs: 2.5 },
-      'full diagnostics remain available through an explicit operator/witness request',
-    );
-  } finally {
-    setFingerFluidBenchSolver(null);
-  }
+  assert.deepEqual(
+    await bench.requestFingerFluidBenchDiagnostics(),
+    { diagnosticsStepCount: 42, diagnosticsRequestCount: 1, diagnosticsCompletionCount: 1, diagnosticsLastDurationMs: 2.5 },
+    'full diagnostics remain available through an explicit operator/witness request',
+  );
 }
 assert.match(indexSource, /window\.kaminosFingerFluidBenchRequestDiagnostics = requestFingerFluidBenchDiagnostics/, 'the explicit full-diagnostics hook is addressable from the witness surface');
 for (const benchSource of [indexSource, benchModuleSource]) assert.doesNotMatch(benchSource, /now - fingerFluidBenchDiagnosticsRequestedAt > 1800/, 'ordinary operator frames must not schedule periodic full-population readback');
 assert.match(indexSource, /createWebGPUFingerFluidSolver/, 'native bench constructs the real WebGPU fluid solver');
 assert.equal(benchRouteConfig('finger_fluid_color_mode=speed').effectiveColorMode, 'speed', 'native route accepts an explicit diagnostic color mode');
 assert.equal(benchRouteConfig('finger_fluid_renderer=sphere_debug').requestedRendererMode, 'sphere_debug', 'native route accepts an explicit renderer mode');
-assert.match(indexSource, /requestedRendererMode/, 'native debug state preserves requested renderer identity');
-assert.match(indexSource, /effectiveRendererMode/, 'native debug state preserves effective renderer identity');
+{
+  // Every mode is asked for, and the solver runs another one: the state names both.
+  const { bench } = await startBench([
+    'finger_fluid_renderer=sphere_debug', 'finger_fluid_optical_lighting=bounded_ggx', 'finger_fluid_optical_debug=thickness',
+    'finger_fluid_color_mode=speed', 'finger_fluid_particle_shift=0.5', 'finger_fluid_truth_scene=dam_break', 'finger_fluid_chemistry_diffusion=0.25',
+  ].join('&'), { solverState: {
+    effectiveRendererMode: 'screen_space_surface', effectiveOpticalLightingMode: 'transport_only', opticalDebugMode: 'composite',
+    colorMode: 'material', particleShiftStrength: 0.1, truthScene: 'playground', chemistryDiffusion: 0.05,
+  } });
+  const { runtime } = bench.fingerFluidBenchState;
+  assert.equal(runtime.requestedRendererMode, 'sphere_debug', 'native debug state preserves requested renderer identity');
+  assert.equal(runtime.effectiveRendererMode, 'screen_space_surface', 'native debug state preserves effective renderer identity');
+  assert.deepEqual([runtime.requestedOpticalLightingMode, runtime.effectiveOpticalLightingMode], ['bounded_ggx', 'transport_only'], 'native route and runtime state preserve requested/effective optical lighting identity');
+  assert.equal(runtime.requestedOpticalDebugMode, 'thickness', 'native debug state preserves requested optical debug identity');
+  assert.equal(runtime.effectiveOpticalDebugMode, 'composite', 'native debug state preserves effective optical debug identity');
+  assert.deepEqual([runtime.requestedColorMode, runtime.effectiveColorMode], ['speed', 'material'], 'native debug state preserves requested color-mode identity');
+  assert.deepEqual([runtime.requestedParticleShiftStrength, runtime.effectiveParticleShiftStrength], [0.5, 0.1], 'native debug state preserves effective particle-shift strength');
+  assert.equal(runtime.requestedTruthScene, 'dam_break', 'native debug state preserves requested fluid-truth scene identity');
+  assert.equal(runtime.effectiveTruthScene, 'playground', 'native debug state preserves effective fluid-truth scene identity');
+  assert.equal(runtime.requestedChemistryDiffusion, 0.25, 'native config records requested tracer diffusion');
+  assert.equal(runtime.effectiveChemistryDiffusion, 0.05, 'native config records effective tracer diffusion');
+}
 assert.match(benchModuleSource, /requestedRendererModeLabel[\s\S]*effectiveRendererModeLabel[\s\S]*finger-fluid-bench-renderer/, 'human-visible renderer readout names exact requested and effective modes');
 assert.match(benchModuleSource, /requestedOpticalLightingModeLabel[\s\S]*effectiveOpticalLightingModeLabel[\s\S]*finger-fluid-bench-lighting-requested[\s\S]*finger-fluid-bench-lighting-effective/, 'human-visible optical readout names exact requested and effective lighting modes');
-assert.match(indexSource, /rejectedOpticalLightingMode[\s\S]*requestedOpticalLightingMode:\s*rejectedOpticalLightingMode[\s\S]*effectiveOpticalLightingMode:\s*'config_rejected'/, 'config rejection preserves the exact unsupported request and reports no executed lighting mode');
+{
+  const { bench, solver } = await startBench('finger_fluid_optical_lighting=moonlight');
+  const { requestedOpticalLightingMode, effectiveOpticalLightingMode } = bench.fingerFluidBenchState.renderer;
+  assert.deepEqual([requestedOpticalLightingMode, effectiveOpticalLightingMode], ['moonlight', 'config_rejected'], 'config rejection preserves the exact unsupported request and reports no executed lighting mode');
+  assert.equal(solver.options, null, 'a rejected config builds no solver');
+}
 assert.match(indexSource, /finger-fluid-bench-renderer-route[\s\S]*grid-column:\s*1\s*\/\s*-1/, 'requested/effective renderer identities remain fully visible in the two-column bench readout');
 assert.equal(benchRouteConfig('finger_fluid_renderer=sphere_debug').effectiveRendererMode, 'sphere_debug', 'native route preserves the current sphere renderer as explicit debug mode');
 assert.match(benchModuleSource, /schema:\s*'kaminos\.finger-fluid\.same-state-renderer-witness\.v0'[\s\S]*supportPresentationEvidence:\s*runtime\.supportPresentationEvidence/, 'same-state renderer receipts preserve the effective analytic support presentation evidence');
@@ -504,18 +528,9 @@ assert.match(webgpuCoreSource, /\.\.\.\(lastEffectiveRendererMode === 'screen_sp
 assert.equal(benchRouteConfig('finger_fluid_renderer=screen_space_refraction').effectiveRendererMode, 'screen_space_refraction', 'native route exposes refraction as an explicit requested renderer mode');
 assert.equal(benchRouteConfig('finger_fluid_optical_debug=thickness').effectiveOpticalDebugMode, 'thickness', 'native route accepts an explicit optical sidecar debug view');
 assert.equal(benchRouteConfig('finger_fluid_optical_lighting=bounded_ggx').effectiveOpticalLightingMode, 'bounded_ggx', 'native route accepts an explicit optical lighting identity');
-assert.match(indexSource, /requestedOpticalLightingMode[\s\S]*effectiveOpticalLightingMode/, 'native route and runtime state preserve requested/effective optical lighting identity');
-assert.match(indexSource, /requestedOpticalDebugMode/, 'native debug state preserves requested optical debug identity');
-assert.match(indexSource, /effectiveOpticalDebugMode/, 'native debug state preserves effective optical debug identity');
 assert.equal(benchRouteConfig('finger_fluid_particle_shift=0.5').requestedParticleShiftStrength, 0.5, 'native route accepts an explicit particle-shift strength');
-assert.match(indexSource, /requestedColorMode/, 'native debug state preserves requested color-mode identity');
-assert.match(indexSource, /particleShiftStrength/, 'native debug state preserves effective particle-shift strength');
 assert.equal(benchRouteConfig('finger_fluid_chemistry_diffusion=0.25').requestedChemistryDiffusion, 0.25, 'native route accepts explicit passive tracer diffusion strength');
 assert.equal(benchRouteConfig('finger_fluid_truth_scene=dam_break').effectiveTruthScene, 'dam_break', 'native route accepts an explicit canonical fluid-truth scene');
-assert.match(indexSource, /requestedTruthScene/, 'native debug state preserves requested fluid-truth scene identity');
-assert.match(indexSource, /effectiveTruthScene/, 'native debug state preserves effective fluid-truth scene identity');
-assert.match(indexSource, /requestedChemistryDiffusion/, 'native config records requested tracer diffusion');
-assert.match(indexSource, /effectiveChemistryDiffusion/, 'native config records effective tracer diffusion');
 assert.deepEqual([fingerFluidBenchCamera.yaw, fingerFluidBenchCamera.pitch, fingerFluidBenchCamera.distance], [-0.62, 0.52, 6.2], 'default camera gives the multi-regime playground material viewport occupancy');
 for (const benchSource of [indexSource, benchModuleSource]) assert.doesNotMatch(benchSource, /smoothFluidNoise/, 'native bench no longer renders a synthetic noise field');
 {
@@ -788,7 +803,9 @@ assert.match(benchWitnessSource, /stale painted fallback evidence/, 'bench witne
 assert.match(benchWitnessSource, /pre-output failure/, 'bench witness reports failures before primary output without pretending success');
 assert.match(indexSource, /kaminosFingerFluidBenchSetCameraForWitness/, 'bench exposes a bounded camera setter for frozen-state multi-angle registration evidence');
 assert.match(benchModuleSource, /worldSpaceReflectionEvidence: runtime\.worldSpaceReflectionEvidence[\s\S]*environmentMapEvidence: runtime\.environmentMapEvidence/, 'same-state browser receipts preserve exact reflection and HDR environment identities together');
-assert.match(indexSource, /pitch < -0\.2 \|\| pitch > 1\.25/, 'witness camera preserves the operator orbit bounds');
+for (const pitch of [-0.21, 1.26]) {
+  assert.throws(() => setFingerFluidBenchCameraForWitness({ yaw: 0, pitch, distance: 6, target: [0, 0, 0] }), RangeError, 'witness camera preserves the operator orbit bounds');
+}
 assert.ok(
   benchWitnessSource.indexOf("phase = 'measure_canvas'") < benchWitnessSource.indexOf("phase = 'cadence_probe'"),
   'visual evidence is preserved before a later cadence failure',
