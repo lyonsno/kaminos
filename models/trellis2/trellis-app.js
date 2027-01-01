@@ -177,7 +177,7 @@ export async function createTrellisApp({appGpu,session:lentSession,foreground:le
         const decoderActivationStorage=options.decoderActivationStorage??(device.features?.has?.('shader-f16')&&options.manifest.models?'f16':undefined);
         options={...options,finishing,decoderActivationStorage,runId};
         validateTrellisRun(options,device);
-        work=createTrellisAssetRun({...options,deps:deps??await trellisModelDeps()});
+        work=createTrellisAssetRun({surfels:false,...options,deps:deps??await trellisModelDeps()});
         let result,timing;
         try{result=await work.produce(run,model=>model(invocation));}finally{timing=await work.timing(run);}
         return {...result,runId,timing,input,weights:options.weights??null};

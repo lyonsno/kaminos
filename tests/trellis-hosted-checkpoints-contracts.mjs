@@ -34,7 +34,7 @@ function storage({quota=Infinity}={}){
   const map=new Map();let used=0;
   const cache={async match(k){const b=map.get(k);return b&&new Response(b);},async delete(k){return map.delete(k);},
     async put(k,r){const b=new Uint8Array(await r.arrayBuffer());if(used+b.length>quota)throw new DOMException('no room','QuotaExceededError');used+=b.length;map.set(k,b);}};
-  return {map,open:async()=>cache,delete:async()=>{map.clear();return true;}};
+  return {map,open:async()=>cache,delete:async()=>assert.fail('a deleted cache leaves every open page writing to an orphan')};
 }
 function host(p,{fail=()=>null}={}){
   const seen=[];
@@ -61,6 +61,12 @@ test('one download is enough: later visits read only the browser cache, with the
   const offline={fetch:async()=>{throw Error('offline');}},again=await open(p,offline,cache);
   assert.equal((await again.status()).complete,true);
   assert.deepEqual([...await again.fetchTensor('dino.patch')],[7,8,9]);
+});
+test('deleted weights are gone at once and can be downloaded again by the same page',async t=>{
+  const p=pack(t),cache=storage(),h=host(p),weights=await open(p,h,cache);
+  await weights.download();await weights.clear();
+  assert.equal((await weights.status()).cachedBytes,0);assert.equal(cache.map.size,0);
+  await weights.download();assert.equal((await weights.status()).complete,true);
 });
 test('a dropped or short transfer is retried and counted once; a missing file is reported at once',async t=>{
   const p=pack(t),short=p.index.files[1].file,dropped=p.index.files[2].file;

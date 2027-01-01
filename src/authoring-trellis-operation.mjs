@@ -8,7 +8,7 @@ export function trellisPageAvailability(config,{webgpu=true}={}){
  if(config?.trellisPage?.mounted)return {status:'available',weights:'server'};
  const report=config?.modelAvailability?.trellisPage;
  if(config?.trellisPage||(report&&report.status!=='not-installed'))return {status:'unavailable',message:report?.reason||'This server could not mount its TRELLIS checkpoint package'};
- return {status:'available',weights:'hosted',note:'TRELLIS 2 runs in this page on its GPU; it takes many minutes. The first run downloads 11 GB of model weights and keeps them in this browser.'};
+ return {status:'available',weights:'hosted',note:'TRELLIS 2 runs in this page on its GPU; it takes many minutes. The first run downloads 11 GB of model weights and keeps them in this browser. They include DINOv3 by Meta; downloading means accepting the DINOv3 License (huggingface.co/BasinShapers/trellis2-webgpu).'};
 }
 
 // The ordinary page and scene worker use this same model composition.

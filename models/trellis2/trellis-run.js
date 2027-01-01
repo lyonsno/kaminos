@@ -24,7 +24,7 @@ export function validateTrellisRun({pixelValues,finishing,finishMesh=true,textur
 
 // Hold the result until the run is released, then dispose(). produce() takes runModel, which runs the
 // learned model in the caller's own admitted job and returns its fields.
-export function createTrellisAssetRun({manifest:source,fetchTensor,pixelValues,highResolutionPixelValues,finishing,finishMesh=true,textureSize=1024,
+export function createTrellisAssetRun({manifest:source,fetchTensor,pixelValues,highResolutionPixelValues,finishing,finishMesh=true,surfels:wantSurfels=true,textureSize=1024,
   decoderActivationStorage,onPhase=()=>{},onPreview,provenance={},deps:d}){
   const manifest=decoderActivationStorage?structuredClone(source):source;
   if(decoderActivationStorage)for(const role of ['shapeDecoder','textureDecoder'])manifest.models[role].config.activationStorage=decoderActivationStorage;
@@ -68,7 +68,7 @@ export function createTrellisAssetRun({manifest:source,fetchTensor,pixelValues,h
     asset=d.createTrellisAssetAdapter({runtime:run.route.runtime,geometry:out.geometry,material:out.material,textureSize,
       postprocessMesh:async mesh=>{
         const rawMesh=mesh?.vertices instanceof Float32Array&&mesh?.triangles instanceof Uint32Array?{vertices:mesh.vertices,triangles:mesh.triangles}:null;
-        surfels=await buildRunSurfels({...surfelInputs,rawMesh});
+        if(wantSurfels)surfels=await buildRunSurfels({...surfelInputs,rawMesh});
         return finishing.postprocessMesh.setExecutionContext?finishing.postprocessMesh(mesh):run.withForeground('trellis-mesh-cleanup',()=>finishing.postprocessMesh(mesh));},
       unwrapMesh:mesh=>run.withForeground('trellis-uv-unwrap',()=>finishing.unwrapMesh(mesh)),
       ...(finishing.bakeMaterial?{bakeMaterial:finishing.bakeMaterial}:{}),
@@ -78,7 +78,7 @@ export function createTrellisAssetRun({manifest:source,fetchTensor,pixelValues,h
     try{finished=await asset.run();}catch(error){if(surfels&&error&&typeof error==='object')error.trellisSurfels={...surfels,route:run.route.routeId,runId:run.runId};throw error;}
     if(!(finished.glb?.byteLength>=12)||new DataView(finished.glb).getUint32(0,true)!==0x46546c67)throw Error('TRELLIS page run returned bytes that are not a GLB');
     result={glb:finished.glb,conditioningShapes:out.conditioningShapes,meshFinishing:finished.mesh?.metadata?.postprocess??null,uv:finished.mesh?.uvMetadata??null,material:finished.textures?.metadata??null,route:run.route.routeId,
-      ...(surfels??{surfelGlb:null,surfels:{status:'failed',error:'the asset consumer did not hand over the raw mesh'}})};
+      ...(!wantSurfels?{}:surfels??{surfelGlb:null,surfels:{status:'failed',error:'the asset consumer did not hand over the raw mesh'}})};
     }
     return result;
   }catch(error){

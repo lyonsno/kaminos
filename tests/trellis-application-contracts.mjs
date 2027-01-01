@@ -174,6 +174,12 @@ test('a mesh finisher encodes inside the run, and a duty that encodes nothing fa
   assert.equal(timing.scheduling.kind,'per-duty-fence-task');assert.ok(timing.scheduling.taskYields>0,'yields must not depend on throttled timers');
   await app.destroy();await close(f);
 });
+test('an app result is the GLB, without the surfel scene asset only Kaminos uses',async()=>{
+  const f=fixture(),session=await f.appGpu.session(),app=await createTrellisApp(options(f));
+  const plain=await app.generate();assert.equal('surfels' in plain,false);
+  const asked=await app.generate({surfels:true});assert.ok('surfels' in asked);
+  await app.destroy();session.close();await f.appGpu.foreground.dispose();
+});
 test('one image is required, and a missing WebGPU says so',async()=>{
   const f=fixture(),{pixelValues:_,...rest}=options(f),app=await createTrellisApp(rest);
   await assert.rejects(app.generate(),/one image/);await assert.rejects(app.generate({image:42}),/File or Blob/);

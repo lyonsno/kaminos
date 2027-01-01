@@ -30,7 +30,7 @@ function ready(){$('go').disabled=!weights||!image||!!running;$('go').textConten
 
 async function describeWeights(){
   const state=await weights.status(),free=await navigator.storage?.estimate?.().then(e=>e.quota-e.usage).catch(()=>null);
-  const missing=state.totalBytes-state.cachedBytes;
+  const missing=state.totalBytes-state.cachedBytes;$('clear').hidden=!state.cachedBytes||!!running;
   $('weights').textContent=state.complete?'The model is stored in this browser.'
     // Chrome reports at most 10 GiB free however much there is, so only a smaller number means anything.
     :free!==null&&free<Math.min(missing,10*2**30)?`The first run downloads ${gigabytes(missing)}. This browser only offers ${gigabytes(Math.max(0,free))} of storage, so it will download again each time.`
@@ -87,7 +87,7 @@ function trackDownload(){
 async function generate(){
   if(running||!image)return;
   const {file,name}=image,stages=trackStages(),download=trackDownload(),began=performance.now();let generated=0;
-  fail('');$('save').hidden=true;$('progress').hidden=false;$('pause').textContent='Pause';$('pause').disabled=true;$('caption').textContent='';
+  fail('');$('clear').hidden=true;$('save').hidden=true;$('progress').hidden=false;$('pause').textContent='Pause';$('pause').disabled=true;$('caption').textContent='';
   navigator.storage?.persist?.().catch(()=>{});
   running=(async()=>{
     app??=await createTrellisApp({weights});
@@ -119,6 +119,7 @@ addEventListener('paste',e=>{const file=[...e.clipboardData.files][0];if(file)ch
 addEventListener('beforeunload',e=>{if(running)e.preventDefault();});
 document.addEventListener('visibilitychange',async()=>{if(running&&document.visibilityState==='visible')lock=await navigator.wakeLock?.request('screen').catch(()=>null);});
 $('go').addEventListener('click',generate);
+$('clear').addEventListener('click',async()=>{$('clear').hidden=true;await weights.clear();await describeWeights();});
 $('stop').addEventListener('click',()=>{app?.stop();});
 $('pause').addEventListener('click',async()=>{
   const paused=app.snapshot().control?.pauseRequested;$('pause').disabled=true;

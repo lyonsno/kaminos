@@ -2,7 +2,7 @@
 
 Kaminos is an open-source WebGPU workbench for generative 3D, live physics, and local inference on a single GPU. Pieces that survive inside a live scene graduate into standalone packages ([`@kaminos/webgpu-inference-kit`](webgpu-inference-kit/README.md), [`@kaminos/shader-herder`](docs/testing.md#native-shader-tests)).
 
-**Try live in browser:** [Image to 3D (TRELLIS.2)](https://lyonsno.github.io/kaminos/inference-kit/trellis2/) · [FLUX.2 Klein](https://lyonsno.github.io/kaminos/inference-kit/klein/) · [UniMate Motion](https://lyonsno.github.io/kaminos/inference-kit/unimate/) · [Relight a Photo](https://lyonsno.github.io/kaminos/inference-kit/material-photo/) · [Live Hand Mesh](https://lyonsno.github.io/kaminos/inference-kit/hand-mesh/) · [All browser demos](https://lyonsno.github.io/kaminos/inference-kit/)
+**Try live in browser:** [FLUX.2 Klein](https://lyonsno.github.io/kaminos/inference-kit/klein/) · [Image to 3D (TRELLIS.2)](https://lyonsno.github.io/kaminos/inference-kit/trellis2/) · [UniMate Motion](https://lyonsno.github.io/kaminos/inference-kit/unimate/) · [Relight a Photo](https://lyonsno.github.io/kaminos/inference-kit/material-photo/) · [Live Hand Mesh](https://lyonsno.github.io/kaminos/inference-kit/hand-mesh/) · [All browser demos](https://lyonsno.github.io/kaminos/inference-kit/)
 
 [![Golden flames pour out of an open refractory kiln door onto dark concentric floor rings in the Kaminos browser workbench.](docs/readme-assets/hero-kiln.jpg)](https://lyonsno.github.io/kaminos/)
 
