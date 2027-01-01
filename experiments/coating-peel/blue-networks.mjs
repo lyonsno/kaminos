@@ -1,4 +1,5 @@
-import {sheetChannels} from './blue-panel.mjs';
+import {recipe,width,length} from './spray-cure.mjs';
+import {sheetChannels,stations,spacing} from './blue-panel.mjs';
 import {directTerms} from './spray-fit-material.mjs';
 
 // Store four neurons in a vector. The decoder uses the learned atlas and
@@ -36,6 +37,34 @@ export function networkBody(net,size){
   return code;
 }
 
+// Match directionalInputs, including the fade beyond each material edge.
+export const directionalBody=`
+    let mirror=reflect(-v,shade);
+    let reach=length(mirror.xz);
+    let dims=vec2<f32>(${width},${length});
+    let grid=vec2<f32>(${recipe.nx}.,${recipe.nz}.);
+    let uv0=(clamp(address,vec2f(0.),vec2f(1.))*(grid-1.)+.5)/(grid*vec2f(1.,2.));
+    let receiver=textureSampleLevel(patchMap,patchSampler,uv0,0.).xyz;
+    var probes:array<vec4f,${2*stations}>;
+    for(var k=0;k<${stations};k++){
+      let xy=address*dims+mirror.xz*(f32(k+1)*${spacing}/max(reach,1e-6));
+      let edges=min(xy,dims-xy);
+      let mask=saturate(8.*reach)*saturate(2.+min(edges.x,edges.y)/${recipe.pitch});
+      let texel=(clamp(xy/dims,vec2f(0.),vec2f(1.))*(grid-1.)+.5)/(grid*vec2f(1.,2.));
+      let p=textureSampleLevel(patchMap,patchSampler,texel,0.);
+      let q=textureSampleLevel(patchMap,patchSampler,texel+vec2f(0.,.5),0.);
+      let delta=p.xyz-receiver;
+      let r=delta/max(length(delta),1e-6);
+      let meanNormal=vec3f(p.w,q.xy);
+      let m=meanNormal/max(length(meanNormal),1e-6);
+      let outgoing=reflect(r,m);
+      let toward=saturate(dot(outgoing,center));
+      let alignment=exp(100.*(saturate(dot(mirror,r))-1.));
+      probes[k*2]=mask*vec4f(clamp(8.*(r.y-mirror.y),-1.,1.),-dot(m,r),q.zw);
+      probes[k*2+1]=mask*vec4f(toward,clamp(5.*(outgoing.y-center.y),-1.,1.),alignment,alignment*exp(38.*(toward-1.)));
+    }
+`;
+
 // Input order mirrors tools/blue-labels.mjs. The two heads are trained
 // together. A mode change is a uniform update, including during a pull.
 export function blueShader(pair,compact,materials){
@@ -44,7 +73,15 @@ export function blueShader(pair,compact,materials){
   if(!Array.isArray(compact)||compact.length!==28||!compact.every(row=>row.length===3&&row.every(Number.isFinite)))
     throw Error('Invalid compact fit');
   const choose='return 0.035*sinh(max(vec3<f32>(0.),select(residualRGB+encoded,wholeRGB,controls.w>0.5)));';
-  return `fn bluePaint(normal:vec3<f32>,eye:vec3<f32>,facet:vec3<f32>,controls:vec4<f32>,film:vec3<f32>,address:vec2<f32>,coarse:vec4<f32>,fine:vec4<f32>,${field.map(x=>x+':vec4<f32>').join(',')})->vec3<f32>{
+  const extra=pair.directional?',patchMap:texture_2d<f32>,patchSampler:sampler':'';
+  const directional=pair.directional?`
+    if(controls.z>2.5){
+      ${directionalBody}
+      ${Array.from({length:2*stations},(_,i)=>'let x'+(9+field.length+i)+'=probes['+i+'];').join('\n')}
+      ${networkBody(pair.directional,36+sheetChannels+8*stations)}
+      ${choose}
+    }`:'';
+  return `fn bluePaint(normal:vec3<f32>,eye:vec3<f32>,facet:vec3<f32>,controls:vec4<f32>,film:vec3<f32>,address:vec2<f32>,coarse:vec4<f32>,fine:vec4<f32>,${field.map(x=>x+':vec4<f32>').join(',')}${extra})->vec3<f32>{
     let a=radians(controls.x);let b=radians(controls.y);
     let center=vec3<f32>(cos(a)*cos(b),sin(b),sin(a)*cos(b));
     let across=vec3<f32>(-sin(a),0.,cos(a));
@@ -88,6 +125,7 @@ export function blueShader(pair,compact,materials){
       ${choose}
     }
     ${field.map((x,i)=>'let x'+(9+i)+'='+x+';').join('\n')}
+    ${directional}
     ${networkBody(pair.deformation,36+sheetChannels)}
     ${choose}
   }`;

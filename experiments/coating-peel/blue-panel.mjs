@@ -1,7 +1,7 @@
 import {peelHistory} from './source.mjs';
-import {recipe,scoreSegment,sample} from './spray-cure.mjs';
+import {recipe,scoreSegment,sample,width,length} from './spray-cure.mjs';
 
-export const responses={teacher:'Teacher',hybrid:'Compact',local:'Neural',deformation:'Neural + bend'};
+export const responses={teacher:'Teacher',hybrid:'Compact',local:'Neural',deformation:'Neural + bend',directional:'Directional'};
 export const windowAt=(load,peak)=>peelHistory(peak?2-load/peak:0,peak);
 
 function checked(s){
@@ -96,11 +96,46 @@ export function sheetField(top){
 }
 
 // Match the live texture lookup including its texel-center convention.
-export function atAddress(field,u,v){
+export function atAddress(field,u,v,channels=sheetChannels){
   const {nx,nz}=recipe,x=Math.max(0,Math.min(1,u))*(nx-1),z=Math.max(0,Math.min(1,v))*(nz-1);
   const i=Math.min(nx-2,Math.floor(x)),j=Math.min(nz-2,Math.floor(z)),a=x-i,b=z-j;
-  return Array.from({length:sheetChannels},(_,c)=>{
+  return Array.from({length:channels},(_,c)=>{
     const k=((c>>2)*nx*nz+j*nx+i)*4+(c%4);
     return (1-b)*((1-a)*field[k]+a*field[k+4])+b*((1-a)*field[k+nx*4]+a*field[k+nx*4+4]);
   });
+}
+
+// Reuse the smallest 7×7 support, in absolute coupon coordinates so we can
+// compare two patches sampled at independently moving chart addresses.
+export function patchField(top,field){
+  const count=recipe.nx*recipe.nz,result=field.slice(0,count*8);
+  const positions=top.attributes.position.array;
+  for(let i=0;i<count;i++)for(let c=0;c<3;c++)result[4*i+c]+=positions[3*i+c];
+  return result;
+}
+
+// Fixed-cost chart probes, independent of the registered mark. These describe
+// potential reflectors. They cannot determine which patch is visible.
+export const stations=8,spacing=.6; // millimetres
+const dot=(a,b)=>a[0]*b[0]+a[1]*b[1]+a[2]*b[2];
+const unit=a=>{const l=Math.max(Math.hypot(...a),1e-6);return a.map(x=>x/l);};
+const reflect=(i,n)=>{const k=2*dot(i,n);return i.map((x,j)=>x-k*n[j]);};
+const sat=x=>Math.max(0,Math.min(1,x));
+const signed=x=>Math.max(-1,Math.min(1,x));
+export function directionalInputs(field,[u,v],normal,eye,light){
+  const d=reflect(unit(eye).map(x=>-x),unit(normal)),h=Math.hypot(d[0],d[2]);
+  const src=atAddress(field,u,v,4),result=[];
+  for(let i=1;i<=stations;i++){
+    const t=i*spacing/Math.max(h,1e-6);
+    const x=u*width+t*d[0],z=v*length+t*d[2];
+    const weight=sat(h*8)*sat(2+Math.min(x,z,width-x,length-z)/recipe.pitch);
+    const p=atAddress(field,x/width,z/length,8);
+    const r=unit([p[0]-src[0],p[1]-src[1],p[2]-src[2]]),m=unit(p.slice(3,6));
+    const out=reflect(r,m),along=sat(dot(d,r)),toward=sat(dot(out,light));
+    const alignment=Math.exp(100*(along-1));
+    const values=[signed(8*(r[1]-d[1])), -dot(m,r),p[6],p[7],toward,
+      signed(5*(out[1]-light[1])),alignment,alignment*Math.exp(38*(toward-1))];
+    result.push(...values.map(f=>weight===0?0:weight*f));
+  }
+  return result;
 }

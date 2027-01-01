@@ -69,8 +69,10 @@ test('native Paint fragment networks reproduce both heads from held teacher hits
  const {networkBody}=await import(url);
  const {withKaminosGpu,evalWgslBatch}=await import('../tools/shader-herder.mjs');
  const pair=JSON.parse((await import('node:fs')).readFileSync(new URL('../experiments/coating-peel/paint-networks.json',import.meta.url)));
+ const {directional}=JSON.parse((await import('node:fs')).readFileSync(new URL('../experiments/coating-peel/directional-network.json',import.meta.url)));
+ pair.directional=directional;
  await withKaminosGpu(async ctx=>{
-  for(const mode of ['local','deformation']){
+  for(const mode of ['local','deformation','directional']){
    const net=pair[mode];
    const program=networkBody(net,net.weights[0].length);
    for(const {x,y} of net.checks){
@@ -202,4 +204,110 @@ test('running the label generator through a worktree alias enters the command an
  const r=spawnSync(process.execPath,[alias,temp],{encoding:'utf8'});
  assert.equal(r.status,1,'the generator silently exited without generating any labels');
  assert.match(r.stderr,/EEXIST/);
+});
+
+test('directional material keeps a live grip and reopens on the same scored bend',async()=>{
+ const p=await panel();
+ p.score({points:[[2,2],[5,2]],depth:75});
+ p.grab([6,2]);p.pull(.95);p.pull(.78);
+ const rev=p.revision;
+ p.configure({mode:'directional',elevation:48});
+ const {bluePanel}=await import('../experiments/coating-peel/blue-panel.mjs');
+ const next=bluePanel(cure(deposit(34),'long'),p.snapshot());
+ assert.equal(next.state.mode,'directional');
+ assert.deepEqual(next.snapshot(),p.snapshot());
+ assert.deepEqual(next.sheet.cut,p.sheet.cut);
+ p.configure({mode:'deformation'});
+ assert.equal(p.revision,rev);
+ assert.deepEqual(p.grip,[6,2]);
+});
+
+test('directional patches distinguish two cuts in the same quadrant and follow the eye',async()=>{
+ const m=await import('../experiments/coating-peel/blue-panel.mjs');
+ assert.ok(m.patchField && m.directionalInputs,'Paint only reports mean steel over an entire quadrant');
+ const {makeCoupon}=await import('../experiments/coating-peel/spray-display.mjs');
+ const {width,length}=await import('../experiments/coating-peel/spray-cure.mjs');
+ const p=await panel(),coupon=makeCoupon(p.sheet,{lights:null},p.history());
+ const top=coupon.top.geometry;
+ const input=([x,z])=>{
+  const field=m.patchField(top,m.sheetField(top));
+  return m.directionalInputs(field,[1/width,1/length],[0,1,0],[-x,1,-z],[1,0,0]);
+ };
+ const diagonal=[.8,.6],other=[.6,.8],steel=xs=>xs.filter((x,i)=>i%8===3);
+ const baseline=input(diagonal);
+ assert.equal(baseline.length,64);
+ assert.equal(Math.max(...steel(baseline)),0);
+ // Four 0.6 mm steps at 3:4 or 4:3 from the same point, both in +U,+V.
+ const cut=([x,z])=>{p.cuts([{points:[[1+2.4*x,1+2.4*z]],depth:135}]);coupon.refresh();};
+ cut(other);assert.deepEqual(input(diagonal),baseline);
+ assert.ok(steel(input(other))[3]>.5);
+ cut(diagonal);assert.ok(steel(input(diagonal))[3]>.5);
+ assert.equal(steel(input(other))[3],0);
+ assert.ok(input([0,0]).every(x=>x===0));
+});
+
+test('directional training holds out the loop and both histories across the strip transition',async()=>{
+ const file=new URL('../experiments/coating-peel/directional-network.json',import.meta.url);
+ assert.ok(existsSync(file),'No trained directional response in Paint');
+ const net=JSON.parse((await import('node:fs')).readFileSync(file));
+ assert.equal(net.directional.weights[0].length,164);
+ assert.ok(net.directional.lossEnd<net.directional.lossStart);
+ assert.deepEqual(net.held.map(q=>[q.cut,q.load,q.peak]),[['loop',.78,.89],['loop',.78,.95]]);
+ assert.equal(net.trainCount,net.training.reduce((n,q)=>n+q.rows,0));
+ for(const q of net.training){
+  assert.ok(!q.held && q.cut!=='loop' && ![.89,.95].includes(q.peak));
+  assert.ok(q.transitionRows>0);
+ }
+ for(const q of net.held){
+  assert.deepEqual(q.directional.bands.corrected.map(b=>b.angles),[[18,42],[18,45],[18,48]]);
+  assert.ok(q.directional.bands.corrected.every(b=>b.contrast.length===161&&b.contrast.every(Number.isFinite)));
+ }
+});
+
+test('directional shader agrees with training on the scored bend including edge falloff',async()=>{
+ const {directionalBody}=await import('../experiments/coating-peel/blue-networks.mjs');
+ assert.ok(directionalBody,'no directional inputs in the live shader');
+ const {withKaminosGpu}=await import('../tools/shader-herder.mjs');
+ const {recipe}=await import('../experiments/coating-peel/spray-cure.mjs');
+ const {sheetField,patchField,directionalInputs}=await import('../experiments/coating-peel/blue-panel.mjs');
+ const {makeCoupon}=await import('../experiments/coating-peel/spray-display.mjs');
+ const {DataUtils}=await import('../lib/three.webgpu.js');
+ const p=await panel();
+ p.score({points:[[2.8,1.6],[4.6,3.1]],depth:95});
+ const top=makeCoupon(p.sheet,{lights:null},p.history()).top.geometry;
+ const map=patchField(top,sheetField(top));
+ const packed=Uint16Array.from(map,DataUtils.toHalfFloat);
+ // Compare kernel math separately from storage precision.
+ const field=Float32Array.from(packed,DataUtils.fromHalfFloat);
+ const points=[[.28,.22],[.46,.56],[1,.92],[.5,.17]];
+ const eye=[-.8,.3,-.45],light=[.6,.8,0];
+ const expected=points.flatMap(uv=>directionalInputs(field,uv,[0,1,0],eye,light));
+ await withKaminosGpu(async({device,GPUTextureUsage,GPUBufferUsage,GPUMapMode})=>{
+  const size=[recipe.nx,recipe.nz*2];
+  const tex=device.createTexture({size,format:'rgba16float',usage:GPUTextureUsage.COPY_DST|GPUTextureUsage.TEXTURE_BINDING});
+  device.queue.writeTexture({texture:tex},packed,{bytesPerRow:size[0]*8},size);
+  const bytes=4*expected.length;
+  const result=device.createBuffer({size:bytes,usage:GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_SRC});
+  const output=device.createBuffer({size:bytes,usage:GPUBufferUsage.MAP_READ|GPUBufferUsage.COPY_DST});
+  const module=device.createShaderModule({code:`
+    @group(0) @binding(0) var patchMap:texture_2d<f32>;
+    @group(0) @binding(1) var patchSampler:sampler;
+    @group(0) @binding(2) var<storage,read_write> result:array<vec4<f32>>;
+    @compute @workgroup_size(1) fn run(@builtin(global_invocation_id) id:vec3u) {
+      let address=array<vec2f,4>(${points.map(a=>'vec2f('+a+')').join(',')})[id.x];
+      let shade=vec3f(0.,1.,0.);let v=normalize(vec3f(${eye}));let center=vec3f(${light});
+      ${directionalBody}
+      for(var j=0u;j<16u;j++){result[id.x*16u+j]=probes[j];}
+    }`});
+  const pipe=await device.createComputePipelineAsync({layout:'auto',compute:{module,entryPoint:'run'}});
+  const entries=[tex.createView(),device.createSampler({minFilter:'linear',magFilter:'linear'}),{buffer:result}];
+  const group=device.createBindGroup({layout:pipe.getBindGroupLayout(0),entries:entries.map((resource,binding)=>({binding,resource}))});
+  const enc=device.createCommandEncoder(),pass=enc.beginComputePass();
+  pass.setPipeline(pipe);pass.setBindGroup(0,group);pass.dispatchWorkgroups(points.length);pass.end();
+  enc.copyBufferToBuffer(result,0,output,0,bytes);device.queue.submit([enc.finish()]);
+  await output.mapAsync(GPUMapMode.READ);
+  const values=new Float32Array(output.getMappedRange());
+  expected.forEach((v,i)=>assert.ok(Math.abs(values[i]-v)<.015,i+' GPU '+values[i]+' training '+v));
+  output.unmap();
+ });
 });

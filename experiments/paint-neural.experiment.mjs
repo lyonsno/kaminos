@@ -5,10 +5,10 @@ import {form} from './coating-peel/form-spray.mjs';
 import {recipe,width,length,sample} from './coating-peel/spray-cure.mjs';
 import {stripLights} from './coating-peel/spray-display.mjs';
 import {registered,originalView,detailView} from './coating-peel/strip-return.mjs';
-import {bluePanel,responses} from './coating-peel/blue-panel.mjs';
+import {bluePanel,responses,stations,spacing} from './coating-peel/blue-panel.mjs';
 import {blueLive} from './coating-peel/blue-live.mjs';
 
-const id='paint-neural',title='Paint · blue enamel, four materials';
+const id='paint-neural',title='Paint · blue enamel, five materials';
 const views={
   overview:{...originalView,target:[0,.06,0],fov:46},
   original:originalView,detail:detailView(),
@@ -22,12 +22,15 @@ async function json(name){
 }
 
 export default {id,title,async create({host,inputs={},record,updateInputs}){
-  const [fit,{blue},pair,pass]=await Promise.all([json('held-spray-fit.json'),json('spray-study-fits.json'),
-    json('paint-networks.json'),form(34,'cure')]);
+  const [fit,{blue},pair,next,pass]=await Promise.all([json('held-spray-fit.json'),json('spray-study-fits.json'),
+    json('paint-networks.json'),json('directional-network.json'),form(34,'cure')]);
   if(!await registered(fit)||blue.colors.join()!=='bcc5c9,d7ad71,173a81'||pair.seed!==34||
      !['saved-spray-at-0.78','crossed-peels'].includes(pair.trainingScope)||pair.schema!=='kaminos.blue-networks.v3'||pair.loop!==fit.loopSHA)throw Error('Blue specimen and fitted materials differ');
+  if(next.trainingScope!=='directional-peels'||next.schema!==pair.schema||next.seed!==pair.seed||next.loop!==pair.loop||
+     next.stations!==stations||next.spacing!==spacing||!next.directional||!next.dataset||next.dataset===pair.dataset||
+     !(next.trainCount>0))throw Error('Directional fit and blue panel differ');
   const panel=bluePanel(pass.specimens[1],{strokes:fit.strokes,...inputs});
-  const display=blueLive(panel,pair,blue);
+  const display=blueLive(panel,{...pair,directional:next.directional},blue);
   // A submitted sample belongs to the exposure and shape that produced it.
   // Avoid rebuilding the tracing scene on every pointer event between frames.
   let traced=null;
@@ -51,13 +54,14 @@ export default {id,title,async create({host,inputs={},record,updateInputs}){
   function read(){
     const {view,configuration,effective,objectId,failure}=scene.read();
     const {mode,whole}=panel.state;
+    const training=mode==='directional'?next:pair;
     const tracing=configuration.tracing;
     const current=tracing&&mode==='teacher'&&configuration.keyAngle===panel.state.azimuth&&traced===exposure(view);
     const shown=failure?'failed':tracing!==(mode==='teacher')?'switching':
       tracing?(current&&effective?.samples?'teacher':'accumulating'):mode;
     return {schema:'kaminos.paint-neural.v1',objectId,view,...panel.state,shown,configuration,
-      output:mode==='local'||mode==='deformation'?(whole?'whole':'corrected'):mode,
-      weights:pair.dataset,rows:pair.trainCount,training:pair.trainingScope,geometryRevision:panel.revision,grip:panel.grip,
+      output:['local','deformation','directional'].includes(mode)?(whole?'whole':'corrected'):mode,
+      weights:training.dataset,rows:training.trainCount,training:training.trainingScope,geometryRevision:panel.revision,grip:panel.grip,
       contact,strokes:panel.strokeCount,effective:current?effective:null,failure};
   }
   function persist(){
@@ -253,12 +257,12 @@ function controls(root,document,read,{configure,frame,cuts}){
     sliders.push({key,input,out,format});
   }
   element('strong',el,'Blue enamel');
-  const scope=element('small',el);
+  const scope=element('small',el,'','blue-scope');
   buttons(Object.fromEntries(Object.entries(responses).map(([k,t],i)=>[k,(i+1)+'  '+t])),
     mode=>configure({mode}),s=>s.mode,true);
   const heads=buttons({corrected:'Direct + correction',whole:'Whole RGB'},
     v=>configure({whole:v==='whole'}),s=>s.output);
-  element('small',el,'Switch with 1–4 even while dragging.');
+  element('small',el,'Switch with 1–5 even while dragging.');
   buttons({orbit:'Orbit',score:'Score',peel:'Peel',light:'Light'},tool=>configure({tool}),s=>s.tool);
   const status=element('p',el);
   buttons({overview:'Blue',work:'Panel',original:'Original',detail:'Lip'},name=>frame({name}));
@@ -277,10 +281,13 @@ function controls(root,document,read,{configure,frame,cuts}){
     for(const {input,out,key,format} of sliders){
       input.value=String(s[key]);out.value=format(s[key],s);
     }
-    scope.textContent=s.training==='saved-spray-at-0.78'?
+    scope.textContent=s.mode==='teacher'?'Path traced · four bounces':
+      s.mode==='hybrid'?'Direct light + linear correction':
+      s.training==='saved-spray-at-0.78'?
       'Trained at 0.78 peak and load · '+(s.load===.78&&s.peak===.78?'training pose':'unseen pose'):
-      'Six training poses · both looping peels held out';
-    const neural=['local','deformation'].includes(s.mode);
+      s.training==='directional-peels'?'Nine poses · 8 patches · loop held out':
+      'Six poses · loop held out';
+    const neural=['local','deformation','directional'].includes(s.mode);
     for(const b of heads.children)b.disabled=!neural;
     heads.style.opacity=neural?'1':'.45';
     const tips={

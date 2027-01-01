@@ -109,7 +109,7 @@ export function installPaintBench({root,document,open,controls}){
    <div class="paint-title"><strong>Paint</strong><span></span></div>
    <button type="button" data-paint="return">← Return to my panel</button>
    <div class="paint-studies"><button type="button" data-paint="peel">Hand peel</button><button type="button" data-paint="compare">Compare fits</button></div>
-   <button type="button" data-paint="neural">Blue enamel · four materials</button>
+   <button type="button" data-paint="neural">Blue enamel · five materials</button>
    <button type="button" data-paint="blue" title="Visit the scored-loop teacher here, then return to this panel">Scored blue · teacher <span>↔</span></button>
    <select aria-label="Saved Paint panels"></select>
   </div><div role="status"></div>`;

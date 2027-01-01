@@ -2,7 +2,7 @@ import * as T from '../../lib/three.webgpu.js';
 import {makeCoupon,materials} from './spray-display.mjs';
 import {recipe} from './spray-cure.mjs';
 import {referenceSource} from './spray-reference.mjs';
-import {sheetField,sheetChannels} from './blue-panel.mjs';
+import {sheetField,sheetChannels,patchField} from './blue-panel.mjs';
 import {blueShader} from './blue-networks.mjs';
 
 function disposeCoupon(coupon){
@@ -20,14 +20,14 @@ export function blueLive(panel,pair,blue){
   const world=TSL.positionWorld;
   const facet=TSL.cross(TSL.dFdx(world),TSL.dFdy(world));
   const normal=TSL.varying(TSL.modelNormalMatrix.mul(TSL.normalGeometry).normalize());
-  // The two fits learn independent coarse and fine RGBA grids. Stack their
+  // The three fits learn independent coarse and fine RGBA grids. Stack their
   // rows so switching material selects a different atlas without recompilation.
   const textures=[];
   function atlas(w,h,planes){
     const tex=new T.DataTexture(new Uint16Array(w*h*planes*4),w,h*planes,T.RGBAFormat,T.HalfFloatType);
     tex.generateMipmaps=false;tex.minFilter=tex.magFilter=T.LinearFilter;
     textures.push(tex);
-    return {update(data){
+    return {texture:TSL.texture(tex),update(data){
       const target=tex.image.data;
       if(data.length!==target.length)throw Error('Invalid blue Paint atlas');
       for(let i=0;i<target.length;i++)target[i]=T.DataUtils.toHalfFloat(data[i]);
@@ -37,25 +37,27 @@ export function blueLive(panel,pair,blue){
       return TSL.texture(tex,point.div(TSL.vec2(w,h*planes))).level(0);
     }};
   }
-  const features=pair.local.grids.map(({width,height,data},i)=>{
-    const other=pair.deformation.grids[i];
-    if(width!==other.width||height!==other.height||!data.every(Number.isFinite)||!other.data.every(Number.isFinite))
+  const features=pair.local.grids.map(({width,height},i)=>{
+    const others=[pair.deformation.grids[i],pair.directional.grids[i]];
+    const grids=[pair.local.grids[i],...others];
+    if(grids.some(g=>width!==g.width||height!==g.height||g.data.length!==width*height*4||!g.data.every(Number.isFinite)))
       throw Error('Mismatched blue Paint grids');
-    const t=atlas(width,height,2);
-    t.update([...data,...other.data]);
-    return t.sample(TSL.step(1.5,settings.z));
+    const t=atlas(width,height,grids.length);
+    t.update(grids.flatMap(g=>g.data));
+    return t.sample(settings.z.sub(1).clamp(0,2));
   });
+  const patches=atlas(recipe.nx,recipe.nz,2);
   const field=atlas(recipe.nx,recipe.nz,sheetChannels/4);
   material.colorNode=TSL.wgslFn(blueShader(pair,blue.residual,finishes))(
     normal,TSL.cameraPosition.sub(world),facet,settings,TSL.attribute('film','vec3'),TSL.uv(),
-    ...features,...Array.from({length:sheetChannels/4},(_,i)=>field.sample(i)));
+    ...features,...Array.from({length:sheetChannels/4},(_,i)=>field.sample(i)),patches.texture,TSL.sampler(patches.texture));
   const geometry=new T.BufferGeometry();
   let coupon,pose,history,revision=-1,root;
   // Keep picking and rasterization on a single indexed coupon. The material
   // switches at interpolated primer and steel boundaries in the fragment.
   function refresh(){
     const {mode,load,peak,azimuth,elevation,whole}=panel.state;
-    settings.value.set(azimuth,elevation,{hybrid:0,local:1,deformation:2,teacher:0}[mode],Number(whole));
+    settings.value.set(azimuth,elevation,{hybrid:0,local:1,deformation:2,directional:3,teacher:0}[mode],Number(whole));
     if(panel.revision===revision)return;
     const shape=load+'/'+peak,changed=shape!==pose;
     if(changed){
@@ -64,7 +66,9 @@ export function blueLive(panel,pair,blue){
       if(coupon)disposeCoupon(coupon);
       coupon=next;pose=shape;
     }else coupon.refresh();
-    field.update(sheetField(coupon.top.geometry));
+    const means=sheetField(coupon.top.geometry);
+    field.update(means);
+    patches.update(patchField(coupon.top.geometry,means));
     const parts=[coupon.top,...coupon.sides,coupon.bottom].map(o=>o.geometry);
     if(!geometry.index){
       const count=parts.reduce((n,g)=>n+g.attributes.position.count,0);

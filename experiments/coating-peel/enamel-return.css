@@ -15,3 +15,5 @@
 .enamel-return .er-terms div.chosen { color:#abd1fc; }
 .enamel-return canvas { margin-top:2px; display:block; width:100%; height:auto; border-radius:3px; }
 .enamel-return .chosen canvas { outline:1px solid #87baf2; }
+.blue-panel .er-modes button:first-child { grid-column:1/-1; }
+.blue-panel .blue-scope { min-height:2lh; }
