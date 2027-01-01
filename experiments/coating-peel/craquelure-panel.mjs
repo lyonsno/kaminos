@@ -28,7 +28,7 @@ const DEFAULTS = Object.freeze({
   cureHistory: 'long',
   steps: 24,
   contraction: 0.088,
-  toughness: 0.00255,
+  toughness: 0.0036,
   adhesion: 0.032,
   variation: 0.24,
   load: 0.35,

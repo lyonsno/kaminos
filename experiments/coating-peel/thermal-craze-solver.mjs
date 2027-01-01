@@ -31,7 +31,7 @@ const DEFAULTS = Object.freeze({
   length: couponLength,
   protocol: 'quench-wave',
   contraction: 0.088,
-  toughness: 0.00255,
+  toughness: 0.0036,
   adhesion: 0.032,
   variation: 0.24,
   diffusivity: 0.10,
@@ -274,14 +274,21 @@ fn bwdNeighbor(p: vec2i, k: u32) -> vec2i {
   return vec2i(p.x + odd, p.y - 1);
 }
 
-fn bondExtensionNorm(a: vec4f, b: vec4f, ra: vec2f, rb: vec2f) -> vec2f {
+// Transverse-to-normal Born cohesive bond ratio (0.35 -> 2D isotropic vitreous ceramic nu ~= 0.194).
+const SHEAR_RATIO = 0.35;
+
+fn bondStrainNorm(a: vec4f, b: vec4f, ra: vec2f, rb: vec2f) -> vec3f {
   // Normalized to refSpacingMm so dimensionless mechanical parameters stay scale-invariant.
+  // Returns vec3(extNormal, extShear, L).
   let dr = (rb - ra) / params.mech.w;
   let L = max(length(dr), 1e-4);
   let dir = dr / L;
+  let perp = vec2f(-dir.y, dir.x);
+  let du = b.xy - a.xy;
   let shrink = params.mech.x * (1. - .5 * (a.z + b.z));
-  let ext = dot(b.xy - a.xy, dir) + shrink * L;
-  return vec2f(ext, L);
+  let extN = dot(du, dir) + shrink * L;
+  let extT = dot(du, perp);
+  return vec3f(extN, extT, L);
 }
 
 @compute @workgroup_size(1) fn tick() {
@@ -344,7 +351,7 @@ fn bondExtensionNorm(a: vec4f, b: vec4f, ra: vec2f, rb: vec2f) -> vec2f {
   // Winkler substrate shear-lag coupling to primer/steel underneath the thin enamel film.
   let kSub = params.mech.z;
   var force = -kSub * a.xy;
-  var diag = kSub;
+  var diag = vec2f(kSub, kSub);
 
   for (var k = 0u; k < 3u; k++) {
     let nf = fwdNeighbor(p, k);
@@ -352,12 +359,14 @@ fn bondExtensionNorm(a: vec4f, b: vec4f, ra: vec2f, rb: vec2f) -> vec2f {
       let j = idx(nf);
       let b = points[j];
       let rb = restPos[j];
-      let el = bondExtensionNorm(a, b, ra, rb);
+      let st = bondStrainNorm(a, b, ra, rb);
       let dir = normalize(rb - ra);
+      let perp = vec2f(-dir.y, dir.x);
       let hBar = .5 * (fa.x + film[j].x);
-      let stiffness = hBar / el.y;
-      force += stiffness * el.x * dir;
-      diag += stiffness;
+      let kn = hBar / st.z;
+      let kt = SHEAR_RATIO * kn;
+      force += kn * st.x * dir + kt * st.y * perp;
+      diag += kn * (dir * dir) + kt * (perp * perp);
     }
     let nb = bwdNeighbor(p, k);
     if (inBounds(nb)) {
@@ -365,19 +374,24 @@ fn bondExtensionNorm(a: vec4f, b: vec4f, ra: vec2f, rb: vec2f) -> vec2f {
       let b = points[j];
       if ((u32(b.w) & (1u << k)) == 0u) {
         let rb = restPos[j];
-        let el = bondExtensionNorm(a, b, ra, rb);
+        let st = bondStrainNorm(a, b, ra, rb);
         let dir = normalize(rb - ra);
+        let perp = vec2f(-dir.y, dir.x);
         let hBar = .5 * (fa.x + film[j].x);
-        let stiffness = hBar / el.y;
-        force += stiffness * el.x * dir;
-        diag += stiffness;
+        let kn = hBar / st.z;
+        let kt = SHEAR_RATIO * kn;
+        force += kn * st.x * dir + kt * st.y * perp;
+        diag += kn * (dir * dir) + kt * (perp * perp);
       }
     }
   }
 
-  let omega = .74;
-  let disp = select(a.xy, a.xy + omega * force / diag, diag > 1e-6);
-  nextPoints[i] = vec4f(disp, a.zw);
+  let omega = .72;
+  let stepDisp = vec2f(
+    select(0., omega * force.x / diag.x, diag.x > 1e-6),
+    select(0., omega * force.y / diag.y, diag.y > 1e-6),
+  );
+  nextPoints[i] = vec4f(a.xy + stepDisp, a.zw);
 }
 
 @compute @workgroup_size(128) fn fracture(@builtin(global_invocation_id) gid: vec3u) {
@@ -402,11 +416,12 @@ fn bondExtensionNorm(a: vec4f, b: vec4f, ra: vec2f, rb: vec2f) -> vec2f {
     let b = points[j];
     let fb = film[j];
     let rb = restPos[j];
-    let el = bondExtensionNorm(a, b, ra, rb);
-    if (el.x <= 0.) { continue; }
+    let st = bondStrainNorm(a, b, ra, rb);
+    let posN = max(0., st.x);
     let hBar = .5 * (fa.x + fb.x);
-    // Elastic strain energy per unit crack length: 0.5 * k * ext^2 = 0.5 * (hBar / L) * ext^2.
-    let energy = .5 * (hBar / el.y) * el.x * el.x;
+    // Mixed-mode Griffith cohesive strain energy (Mode I normal tension + Mode II transverse shear).
+    let energy = .5 * (hBar / st.z) * (posN * posN + SHEAR_RATIO * st.y * st.y);
+    if (energy <= 0.) { continue; }
     let localToughness = params.mech.y * .5 * (fa.y + fb.y);
     let ratio = energy / max(localToughness, 1e-9);
     if (ratio > bestRatio) {

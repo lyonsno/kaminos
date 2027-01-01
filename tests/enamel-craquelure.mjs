@@ -199,6 +199,26 @@ test('solved GPU cracks carve multi-layer enamel/primer/steel geometry that meas
       assert.equal(crackedProfile.exposure.steelFraction, 0,
         'thin-film enamel thermal cracks must stop at the primer interface and never gouge steel');
       assert.ok(crackedProfile.crackWalls > 0, 'crack-conforming shards must emit vertical vitreous cleavage walls');
+      // Verify continuous crack propagation (2-broken-bond through-triangles exceed 1-broken-bond tips, guarding against floppy V-hinge bridges).
+      const { nx: lnx, nz: lnz } = crackedSnap.config;
+      const isBrk = (k, b) => ((crackedSnap.points[k * 4 + 3] | 0) & (1 << b)) !== 0;
+      let tipTris = 0;
+      let throughTris = 0;
+      for (let j = 0; j < lnz - 1; j++) {
+        const odd = (j & 1) !== 0;
+        for (let i = 0; i < lnx - 1; i++) {
+          const n00 = j * lnx + i, n10 = n00 + 1, n01 = (j + 1) * lnx + i, n11 = n01 + 1;
+          const pair = !odd
+            ? [[isBrk(n00, 1), isBrk(n10, 2), isBrk(n00, 0)], [isBrk(n10, 2), isBrk(n01, 0), isBrk(n10, 1)]]
+            : [[isBrk(n00, 2), isBrk(n01, 0), isBrk(n00, 1)], [isBrk(n00, 1), isBrk(n10, 2), isBrk(n00, 0)]];
+          for (const t of pair) {
+            const c = t.filter(Boolean).length;
+            if (c === 1) tipTris++;
+            else if (c >= 2) throughTris++;
+          }
+        }
+      }
+      assert.ok(throughTris > tipTris, `Born shear stiffness must form continuous cracks (through=${throughTris}, tips=${tipTris})`);
 
       const intactSource = crackedReferenceSource(intactProfile, finishes, pose);
       const crackedSource = crackedReferenceSource(crackedProfile, finishes, pose);
