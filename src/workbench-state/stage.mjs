@@ -35,7 +35,7 @@
 // The worker route (?scene_worker=1) never starts the page module, so nothing on that route loads this file.
 
 // Page constants, handed over while the page module loads.
-export let flameFeature, workingScene, waterFeature, sceneEnvironment, activeSceneStandIns;
+export let flameFeature, workingScene, waterFeature, activeSceneStandIns;
 
 // Assigned once during startup. The page declares these with no value.
 export let scene, camera, controls;
@@ -76,7 +76,6 @@ const assign = {
   flameFeature(value) { flameFeature = value; },
   workingScene(value) { workingScene = value; },
   waterFeature(value) { waterFeature = value; },
-  sceneEnvironment(value) { sceneEnvironment = value; },
   scene(value) { scene = value; },
   camera(value) { camera = value; },
   controls(value) { controls = value; },

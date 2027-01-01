@@ -7206,7 +7206,6 @@ let sceneAOControls=null;
 sceneAO.subscribe(applySceneAOParameters);
 const sceneEnvironment=createSceneEnvironmentState({presets:HDR_ENVS});
 sceneEnvironment.subscribe(applyEnvironmentParameters);
-if(typeof publishStage==='function')publishStage({sceneEnvironment});
 let neutralEnvironmentMap;
 const sceneAppearanceResources=createSceneAppearanceResources({THREE,readScene:()=>scene,readRenderer:()=>renderer,readPMREM:()=>pmremGenerator,
   environmentState:sceneEnvironment,readEntries:()=>workingScene.objects,
