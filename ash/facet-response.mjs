@@ -18,8 +18,8 @@ export const facetParameters = Object.freeze({
   fill:      {label:'Ambient fill',initial:.08,min:0,max:1,step:.01},
 });
 export const facetViews=Object.freeze({
-  scene:'Scene lighting', compare:'Facets | integral', facets:'Individual facets', integral:'Mean light return',
-  filtered:'Camera-filtered material', normals:'Facet normals',
+  scene:'Analytic ash · scene lights', compare:'Facets | mean light', facets:'Individual facets', integral:'Mean light return',
+  filtered:'Filtered facets', normals:'Data · facet normals',
 });
 
 // Pick the closest jittered grain center. The bounded jitter keeps that

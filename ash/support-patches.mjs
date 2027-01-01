@@ -322,8 +322,20 @@ export function createFlumpf({
       const area=size*size, ratio=(node.closed??0)/node.volume;
       let collapsed=0, carried=0;
       let pressed;
+      // The imprint needs the displaced fraction before the shared probe
+      // scratch is reused. Closing pores does not remove worked material.
+      function partition(requested){
+        const volume=Math.min(requested,node.volume);
+        if (packingRate) {
+          ({collapsed,carried}=partitionCut(node.volume,volume,ratio,poreFraction,packingRate(u,v,0,size)));
+        }
+        collapsed=Math.min(collapsed,volume);
+        carried=clamp(carried,0,(node.closed??0)+collapsed);
+        const eject=volume-collapsed;
+        return {removed:eject/volume,material:(eject+carried)/((1+ratio)*volume)};
+      }
       if (shoe) {
-        pressed=pressCell(shoe,u,v,size,0,thickness(node,size),history?.sample(u,v),null,Boolean(history));
+        pressed=pressCell(shoe,u,v,size,0,thickness(node,size),history?.sample(u,v),null,Boolean(history),partition);
         if (!pressed) return node;
         floorContact=true;
         contact.bottom=pressed.mean;
@@ -348,11 +360,7 @@ export function createFlumpf({
       }
       if (volume <= 0) return node;
       changedFloor(x,z,size);
-      if (packingRate) {
-        ({collapsed,carried}=partitionCut(node.volume,volume,ratio,poreFraction,packingRate(u,v,0,size)));
-      }
-      collapsed=Math.min(collapsed,volume);
-      carried=clamp(carried,0,(node.closed??0)+collapsed);
+      if(!shoe || !history)partition(volume);
       const eject=volume-collapsed;
       compacted+=collapsed;
       if (eject>0) {
@@ -657,10 +665,14 @@ export function createFlumpf({
     // All hits saw the same surface. Cover it once at the final height,
     // with the work-weighted axis of the material landing in this step.
     if(history)for(const {hit,parcel} of landings){
+      if(hit.support==='floor' && parcel.fromScrape && parcel.footprint)
+        receiver(lips??=new Map(),hit.i,hit.j).depth+=parcel.volume/(pitch*pitch);
+    }
+    if(history)for(const {hit,parcel} of landings){
       if(hit.support==='floor' && parcel.fromScrape)markLip(hit,parcel,lips??=new Map());
     }
-    if (lips) for (const {x,z,h,mx,mz,work,samples,depth,fineWork} of lips.values()) {
-      if(samples || depth)history.settle(x,z,h,samples,depth,fineWork);
+    if (lips) for (const {x,z,h,mx,mz,work,samples,depth,fineWork,inventory} of lips.values()) {
+      if(samples || depth)history.settle(x,z,h,samples,depth,fineWork,false,inventory);
       if(work)history.recordMoment(x,z,h,mx/work,mz/work,work);
     }
     // Report only after all simultaneous hits have an owner.
@@ -688,7 +700,6 @@ export function createFlumpf({
     const work = (parcel.volume/(size*size))/.012 * speed/.09;
     if(parcel.footprint){
       const cell=receiver(lips,hit.i,hit.j);
-      cell.depth+=parcel.volume/(pitch*pitch);
       cell.fineWork+=work;
       landFootprint(hit,parcel,pitch,(i,j)=>receiver(lips,i,j));
       return;

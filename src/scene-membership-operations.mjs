@@ -2,6 +2,57 @@ import {restoreSceneObjectGroups} from './scene-membership-history.mjs';
 
 export const membershipEditTargetId = id => `@scene-membership:${encodeURIComponent(id)}`;
 
+// Project both rollback and replay snapshots through the loss of a temporary
+// root. Track emptied groups separately along the undo and redo paths.
+function retireMember(id,groups){
+  const removed=rows=>new Set([id,...rows.filter(g=>g.objectIds.every(key=>key===id)).map(g=>'@group:'+g.id)]);
+  const current=removed(groups),gone={before:current,after:current};
+  function stripPose(pose){
+    if(!pose.members)return true;
+    delete pose.members[id];
+    return Object.keys(pose.members).length>0;
+  }
+  function project(entry,side){
+    const target=entry.id;
+    const topology=target==='@selection-membership'||target==='@scene-groups';
+    const single=target.startsWith('@scene-membership:');
+    const group=target.startsWith('@group:')||target.startsWith('@assembly:');
+    if(!topology && !single && !group &&
+      !['@scene-selection','@scene-visibility','@selection-transform'].includes(target))return entry;
+    const next=topology ? removed(entry[side].groups) : gone[side];
+    for(const key of ['before','after','historyBefore','historyAfter']){
+      const value=entry[key];
+      if(!value)continue;
+      const absent=topology ? removed(value.groups) : gone[side];
+      if(group && !stripPose(value))return null;
+      if(target==='@selection-transform'){
+        for(const [member,pose] of Object.entries(value.roots))
+          if(absent.has(member)||!stripPose(pose))delete value.roots[member];
+        if(!Object.keys(value.roots).length)return null;
+      }
+      if(target==='@selection-membership'){
+        value.objects=value.objects.filter(record=>record.id!==id);
+        if(value.liveIds)value.liveIds=value.liveIds.filter(member=>member!==id);
+      }
+      if(topology||single)value.groups=value.groups.filter(g=>{
+        g.objectIds=g.objectIds.filter(member=>member!==id);
+        if(g.assembly)delete g.assembly.roles[id];
+        return g.objectIds.length;
+      });
+      if(single && value.selection.objectId===id)value.selection.objectId=null;
+      if(target==='@scene-visibility')value.hiddenIds=value.hiddenIds.filter(member=>!absent.has(member));
+      const selected=target==='@scene-selection'?value:value.selection;
+      if(selected?.ids){
+        selected.ids=selected.ids.filter(member=>!absent.has(member));
+        if(absent.has(selected.activeId))selected.activeId=selected.ids.at(-1)??null;
+      }
+    }
+    gone[side]=next;
+    return JSON.stringify(entry.historyBefore)===JSON.stringify(entry.historyAfter) ? null : entry;
+  }
+  return {current,project};
+}
+
 // Application membership and its chronological history share this instance.
 // Domain adapters own root behavior; this service owns when it is invoked.
 // Presentation callbacks are optional. No DOM, window, or page state is read.
@@ -217,6 +268,19 @@ export function createSceneMembershipOperations({
   }
 
   function removeOwned(handle, disposeTree) {
+    if(handle.retireHistory && edits){
+      const {id,root}=handle;
+      const owner=scene.find(id)??scene.retainedObjects().find(row=>row.id===id)??scene.suspendedObjects?.().find(row=>row.id===id);
+      if(owner && owner.object!==root)return false;
+      const direct=new Set([id,membershipEditTargetId(id),'@mesh-data:'+id]);
+      const {current,project}=retireMember(id,scene.groups);
+      edits.discard(entry=>direct.has(entry.id) || (!entry.after && (entry.before?.members?.[id] ||
+        (entry.id==='@selection-transform' && Object.entries(entry.before.roots).some(([key,pose])=>current.has(key)||pose.members?.[id])))),
+        {preserveUnrelatedActive:true,project});
+      roots.retire?.(current);
+      compoundTargets.delete(id);
+      releaseUnreferenced();
+    }
     const suspended=scene.forgetSuspended?.(handle.id,handle.root);
     if(suspended){
       roots.detach(suspended);domain(suspended).removed?.(suspended);

@@ -11,15 +11,17 @@ const cuts=new Float64Array(depths.length);
 const worked = new Uint8Array(depths.length);
 const retained = new Float64Array(depths.length);
 const fresh = new Float64Array(depths.length*3);
+const rubbed = new Float64Array(depths.length);
 const contactMask = new Uint16Array(skinSide**2);
+const travelScratch={doses:new Float64Array(16*skinSide**2),mean:new Float64Array(skinSide**2),intervals:[]};
 
-export function pressCell(sweep,x,z,pitch,base,thickness,previous,quad=null,detailFloor=true) {
+export function pressCell(sweep,x,z,pitch,base,thickness,previous,quad=null,detailFloor=true,partition) {
   const n=imprintSide, count=n*n, old=previous?.imprint;
   const low=quad?.faces ? Math.min(...quad.faces.flat().map(p=>p.base)) : quad ? Math.min(...quad.bare) : base;
   const high=quad ? quad.highestTop : base+thickness+(old?.peak ?? 0);
   if (sweep.maxY<low || sweep.minY>high+1e-8) return null;
-  let contact=false, cutMask=0, cleared=0, removed=0, cutTop=-Infinity, shear=null;
-  const slip={dx:0,dz:0,keep:1,weight:0};
+  let contact=false, cutMask=0, removed=0, cutTop=-Infinity, shear=null;
+  const slip={dx:0,dz:0,keep:1,weight:0,work:0};
   const exposure=previous?.strength??0;
   const floor=detailFloor && !quad;
   const gain=old ? Math.min(exposure,old.depression>0 ? thickness/old.depression : 1) : 0;
@@ -32,7 +34,7 @@ export function pressCell(sweep,x,z,pitch,base,thickness,previous,quad=null,deta
     const k=j*n+i, u=(i+.5)/n, v=(j+.5)/n;
     let depth=Math.max(0,thickness+(old ? old.relief[k]*gain : 0));
     let top=base+depth, cut=0, touches;
-    slip.keep=1; slip.weight=0;
+    slip.keep=1; slip.weight=0; slip.work=0;
     const sx=x+(u-.5)*pitch, sz=z+(v-.5)*pitch;
     if (quad) {
       const prior=remainingCeiling(previous,thickness,k);
@@ -66,8 +68,8 @@ export function pressCell(sweep,x,z,pitch,base,thickness,previous,quad=null,deta
     if(floor){
       cuts[k]=cut;
       const remains=depth-cut>1e-8;
-      if(cut>0 && !remains)cleared|=1<<k;
       retained[k]=remains ? slip.keep : 0;
+      rubbed[k]=remains ? slip.work : 0;
       fresh[3*k]=fresh[3*k+1]=fresh[3*k+2]=0;
       if(!sweep.floorSkin){
         // A sampled sole supplies only the footprint of a physical probe.
@@ -106,7 +108,9 @@ export function pressCell(sweep,x,z,pitch,base,thickness,previous,quad=null,deta
   }
   const detailed=floor && sweep.floorSkin;
   if(detailed)contactMask.fill(0);
-  let skin=detailed && detailed(x,z,pitch,thickness,old,exposure,gain,contactMask,previous);
+  const travel=detailed && !removed && sweep.level ? Object.assign(travelScratch,sweep.level) : null;
+  if(travel)travel.mean.fill(0);
+  let skin=detailed && detailed(x,z,pitch,thickness,old,exposure,gain,contactMask,previous,travel);
   if (!contact && !skin) return null;
   if(floor && !skin)skin=old?.skin??clearFloorSkin;
   // The tapered display shell represents all the bulk held by the cell.
@@ -122,11 +126,13 @@ export function pressCell(sweep,x,z,pitch,base,thickness,previous,quad=null,deta
   }
   const imprint={relief:Float32Array.from(depths),worked:worked.slice(),depression,peak};
   if (skin) imprint.skin=skin;
-  const surface=skin ? pressWork(previous?.surface,previous?.cover??mean,contactMask,skinSide,n,retained,fresh) : null;
+  const surface=skin ? pressWork(previous?.surface,previous?.cover??mean,contactMask,skinSide,n,retained,fresh,travel) : null;
   if (shear) imprint.shear=shear;
   if (refilledCuts) imprint.refilledCuts=refilledCuts;
   if (ceilings) Object.assign(imprint,{ceilings,referenceThickness:mean,
     envelopeOffset:Math.max(0,quad.envelope-mean)});
-  const footprint=floor && removed>0 ? cutFootprint(cuts,x,z,previous,contactMask,cleared) : undefined;
+  const split=floor && removed>0 ? partition?.(removed/count*(pitch*pitch))??{removed:1,material:1}
+    : {removed:0,material:0};
+  const footprint=floor ? cutFootprint(cuts,x,z,previous,contactMask,depths,mean,rubbed,surface,split,travel) : undefined;
   return {mean,removed:removed/count,cutTop,imprint,cutMask,surface,footprint};
 }

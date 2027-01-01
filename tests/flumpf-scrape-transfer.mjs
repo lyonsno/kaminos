@@ -7,7 +7,6 @@ import {Box3,BoxGeometry,Mesh} from '../lib/three.core.js';
 import {createFlumpf} from '../ash/support-patches.mjs';
 import {bakeUnderside,shoeSweep} from '../ash/mesh-underside.mjs';
 import {createFloorHistoryMaterials} from '../ash/floor-history-material.mjs';
-import {exposed,skinDepth} from '../ash/floor-work.mjs';
 import {createFacetInspection} from '../ash/facet-response.mjs';
 
 function bed(poreFraction=0){
@@ -48,13 +47,14 @@ function atlas(f){
 }
 
 // Replay one real packet at controlled impact coordinates in a flat receiver.
-function land(p,x,count=1){
-  const f=bed(),dt=1/30;
+function land(p,x,count=1,h=.04){
+  const f=createFlumpf({rail:null,floorHistory:true}),dt=1/30;
+  f.add('floor',.32,.32,h*f.tileSize**2,0);
   for(let i=0;i<count;i++)f.parcels.push({...p,x:x-p.vx*dt,z:.31-p.vz*dt,
-    y:.041,vy:-.25,volume:p.volume/count,closed:p.closed/count});
+    y:h+.001,vy:-.25,volume:p.volume/count,closed:p.closed/count});
   assert.ok(Math.abs(f.advance(dt)-p.volume)<1e-12);
   assert.equal(f.settlement().slumpedVolume,0);
-  assert.ok(Math.abs(f.height('floor',x,.31)-.04-p.volume/f.pitch**2)<1e-12);
+  assert.ok(Math.abs(f.height('floor',x,.31)-h-p.volume/f.pitch**2)<1e-12);
   const pixels=atlas(f);
   let work=0,moment=0,weightedX=0;
   for(let i=0;i<pixels.length;i+=4){
@@ -113,6 +113,8 @@ test('four simultaneous exits divide one worked skin and preserve the axis',()=>
   f.advance(1/30);
   const fall=(.0342-1.05*p)/2;
   const layer=1-Math.exp(-1);
+  // The clean top .2 mm comes off first. The remaining depth intersects
+  // the worked layer once, regardless of how visible it was under cover.
   const released=layer*(fall-.0002)/.012;
   assert.ok(Math.abs(f.floorHistory.sample(x,z).strength-(layer-released))<1e-9);
   for(const [dx,dz] of [[1,0],[-1,0],[0,1],[0,-1]]){
@@ -121,7 +123,7 @@ test('four simultaneous exits divide one worked skin and preserve the axis',()=>
       const distance=p*(.5+(k+.5)/8);
       const mark=f.floorHistory.sample(x+dx*distance,z+dz*distance);
       const share=(2-(2*k+1)/8)/4;
-      assert.ok(Math.abs(mark?.strength-released*(1-.0002/.012)*share)<1e-9,
+      assert.ok(Math.abs(mark?.strength-released*share)<1e-9,
         'each side receives its share of one excavation at sample '+k);
       assert.ok(Math.abs(mark.direction[1]-Math.SQRT1_2)<1e-6);
     }
@@ -175,7 +177,7 @@ test('the diagonal comparison crosses only the settled right bed',async()=>{
     assert.ok(f.height('floor',x+.12,.12*Math.sqrt(3))<.05);
     assert.ok(f.height('floor',x+.12*Math.sqrt(3),-.12)>.05);
   }
-  cross();
+  assert.ok(cross()?.removed>0,'a crossed bed needs a real second cut');
   assert.ok(f.active() && f.parcels.length);
   while(f.active())f.advance(1/30);
   assert.deepEqual(left(),before);
@@ -448,7 +450,7 @@ test('a zero-volume shoe move reports when it touches the floor history',async()
   }
 });
 
-test('clearing a thin rubbed margin lifts its exposed work after a neighbouring delivery',()=>{
+test('clearing a thin rubbed margin lifts its own work without collecting its neighbour’s highlight',()=>{
   function replay(h,rub){
     const f=createFlumpf({rail:null,floorHistory:true,poreFraction:.25});
     f.add('floor',.37,.31,h*f.pitch**2);
@@ -461,19 +463,11 @@ test('clearing a thin rubbed margin lifts its exposed work after a neighbouring 
     const before=texel(settled(f),.36125,.30875);
     assert.ok(Math.abs(f.height('floor',.37,.31)-h)<1e-12);
     assert.equal(f.settlement().slumpedVolume,0);
-    // The sole covers all contour samples. A complete cut reaches
-    // everything still visible, even when the optical cover exceeds h.
-    const mark=f.floorHistory.sample(.37,.31);
-    const visible=mark.surface.samples.reduce((sum,parts)=>{
-      assert.equal(parts.length,1);
-      return sum+exposed(parts[0].layers,mark.cover).work;
-    },0);
     const cut=sweep(f,pad,[.37,.04,.31],[.37,0,.31]);
     assert.equal(f.height('floor',.37,.31),0);
     const work=f.parcels.reduce((sum,q)=>sum+q.volume*q.footprint.samples.reduce(
       (v,a,k)=>v+(k%4===1 ? a : 0),0),0)/cut.removed;
-    const recovered=work*h*mark.surface.samples.length/skinDepth;
-    assert.ok(Math.abs(recovered-visible)<1e-5,'picked up '+recovered+' of '+visible);
+    if(!rub)assert.equal(work,0,'the neighbour only spread light onto this cell');
     return {before,work,removed:cut.removed,after:settled(f)};
   }
   for(const h of [.001,.0022,.01]){
@@ -490,9 +484,10 @@ test('trace ash beside a corner cannot take the work away from the next cut',()=
   source.floorHistory.record(.31,.31,.04,Math.SQRT1_2,Math.SQRT1_2,1);
   sweep(source,sole(.004,.004),[.3025,.08,.3025],[.3025,.034,.3025]);
   const p=source.parcels.find(p=>p.vx>0);
-  function replay(depth){
+  function replay(depth,prior=0){
     const f=createFlumpf({rail:null,floorHistory:true});
     if(depth)f.add('floor',.29,.29,depth*f.pitch**2);
+    if(prior)f.add('floor',.31,.31,prior*f.pitch**2);
     f.parcels.push({...p,x:.30000001,z:.30000001,y:.001,vx:.03,vz:0,vy:-.25});
     assert.equal(f.advance(1/240),p.volume);
     assert.equal(f.settlement().slumpedVolume,0);
@@ -504,7 +499,7 @@ test('trace ash beside a corner cannot take the work away from the next cut',()=
       work+=w;x+=u*w;z+=v*w;
     }
     const cut=sweep(f,sole(.019,.019),[.31,.01,.31],[.31,0,.31]);
-    assert.ok(Math.abs(cut.removed-p.volume)<1e-14);
+    assert.ok(Math.abs(cut.removed-p.volume-prior*f.pitch**2)<1e-14);
     const pickup=c=>f.parcels.reduce((sum,q)=>sum+q.volume*q.footprint.samples.reduce(
       (v,a,k)=>v+(k%4===c ? a : 0),0),0)/cut.removed;
     return {x:x/work,z:z/work,dose:pickup(1),axis:pickup(3)};
@@ -513,9 +508,203 @@ test('trace ash beside a corner cannot take the work away from the next cut',()=
   const shift=q=>Math.hypot(q.x-isolated.x,q.z-isolated.z);
   assert.ok(isolated.dose>0 && isolated.axis>0);
   assert.ok(shift(dust)<.0001,'1 µm of dust shifted the mark '+shift(dust)+' m');
+  for(const h of [1e-6,1e-5,.0001]){
+    const q=replay(1e-6,h);
+    assert.ok(shift(q)<.0001,'receiving film '+h+' shifted a corner mark by '+shift(q));
+  }
   for(const c of ['dose','axis']){
-    assert.ok(Math.abs(dust[c]/isolated[c]-1)<.001);
-    assert.ok(dust[c]>partial[c] && partial[c]>deep[c]);
+    for(const q of [dust,partial,deep])assert.ok(Math.abs(q[c]/isolated[c]-1)<1e-6);
   }
   assert.ok(shift(dust)<shift(partial) && shift(partial)<shift(deep));
+});
+
+function carried(parcels,channel=1){
+  return parcels.reduce((s,p)=>s+p.volume*p.footprint.samples.reduce(
+    (w,a,k)=>k%4===channel?w+a:w,0),0);
+}
+
+test('a full pickup recovers incoming work and both moments even at a saturated corner',()=>{
+  for(const prior of [.305,.315,true])for(const [x,z] of [[.35,.31],[.340001,.300001],[.359999,.319999]]){
+    const f=createFlumpf({rail:null,floorHistory:true});
+    const p={...lift(prior),x,z,y:.001,vy:-.25,vx:0,vz:0};
+    assert.ok(carried([p])>0);
+    f.parcels.push(p);
+    assert.equal(f.advance(1/30),p.volume);
+    assert.equal(f.settlement().slumpedVolume,0);
+    const cut=sweep(f,sole(.05,.05),[x,.08,z],[x,0,z]);
+    assert.ok(Math.abs(cut.removed-p.volume)<1e-14);
+    for(const c of [1,2,3]){
+      const a=carried([p],c)/p.volume,b=carried(f.parcels,c)/cut.removed;
+      assert.ok(Math.abs(a-b)<1e-7,'channel '+c+' at '+[x,z]+' returned '+b+' of '+a);
+    }
+  }
+});
+
+test('a continuous thin bed has no optical jump at the mass boundary',()=>{
+  const p=lift(false,.04);
+  for(const h of [1e-6,.0001,.00025,.0005,.00075,.001,.006]){
+    const a=land(p,.359999,1,h),b=land(p,.360001,1,h);
+    assert.ok(Math.abs(a.centroid-b.centroid)<.0001,'centres '+[a.centroid,b.centroid]);
+    assert.ok(Math.abs(b.centroid-.36)<.00075);
+  }
+});
+
+test('extending a sheet beyond every occupied landing probe leaves its mark alone',()=>{
+  const source=bed();
+  source.floorHistory.record(.31,.31,.04,Math.SQRT1_2,Math.SQRT1_2,1);
+  sweep(source,sole(.004,.004),[.3025,.08,.3025],[.3025,.034,.3025]);
+  const corner=source.parcels.find(p=>p.vx>0),dt=1/30;
+  function replay(p,x,h,end){
+    const f=createFlumpf({rail:null,floorHistory:true});
+    for(let i=16;i<=end;i++)for(let j=13;j<=17;j++)
+      f.add('floor',(i+.5)*f.pitch,(j+.5)*f.pitch,h*f.pitch**2);
+    f.parcels.push({...p,x:x-p.vx*dt,z:.31-p.vz*dt,y:h+.001,vy:-.25});
+    assert.equal(f.advance(dt),p.volume);
+    assert.equal(f.settlement().slumpedVolume,0);
+    const pixels=atlas(f);
+    let sum=0,weighted=0;
+    for(let i=0;i<pixels.length;i+=4){
+      const w=255-pixels[i];
+      sum+=w;weighted+=w*(i/4%256+.5)*f.pitch/8;
+    }
+    assert.ok(sum>0);
+    return {centre:weighted/sum,sum};
+  }
+  for(const p of [corner,lift(true,.04)])for(const h of [1e-6,.0001,.0005]){
+    const a=replay(p,.363749,h,18),b=replay(p,.363751,h,18);
+    assert.deepEqual(b,replay(p,.363751,h,20));
+    assert.ok(Math.abs(a.centre-b.centre)<.0001);
+    assert.ok(Math.abs(a.sum/b.sum-1)<.01);
+  }
+});
+
+test('splitting a pickup or first closing pores cannot create or spend the same rub twice',()=>{
+  function pickup(stops,rub){
+    const f=createFlumpf({rail:null,floorHistory:true,poreFraction:.25});
+    f.add('floor',.37,.31,.001*f.pitch**2);
+    if(rub)sweep(f,sole(.0049,.006),[.3625,.001,.29],[.3625,.001,.33]);
+    else sweep(f,sole(.0049,.0198),[.3625,.04,.31],[.3625,.001,.31]);
+    const pad=sole(.0198,.0198);
+    f.add('floor',.33,.31,.04*f.pitch**2);
+    sweep(f,pad,[.33,.08,.31],[.33,0,.31]);
+    while(f.active())f.advance(1/30);
+    let y=.04,work=0,volume=0,closed=0;
+    for(const bottom of stops){
+      const old=new Set(f.parcels);
+      const cut=sweep(f,pad,[.37,y,.31],[.37,bottom,.31]);
+      volume+=cut.removed;closed+=cut.compacted;
+      work+=carried(f.parcels.filter(p=>!old.has(p)));
+      if(bottom)f.advance(1/30);
+      y=bottom;
+    }
+    assert.ok(Math.abs(volume-3e-7)<1e-14 && Math.abs(closed-1e-7)<1e-14);
+    assert.equal(f.height('floor',.37,.31),0);
+    assert.equal(f.settlement().slumpedVolume,0);
+    return work;
+  }
+  const delta=stops=>pickup(stops,true)-pickup(stops,false);
+  const once=delta([0]);
+  assert.ok(once>0);
+  for(const stop of [.0001,.0008]){
+    const split=delta([stop,0]);
+    assert.ok(Math.abs(split/once-1)<1e-6,'one cut '+once+', two cuts '+split);
+  }
+});
+
+test('a stepped sole closing the pores under one foot exports that work on clearance',()=>{
+  const base=new Mesh(new BoxGeometry(.0198,.03125,.0198).translate(0,.015625+.00125,0));
+  base.add(new Mesh(new BoxGeometry(.0049,.03125,.0198).translate(-.0075,.015625,0)));
+  const pad=bakeUnderside(base);
+  function descend(stop,rub){
+    const f=createFlumpf({rail:null,floorHistory:true,poreFraction:.25});
+    f.add('floor',.37,.31,.001*f.pitch**2);
+    if(rub)sweep(f,sole(.0049,.006),[.3625,.001,.29],[.3625,.001,.33]);
+    else f.floorHistory.record(.37,.31,.001,Math.SQRT1_2,Math.SQRT1_2,1);
+    const at=y=>[.37,y,.31];
+    if(stop!=null)assert.equal(sweep(f,pad,at(.04),at(stop)).removed,0);
+    sweep(f,pad,at(stop??.04),at(-.0015));
+    assert.ok(f.height('floor',.37,.31)<1e-8);
+    assert.ok(Math.abs(f.parcels.reduce((s,p)=>s+p.volume,0)-3e-7)<1e-14);
+    const work=carried(f.parcels),axis=carried(f.parcels,3);
+    // Staging changes which probes supply the ejected depth. Isolate
+    // the old work at landing by giving every exit a vertical impact.
+    const receiver=createFlumpf({rail:null,floorHistory:true,poreFraction:.25});
+    for(const p of f.parcels)receiver.parcels.push({...p,x:.37,z:.31,y:.001,vy:-.25,vx:0,vz:0});
+    const after=settled(receiver);
+    sweep(receiver,sole(.05,.05),[.37,.04,.31],[.37,0,.31]);
+    assert.ok(Math.abs(carried(receiver.parcels)-work)<1e-13);
+    assert.ok(Math.abs(carried(receiver.parcels,3)-axis)<1e-13);
+    return {work,axis,after};
+  }
+  for(const rub of [true,false]){
+    const once=descend(null,rub);
+    assert.ok(once.work>0 && (rub || once.axis>0));
+    for(const stop of [0,.0001]){
+      const stage=descend(stop,rub);
+      assert.ok(Math.abs(stage.work/once.work-1)<1e-6,'stepped '+stage.work+' vs '+once.work);
+      assert.ok(Math.abs(stage.axis-once.axis)<1e-13);
+      assert.deepEqual(stage.after,once.after);
+    }
+  }
+});
+
+test('the same level rub earns the same portable work at different input cadences',async()=>{
+  const {moveShoe}=await import('../experiments/flumpf-shoe-fixture.mjs');
+  function replay(steps,width,length,x){
+    const f=createFlumpf({rail:null,floorHistory:true,poreFraction:.25});
+    f.add('floor',.31,.31,.001*f.pitch**2);
+    const root=new Mesh(new BoxGeometry(width,.024,length).translate(0,.012,0));
+    const tool={root,map:bakeUnderside(root),pose:{position:[x,.001,.29],
+      yaw:0,roll:0,pitch:0,scale:[1,1,1]}};
+    for(let i=1;i<=steps;i++){
+      root.position.set(x,.001,.29+.04*i/steps);
+      const s=moveShoe(f,tool,0);
+      assert.equal(s.removed+s.compacted,0);
+    }
+    const before=atlas(f);
+    const cut=sweep(f,sole(.0198,.0198),[.31,.04,.31],[.31,0,.31]);
+    assert.ok(cut.removed>0);
+    const work=carried(f.parcels);
+    assert.ok(work>0);
+    return {before,work,after:settled(f)};
+  }
+  for(const [width,length,x,share] of [[.03,.07,.31,1],[.0198,.004,.31,1],[.0049,.006,.3025,.25]]){
+    const a=replay(1,width,length,x);
+    assert.ok(Math.abs(a.work/(.001*.02**2)-share*Math.min(.04,length)/.025)<1e-6);
+    for(const steps of [8,16,40,80]){
+      const b=replay(steps,width,length,x);
+      assert.ok(Math.abs(b.work/a.work-1)<1e-6,'one event '+a.work+', '+steps+' events '+b.work);
+      assert.ok(a.before.every((v,i)=>v===b.before[i]),'rubbed atlas at '+steps+' updates');
+      assert.ok(a.after.every((v,i)=>v===b.after[i]),'settled atlas at '+steps+' updates');
+    }
+  }
+});
+
+test('a clean cover hides the work until a second cut actually reaches it',()=>{
+  // Use a sole with an exactly representable zero underside.
+  const f=createFlumpf({rail:null,floorHistory:true}),x=.31,z=.31,area=f.pitch**2;
+  const pad=bakeUnderside(new Mesh(new BoxGeometry(.0198,.03125,.0198).translate(0,.015625,0)));
+  const base=.03125;
+  f.add('floor',x,z,base*area);
+  f.floorHistory.record(x,z,base,Math.SQRT1_2,Math.SQRT1_2,1);
+  f.add('floor',x,z,.015625*area);
+  assert.equal(f.floorHistory.sample(x,z).strength,0);
+  sweep(f,pad,[x,.08,z],[x,base,z]);
+  assert.ok(f.parcels.length>0 && carried(f.parcels)<1e-18);
+  const cover=new Set(f.parcels);
+  sweep(f,pad,[x,base,z],[x,base/2,z]);
+  const lower=f.parcels.filter(q=>!cover.has(q));
+  assert.ok(Math.abs(carried(lower,3)/(.012*area)-(1-Math.exp(-1)))<1e-7);
+});
+
+test('a full pickup after a slope transfer recovers the complete worked slice',()=>{
+  const f=createFlumpf({rail:null,floorHistory:true});
+  const p=lift(true),x=.35,z=.31,area=f.pitch**2;
+  const packet={...p,x,z,y:.001,vy:-.25,vx:0,vz:0,volume:.052*area};
+  f.parcels.push(packet);
+  while(f.active())f.advance(1/30);
+  assert.ok(f.settlement().slumpedVolume>0);
+  const cut=sweep(f,sole(.099,.099),[x,.08,z],[x,0,z]);
+  assert.ok(Math.abs(cut.removed-packet.volume)<1e-14);
+  for(const c of [1,3])assert.ok(Math.abs(carried(f.parcels,c)/carried([packet],c)-1)<1e-6);
 });

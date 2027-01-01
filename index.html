@@ -2941,7 +2941,7 @@ import {createFireUnitObject} from './src/fire-unit-runtime.mjs';
 import {mountFireUnitControls} from './src/fire-unit-controls.mjs';
 import {mountFireUnitAuthoring,createFireUnitControlDocument,setFireUnitControlValue} from './src/fire-unit-authoring.mjs';
 import {createSceneDocumentSession} from './src/scene-document-session.mjs';
-import {createSceneMembershipOperations, membershipEditTargetId as sceneMembershipTargetId} from './src/scene-membership-operations.mjs';
+import {createSceneMembershipOperations} from './src/scene-membership-operations.mjs';
 import {createSceneMembershipBatch} from './src/scene-membership-batch.mjs';
 import {ASH_OBJECT_TYPE,ASH_OBJECT_SOURCE,defaultAshSettings,checkedAshSettings,checkedAshPose} from './ash/scene-record.mjs';
 import {ashMembershipEntry} from './ash/history-record.mjs';
@@ -10501,6 +10501,9 @@ function createPageSceneMembershipOperations() {
     scene:workingScene,selectionScope:()=>assemblyEditing?.scope()?.objectIds??null,
     records:{serialize:entry=>({...serializeSceneObject(ashMembershipEntry(entry)),materialBindings:sceneMaterials.bindings(entry.id)}),reloadable:isReloadableSceneObjectRecord,load:(record,options)=>addSceneObjectFromSource(record,null,options)},
     roots:{
+      retire(removed){
+        viewportDisplay=checkedViewportDisplay({...viewportDisplay,hiddenIds:viewportDisplay.hiddenIds.filter(id=>!removed.has(id))});
+      },
       prepare(entry){
         const pending=applyGiProxySetting(entry);
         if(!pending)prepareSceneNavigationRoot(entry.object);
@@ -10536,8 +10539,8 @@ function createPageSceneMembershipOperations() {
             b.marker.removeFromParent();
             sceneSpotLights.delete(entry.id);
             scene.add(b.light,b.light.target);
-            if(typeof syncArrivalStudioLighting==='function')syncArrivalStudioLighting();
           }
+          if(typeof syncArrivalStudioLighting==='function')syncArrivalStudioLighting();
         },
         attach:(_entry,snapshot)=>mountSceneSpotLight(snapshot.record),
         dispose:entry=>disposeSceneSpotLight(entry.id),
@@ -11617,8 +11620,11 @@ async function initScene() {
   workbenchSceneHost=createWorkbenchSceneHost({scene,camera,controls,resourceConsumers:sceneResourceConsumers,renderContext:()=>({renderer,viewportShading:()=>viewportDisplay.shading}),
     loadAsset:(file,options)=>window.kaminosWorkbenchLoadAsset(file,options),
     registerObject:registerWorkbenchSceneObject,findObject:root=>workingScene.findRoot(root)??workingScene.suspendedObjects().find(row=>row.object===root),
-    removeObject:handle=>sceneMembership.removeOwned(handle,
-      root=>disposeOwnedSceneTree(root,sceneResourceConsumers(),[scene.environment,scene.background])),
+    async removeObject(handle){
+      if(handle.retireHistory)await scenePlacementTools.edits.waitForReplay();
+      return sceneMembership.removeOwned(handle,
+        root=>disposeOwnedSceneTree(root,sceneResourceConsumers(),[scene.environment,scene.background]));
+    },
     redraw:()=>window._kaminosDirty?.(),onFrame:workbenchSceneFrames.onFrame,
   });
   window.kaminosWorkbenchSceneState=()=>{
@@ -13238,6 +13244,38 @@ async function installOwnerWorkbenchEntry() {
   },scene:{
     async open(){await workbenchViewerReady;if(!workbenchSceneHost)throw Error('Shared scene host unavailable');setActiveTab('assets');return workbenchSceneHost.open();},
     refreshPresentation:refreshWorkbenchAssetPresentation,
+    clearSelection(status){
+      clearActiveSceneObjectSelection();
+      if(status)setInfo(status);
+    },
+    placeSpotLight({label,transform,light,recordHistory=false}){
+      const id=makeSceneObjectId('light');
+      const edits=scenePlacementTools.edits;
+      if(recordHistory){
+        assertSceneConstructionAvailable();
+        edits.assertCanRecordApplied(ensureSceneObjectMembershipTarget(id));
+      }
+      const {object:root}=mountSceneSpotLight({id,type:'light',source:'kaminos:scene-spot-light',label,fileName:label,createdAt:new Date().toISOString(),transform,light});
+      if(recordHistory)sceneMembership.recordInsertion(id);
+      renderSceneObjectList();
+      const active=()=>workingScene.find(id)?.object===root;
+      return {id,active,
+        lit(){
+          const lamp=sceneSpotLights.get(id)?.light;
+          return active()&&lamp?.parent===scene&&lamp.visible&&lamp.intensity>0&&isSceneItemVisible(id);
+        },
+        remove(){
+          if(active()&&!sceneMembership.remove(id))throw Error('Finish the current scene edit to remove the light');
+        },
+        async dispose(){
+          await edits.waitForReplay();
+          // Only closing the experiment retires this temporary lamp and its edits.
+          sceneMembership.removeOwned({id,root,retireHistory:true});
+          // The next experiment can select a tool as soon as close() resolves.
+          await sceneLightingPreparation?.whenIdle();
+        },
+      };
+    },
     rendering:()=>workbenchSceneHost.rendering(),
     isVisible:id=>isSceneItemVisible(id),
     renderer:()=>renderer,objects:()=>workingScene.objects,select:id=>window.selectSceneObject(id),
@@ -21255,11 +21293,12 @@ function syncArrivalStudioLighting({ syncPromoted = false } = {}) {
   if (viewportLookSelect && viewportLookSelect.value !== plan.lookId) viewportLookSelect.value = plan.lookId;
   const toggleEl = document.getElementById('arrival-studio-lights-toggle');
   if (toggleEl && toggleEl.checked !== arrivalLightingState.studioLightsEnabled) toggleEl.checked = arrivalLightingState.studioLightsEnabled;
-  const hasPromotedOrSavedLights = typeof sceneSpotLights !== 'undefined' && sceneSpotLights.size > 0;
-  const hasNonStudioSpotLights = typeof sceneSpotLights !== 'undefined' &&
-    Array.from(sceneSpotLights.keys()).some(id => id !== '@studio-key-light' && id !== '@studio-rim-light');
+  // A detached spot stays in the registry for Undo. Only a spot mounted
+  // in this scene takes over lighting from the studio rig.
+  const hasMountedSpot = typeof sceneSpotLights !== 'undefined' &&
+    Array.from(sceneSpotLights.values()).some(binding => binding.light.parent === scene);
   const routeAllowsStudioRig = typeof isFireLightFieldRoute === 'function' ? !isFireLightFieldRoute() : true;
-  const activeStageRig = arrivalLightingState.studioLightsEnabled && routeAllowsStudioRig && !hasPromotedOrSavedLights && !hasNonStudioSpotLights;
+  const activeStageRig = arrivalLightingState.studioLightsEnabled && routeAllowsStudioRig && !hasMountedSpot;
   const [keyRecord, rimRecord] = plan.lights;
   let keyChanged = false, rimChanged = false;
   if (typeof sceneSpotLights === 'undefined' || !sceneSpotLights.has('@studio-key-light')) {
@@ -21328,7 +21367,7 @@ function syncArrivalStudioLighting({ syncPromoted = false } = {}) {
     const p = arrivalLightingState.materialProfile;
     const keyI = Math.round(keyRecord.light.intensity);
     const rimI = Math.round(rimRecord.light.intensity);
-    const rigLabel = hasPromotedOrSavedLights
+    const rigLabel = hasMountedSpot
       ? 'Scene spot lights active'
       : (activeStageRig ? `${plan.lookLabel} · Key ${keyI} / Rim ${rimI}` : `Studio rig off (${arrivalLightingState.sceneKind})`);
     const tuningLabel = arrivalLightingState.materialTuningEnabled

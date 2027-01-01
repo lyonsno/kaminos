@@ -4,11 +4,20 @@
 import {TSL} from '../lib/three.webgpu.js';
 
 export const surfaceViews = Object.freeze({
-  material:'Material',
-  rake:'Raking light',
-  packing:'Packing',
-  sliding:'Exposed sliding',
+  material:'Analytic ash · scene lights',
+  rake:'Shape · fixed low light',
+  packing:'Data · packing',
+  sliding:'Data · exposed sliding',
 });
+
+export function ashResponse(view,workedFloor) {
+  const analytic=view==='material';
+  const detail=analytic ? (workedFloor ? 'Packing and scrape history shape the floor normals and roughness.' : 'Scene lights shade the deposit.')
+    : {packing:'Blue is loose. Gold is fully packed through the deposit.',
+       sliding:'Gold shows aligned surface motion. Blue includes untouched ash and crossing strokes that cancel.',
+       rake:'A fixed light isolates the shape. Scene lights and fine facet shading are bypassed.'}[view];
+  return {kind:analytic?'analytic':'diagnostic',neural:false,label:surfaceViews[view],detail};
+}
 
 export function createSurfaceInspection(workedFloor=false) {
   const live=new Map();

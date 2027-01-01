@@ -61,10 +61,14 @@ export function bakeUnderside(root, pose = new Matrix4()) {
 // Carry = surviving old direction. Weight = the direction acquired on this
 // sweep. Sliding works the exposed skin while a cut uncovers fresh material.
 // Both rates integrate over distance so splitting a drag preserves the result.
+const rubDistance=.025;
 function rub(contact,travel,continuousCut=0) {
-  const work=travel/.025, decay=work+continuousCut/.012;
+  const work=travel/rubDistance, decay=work+continuousCut/.012;
   if (decay<=0) return;
   const retained=Math.exp(-decay);
+  // A long rub divided into mouse events travels the same distance.
+  // Only the exposed orientation saturates with each increment.
+  contact.work+=work;
   contact.keep*=retained;
   contact.weight=contact.weight*retained+(work/decay)*-Math.expm1(-decay);
 }
@@ -95,6 +99,7 @@ export function shoeSweep(map,from,to,yaw,yawStep=0) {
       contact.dz=-dz-yawStep*(x-(from[0]+to[0])*.5);
       contact.keep=1;
       contact.weight=0;
+      contact.work=0;
       if (yawStep) speed=Math.hypot(contact.dx,contact.dz);
     }
     const rx=x-from[0],rz=z-from[2];
@@ -179,5 +184,7 @@ export function shoeSweep(map,from,to,yaw,yawStep=0) {
     contour??=map.floorContour(from,to,yaw,pitch);
     return contour(x,z,pitch,...state);
   });
-  return {floorSkin,radius:map.radius,minY:Math.min(from[1],to[1])+minY,maxY:Math.max(from[1],to[1])+map.maxY,height,soleOffsetAt};
+  const level=translation && !dy && !yawStep ? {work:translation/rubDistance,
+    x:(dx*dx-dz*dz)/translation**2,z:2*dx*dz/translation**2} : null;
+  return {floorSkin,level,radius:map.radius,minY:Math.min(from[1],to[1])+minY,maxY:Math.max(from[1],to[1])+map.maxY,height,soleOffsetAt};
 }

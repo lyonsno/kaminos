@@ -3,7 +3,8 @@
 // arrivals together. A tool's pressure print stays on the tool's substrate.
 import {imprintSide as n} from './coating-contact.mjs';
 import {skinSide as side,coveredFraction} from './mesh-contact-contour.mjs';
-import {skinDepth,uncovered} from './floor-work.mjs';
+import {fraction,put,take} from './mobile-work.mjs';
+import {skinDepth} from './floor-work.mjs';
 
 const step=side/n;
 const radius=side/2, width=side-step+2*radius;
@@ -14,43 +15,49 @@ const offsets=new Uint16Array(4*radius*radius);
 const weights=new Float64Array(offsets.length);
 const shares=new Float64Array(offsets.length);
 
-// Match erodeWork's overlap with the mobile slice. Removing clean cover
-// alone releases nothing. Average over the actual area of each old mark.
-function excavate(mark,k,depth,out,index,scale,area=0xffff,cleared=false){
-  const parts=mark.surface.samples?.[k]??mark.surface.uniform;
-  const bottom=mark.cover-depth;
-  for(const {mask,layers} of parts)for(const layer of layers){
-    // Local cover can be deeper than the remaining stock at this probe.
-    // A sole clearing it lifts every exposed contribution in its contour.
-    // Partial cuts and slope slices still stop at their excavation depth.
-    if(!layer.work || (!cleared && bottom>=layer.at))continue;
-    const amount=cleared ? 1 : Math.min(1,(layer.at-bottom)/(layer.at-layer.bottom));
-    const gain=scale*amount*uncovered(layer.at,mark.cover)*coveredFraction(mask & area);
+// Slope transport reads the same overlap erodeWork debits after the move.
+function excavate(mark,k,depth,out,index,scale){
+  for(let layer=mark.surface.stock?.[k];layer;layer=layer.under){
+    const gain=scale*fraction(layer,mark.cover-depth);
     out[index+1]+=gain*layer.work;
-    // A printed groove belongs to its receiver. Only free material
-    // retains a travel axis through a further transfer.
-    out[index+2]+=gain*layer.mobileX;
-    out[index+3]+=gain*layer.mobileZ;
+    out[index+2]+=gain*layer.x;
+    out[index+3]+=gain*layer.z;
   }
 }
 
-// The solver already measured each probe's cut depth. Store fractions of
-// the ejected bulk so every outlet can share one immutable footprint.
-export function cutFootprint(cuts,x,z,previous,mask,cleared){
-  const samples=new Float32Array(4*n*n);
-  let sum=0;
-  for(let k=0;k<cuts.length;k++)sum+=cuts[k];
+// The 4 x 4 mechanical probes remove columns. The measured contour
+// determines how much NEW work each of the 8 x 8 texels earns. A groove
+// stays on the receiver, so this work has no transported direction.
+export function cutFootprint(cuts,x,z,previous,mask,relief,mean,rubbed,surface,partition,travel){
+  const {removed,material}=partition;
+  const samples=removed>0 ? new Float32Array(4*n*n) : null;
+  const h=surface.plane;
+  let stock=previous?.surface.stock?.slice(),sum=0;
+  for(const depth of cuts)sum+=depth;
+  const scale=samples ? skinDepth/(sum*step*step*removed) : 0;
+  // A projecting foot can close all the pores under a probe without
+  // ejecting anything. Its work is still in this bulk cell. The final
+  // clearance spends it even if that probe no longer contributes depth.
+  const clearing=!!samples && mean<=1e-8;
   for(let k=0;k<cuts.length;k++){
-    if(!cuts[k])continue;
-    const i=k%n,j=Math.floor(k/n),fraction=cuts[k]/sum;
-    samples[4*k]=fraction;
-    if(!previous)continue;
-    const scale=skinDepth/(sum*step*step);
+    const i=k%n,j=Math.floor(k/n);
+    if(samples)samples[4*k]=cuts[k]/sum;
+    if(!clearing && !cuts[k] && !rubbed[k] && !travel)continue;
+    const left=Math.max(0,mean+relief[k]);
+    const lifted=cuts[k]*material;
+    const compression=left>0 ? left/(left+cuts[k]-lifted) : 1;
+    const exposed=Math.min(1,left/skinDepth);
     for(let b=j*step;b<(j+1)*step;b++)for(let a=i*step;a<(i+1)*step;a++){
-      excavate(previous,a+b*side,cuts[k],samples,4*k,scale,mask[a+b*side],cleared & (1<<k));
+      const t=a+b*side,old=stock?.[t];
+      const dose=exposed*(travel ? travel.mean[t] : rubbed[k]*coveredFraction(mask[t]));
+      if(!old && !dose)continue;
+      stock??=new Array(side*side).fill(undefined);
+      const under=take(old,h,h-lifted,h,compression,samples,4*k,scale,clearing || (left<=1e-8 && removed>0));
+      stock[t]=put(under,h,Math.min(skinDepth,left),dose,0,0);
     }
   }
-  return {samples,x,z};
+  surface.stock=stock;
+  if(samples)return {samples,x,z};
 }
 
 export function mixFootprints(a,b,t){
@@ -140,9 +147,15 @@ export function landFootprint(hit,parcel,pitch,receiver){
   }
   for(let k=0;k<samples.length;k+=4)total+=samples[k];
   const bulk=receiver(hit.i,hit.j);
+  // An uninterrupted film can support a mark even below one probe's
+  // depth. Measure missing support inside each occupied probe, never
+  // across the bounding rectangle of a partly occupied footprint.
+  const bed=Math.max(0,bulk.h-bulk.depth);
+  const coverage=Math.min(1,bed*n*n/skinDepth);
+  const needed=bed>0 ? Math.min(bed,skinDepth) : skinDepth;
   const scale=parcel.volume*(side/pitch)**2;
-  function add(k,w,depth,dose,ax,az){
-    const result=cells[k].samples??=new Float64Array(4*side*side),dst=local[k];
+  function add(k,w,depth,dose,ax,az,field='samples'){
+    const result=cells[k][field]??=new Float64Array(4*side*side),dst=local[k];
     result[dst]+=w*depth;
     result[dst+1]+=w*dose;
     result[dst+2]+=w*ax;
@@ -150,8 +163,21 @@ export function landFootprint(hit,parcel,pitch,receiver){
   }
   for(let j=0;j<n;j++)for(let i=0;i<n;i++){
     const src=4*(i+j*n);
-    if(!samples[src])continue;
+    if(!samples[src] && !samples[src+1])continue;
     const base=(i+j*width)*step;
+    let span=coverage;
+    if(span>0 && span<1){
+      // Compare pre-arrival film depth with the unsupported fraction
+      // of one skin. A grazing gap loses influence with its kernel weight.
+      let gap=0;
+      for(let t=0;t<count;t++){
+        const cell=cells[base+offsets[t]];
+        const prior=cell ? Math.max(0,cell.h-cell.depth) : 0;
+        gap+=weights[t]*Math.max(0,1-prior/bed);
+      }
+      span=Math.max(span,bed/(bed+skinDepth*gap/kernel));
+    }
+    const blend=span*span*(3-2*span);
     // A neighbouring deposit can take only the fraction of the optical
     // layer it supports. Keep the balance on the actual mass receiver,
     // distributed over the part of this probe that overlaps it.
@@ -159,7 +185,8 @@ export function landFootprint(hit,parcel,pitch,receiver){
     for(let t=0;t<count;t++){
       const cell=cells[base+offsets[t]],w=weights[t];
       if(cell===bulk)own+=w;
-      const share=cell===bulk ? w : cell ? w*Math.min(1,cell.h/skinDepth) : 0;
+      const share=cell===bulk ? w : cell ? w*((1-blend)*Math.min(1,cell.h/skinDepth)
+        +blend*Math.min(1,cell.h/needed)) : 0;
       shares[t]=share;
       missing+=w-share;
     }
@@ -167,15 +194,18 @@ export function landFootprint(hit,parcel,pitch,receiver){
     const dose=work+scale*samples[src+1]/skinDepth;
     const ax=work*mx+scale*samples[src+2]/skinDepth,az=work*mz+scale*samples[src+3]/skinDepth;
     const extra=own ? missing/own : 0;
-    if(!own && missing){
+    if(!own){
       // The translated probe misses the receiving cell altogether.
       // Put only its unsupported part on that cell's nearest texel.
       const a=Math.max(hit.i*side,Math.min((hit.i+1)*side-1,Math.round(startX+i*step)));
       const b=Math.max(hit.j*side,Math.min((hit.j+1)*side-1,Math.round(startZ+j*step)));
-      add(a-left+(b-top)*width,missing/kernel,depth,dose,ax,az);
+      const k=a-left+(b-top)*width;
+      if(missing)add(k,missing/kernel,depth,dose,ax,az);
+      if(dose)add(k,1,depth,dose,ax,az,'inventory');
     }
     for(let t=0;t<count;t++){
       const k=base+offsets[t];
+      if(dose && cells[k]===bulk)add(k,weights[t]/own,depth,dose,ax,az,'inventory');
       if(!shares[t])continue;
       const w=shares[t]*(cells[k]===bulk ? 1+extra : 1);
       add(k,w/kernel,depth,dose,ax,az);
