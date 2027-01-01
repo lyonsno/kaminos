@@ -205,6 +205,14 @@ test('in a page beside index.html, only script blocks that hold code are read', 
 
 // Who reads each name.
 
+test('a name that no module reads is reported on main itself, and nothing else there is wrong', needsParser, async () => {
+  const report = await check({ repoRoot: checkout({}, { base: { [STAGE]: stage(['camera', 'old']), 'src/page/family.mjs': "import {camera} from '../workbench-state/stage.mjs';\nuse(camera);\n" } }) });
+  assert.deepEqual(report.findings.map(({ kind, names, added }) => ({ kind, names, added })), [{ kind: 'no-reader', names: ['old'], added: [] }]);
+  assert.deepEqual(report.notes.filter(note => note.kind === 'no-reader'), []);
+  assert.equal(report.summary.startsWith('1 to fix;'), true, report.summary);
+  assert.equal(report.findings[0].message.includes('this branch'), false, report.findings[0].message);
+});
+
 test('a name this branch adds that no module reads is reported, once for all such names', needsParser, async () => {
   const report = await check({ repoRoot: checkout({ [STAGE]: stage(['camera', 'scene', 'overlay']), 'src/page/family.mjs': "import {scene as s} from '../workbench-state/stage.mjs';\nexport const f = () => s.children;\n" }) });
   assert.deepEqual(kinds(report, 'no-reader').map(finding => finding.names), [['camera', 'overlay']]);
@@ -222,20 +230,19 @@ test('a comment, a string, an unused import, a test, the page and a setter call 
   assert.deepEqual(kinds(report, 'no-reader').map(finding => finding.names), [['volume', 'camera']]);
 });
 
-test('a name that loses its last reader is reported, and one that main already had without a reader is a note', needsParser, async () => {
+test('a name that loses its last reader is reported with those main already had without one, and the message tells them apart', needsParser, async () => {
   const names = ['camera', 'old'], reads = "import {camera} from '../workbench-state/stage.mjs';\nuse(camera);\n";
   const base = { [STAGE]: stage(names), 'src/page/family.mjs': reads };
-  const before = await check({ repoRoot: checkout({}, { base }) });
-  assert.deepEqual(before.findings, []);
-  assert.deepEqual(before.notes.filter(note => note.kind === 'no-reader').map(note => note.names), [['old']]);
   const report = await check({ repoRoot: checkout({ 'src/page/family.mjs': null }, { base }) });
-  assert.deepEqual(kinds(report, 'no-reader').map(finding => finding.names), [['camera']]);
-  assert.deepEqual(report.notes.filter(note => note.kind === 'no-reader').map(note => note.names), [['old']]);
+  assert.deepEqual(kinds(report, 'no-reader').map(({ names, added }) => ({ names, added })), [{ names: ['camera', 'old'], added: ['camera'] }]);
+  const [{ message }] = kinds(report, 'no-reader');
+  assert.match(message, /reads camera and old from .*this branch leaves camera without/);
 });
 
 test('without main to compare with, every name that has no reader is reported, with the reason', needsParser, async () => {
   const report = await check({ repoRoot: checkout({}, { base: { [STAGE]: stage(['camera']) }, main: 'elsewhere' }) });
   assert.deepEqual(kinds(report, 'no-reader').map(finding => finding.names), [['camera']]);
+  assert.equal(kinds(report, 'no-reader')[0].added, null);
   assert.equal(kinds(report, 'no-reader')[0].message.includes('no merge-base with main'), true, kinds(report, 'no-reader')[0].message);
 });
 
@@ -267,8 +274,8 @@ test('a file that may not import the stage is no reader, in this branch or on ma
   assert.deepEqual(added.findings.map(({ kind, names, file }) => ({ kind, names, file })), [{ kind: 'outside-import', names: undefined, file: 'experiments/rogue.mjs' }, { kind: 'no-reader', names: ['camera'], file: undefined }]);
   assert.deepEqual(added.notes.map(({ kind, names }) => ({ kind, names })), [{ kind: 'one-family', names: ['scene'] }]);
   const already = await check({ repoRoot: checkout({}, { base: { [STAGE]: stage(names), ...family, 'experiments/rogue.mjs': rogue } }) });
-  assert.deepEqual(already.findings.map(({ kind }) => kind), ['outside-import']);
-  assert.deepEqual(already.notes.map(({ kind, names }) => ({ kind, names })), [{ kind: 'no-reader', names: ['camera'] }, { kind: 'one-family', names: ['scene'] }]);
+  assert.deepEqual(already.findings.map(({ kind, names, added }) => ({ kind, names, added })), [{ kind: 'outside-import', names: undefined, added: undefined }, { kind: 'no-reader', names: ['camera'], added: [] }]);
+  assert.deepEqual(already.notes.map(({ kind, names }) => ({ kind, names })), [{ kind: 'one-family', names: ['scene'] }]);
 });
 
 // A check that could not be made says so.
