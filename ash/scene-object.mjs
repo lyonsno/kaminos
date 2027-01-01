@@ -8,7 +8,7 @@ export {selectAshCollisionLod};
 
 // Field coordinates belong to the object. Rigid scene triangles are borrowed,
 // transformed into that frame, and never mutated or disposed by ash.
-const ASH_COLLIDER_TYPES=['glb','pbr','procedural-mesh','burner-bed','brazier-room'];
+export const ASH_COLLIDER_TYPES=Object.freeze(['glb','pbr','procedural-mesh','burner-bed','brazier-room','stockroom-masonry']);
 const burnerRecipeOf=r=>r?.userData?.kaminosAnnularBurnerRecipe??(r?.userData?.kaminosSceneObject?.geometry?.kind==='annular'?r.userData.kaminosSceneObject.geometry.parameters:null);
 export function createAshCollisionRecords(root,readObjects,{getCellSize=()=>0.04,resolveCollisionRung=null,resolveObstacle=null}={}){
  const proxies=new WeakMap(),burnerCasters=new WeakMap(),proxyMaterial=new MeshBasicMaterial(),inverse=new Matrix4(),invRung=new Matrix4(),repWorld=new Matrix4();
@@ -89,7 +89,7 @@ function createLegacyAshCollisionRecords(root,readObjects,{resolveObstacle=null}
   root.updateWorldMatrix(true,false);if(Math.abs(root.matrixWorld.determinant())<1e-12)throw Error('Ash field transform must be invertible');inverse.copy(root.matrixWorld).invert();const result=[];
   const cellSize=root.userData?.kaminosSceneObject?.ash?.cellSize??0.04;
   for(const entry of readObjects()){
-   if(entry.type===ASH_OBJECT_TYPE||!['glb','pbr','procedural-mesh','burner-bed','brazier-room'].includes(entry.type))continue;
+   if(!ASH_COLLIDER_TYPES.includes(entry.type))continue;
    const restoreBeauty=entry.object.userData?.kaminosBeautyLodRestore?.();
    try{
     entry.object.updateWorldMatrix(true,true);

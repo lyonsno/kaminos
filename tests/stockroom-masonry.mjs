@@ -3,7 +3,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readdir} from 'node:fs/promises';
 import {createSceneRecordOperations} from '../src/scene-record-operations.mjs';
-import {Box3, BoxGeometry, Mesh, MeshStandardMaterial, Raycaster, Vector3} from '../lib/three.core.js';
+import {createAshCollisionRecords} from '../ash/scene-object.mjs';
+import {Box3, BoxGeometry, Group, Mesh, MeshStandardMaterial, Raycaster, Vector3} from '../lib/three.core.js';
 
 const entries = await readdir(new URL('../experiments/', import.meta.url));
 test('Workbench exposes a masonry assembly for the scene editor', async () => {
@@ -56,6 +57,39 @@ test('neighboring stones along a run do not repeat the same distinctive stock', 
     assert.notEqual(stock, previous.get(run + course), run + course);
     previous.set(run + course, stock);
   });
+});
+
+test('recess the mortar core behind both faces for the distant foundry view', async () => {
+  const root = await build({});
+  for (const name of ['Crown bed', 'Right bed', 'Left shoulder']) {
+    const box = bounds(root.getObjectByName(name));
+    assert.ok(box.min.z >= .07 && box.max.z <= .29, name);
+  }
+  const wing = bounds(root.getObjectByName('Return bed'));
+  assert.ok(wing.max.x - wing.min.x < .22);
+});
+
+test('ash borrows the native sill and jamb triangles without plugging the opening', async () => {
+  const object = await build({});
+  object.position.set(2, 0, 0);
+  const origin = new Group();
+  const read = createAshCollisionRecords(origin, () => [{type: 'stockroom-masonry', id: 'door', object}]);
+  const proxies = read().map(p => p.object);
+  const cast = (x, y, z, dir) => new Raycaster(new Vector3(x, y, z), new Vector3(...dir)).intersectObjects(proxies)[0];
+  assert.ok(cast(2, 1, -.35, [0,-1,0]));
+  assert.ok(cast(2, 1, -.35, [-1,0,0]));
+  assert.equal(cast(2, 1, 1, [0,0,-1]), undefined);
+  object.visible = false;
+  assert.equal(read().length, 0);
+});
+
+test('a resize cannot silently discard a stone finish or reassign it by child index', async () => {
+  const {rebond} = await import('../src/stockroom-masonry.mjs');
+  const root = await build({});
+  const stone = root.children.at(-1);
+  assert.throws(() => rebond(root, {opening: 0}, {hasBindings: true}), /[Uu]nassign/);
+  assert.equal(root.children.at(-1), stone);
+  assert.equal(rebond(root, {opening: 1.6}, {hasBindings: true}), false);
 });
 
 test('resizing keeps the envelope and stock pitch, recuts the bond and leaves no slivers', async () => {

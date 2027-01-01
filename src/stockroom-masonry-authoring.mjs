@@ -3,7 +3,7 @@ import {rebond} from './stockroom-masonry.mjs';
 import {mountMasonryFields} from './stockroom-masonry-controls.mjs';
 
 export function installMasonryAuthoring({document, edits, workingScene, selected, assertAvailable, createId,
-  targets, load, remove, insertion, refresh, own, aim}) {
+  targets, load, remove, insertion, refresh, own, aim, hasBindings}) {
   function entry(id) {
     const row = workingScene.find(id);
     if (row?.type !== masonryType) throw Error('Select a masonry object');
@@ -17,7 +17,7 @@ export function installMasonryAuthoring({document, edits, workingScene, selected
         check: dimensions,
         write(recipe) {
           const row = entry(id), root = row.object;
-          if (!rebond(root, recipe)) return;
+          if (!rebond(root, recipe, {hasBindings: hasBindings(id)})) return;
           row.masonry = root.userData.kaminosSceneObject.masonry = root.userData.masonry;
           refresh({id, root});
         },
@@ -46,13 +46,19 @@ export function installMasonryAuthoring({document, edits, workingScene, selected
   function set(id, patch) {
     entry(id);
     assertAvailable();
-    return edits.apply(target(id), patch, 'Edit masonry');
+    const key = target(id);
+    try {return edits.apply(key, patch, 'Edit masonry');}
+    catch (error) {
+      if (edits.state().active?.id === key) edits.cancel();
+      throw error;
+    }
   }
   const panel = document.createElement('section');
   panel.innerHTML = '<h3>Masonry</h3>';
   document.getElementById('transform-inspector').append(panel);
   const fields = mountMasonryFields(panel, {
     read: () => selected()?.type === masonryType ? selected().object : null,
+    locked: () => hasBindings(selected().id),
     history: {edits, id: () => target(selected().id), own},
     write(patch) {
       if (edits.state().active?.id === '@masonry:' + selected()?.id) edits.preview(patch);

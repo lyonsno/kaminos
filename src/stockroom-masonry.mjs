@@ -7,6 +7,9 @@ import {disposeOwnedSceneTree} from './workbench-scene-host.mjs';
 import {dimensions, stones, pitch, rise, depth} from './stockroom-masonry-record.mjs';
 
 const joint = .008, bearing = .18;
+// At the distant foundry camera a shallow backing wins depth tests against
+// the dressed faces. Keep the mortar core 80 mm behind both elevations.
+const core = depth - .16;
 const sourcesByRoot = new WeakMap();
 
 async function loadStone(stone) {
@@ -35,9 +38,11 @@ export async function loadMasonry(recipe) {
 }
 
 // Keep the registered object (pose, selection and history), replace only its bond.
-export function rebond(root, patch) {
+export function rebond(root, patch, {hasBindings = false} = {}) {
   const recipe = dimensions({...root.userData.masonry, ...patch});
   if (Object.keys(recipe).every(k => recipe[k] === root.userData.masonry[k])) return false;
+  // Workbench addresses individual finishes by child index, not by course.
+  if (hasBindings) throw Error('Unassign masonry materials before resizing');
   const sources = sourcesByRoot.get(root);
   if (!sources) throw Error('Missing masonry source meshes');
   const next = buildMasonry(sources, recipe);
@@ -195,24 +200,24 @@ export function buildMasonry(sources, options) {
   if (opening) {
     for (const side of [-1, 1]) {
       block(side < 0 ? 'Left bed' : 'Right bed', bed, side * pierCentre, (clear - foot) / 2, depth / 2,
-        pier - .05, clear + foot, depth - .06);
+        pier - .05, clear + foot, core);
       block(side < 0 ? 'Left footing' : 'Right footing', saw, side * pierCentre, -foot / 2, depth / 2,
         pier - .008, foot, depth - .008);
       block(side < 0 ? 'Left shoulder' : 'Right shoulder', bed, side * (pierCentre + bearing / 2),
-        clear + rise / 2, depth / 2, pier - bearing - .05, rise, depth - .06);
+        clear + rise / 2, depth / 2, pier - bearing - .05, rise, core);
     }
     const sill = block('Sill', bed, 0, -foot / 2, .58 - sillRows * depth / 2,
       opening - .04, foot - .06, sillRows * depth - .05);
     for (let row = 0; row < sillRows; row++) run('sill', row, -opening / 2, opening, false, sill);
     block('Lintel', iron, 0, clear + rise / 2, depth / 2, opening + 2 * bearing, rise, depth + .046, .012);
-    block('Crown bed', bed, 0, height - rise - .014, depth / 2, width - .05, 2 * rise - .028, depth - .06);
+    block('Crown bed', bed, 0, height - rise - .014, depth / 2, width - .05, 2 * rise - .028, core);
   } else {
-    block('Wall bed', bed, 0, height / 2, depth / 2, width - .05, height - .04, depth - .06);
+    block('Wall bed', bed, 0, height / 2, depth / 2, width - .05, height - .04, core);
     block('Footing', saw, 0, -foot / 2, depth / 2, width - .008, foot, depth - .008);
   }
   if (returnLength) {
     block('Return bed', bed, returnX, (height - foot - .02) / 2, -returnLength / 2,
-      depth - .06, height + foot - .02, returnLength - .04);
+      core, height + foot - .02, returnLength - .04);
   }
   for (let row = 0; row < courses + 3; row++) {
     if (opening && row <= courses) {

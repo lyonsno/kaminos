@@ -35,7 +35,8 @@ export default {
     const operations = {
       resize(requested) {
         current();
-        if (!rebond(root, requested)) return read();
+        const hasBindings = host.scene.materials.read().bindings.some(binding => binding.objectId === asset.id);
+        if (!rebond(root, requested, {hasBindings})) return read();
         host.scene.refreshPresentation(asset);
         const effective = read();
         fields?.sync();

@@ -2947,7 +2947,7 @@ import {duplicateSceneRecord,placeSceneDuplicate} from './src/scene-duplicate.mj
 import {createSceneMembershipBatch} from './src/scene-membership-batch.mjs';
 import {ASH_OBJECT_TYPE,ASH_OBJECT_SOURCE,defaultAshSettings,checkedAshSettings,checkedAshPose} from './ash/scene-record.mjs';
 import {ashMembershipEntry} from './ash/history-record.mjs';
-import {createAshSceneObject} from './ash/scene-object.mjs';
+import {ASH_COLLIDER_TYPES,createAshSceneObject} from './ash/scene-object.mjs';
 import {ASH_SOURCE_TYPE,checkedAshSource,createAshSourceObject,sourceInField} from './ash/source-object.mjs';
 import {installAshSourceInspector} from './ash/source-controls.mjs';
 import {installAshInspector,askAshSetup} from './ash/scene-controls.mjs';
@@ -15445,7 +15445,7 @@ async function addAuthoredAshSource(options={}){
  if(!fieldId){
   const defaults=defaultAshSettings(),localBox=new THREE.Box3(new THREE.Vector3(position[0]-defaults.width/2,groundPlane.position.y,position[2]-defaults.depth/2),new THREE.Vector3(position[0]+defaults.width/2,groundPlane.position.y+defaults.height,position[2]+defaults.depth/2));
   const receiverBox=new THREE.Box3();
-  for(const e of workingScene.objects){if(!['glb','pbr','procedural-mesh','burner-bed','brazier-room'].includes(e.type)||!isSceneItemVisible(e.id))continue;const box=new THREE.Box3().setFromObject(e.object);if(localBox.containsBox(box))receiverBox.union(box);}
+  for(const e of workingScene.objects){if(!ASH_COLLIDER_TYPES.includes(e.type)||!isSceneItemVisible(e.id))continue;const box=new THREE.Box3().setFromObject(e.object);if(localBox.containsBox(box))receiverBox.union(box);}
   let width=defaults.width,depth=defaults.depth;
   if(!receiverBox.isEmpty()){const quantum=defaults.cellSize*16,spread=options.spread??.24;receiverBox.expandByPoint(new THREE.Vector3(...position));width=Math.ceil((2*Math.max(Math.abs(receiverBox.min.x-position[0]),Math.abs(receiverBox.max.x-position[0]),spread)+quantum)/quantum)*quantum;depth=Math.ceil((2*Math.max(Math.abs(receiverBox.min.z-position[2]),Math.abs(receiverBox.max.z-position[2]),spread)+quantum)/quantum)*quantum;}
   fieldId=await addAuthoredAsh({width,depth,initialDepth:0},[position[0],Math.min(groundPlane.position.y,position[1]),position[2]]);
@@ -15608,6 +15608,7 @@ function installSceneConstruction() {
     setLight:(id,patch)=>{assertSceneConstructionAvailable();const record=serializeSceneObject(workingScene.objects.find(o=>o.id===id));record.light={...record.light,...patch};edits.apply(ensureMeshDataTarget(id),checkedSceneLightRecord(record),'Edit light');return record;},
     setMaterial:(id,patch)=>{assertSceneConstructionAvailable();const binding=sceneMaterials.bindings(id)[0];if(binding){const recipe=sceneMaterials.recipe(binding.recipeId),definition=sceneMaterialPrograms.find(d=>d.id===recipe.implementation);if(Object.keys(patch).some(key=>!definition.fields.some(f=>f.key===key)))throw Error('Use this material implementation’s exposed controls');return materialInspector.edit(recipe.id,{parameters:patch});}const record=serializeSceneObject(workingScene.objects.find(o=>o.id===id));record.surface={...record.surface,...patch};edits.apply(ensureMeshDataTarget(id),checkedProceduralMesh(record),'Edit material');return record;}};
   masonryAuthoring=installMasonryAuthoring({document,edits,workingScene,selected:selectedPlacementEntry,
+    hasBindings:id=>sceneMaterials.bindings(id).length>0,
     assertAvailable:assertSceneConstructionAvailable,createId:()=>makeSceneObjectId('masonry'),targets:meshDataTargets,
     load:addSceneObjectFromSource,remove:removeSceneObjectInternal,insertion:recordSceneObjectInsertion,
     refresh:refreshWorkbenchAssetPresentation,own:session=>authoringControlSessions.push(session),

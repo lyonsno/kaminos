@@ -2,7 +2,7 @@ import {installRelativeNumberDrag, installSceneControlHistory} from './scene-con
 
 // The experiment and the authored object share the same units and gestures.
 // Only the latter owns scene history. Keep one pending sample per drag.
-export function mountMasonryFields(panel, {read, write, history}) {
+export function mountMasonryFields(panel, {read, write, history, locked}) {
   const document = panel.ownerDocument, win = document.defaultView;
   const fields = new Map(), bindings = [];
   const status = document.createElement('div');
@@ -12,14 +12,16 @@ export function mountMasonryFields(panel, {read, write, history}) {
     panel.hidden = !root;
     if (!root) return;
     const recipe = root.userData.masonry;
+    const blocked = Boolean(locked?.());
     fields.get('width').min = String(recipe.opening + .72);
     fields.get('opening').max = String(recipe.width - .72);
     for (const [key, input] of fields) {
+      input.disabled = blocked;
       if (!input.hasAttribute('data-number-drag-active') && (document.activeElement !== input || input.readOnly)) {
         input.value = String(recipe[key]);
       }
     }
-    status.textContent = stoneCount(root) + ' stones';
+    status.textContent = blocked ? 'Masonry size locked by assigned materials' : stoneCount(root) + ' stones';
   }
   function fail(error) {
     sync();
