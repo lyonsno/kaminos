@@ -3268,10 +3268,6 @@ import {
   worldChamberDebugState,
 } from './src/world-chambers-core.js';
 import {
-  KAMINOS_HOST_SURFACE_ROUTE,
-  KAMINOS_HOST_SURFACE_STATE_SCHEMA,
-} from './src/host-surface-core.js';
-import {
   KAMINOS_LERMS_MOVING_TIMELINE_HOST_ROUTE,
   KAMINOS_LERMS_MOVING_TIMELINE_HOST_STATE_SCHEMA,
   createLermsMovingTimelineHostState,
@@ -3349,7 +3345,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import {createSceneGltfLoaderClass} from './src/scene-gltf-loader.mjs';
 import {createInitialVolumeRuntimeRoute,volumeAperturePatternValue as sharedVolumeAperturePatternValue,readVolumeRuntimeControlValues,REACTION_FRONT_EXTRACTOR_CONTROL_FIELDS,normalizeReactionFrontLiveView,normalizeBoundarySidecarSource,normalizeBoundarySidecarView,normalizeBoundarySplatMode,normalizeVolumeRuntimeQuality,normalizeVolumeQualityReason,volumeRuntimeQualityFromPressure,applyVolumeRuntimeQualityLadder} from './src/volume-runtime-control-values.mjs';
 import {getMaterialStateForObject as sharedGetMaterialStateForObject} from './src/scene-object-state.mjs';
-import { fireLightFieldRouteParams, isFireLightFieldRoute, isAuthoredKilnCollisionRoute, escapeHtml, PROXY_LAYER, FIRE_PROXY_LAYER, createVolumePrimitiveFixture, makeSceneObjectId, shouldClearSceneForImport, sceneObjectTransformState, cloneTransformState, applySceneObjectTransformState, numberTriplet, splatSceneTransformState, sceneObjectDisplayLabel, sceneGroupDisplayLabel, setInfo, fingerFluidPyroCompositionRequested, grFetchApi, greenroomHumanizeName, kaminosApiReadRouteFromUrl, provenanceForSource, applyMaterialStateToObject } from './src/page/shared.mjs';
+import { fireLightFieldRouteParams, isFireLightFieldRoute, isAuthoredKilnCollisionRoute, escapeHtml, PROXY_LAYER, FIRE_PROXY_LAYER, createVolumePrimitiveFixture, makeSceneObjectId, shouldClearSceneForImport, sceneObjectTransformState, cloneTransformState, applySceneObjectTransformState, numberTriplet, splatSceneTransformState, sceneObjectDisplayLabel, sceneGroupDisplayLabel, setInfo, fingerFluidPyroCompositionRequested, grFetchApi, greenroomHumanizeName, kaminosApiReadRouteFromUrl, kaminosHostSurfaceState, publishKaminosHostSurfaceState, provenanceForSource, applyMaterialStateToObject } from './src/page/shared.mjs';
 import {loadBrazierRoom} from './src/brazier-room.mjs';
 import { configureSurfelRendering } from './src/trellis-surfels.mjs';
 import {isSurfaceSplatResolve} from './src/surface-splat-object.mjs';
@@ -3756,20 +3752,6 @@ let lermsPreviewTimelinePlaybackStartMs = 0;
 let lermsPreviewBenchState = createLermsPreviewBenchState(worldChambersRegistry, lermsPreviewRouteState);
 window.__kaminosLermsPreviewState = lermsPreviewBenchState;
 window.__kaminosPreviewBenchPayloads = [];
-let kaminosHostSurfaceState = {
-  schema: KAMINOS_HOST_SURFACE_STATE_SCHEMA,
-  route: KAMINOS_HOST_SURFACE_ROUTE,
-  status: 'idle',
-  hostId: null,
-  hostRoute: null,
-  hostStateSchema: null,
-  packetSchema: null,
-  packetRoute: null,
-  sourceAuthority: 'none',
-  sourceTruthAuthority: 'none',
-  downgrades: [],
-  rejectedDebugSurfaces: [],
-};
 window.__kaminosHostSurfaceDebugState = kaminosHostSurfaceState;
 const VOLUME_PRIMITIVE_SCHEMA = 'kaminos.volume-primitives.v0';
 const RENDER_HANDOFF_SCHEMA = 'kaminos.render-handoff.v0';
@@ -13461,17 +13443,6 @@ function currentWorldChambersDebugState() {
 }
 
 window.kaminosWorldChambersDebugState = currentWorldChambersDebugState;
-
-function publishKaminosHostSurfaceState(state, status = 'loaded') {
-  const next = state?.hostSurface || state;
-  if (!next) return kaminosHostSurfaceState;
-  kaminosHostSurfaceState = {
-    ...next,
-    status,
-  };
-  window.__kaminosHostSurfaceDebugState = kaminosHostSurfaceState;
-  return kaminosHostSurfaceState;
-}
 
 window.kaminosHostSurfaceDebugState = () => kaminosHostSurfaceState;
 

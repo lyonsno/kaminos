@@ -2,6 +2,7 @@
 // The page and every module under src/page/ may import from here. This module imports from no family module;
 // shared state it reads comes from src/workbench-state/stage.mjs.
 import { resolveFlameLightingRoute } from '../scene-authoring.mjs';
+import { KAMINOS_HOST_SURFACE_ROUTE, KAMINOS_HOST_SURFACE_STATE_SCHEMA } from '../host-surface-core.js';
 import { sceneObjectTransformState as sharedSceneObjectTransformState, applySceneObjectTransformState as sharedApplySceneObjectTransformState, applyMaterialStateToObject as sharedApplyMaterialStateToObject } from '../scene-object-state.mjs';
 
 // Fire light-field route params may ride the URL HASH as well as the query:
@@ -238,6 +239,32 @@ export function kaminosApiReadRouteFromUrl(value) {
   } catch {
     return null;
   }
+}
+
+export let kaminosHostSurfaceState = {
+  schema: KAMINOS_HOST_SURFACE_STATE_SCHEMA,
+  route: KAMINOS_HOST_SURFACE_ROUTE,
+  status: 'idle',
+  hostId: null,
+  hostRoute: null,
+  hostStateSchema: null,
+  packetSchema: null,
+  packetRoute: null,
+  sourceAuthority: 'none',
+  sourceTruthAuthority: 'none',
+  downgrades: [],
+  rejectedDebugSurfaces: [],
+};
+
+export function publishKaminosHostSurfaceState(state, status = 'loaded') {
+  const next = state?.hostSurface || state;
+  if (!next) return kaminosHostSurfaceState;
+  kaminosHostSurfaceState = {
+    ...next,
+    status,
+  };
+  window.__kaminosHostSurfaceDebugState = kaminosHostSurfaceState;
+  return kaminosHostSurfaceState;
 }
 
 // --- Scene Save/Load ---
