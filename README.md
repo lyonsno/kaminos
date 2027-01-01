@@ -2,7 +2,7 @@
 
 Kaminos is an open-source WebGPU workbench for generative 3D, live physics, and local inference on a single GPU. Pieces that survive inside a live scene graduate into standalone packages ([`@kaminos/webgpu-inference-kit`](webgpu-inference-kit/README.md), [`@kaminos/shader-herder`](docs/testing.md#native-shader-tests)).
 
-**Try live in browser:** [FLUX.2 Klein](https://lyonsno.github.io/kaminos/inference-kit/klein/) · [UniMate Motion](https://lyonsno.github.io/kaminos/inference-kit/unimate/) · [Relight a Photo](https://lyonsno.github.io/kaminos/inference-kit/material-photo/) · [Live Hand Mesh](https://lyonsno.github.io/kaminos/inference-kit/hand-mesh/) · [All browser demos](https://lyonsno.github.io/kaminos/inference-kit/)
+**Try live in browser:** [Image to 3D (TRELLIS.2)](https://lyonsno.github.io/kaminos/inference-kit/trellis2/) · [FLUX.2 Klein](https://lyonsno.github.io/kaminos/inference-kit/klein/) · [UniMate Motion](https://lyonsno.github.io/kaminos/inference-kit/unimate/) · [Relight a Photo](https://lyonsno.github.io/kaminos/inference-kit/material-photo/) · [Live Hand Mesh](https://lyonsno.github.io/kaminos/inference-kit/hand-mesh/) · [All browser demos](https://lyonsno.github.io/kaminos/inference-kit/)
 
 [![Golden flames pour out of an open refractory kiln door onto dark concentric floor rings in the Kaminos browser workbench.](docs/readme-assets/hero-kiln.jpg)](https://lyonsno.github.io/kaminos/)
 
@@ -79,6 +79,7 @@ Open `http://127.0.0.1:8095/` in a WebGPU-capable Chromium browser (or `?kaminos
 | Area | Doc |
 | --- | --- |
 | Standalone WebGPU inference runtime and model catalog | [`webgpu-inference-kit/README.md`](webgpu-inference-kit/README.md) |
+| Image to textured 3D model in the browser (TRELLIS.2) | [`models/trellis2/README.md`](models/trellis2/README.md) |
 | Browser text-to-motion for arbitrary skeletons (UniMate) | [`models/unimate/README.md`](models/unimate/README.md) |
 | Building an experiment in the shared scene | [`docs/workbench-common-main.md`](docs/workbench-common-main.md) |
 | Spatial Asset Kiln workbench architecture | [`docs/spatial-asset-kiln.md`](docs/spatial-asset-kiln.md) |
