@@ -12,8 +12,8 @@
 // Around the page it reports two more things:
 // - a file that imports the stage or a module in src/page/ and is not index.html, in src/page/, in
 //   src/workbench-host/ or in src/workbench-wiring/ (or a test);
-// - names in the stage that no module outside the page reads, on main as on a branch, and which of them this branch
-//   added or took the last reader from.
+// - names in the stage that no module outside the page reads, on main as on a branch. Those that this branch added or
+//   took the last reader from are a finding of their own, apart from those main already had.
 // It notes each name that one family's module alone reads, and each module that takes the stage as a whole object, so
 // that the names it reads are not known.
 //
@@ -220,12 +220,13 @@ export async function findStageUse(root, stage, { acorn = loadAcorn() } = {}) {
   }
   const readers = allowed(users), unread = withoutReader(names, readers);
   if (unread.length) {
-    const main = await withoutReaderOnMain(root, acorn), added = main.sha ? unread.filter(name => !main.names.includes(name)) : null;
-    const since = added === null ? `which of them main already had is unknown (${main.unavailable})`
-      : added.length === 0 ? `that was so at the merge-base with main ${main.sha.slice(0, 8)}`
-      : `this branch leaves ${added.length < unread.length ? list(added) : added.length === 1 ? 'that name' : `those ${added.length} names`} without a reader since its merge-base with main ${main.sha.slice(0, 8)}`;
-    findings.push({ kind: 'no-reader', names: unread, added, message: `no module outside the page reads ${list(unread)} from ${STAGE}; ${since}; `
-      + 'import a name in the module that uses it, or take it out of the stage and out of the page until the change that brings its first reader' });
+    const main = await withoutReaderOnMain(root, acorn), at = main.sha && `the merge-base with main ${main.sha.slice(0, 8)}`;
+    const remedy = 'import a name in the module that uses it, or take it out of the stage and out of the page until the change that brings its first reader';
+    const add = (names, added, text) => { if (names.length) findings.push({ kind: 'no-reader', names, added, message: `${text}; ${remedy}` }); };
+    const mains = at ? unread.filter(name => main.names.includes(name)) : [], others = unread.filter(name => !mains.includes(name));
+    if (at) add(others, true, `this branch leaves ${list(others)} in ${STAGE} without a reader outside the page, which was not so at ${at}`);
+    else add(others, null, `no module outside the page reads ${list(others)} from ${STAGE}; which of them main already had is unknown (${main.unavailable})`);
+    add(mains, false, `no module outside the page reads ${list(mains)} from ${STAGE}; that was so at ${at}`);
   }
   for (const { file } of readers.filter(reader => reader.whole)) notes.push({ kind: 'whole-stage', file, message: `${file} takes ${STAGE} as a whole object, so which names it reads is not known, and every name counts as read; import them by name` });
   for (const { file, reads } of readers.filter(reader => reader.file.startsWith('src/page/') && reader.file !== SHARED)) {
