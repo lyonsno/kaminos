@@ -26,8 +26,24 @@ export function writeOwnerExperimentAddress(href,{id,inputs}) {
  url.hash=hash.toString();return url.href;
 }
 
-/** Discovery is metadata only; opening is explicit and serialized with disposal. */
-export async function installOwnerExperimentEntry({document,root,host,discover,worker=false,onOpen=()=>{},onChange=()=>{}}) {
+/** The Workbench's own catalogue of experiments: what `discover` is when the installer names none. */
+export async function discoverOwnerExperiments({fetch=globalThis.fetch}={}) {
+ const response=await fetch('/api/workbench-experiments',{cache:'no-store'});
+ if(!response.ok)throw Error('Experiment discovery HTTP '+response.status);
+ return (await response.json()).experiments;
+}
+
+/**
+ * Discovery is metadata only; opening is explicit and serialized with disposal.
+ *
+ * onMounted(experiment, context) hears each experiment once it is mounted and
+ * shown, before onChange announces it; context is the third argument open()
+ * was given. beforeClose(experiment) is awaited before an open experiment is
+ * disposed, by close() or by opening another. If it throws, the close is
+ * refused: the experiment stays open, the chooser goes back to it and the call
+ * rejects. It is not asked about an experiment whose open failed.
+ */
+export async function installOwnerExperimentEntry({document,root,host,discover=discoverOwnerExperiments,worker=false,onOpen=()=>{},onChange=()=>{},onMounted=()=>{},beforeClose=()=>{}}) {
  const section=document.createElement('section');section.className='owner-experiment-entry';
  section.innerHTML='<label>Experiment<select aria-label="Workbench experiment"><option value="">Choose an experiment…</option></select></label><button type="button">Refresh experiments</button><div class="owner-experiment-status" role="status"></div><div class="owner-experiment-diagnostics"></div><div class="owner-experiment-content"></div>';
  root.append(section);
@@ -36,7 +52,13 @@ export async function installOwnerExperimentEntry({document,root,host,discover,w
  let definitions=[],current=null,pending=Promise.resolve(),selected=null,currentModuleUrl=null,catalogueRequest=0;
  const serial=action=>{const result=pending.then(action);pending=result.catch(()=>{});return result;};
  const fail=error=>{status.textContent=error.message||String(error);};
- async function close(){if(current){const old=current;current=null;selected=null;currentModuleUrl=null;await old.dispose();}content.replaceChildren();}
+ async function close({ask=true}={}){
+  if(current){
+   if(ask){try{await beforeClose(current);}catch(error){select.value=current.id;fail(error);throw error;}}
+   const old=current;current=null;selected=null;currentModuleUrl=null;await old.dispose();
+  }
+  content.replaceChildren();
+ }
  const api={
   list:()=>definitions.map(({id,title,moduleUrl,error,unavailable})=>({id,title,moduleUrl,...(error?{error}:{}),...(unavailable?{unavailable}:{})})),
   state:()=>({id:current?.id??null,selected,moduleUrl:currentModuleUrl}),
@@ -59,11 +81,20 @@ export async function installOwnerExperimentEntry({document,root,host,discover,w
     if(request===catalogueRequest){refresh.disabled=false;refresh.textContent='Refresh experiments';}
    }
   },
-  open(id,inputs={}){return serial(async()=>{
+  open(id,inputs={},context){return serial(async()=>{
    const definition=definitions.find(d=>d.id===id);if(!definition)throw Error('Unknown experiment: '+id);if(definition.error||definition.unavailable)throw Error(definition.error||definition.unavailable);
-   await close();status.textContent='Opening '+definition.title+'…';
-   try{await onOpen(definition,inputs);current=await openExperiment(definition,{host,inputs,onInputsChange:value=>onChange({id,inputs:value,moduleUrl:definition.moduleUrl})});selected=id;currentModuleUrl=definition.moduleUrl;await current.mount({root:content,document});select.value=id;status.textContent=definition.title;onChange({id,inputs,moduleUrl:definition.moduleUrl});return current.read();}
-   catch(error){await close();select.value='';onChange({id:null,inputs:null});fail(error);throw error;}
+   await close();
+   status.textContent='Opening '+definition.title+'…';
+   try{
+    await onOpen(definition,inputs);
+    current=await openExperiment(definition,{host,inputs,onInputsChange:value=>onChange({id,inputs:value,moduleUrl:definition.moduleUrl})});
+    selected=id;currentModuleUrl=definition.moduleUrl;
+    await current.mount({root:content,document});
+    select.value=id;status.textContent=definition.title;
+    onMounted(current,context);
+    onChange({id,inputs,moduleUrl:definition.moduleUrl});
+    return current.read();
+   }catch(error){await close({ask:false});select.value='';onChange({id:null,inputs:null});fail(error);throw error;}
   });},
   snapshotOpticalParticleSetup:()=>current?.id==='optical-particles'?current.snapshotInputs():null,
   read:()=>{if(!current)throw Error('No experiment open');return current.read();},

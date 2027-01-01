@@ -3410,7 +3410,7 @@ import {installExperimentWorkspace} from './src/experiment-workspace.mjs';
 import {createSceneEnvironmentState} from './src/scene-environment-state.mjs';
 import {ENVIRONMENT_CONTROL_FIELDS,environmentLegacySettings,bindSceneEnvironmentControls} from './src/scene-environment-controls.mjs';
 import {installOwnerExperimentEntry,readOwnerExperimentAddress,sceneOwnerExperimentAddress,writeOwnerExperimentAddress} from './src/owner-experiment-entry.mjs';
-import {loadWorkbenchHost} from './src/workbench-host/compose.mjs';
+import {loadWorkbench} from './src/workbench-wiring/compose.mjs';
 import {createInvestigationEntry} from './src/investigation-entry.mjs';
 import {createWorkbenchFrameService,createWorkbenchSceneHost,disposeOwnedSceneTree} from './src/workbench-scene-host.mjs';
 import { checkedSceneLightRecord } from './src/scene-spot-light.mjs';
@@ -13031,20 +13031,20 @@ function installSharedWorkbench() {
   window.kaminosWorkbenchSetInvestigation=sharedWorkbench.setInvestigation;
   sharedWorkbench.setTool(window.__kaminosActiveTab());sharedWorkbench.setActive(authoringWorkspace.state().mode==='workbench');
 }
-// Capability files in src/workbench-host/ reach page bindings by name through this one function.
+// Capability files in src/workbench-host/ and wiring files in src/workbench-wiring/ reach page bindings by name through this one function.
 // It stays at the top level of the module, and its own names are spelled so that no page binding can match them.
 function workbenchHostBinding(__workbenchHostName){return eval(`({get value(){return ${__workbenchHostName};},set value(__workbenchHostValue){${__workbenchHostName}=__workbenchHostValue;}})`);}
+// Wiring files may put a selected context before or after the placement selection. Until they are loaded it is the placement selection alone.
+let workbenchWiring=null;const ownerControlsSelection=()=>workbenchWiring?workbenchWiring.selected(selectedPlacementEntry):selectedPlacementEntry();
 async function installOwnerWorkbenchEntry() {
   if(ownerExperimentEntry)return;
-  sceneOwnerControls??=createSceneOwnerControls({document,viewport:document.getElementById('viewport'),inspector:document.getElementById('transform-inspector'),selected:selectedPlacementEntry,onContext:value=>sharedWorkbench?.setOwnerControlsActive(value)});
-  // The host is composed from src/workbench-host/*.host.mjs. Add a capability by adding a file there.
-  const host=await loadWorkbenchHost({bind:workbenchHostBinding});
-  ownerExperimentEntry=await installOwnerExperimentEntry({document,root:document.getElementById('experiment-owner-slot'),host,
-    discover:async()=>{const response=await fetch('/api/workbench-experiments',{cache:'no-store'});if(!response.ok)throw Error('Experiment discovery HTTP '+response.status);return (await response.json()).experiments;},
-    onChange:({id,inputs})=>history.replaceState(history.state,'',writeOwnerExperimentAddress(location.href,{id,inputs})),
-  });
+  sceneOwnerControls??=createSceneOwnerControls({document,viewport:document.getElementById('viewport'),inspector:document.getElementById('transform-inspector'),selected:ownerControlsSelection,onContext:value=>sharedWorkbench?.setOwnerControlsActive(value)});
+  // The host is composed from src/workbench-host/*.host.mjs and the steps around the entry from src/workbench-wiring/*.wiring.mjs. Add a capability or a step by adding a file there.
+  const root=document.getElementById('experiment-owner-slot');
+  const {host,wiring}=await loadWorkbench({bind:workbenchHostBinding,entry:{document,root,location,history,experiments:()=>ownerExperimentEntry}});workbenchWiring=wiring;
+  ownerExperimentEntry=await installOwnerExperimentEntry({document,root,host,...wiring.listeners});
   window.kaminosWorkbenchExperiments=ownerExperimentEntry;
-  const {id,inputsText}=readOwnerExperimentAddress(location);if(id)await ownerExperimentEntry.open(id,JSON.parse(inputsText));
+  await wiring.installed();return wiring.firstOpen();
 }
 function openFlameWorkbench() {
   const listeners=new Set();
@@ -23850,7 +23850,7 @@ async function mountAuthoredFireUnit(raw,{activate=true,loadRequestId=null}={}) 
  try {
   if(!arrival.isCurrent()||(loadRequestId!==null&&!sceneLoadRequests.isCurrent(loadRequestId)))throw Error('Fire scene load superseded');
   scene.add(owner.root);registerSceneObject(owner.root,record,{activate});
-  sceneOwnerControls??=createSceneOwnerControls({document,viewport:document.getElementById('viewport'),inspector:document.getElementById('transform-inspector'),selected:selectedPlacementEntry,onContext:value=>sharedWorkbench?.setOwnerControlsActive(value)});
+  sceneOwnerControls??=createSceneOwnerControls({document,viewport:document.getElementById('viewport'),inspector:document.getElementById('transform-inspector'),selected:ownerControlsSelection,onContext:value=>sharedWorkbench?.setOwnerControlsActive(value)});
   const panel=mountFireUnitControls({document,owner,asset:{id:record.id,root:owner.root},edits:scenePlacementTools.edits,components:sceneComponents,
    mountObject:sceneOwnerControls.mount,select:id=>window.selectSceneObject(id),redraw:()=>window._kaminosDirty?.(),onError:error=>setInfo(error.message),
    mountTuning:({root,owner,target})=>mountFireUnitAuthoring({document,root,owner,edits:scenePlacementTools.edits,target,seedSettings:buildVolumeSettingsPreset(),
