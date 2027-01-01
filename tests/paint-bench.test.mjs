@@ -3,7 +3,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {existsSync} from 'node:fs';
 async function bench(){
- const module=new URL('../paint-bench.mjs',import.meta.url);
+ const module=new URL('../src/paint-bench.mjs',import.meta.url);
  assert.ok(existsSync(module),'Paint has no working panel history');
  const {paintHistory,blueStudy}=await import(module);
  const store=new Map();
@@ -71,7 +71,7 @@ test('a stale tab closing cannot roll back the tear or change the last view, and
 // Each instance shares storage but has its own page, orbit and session history.
 async function twoTabs(run){
  const {storage,reload}=await bench();
- const {installPaintBench}=await import('../paint-bench.mjs');
+ const {installPaintBench}=await import('../src/paint-bench.mjs');
  const globals={window:globalThis.window,Option:globalThis.Option,fetch:globalThis.fetch,location:globalThis.location};
  let visit;
  globalThis.Option=class{};
@@ -198,7 +198,7 @@ test('a direct blue visit protects even an unchanged view while the original pan
 test('idle orbit updates cannot take the bench back from another sheet or inspection',()=>twoTabs(async(tab,reload)=>{
  const {PerspectiveCamera}=await import('three');
  const {OrbitControls}=await import('three/addons/controls/OrbitControls.js');
- const {orbitCamera}=await import('../scene-navigation.mjs');
+ const {orbitCamera}=await import('../src/scene-navigation.mjs');
  const camera=new PerspectiveCamera(43,1,.01,100);
  const controls=new OrbitControls(camera);
  controls.enableDamping=true;controls.dampingFactor=.06;

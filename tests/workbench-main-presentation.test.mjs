@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
 import * as THREE from '../lib/three.core.js';
+import {sceneObjectTransformState} from '../src/page/shared.mjs';
 const source=fs.readFileSync(new URL('../index.html',import.meta.url),'utf8');
 function actual(name){const a=source.indexOf('function '+name+'(');assert.ok(a>=0,'Explicit restored-asset presentation operation is missing: '+name);const b=source.indexOf('\n}\n',a);assert.ok(b>a);return source.slice(a,b+2);}
 function fixture(){
@@ -17,7 +18,8 @@ function fixture(){
  const c={authoredWaterControls:null,document,sceneOwnerControls:null,sceneObjects:rows,flameDomainGuide:null,activeSceneObjectId:'body',activeSceneGroupId:null,activeSceneFieldId:null,FLAME_EMITTER_ID:'flame',FLAME_EMITTER_TYPE:'flame-emitter',flameEmitterInjectionSuspended:false,
   sceneSelection:{ids:['body']},selectionProxy:null,updateSelectionFeedback(){c.feedbackRefreshes=(c.feedbackRefreshes??0)+1;},syncEditorHelperVisibility(){},syncSelectionInspector(){},syncLevelingButton(){},setTransformInspectorFieldsDisabled(){},updateSplatCorrectionPanel(){},selectedPlacementEntry:()=>selected,
   scenePlacementTools:{draw(){refreshes++;},edits:{state:()=>({undoCount:3,redoCount:1,active:null})}},window:{_kaminosDirty(){redraws++;}}};
- sceneContext(c);vm.runInContext(['sceneObjectTransformState','degreesFromRadians','updateTransformInspector','refreshWorkbenchAssetPresentation'].map(actual).join('\n'),c);
+ c.sceneObjectTransformState=sceneObjectTransformState;
+ sceneContext(c);vm.runInContext(['degreesFromRadians','updateTransformInspector','refreshWorkbenchAssetPresentation'].map(actual).join('\n'),c);
  return {root,other,rows,fields,nodes,document,c,refresh:()=>c.refreshWorkbenchAssetPresentation({id:'body',root}),selectOther(){selected=rows[1];c.activeSceneObjectId='other';},counts:()=>({refreshes,redraws})};
 }
 test('explicit refresh projects actual restored pose without writing history or selection',()=>{

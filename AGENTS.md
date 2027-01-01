@@ -1,5 +1,9 @@
 # Kaminos Agent Guidance
 
+## Repository layout
+
+Workbench modules, styles and worker entries live in `src/`. Standalone pages live in `pages/` and preset schemas in `schemas/`. Start the server with `python3 serve.py` at the root. Its helpers live in `server/`. Shell launchers live in `scripts/`. Node and Python command-line tools and witnesses live in `tools/`. Run a witness from the checkout root with `node tools/<name>.mjs`. Use this form when replaying a command recorded before the move. Experiments live in `experiments/` and tests in `tests/`.
+
 ## Start Visual Work In The Shared Workbench
 
 For work understood by viewing, manipulating or comparing a scene over time,
@@ -70,7 +74,7 @@ motion or material loss.
 
 ## Scene Lighting Default (SSGI)
 
-Kaminos uses **SSGI (`mode: 'combined'` in `scene-gi.mjs` and `scene-gi-settings.mjs`)** by default, not standalone GTAO (`mode: 'gtao'` in `scene-ao-depth.mjs`). In `mode: 'combined'`, opaque scene geometry renders in two passes per frame: `SSGI opaque linear source` (`samples: 0`, exporting linear color, view normal, and cached `SceneSurfaceLighting` irradiance) and `SSGI material receiving` (`beauty`). When profiling or optimizing scene rendering, materials, or procedural geometry, target the default SSGI (`mode: 'combined'`) route rather than only standalone GTAO.
+Kaminos uses **SSGI (`mode: 'combined'` in `src/scene-gi.mjs` and `src/scene-gi-settings.mjs`)** by default, not standalone GTAO (`mode: 'gtao'` in `src/scene-ao-depth.mjs`). In `mode: 'combined'`, opaque scene geometry renders in two passes per frame: `SSGI opaque linear source` (`samples: 0`, exporting linear color, view normal, and cached `SceneSurfaceLighting` irradiance) and `SSGI material receiving` (`beauty`). When profiling or optimizing scene rendering, materials, or procedural geometry, target the default SSGI (`mode: 'combined'`) route rather than only standalone GTAO.
 
 ## Feature Branch Ancestry
 
@@ -90,8 +94,8 @@ unintegrated.
 Ordinary `python3 serve.py` resolves shared installations from
 `~/.config/kaminos/models.json`; do not copy weight-path environment lists into
 new worktree launchers. Register existing local packages with
-`python3 model_installations.py register <model> --root <package>`. Inspect
-`model_installations.py status` or `/api/runtime-config` for actual resolution
+`python3 server/model_installations.py register <model> --root <package>`. Inspect
+`server/model_installations.py status` or `/api/runtime-config` for actual resolution
 and availability. Explicit per-run model environment overrides still apply.
 See [local model installations](docs/local-model-installations.md).
 
@@ -105,6 +109,8 @@ The runner gives tests a private HOME and refuses calls to tools that act on the
 
 Many worktrees link `node_modules` to one shared install. Never run `npm ci` or `npm install` through such a link or in the worktree it points to: it empties or changes the install for every linked worktree. For your own install, `unlink node_modules`, then `npm ci`.
 
+For branches that touch the scene worker or its page controls, use `node tools/integrate-scene-worker.mjs --repo-root "$PWD" --rebase origin/main` after fetching. It regenerates the checked-in bundle from the combined sources. For a source conflict, stage the source resolutions and run the same helper with `--continue`. For stacks with merges, use `--stage` before committing the merge. See [worker integration](docs/landing.md#integrating-the-scene-worker).
+
 Landing does not go through `node tools/land.mjs` for now, and main has no required check. The `tests` workflow runs on pushes to main and to lane branches (`cc/**`) as advisory only: it never fails, cancels or blocks anything, and every run posts one verdict notice. Trial (2026-10-17): the full suite no longer runs on the shared machine before landing. When landing is authorized, rebase on current `origin/main`, run the tests you touched locally, push the branch, and read that commit's run: `gh run list -R lyonsno/kaminos --workflow tests.yml --commit <sha>`, then `gh run view <id>` once it is completed. Land when its annotations show `tests clean: … new failures 0`, or `tests passed with warnings: … new failures 0` (read the warnings, all of them in the run's summary on GitHub if there are many; they never block). Compare them with the run for the main commit you rebased onto (`gh run list -R lyonsno/kaminos --workflow tests.yml --commit $(git merge-base HEAD origin/main)`): a warning your run shows and that one does not came from your change, so fix it before landing or say in the commit message why it stays; a commit that changes only its message (`git diff --quiet <sha you read> HEAD` succeeds) may land on the run you read. `tests not clean` lists failures to fix first. A run takes about 5–7 minutes: while it is in progress, wait. `tests no result: superseded` means a newer push replaced that commit; read the run for the tip you will land. Any other `tests no result`: re-run it once (`gh run rerun <id>`); if it still has none, or no run comes, run the full `npm test` locally at low parallelism (`npm test -- --parallel 2`), which must print `OK`. Then fast-forward main to that exact commit; if main moved meanwhile, rebase, push, and read the new commit's run. A CI gate returns only after a pilot shows lanes pass it without added overhead. Details: `docs/landing.md`.
 
 ## Retiring Surfaces
@@ -113,7 +119,7 @@ Landing does not go through `node tools/land.mjs` for now, and main has no requi
 
 Do not build on these; put new work where the successor lives.
 
-- **The Pipeline tab and its graph** (dock, generator library, graph workbench, run shelf, `pipeline-ui-witness.mjs`) are removed. Generation UI belongs in the Generate tab. The server routes `/api/pipeline-manifest` and `/api/run-pipeline`, `pipelines/asset-pipelines.json`, `pipeline-witness.mjs` and the `pipeline-runs` browse root stay so the Generate tab can host routes such as TRELLIS image-to-mesh; until it does, they are callable headlessly only.
+- **The Pipeline tab and its graph** (dock, generator library, graph workbench, run shelf, `pipeline-ui-witness.mjs`) are removed. Generation UI belongs in the Generate tab. The server routes `/api/pipeline-manifest` and `/api/run-pipeline`, `pipelines/asset-pipelines.json`, `tools/pipeline-witness.mjs` and the `pipeline-runs` browse root stay so the Generate tab can host routes such as TRELLIS image-to-mesh; until it does, they are callable headlessly only.
 
 ## Fire Basins In Cooperative Inference Smokes
 

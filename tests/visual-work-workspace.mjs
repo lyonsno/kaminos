@@ -1,6 +1,6 @@
 // kaminos-test: node
 import assert from 'node:assert/strict';
-import {assertSavedResult} from '../visual-work.mjs';
+import {assertSavedResult} from '../tools/visual-work.mjs';
 const document={objects:[]};
 const saved={ok:true,document,filename:'kiln.kaminos.json',url:'http://localhost/#workspace=authoring&authoring=1&scene=kiln.kaminos.json'};
 assertSavedResult(saved,document,{workspace:'authoring'});

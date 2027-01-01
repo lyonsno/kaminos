@@ -1,4 +1,4 @@
-import {REACTION_FRONT_EXTRACTOR_CONTROL_FIELDS} from '../volume-runtime-control-values.mjs';
+import {REACTION_FRONT_EXTRACTOR_CONTROL_FIELDS} from '../src/volume-runtime-control-values.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
@@ -6,7 +6,7 @@ import { readFileSync } from 'node:fs';
 // transfer sliders) were retired with the legacy material laws (2026-10-18).
 // What remains is the Physics law's grade: Exposure EV and Highlight knee.
 const index = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
-const settingsSchema = JSON.parse(readFileSync(new URL('../volume-settings-preset-schema-v2.json', import.meta.url), 'utf8'));
+const settingsSchema = JSON.parse(readFileSync(new URL('../schemas/volume-settings-preset-schema-v2.json', import.meta.url), 'utf8'));
 
 function rangeControl(id) {
   const match = index.match(new RegExp(`<input[^>]+id="${id}"[^>]*>`));

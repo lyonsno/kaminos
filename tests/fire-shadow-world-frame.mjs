@@ -1,7 +1,7 @@
 // kaminos-test: node
 import assert from 'node:assert/strict';
 import * as THREE from '../lib/three.webgpu.js';
-import {createFireLightFieldShadow} from '../fire-light-field-shadow.mjs';
+import {createFireLightFieldShadow} from '../src/fire-light-field-shadow.mjs';
 
 const {vec3}=THREE.TSL;
 const pass=createFireLightFieldShadow({renderer:{},scene:{},sourceNode:vec3(0),receiverNode:vec3(1,2,3),normalNode:vec3(0,1,0)});

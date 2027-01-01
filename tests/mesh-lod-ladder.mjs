@@ -1,7 +1,7 @@
 // kaminos-test: node
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {resolveNonManifoldEdges, reduceLevel, remeshLevel, dedupCorners, edgeCensus} from '../mesh-lod-ladder.mjs';
+import {resolveNonManifoldEdges, reduceLevel, remeshLevel, dedupCorners, edgeCensus} from '../src/mesh-lod-ladder.mjs';
 
 // Two coplanar triangles sharing edge (0,1), plus a fin standing up on the same edge.
 const finVertices = new Float32Array([0,0,0, 1,0,0, 0.5,-1,0, 0.5,1,0, 0.5,0,1]);
@@ -88,7 +88,7 @@ test('exact corner dedup merges only bit-identical corners and keeps every attri
 });
 
 test('prepareLowTiers returns closed, textured GLBs for each tier through the TRELLIS bake', async () => {
-  const {prepareLowTiers} = await import('../mesh-lod-ladder.mjs');
+  const {prepareLowTiers} = await import('../src/mesh-lod-ladder.mjs');
   const {finishTrellisMesh} = await import('../models/trellis2/trellis-material.js');
   const {createWasmXatlasUnwrapper} = await import('../models/trellis2/wasm-xatlas.js');
   const {NodeTrellisUVWorker} = await import('../models/trellis2/node-uv-worker.mjs');
@@ -124,7 +124,7 @@ test('prepareLowTiers returns closed, textured GLBs for each tier through the TR
 });
 
 test('compactTrellisGLB merges exact duplicate corners without changing any triangle, attribute or image', async () => {
-  const {prepareLowTiers, compactTrellisGLB} = await import('../mesh-lod-ladder.mjs');
+  const {prepareLowTiers, compactTrellisGLB} = await import('../src/mesh-lod-ladder.mjs');
   const {finishTrellisMesh} = await import('../models/trellis2/trellis-material.js');
   const {createWasmXatlasUnwrapper} = await import('../models/trellis2/wasm-xatlas.js');
   const {NodeTrellisUVWorker} = await import('../models/trellis2/node-uv-worker.mjs');
@@ -170,7 +170,7 @@ test('compactTrellisGLB merges exact duplicate corners without changing any tria
 });
 
 test('geometric error is symmetric, deterministic and matches a known offset', async () => {
-  const {measureGeometricError} = await import('../mesh-lod-ladder.mjs');
+  const {measureGeometricError} = await import('../src/mesh-lod-ladder.mjs');
   const box = (lo, hi) => { const v = [], f = [];
     for (let i = 0; i < 8; i++) v.push(i & 1 ? hi : lo, (i >> 1) & 1 ? hi : lo, (i >> 2) & 1 ? hi : lo);
     for (const [a,b,c,d] of [[0,2,3,1],[4,5,7,6],[0,1,5,4],[2,6,7,3],[0,4,6,2],[1,3,7,5]]) f.push(a,b,c, a,c,d);
@@ -204,7 +204,7 @@ test('geometric error is symmetric, deterministic and matches a known offset', a
 });
 
 test('a level missing a patch of the source raises only the source-to-level channels', async () => {
-  const {measureGeometricError} = await import('../mesh-lod-ladder.mjs');
+  const {measureGeometricError} = await import('../src/mesh-lod-ladder.mjs');
   // Source: two unit squares, z=0 (normal +z) and x=0 wall (normal -x). Level: only the floor.
   const source = {vertices: new Float32Array([0,0,0, 1,0,0, 1,1,0, 0,1,0, 0,0,1, 0,1,1]), faces: new Uint32Array([0,1,2, 0,2,3, 0,3,5, 0,5,4])};
   const level = {vertices: new Float32Array([0,0,0, 1,0,0, 1,1,0, 0,1,0]), faces: new Uint32Array([0,1,2, 0,2,3])};
@@ -219,8 +219,8 @@ test('a level missing a patch of the source raises only the source-to-level chan
 });
 
 test('remeshing a curved kiln with a side pipe vs. a cracked planar beam at the same low face budget drops the kiln pipe while preserving the beam', async () => {
-  const {measureGeometricError} = await import('../mesh-lod-ladder.mjs');
-  const {effectiveRelativeGeomError} = await import('../scene-lod-budget.mjs');
+  const {measureGeometricError} = await import('../src/mesh-lod-ladder.mjs');
+  const {effectiveRelativeGeomError} = await import('../src/scene-lod-budget.mjs');
 
   // 1. Curved kiln body (subdivided octahedron sphere centered at [0.5, 0.5, 0.5], radius 0.45 -> 512 curved faces)
   //    plus a protruding right-side pipe on +X ([0.92, 1.16] x [0.46, 0.54] x [0.46, 0.54]).
@@ -385,7 +385,7 @@ test('remeshing a curved kiln with a side pipe vs. a cracked planar beam at the 
 });
 
 test('review fixes: deterministic tier bytes, index width boundary, grid refusal, strict compaction', async () => {
-  const {prepareLowTiers, dedupCorners, remeshLevel, compactTrellisGLB} = await import('../mesh-lod-ladder.mjs');
+  const {prepareLowTiers, dedupCorners, remeshLevel, compactTrellisGLB} = await import('../src/mesh-lod-ladder.mjs');
   const {finishTrellisMesh} = await import('../models/trellis2/trellis-material.js');
   const {createWasmXatlasUnwrapper} = await import('../models/trellis2/wasm-xatlas.js');
   const {NodeTrellisUVWorker} = await import('../models/trellis2/node-uv-worker.mjs');

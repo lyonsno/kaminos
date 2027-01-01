@@ -1,12 +1,12 @@
 // kaminos-test: node
-import {IMMERSED_SINGLE_SOURCE_WGSL as immersedSingle} from '../volume-immersed-source-collection-wgsl.mjs';
+import {IMMERSED_SINGLE_SOURCE_WGSL as immersedSingle} from '../src/volume-immersed-source-collection-wgsl.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
-import { OPTICAL_STEPPING_WGSL } from '../volume-optical-native.mjs';
+import { OPTICAL_STEPPING_WGSL } from '../src/volume-optical-native.mjs';
 import { evalWgslBatch, extractWgslFunction, withKaminosGpu } from '../tools/shader-herder.mjs';
 
-const core = readFileSync(new URL('../volume-core.js', import.meta.url), 'utf8');
+const core = readFileSync(new URL('../src/volume-core.js', import.meta.url), 'utf8');
 const preamble = `
 struct ImmersedUniform {
   immersed_source_a: vec4<f32>,

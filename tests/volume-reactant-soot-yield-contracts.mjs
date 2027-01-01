@@ -4,11 +4,11 @@
 import {mapVolumeControlValues} from './helpers/volume-control-values.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { FLAME_PROPERTY_GROUPS } from '../flame-authoring.mjs';
+import { FLAME_PROPERTY_GROUPS } from '../src/flame-authoring.mjs';
 import {
   REACTANT_MODEL, REACTANT_CONTROL_DEFAULTS, REACTANT_CONTROL_RANGES,
   resolveReactantCombustionConfig, reactantCombustionUniformValues, reactantBurnStep,
-} from '../volume-reactant-combustion.mjs';
+} from '../src/volume-reactant-combustion.mjs';
 
 const admit = { volumeScene: 'tall_plume', emitterSourceLaw: 'immersed-source', reactionLaw: 'reactant-v0' };
 assert.equal(REACTANT_CONTROL_DEFAULTS.sootYield, REACTANT_MODEL.sootYield, 'the default is the model value, so saved basins are unchanged');
@@ -29,7 +29,7 @@ assert.equal(step(sooty).heat, step(base).heat, 'soot yield does not change the 
 // A debug model override still wins over the control.
 assert.equal(resolveReactantCombustionConfig({ ...admit, reactantSootYield: 4, reactantModelOverrides: { sootYield: 1 } }).effective.model.sootYield, 1);
 
-const schema = JSON.parse(readFileSync(new URL('../volume-settings-preset-schema-v2.json', import.meta.url), 'utf8'));
+const schema = JSON.parse(readFileSync(new URL('../schemas/volume-settings-preset-schema-v2.json', import.meta.url), 'utf8'));
 const control = schema.controls.find(entry => entry.key === 'volume-reactant-soot-yield');
 assert.ok(control, 'the schema declares the soot yield control');
 assert.equal(control.param, 'volume_reactant_soot_yield');

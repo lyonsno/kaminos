@@ -1,8 +1,8 @@
 // kaminos-test: node
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createSceneWorkerAssets} from '../scene-worker-assets.mjs';
-import {createSceneWorkerAssetsController} from '../scene-worker-assets-page.mjs';
+import {createSceneWorkerAssets} from '../src/scene-worker-assets.mjs';
+import {createSceneWorkerAssetsController} from '../src/scene-worker-assets-page.mjs';
 const asset={kind:'mesh',name:'burner.glb',label:'Burner',source:'/api/read?root=generated-meshes&path=burner.glb',root_id:'generated-meshes',sha256:'a'.repeat(64),generation:{runId:'actual-run',route:'trellis-test'},provenance:{input:{source:'/original.png'}},customFutureHint:true};
 const context={signal:new AbortController().signal,assertCurrent(){}};
 function fixture(importAsset,uploadMesh){

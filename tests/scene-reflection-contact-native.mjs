@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {PerspectiveCamera,WebGPUCoordinateSystem,Vector3} from '../lib/three.core.js';
-import {SCENE_REFLECTION_QUERY_WGSL} from '../scene-reflection-query.mjs';
+import {SCENE_REFLECTION_QUERY_WGSL} from '../src/scene-reflection-query.mjs';
 import {withKaminosGpu} from '../tools/shader-herder.mjs';
 
 test('production reflection query retains nearby distinct surfaces independently of depth thickness',async()=>{

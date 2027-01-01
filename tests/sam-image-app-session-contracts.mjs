@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import { webcrypto } from 'node:crypto';
-import { withPngProvenance, readPngProvenance } from '../authoring-image-generation.mjs';
+import { withPngProvenance, readPngProvenance } from '../src/authoring-image-generation.mjs';
 
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
 const saved = [], delivered = [];
@@ -25,7 +25,7 @@ const device = {};
 const session = { device, close() { assert.fail('image tools must not close the application session'); } };
 const applicationForeground = { device, queue: {}, beginRun() {} };
 let options, runtimeCreations = 0, calls = 0, closed = false, closeFailure = null, maskOutput = false;
-const source = readFileSync(new URL('../sam-image-tools.js', import.meta.url), 'utf8');
+const source = readFileSync(new URL('../src/sam-image-tools.js', import.meta.url), 'utf8');
 const createTools = vm.runInNewContext(`${source.replace(/^import[^\n]*\n/gm, '').replace('export function createSamImageTools', 'function createSamImageTools')}\ncreateSamImageTools;`, {
   document: { getElementById: element, querySelectorAll: () => [], createElement: () => ({
     getContext: () => context2d, toBlob: done => done(new Blob([png], { type: 'image/png' })), click() {},

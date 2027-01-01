@@ -1,10 +1,10 @@
 // kaminos-test: node — the selection outline mask follows instanced geometry (TRELLIS surfels) and LOD level changes
 import test from 'node:test';import assert from 'node:assert/strict';
 import * as THREE from '../lib/three.webgpu.js';
-import {createSelectionFeedback} from '../scene-selection-feedback.mjs';
+import {createSelectionFeedback} from '../src/scene-selection-feedback.mjs';
 const createSelectionMaskProxies=createSelectionFeedback.maskProxies;
 const feedbackFor=()=>{const scene=new THREE.Scene(),m=createSelectionMaskProxies(scene,{selected:new THREE.MeshBasicMaterial(),active:new THREE.MeshBasicMaterial()});return {update:m.update,proxies:m.proxies,state:()=>({meshCount:m.pairs().length})};};
-import {buildSurfelField,createSurfelObject} from '../trellis-surfels.mjs';
+import {buildSurfelField,createSurfelObject} from '../src/trellis-surfels.mjs';
 
 test('changing children of the same selected root replaces stale outlines and preserves unchanged proxies',()=>{
  const feedback=feedbackFor(),root=new THREE.Group(),geometry=new THREE.BoxGeometry(),material=new THREE.MeshBasicMaterial();

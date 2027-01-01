@@ -1,7 +1,7 @@
 // kaminos-test: node
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {WORLD_SMOKE_WGSL} from '../volume-world-smoke.mjs';
+import {WORLD_SMOKE_WGSL} from '../src/volume-world-smoke.mjs';
 // GPU output parity is exercised by world-smoke-contract-witness; these pin the
 // work-elision contract, not a performance or external-runtime claim.
 test('donor material bypasses evolution that would be overwritten',()=>{

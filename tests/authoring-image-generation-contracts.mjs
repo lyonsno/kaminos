@@ -1,6 +1,6 @@
 // kaminos-test: node
 import test from 'node:test';import assert from 'node:assert/strict';
-import * as module from '../authoring-image-generation.mjs';
+import * as module from '../src/authoring-image-generation.mjs';
 const {kleinDeviceRequirements,composeDeviceRequirements,createForegroundHandoff,createKleinAuthoringImageGeneration,kleinImageName}=module;
 const tick=()=>new Promise(r=>setImmediate(r));
 const deferred=()=>{let resolve,reject;const promise=new Promise((a,b)=>{resolve=a;reject=b;});return{promise,resolve,reject};};
@@ -291,7 +291,7 @@ test('KMA-01: a refused mesh request after a finished SF3D run keeps the kiln wi
 
 test('KMA-02: with no optional host requirements the shared device is still acquired',async()=>{
  const {sharedDeviceHostRequirements}=module;assert.equal(typeof sharedDeviceHostRequirements,'function');
- const {requestKaminosSharedWebGpuDevice}=await import('../volume-core.js');
+ const {requestKaminosSharedWebGpuDevice}=await import('../src/volume-core.js');
  const limits={maxBufferSize:2**31,maxStorageBufferBindingSize:2**31,maxStorageBuffersPerShaderStage:16,maxStorageBuffersInFragmentStage:8,maxStorageBuffersInVertexStage:8,maxComputeWorkgroupStorageSize:32768};
  const features=new Set(['timestamp-query']);let requests=0;
  const adapter={features,limits,requestDevice:async d=>{requests++;return {features:new Set(d.requiredFeatures||[]),limits:{...limits},queue:{},destroy(){},lost:new Promise(()=>{})};}};
@@ -512,7 +512,7 @@ test('the saved PNG retains the original request, expansion and final edited pro
 });
 
 test('FLUX.3 availability reports the selected package diagnosis',async()=>{
- const module=await import('../authoring-image-generation.mjs');
+ const module=await import('../src/authoring-image-generation.mjs');
  assert.throws(()=>module.authoringImageWeightRoot({flux3:{mounted:false,weightsUrl:'/flux3-weights'},modelAvailability:{flux3:{status:'unavailable',reason:'dit/manifest.json: expected FLUX.3; found FLUX.2'}}},'flux3'),/expected FLUX\.3; found FLUX\.2/);
 });
 

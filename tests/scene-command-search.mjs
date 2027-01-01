@@ -1,6 +1,6 @@
 // kaminos-test: node
 import assert from 'node:assert/strict';
-import { searchCommands, commandSearchShortcut } from '../scene-command-search.mjs';
+import { searchCommands, commandSearchShortcut } from '../src/scene-command-search.mjs';
 const commands = [{id:'frame',category:'View',label:'Frame Selected',aliases:['focus']},{id:'add',category:'Add',label:'Cube',aliases:['box primitive']},{id:'other',category:'Add',label:'Cube Camera',aliases:[]}];
 assert.deepEqual(searchCommands(commands,'  ADD BOX ').map(x=>x.id),['add']);
 assert.deepEqual(searchCommands(commands,'cube').map(x=>x.id),['add','other']);

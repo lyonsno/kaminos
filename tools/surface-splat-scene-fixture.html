@@ -5,14 +5,14 @@
 import * as T from '../lib/three.webgpu.js';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {GLTFExporter} from 'three/addons/exporters/GLTFExporter.js';
-import {embedSurfaceSplats} from '../surface-splat-glb.mjs';
-import {surfaceSplatsGLTFPlugin} from '../surface-splat-object.mjs';
-import {surfaceFieldMaterialsGLTFPlugin} from '../surface-field-material.mjs';
-import {createSceneGI} from '../scene-gi.mjs';
-import {createGpuSceneSolidProducer} from '../scene-solid-gpu.mjs';
-import {createSceneSolidGeometryCache,trianglesFromSceneObject} from '../volume-scene-solid.mjs';
+import {embedSurfaceSplats} from '../src/surface-splat-glb.mjs';
+import {surfaceSplatsGLTFPlugin} from '../src/surface-splat-object.mjs';
+import {surfaceFieldMaterialsGLTFPlugin} from '../src/surface-field-material.mjs';
+import {createSceneGI} from '../src/scene-gi.mjs';
+import {createGpuSceneSolidProducer} from '../src/scene-solid-gpu.mjs';
+import {createSceneSolidGeometryCache,trianglesFromSceneObject} from '../src/volume-scene-solid.mjs';
 import {createAshCollisionRecords} from '../ash/scene-object.mjs';
-import {mountDistributedSceneRadiance} from '../scene-hybrid-radiance.mjs';
+import {mountDistributedSceneRadiance} from '../src/scene-hybrid-radiance.mjs';
 window.runSurfaceScene=async(materialFixture)=>{
  const renderer=new T.WebGPURenderer({antialias:false});renderer.setSize(192,192);await renderer.init();document.body.append(renderer.domElement);
  const errors=[];renderer.backend.device.addEventListener('uncapturederror',e=>errors.push(e.error.message));

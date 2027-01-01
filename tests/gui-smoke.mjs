@@ -280,6 +280,14 @@ async function main() {
   await waitFor('window.kaminosSceneAuthoring appeared', () => evaluate('typeof window.kaminosSceneAuthoring?.addMesh === "function"'), 60000, 200);
   step('authoring-api');
 
+  const sharedModules = await evaluate(`Promise.all([
+    import('/volume-ray-start.mjs'), import('/src/volume-ray-start.mjs'),
+    import('/scene-gi-history.mjs'), import('/src/scene-gi-history.mjs')
+  ]).then(([oldRay, ray, oldHistory, history]) =>
+    oldRay.createRayStartTexture === ray.createRayStartTexture && oldHistory.default === history.default)`);
+  if (!sharedModules) throw new Error('Flat and current module URLs must share functions and classes');
+  step('flat-module-exports');
+
   setPhase('add-meshes');
   const rowIds = `[...document.querySelectorAll('#scene-object-list [data-scene-object-id]')].map(r => r.dataset.sceneObjectId)`;
   receipt.rowsBefore = (await evaluate(rowIds)).length;

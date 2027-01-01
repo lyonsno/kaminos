@@ -5,8 +5,8 @@
   "scripts": {
     "test": "node tools/test-runner.mjs",
     "build:three-mesh-bvh": "esbuild node_modules/three-mesh-bvh/build/index.module.js --bundle --minify --format=esm --platform=browser --alias:three=./three.core.js --external:./three.core.js --outfile=lib/three-mesh-bvh.module.js",
-    "build:navigation-worker": "esbuild navigation-bvh.worker.mjs --bundle --minify --format=esm --platform=browser --alias:three=./lib/three.core.js --outfile=navigation-bvh.worker.bundle.mjs",
-    "build:environment-worker": "esbuild scene-environment-decode.worker.mjs --bundle --minify --format=esm --platform=browser --alias:three=./lib/three.core.js --external:./lib/three.core.js --outfile=scene-environment-decode.worker.bundle.mjs"
+    "build:navigation-worker": "esbuild src/navigation-bvh.worker.mjs --bundle --minify --format=esm --platform=browser --alias:three=./lib/three.core.js --outfile=src/navigation-bvh.worker.bundle.mjs",
+    "build:environment-worker": "esbuild src/scene-environment-decode.worker.mjs --bundle --minify --format=esm --platform=browser --alias:three=../lib/three.core.js --external:../lib/three.core.js --outfile=src/scene-environment-decode.worker.bundle.mjs"
   },
   "dependencies": {
     "@kaminos/fluid-webgpu": "https://raw.githubusercontent.com/lyonsno/kaminos/9a119c12778f34bb691df301addc89973913390e/artifacts/fluid/kaminos-fluid-webgpu-0.3.0.tgz",

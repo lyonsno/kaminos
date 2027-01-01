@@ -50,7 +50,7 @@ try {
   report.phase = 'load-modules'; save();
   const THREE = await import(process.env.KAMINOS_LOD_THREE_MODULE || 'three');
   const {MeshBVH} = await import('three-mesh-bvh');
-  const {prepareGenerationLevels} = await import('../lod-generation-levels.mjs');
+  const {prepareGenerationLevels} = await import('../src/lod-generation-levels.mjs');
   const {finishTrellisMesh} = await import('../models/trellis2/trellis-material.js');
   const {createWasmXatlasUnwrapper} = await import('../models/trellis2/wasm-xatlas.js');
   const {NodeTrellisUVWorker} = await import('../models/trellis2/node-uv-worker.mjs');
@@ -73,7 +73,7 @@ try {
       routeName = meta.route;
     }
   }
-  // The same steps the page runs at Generate (lod-generation-levels.mjs), with Node's worker and fetch.
+  // The same steps the page runs at Generate (src/lod-generation-levels.mjs), with Node's worker and fetch.
   await prepareGenerationLevels({decode, materialFields, heroGLB, source, surfelSource, server, THREE, MeshBVH, finish: finishTrellisMesh,
     unwrapMesh: createWasmXatlasUnwrapper(), WorkerClass: NodeTrellisUVWorker, targets, surfelFactors, replace, normalMaps, input: inputName, route: routeName,
     reference, completeMissing, textureLevels, beautyTargets, report, onPhase: save});

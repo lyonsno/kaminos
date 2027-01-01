@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {softenEmissionReference} from '../scene-source-softening.mjs';
+import {softenEmissionReference} from '../src/scene-source-softening.mjs';
 export function assertSofteningGpuSignal(signal){
   assert.equal(signal.validation,null);assert.deepEqual(signal.errors,[]);assert.deepEqual(signal.losses,[]);
   assert.deepEqual(signal.rows.map(r=>r.name),['empty','plane','reversed']);

@@ -109,7 +109,9 @@ try:
         for role in ['shapeDecoder','textureDecoder']:m['models'][role]['config']['resolution']=32
     for role in ['sparseFlow','lowResolutionShape','highResolutionShape','textureFlow']:
         if role in m['models']:m['models'][role]['config']['steps']=a.steps
-    needed={original['image']['pixelTensor']}
+    original_image=original.get('image')
+    image_tensor=original_image['pixelTensor'] if original_image else 'image.pixels'
+    needed={image_tensor} if original_image else set()
     needed.update(m['dino']['prefix'].values())
     for layer in m['dino']['layers']:needed.update(layer.values())
     for model in m['models'].values():
@@ -117,7 +119,7 @@ try:
         for key in ['phases','siluTable']:
             if key in model:needed.add(model[key])
     report['phase']='checkpoint-byte-reuse';persist()
-    image_tensor=original['image']['pixelTensor'];m['tensors']={k:v for k,v in m['tensors'].items() if k in needed}
+    m['tensors']={k:v for k,v in m['tensors'].items() if k in needed}
     linked=0;linked_bytes=0
     for key,row in m['tensors'].items():
         if key==image_tensor:continue
@@ -145,8 +147,8 @@ try:
     # decimal F64 ImageNet statistics, and only then emits its F32 tensor.
     # Promoting already rounded legacy metadata cannot recover those values.
     mean=np.asarray([0.485,0.456,0.406],dtype=np.float64);std=np.asarray([0.229,0.224,0.225],dtype=np.float64)
-    if not (np.array_equal(np.asarray(original['image']['mean'],dtype=np.float32),mean.astype(np.float32)) and
-            np.array_equal(np.asarray(original['image']['std'],dtype=np.float32),std.astype(np.float32))):
+    if original_image and not (np.array_equal(np.asarray(original_image['mean'],dtype=np.float32),mean.astype(np.float32)) and
+            np.array_equal(np.asarray(original_image['std'],dtype=np.float32),std.astype(np.float32))):
         raise ValueError('checkpoint base normalization differs from the observed MLX DINO ImageNet statistics')
     values=np.ascontiguousarray(((pixels-mean)/std)[None],dtype='<f4')
     if values.shape!=(1,512,512,3) or not np.isfinite(values).all():raise ValueError('complete finite normalized prepared pixels required')

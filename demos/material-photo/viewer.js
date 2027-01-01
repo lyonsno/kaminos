@@ -1,7 +1,7 @@
 import * as THREE from 'three/webgpu';
 import { uniform, texture, output, emissive, vec4, mrt, pass, float } from 'three/tsl';
 import { bloom } from '../../lib/addons/tsl/display/BloomNode.js';
-import { createSceneGI } from '../../scene-gi.mjs';
+import { createSceneGI } from '../../src/scene-gi.mjs';
 import { buildPhotoSurface } from './photo-surface.js';
 import { texturePixels } from './photo-contracts.js';
 import { inferEmission, emissionTexturePixels } from './emission.js';

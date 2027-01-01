@@ -1,7 +1,7 @@
 // kaminos-test: node
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {planSceneRestore,sceneDocumentIsLoadable,getSceneObjectRecords,SCENE_VERSION} from '../scene-persistence-core.js';
+import {planSceneRestore,sceneDocumentIsLoadable,getSceneObjectRecords,SCENE_VERSION} from '../src/scene-persistence-core.js';
 import {defaultAshSettings} from '../ash/scene-record.mjs';
 
 function savedAsh() {

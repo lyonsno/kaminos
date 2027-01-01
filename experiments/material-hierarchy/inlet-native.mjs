@@ -1,5 +1,5 @@
-import {createGPUStochasticSignalSet} from '../../volume-inlet-perturbation-gpu.mjs';
-import {StochasticSignalSet} from '../../volume-inlet-perturbation.mjs';
+import {createGPUStochasticSignalSet} from '../../src/volume-inlet-perturbation-gpu.mjs';
+import {StochasticSignalSet} from '../../src/volume-inlet-perturbation.mjs';
 export async function run(){
  const adapter=await navigator.gpu.requestAdapter();if(adapter?.info.vendor!=='apple'||adapter.isFallbackAdapter)throw Error('Native Apple GPU required');const device=await adapter.requestDevice(),errors=[],result={adapter:{vendor:adapter.info.vendor},cases:[],errors};device.addEventListener('uncapturederror',e=>errors.push(e.error.message));device.pushErrorScope('validation');let scopeOpen=true,gpu;
  try{

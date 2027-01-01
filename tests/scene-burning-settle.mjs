@@ -1,5 +1,5 @@
 // kaminos-test: node
-import {test} from 'node:test';import assert from 'node:assert/strict';import {createSceneBurning} from '../scene-burning.mjs';
+import {test} from 'node:test';import assert from 'node:assert/strict';import {createSceneBurning} from '../src/scene-burning.mjs';
 test('settle includes a new object registered while the prior material allocation is pending',async()=>{
  let release,started;const began=new Promise(r=>started=r),gate=new Promise(r=>release=r),objects=[{id:'first',object:{},burnable:{enabled:true}}];
  const runtime={debugState:()=>({active:true}),borrowThermalGpuContext:async()=>({device:{}}),bindGpuThermalConsumer:()=>()=>{}};

@@ -39,8 +39,8 @@ test('worker startup failure cannot silently boot the old independent volume fal
  assert.deepEqual(calls,[],'worker failure must retain its actual failed route');
 });
 
-import {compositionRestoreUrl} from '../scene-authoring.mjs';
-import {readOwnerExperimentAddress} from '../owner-experiment-entry.mjs';
+import {compositionRestoreUrl} from '../src/scene-authoring.mjs';
+import {readOwnerExperimentAddress} from '../src/owner-experiment-entry.mjs';
 const admissionStart=source.indexOf('  const startupSceneAdmission = startupSceneData.then');
 const admissionEnd=source.indexOf('const sceneWorkerRequested =',admissionStart);
 assert.ok(admissionStart>=0&&admissionEnd>admissionStart,'actual startup admission callback must be exercised');

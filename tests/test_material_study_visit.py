@@ -21,7 +21,7 @@ class VisitTest(unittest.TestCase):
         attempt.send_header.assert_not_called()
 
     def test_tab_identifies_the_selected_setup_before_starting_a_cold_revision(self):
-        import material_experiment_library as library
+        from server import material_experiment_library as library
         recipe = {"revision":"b" * 40, "experiment":"enamel-return", "label":"First peel · 0.89", "inputs":{"peak":0.89}}
         entry, = library.catalogue({"entries":[{"id":"blue", "title":"<script>untrusted</script>",
                                                "snapshots":[recipe, dict(recipe, label="Other", inputs={"peak":0.95})]}]})
@@ -45,7 +45,7 @@ class VisitTest(unittest.TestCase):
             resolve.assert_not_called()
 
     def test_ambiguous_json_and_tab_requests_never_pick_the_first_value(self):
-        import material_experiment_library as library
+        from server import material_experiment_library as library
         with patch.object(library, "read_catalogue", return_value=[]), patch.object(library, "open_snapshot", return_value={"url": "http://127.0.0.1:8634/"}) as resolve:
             for query in ("id=a&id=b&key=x&visit=1", "id=a&key=x&key=y", "id=a&key=x&visit=1&visit=0",
                           "id=a&visit=unexpected", "id=a&key=", "id=&key=x", "key=x"):
@@ -59,7 +59,7 @@ class VisitTest(unittest.TestCase):
                     reply.send_header.assert_not_called()
 
     def test_visit_never_opens_an_unselected_revision(self):
-        import material_experiment_library as library
+        from server import material_experiment_library as library
         with patch.object(library, "read_catalogue", return_value=[]), patch.object(library, "open_snapshot") as resolve:
             for query in ("id=grist&visit=1", "id=grist&key=&visit=1", "id=grist&key=a&key=b&visit=1"):
                 attempt = self.post(query)

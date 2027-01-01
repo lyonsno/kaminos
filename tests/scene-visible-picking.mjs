@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-let api={};try{api=await import('../scene-visible-picking.mjs');}catch(e){if(e.code!=='ERR_MODULE_NOT_FOUND')throw e;}
+let api={};try{api=await import('../src/scene-visible-picking.mjs');}catch(e){if(e.code!=='ERR_MODULE_NOT_FOUND')throw e;}
 assert.equal(typeof api.visibleSceneIntersections,'function','Viewport picking needs visible descendants and screen-sized line hits');
 const camera=new THREE.PerspectiveCamera(40,1,.01,1000);camera.position.set(0,0,10);camera.lookAt(0,0,0);camera.updateMatrixWorld();
 const raycaster=new THREE.Raycaster();raycaster.setFromCamera(new THREE.Vector2(0,0),camera);
@@ -21,8 +21,8 @@ assert.equal(raycaster.params.Line.threshold,1,'Picking leaked its temporary lin
 console.log('Actual visible geometry, hidden descendants, screen-space outlines and threshold restoration');
 
 test('widened emitter rings own their visible screen footprint before the field',async()=>{
- const {createFlameEmitterHandle}=await import('../scene-flame-emitter.mjs');
- const {styleHelperLines}=await import('../scene-helper-lines.mjs');
+ const {createFlameEmitterHandle}=await import('../src/scene-flame-emitter.mjs');
+ const {styleHelperLines}=await import('../src/scene-helper-lines.mjs');
  const THREE=await import('../lib/three.core.js');
  for(const scale of [1,.1,.01]){
  const emitter=createFlameEmitterHandle(THREE);emitter.scale.setScalar(scale);styleHelperLines(emitter,{width:8,opacity:1});emitter.updateMatrixWorld(true);
@@ -38,4 +38,34 @@ test('widened emitter rings own their visible screen footprint before the field'
 
 test('an enlarged ordinary line retains its endpoint pixel aperture',()=>{
  const camera=new THREE.PerspectiveCamera(40,1,.01,100);camera.position.z=10;camera.updateMatrixWorld();const parent=new THREE.Group();parent.scale.setScalar(2);const line=new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(-.5,0,0),new THREE.Vector3(.5,0,0)]),new THREE.LineBasicMaterial());parent.add(line);parent.updateMatrixWorld(true);const point=new THREE.Vector3(1,0,0).project(camera);point.x+=10/1000;const raycaster=new THREE.Raycaster();raycaster.setFromCamera(new THREE.Vector2(point.x,point.y),camera);assert.ok(api.visibleSceneIntersections({raycaster,roots:[parent],camera,viewport:{width:1000,height:1000}}).some(h=>h.object===line));
+});
+
+test('the near and far planes cut an off-center ray at camera depth and preserve tighter caller limits',t=>{
+ const camera=new THREE.PerspectiveCamera(90,1,8,9);
+ camera.updateMatrixWorld();
+ const cast=new THREE.Raycaster();cast.setFromCamera(new THREE.Vector2(.75,0),camera);
+ const plane=new THREE.PlaneGeometry(24,2),material=new THREE.MeshBasicMaterial();
+ t.after(()=>{plane.dispose();material.dispose();});
+ const roots=[7.8,8.9,9.1].map(depth=>{
+  const mesh=new THREE.Mesh(plane,material);mesh.position.z=-depth;mesh.updateMatrixWorld();return mesh;
+ });
+ const hits=()=>api.visibleSceneIntersections({raycaster:cast,roots,camera,viewport:{width:200,height:200}});
+ // The middle surface is inside the camera but farther than 9 along the ray.
+ assert.deepEqual(hits().map(h=>roots.indexOf(h.object)),[1]);
+ assert.equal(cast.near,0);assert.equal(cast.far,Infinity);
+ cast.far=11;assert.deepEqual(hits(),[]);assert.equal(cast.far,11);
+ cast.far=12;cast.near=11.2;assert.deepEqual(hits(),[]);assert.equal(cast.near,11.2);
+});
+
+test('an asynchronous surface keeps the clipping range from the original orthographic click',async t=>{
+ const {registerPresentedSurface}=await import('../src/scene-presented-surface.mjs');
+ const camera=new THREE.OrthographicCamera(-1,1,1,-1,2,6),cast=new THREE.Raycaster();
+ camera.updateMatrixWorld();cast.setFromCamera(new THREE.Vector2(.5,0),camera);
+ const mesh=new THREE.Mesh(),reply=Promise.withResolvers();
+ const release=registerPresentedSurface(mesh,{mesh,pick:()=>reply.promise});
+ t.after(()=>{release();mesh.geometry.dispose();mesh.material.dispose();});
+ const pending=api.visibleSceneIntersections({raycaster:cast,roots:[mesh],camera,viewport:{width:100,height:100}});
+ camera.near=.1;camera.updateProjectionMatrix();
+ reply.resolve({distance:1});
+ assert.equal((await pending).length,0);
 });

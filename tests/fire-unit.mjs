@@ -1,9 +1,9 @@
 // kaminos-test: node
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {checkedFireUnitPose,checkedFireUnitRecord,fireUnitFrame,moveLinkedFireEmitter,FIRE_UNIT_SOURCE,fireUnitRecordDomain} from '../fire-unit-record.mjs';
-import {worldSmokeMapping} from '../volume-world-smoke.mjs';
-import {createSceneRecordOperations} from '../scene-record-operations.mjs';
+import {checkedFireUnitPose,checkedFireUnitRecord,fireUnitFrame,moveLinkedFireEmitter,FIRE_UNIT_SOURCE,fireUnitRecordDomain} from '../src/fire-unit-record.mjs';
+import {worldSmokeMapping} from '../src/volume-world-smoke.mjs';
+import {createSceneRecordOperations} from '../src/scene-record-operations.mjs';
 const pose=(position=[0,0,0],scale=1)=>({position,rotation:[0,0,0],scale:[scale,scale,scale]});
 const record=()=>({id:'fire-a',type:'fire-unit',source:FIRE_UNIT_SOURCE,label:'Fire A',transform:pose(),fireUnit:{controls:{resolution:16,worldSmoke:'on',worldSmokeResolution:8,raySteps:1,renderScale:.1},moveEmitterWithGrid:true,emitter:pose([.2,-.76,0])}});
 test('nested fire unit records survive ordinary scene serialization with independent identities',()=>{
@@ -27,7 +27,7 @@ test('unsupported grid rotation and nonuniform scale fail before a partial move'
 
 test('whole-unit movement retains gas resources and does not enter the Fine remap path',async()=>{
  const fs=await import('node:fs'),vm=await import('node:vm');
- const source=process.env.FIRE_UNIT_CORE_SOURCE?fs.readFileSync(process.env.FIRE_UNIT_CORE_SOURCE,'utf8'):fs.readFileSync(new URL('../volume-core.js',import.meta.url),'utf8');
+ const source=process.env.FIRE_UNIT_CORE_SOURCE?fs.readFileSync(process.env.FIRE_UNIT_CORE_SOURCE,'utf8'):fs.readFileSync(new URL('../src/volume-core.js',import.meta.url),'utf8');
  const start=source.indexOf('    repositionOrdinaryUnit(');
  assert.ok(start>=0,'runtime has no whole-unit transform; Fine relocation would remap and leave World anchored');
  const body=source.slice(start,source.indexOf('\n    },',start)+6).trim().replace(/^repositionOrdinaryUnit\(/,'function repositionOrdinaryUnit(');

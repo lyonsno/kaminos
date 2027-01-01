@@ -1,4 +1,4 @@
-import {installRelativeNumberDrag} from '../scene-control-history.mjs';
+import {installRelativeNumberDrag} from '../src/scene-control-history.mjs';
 
 export function installAshRefinementControls({document,panel,anchor}) {
   const group=document.createElement('details');group.dataset.ashRefinementControls='';

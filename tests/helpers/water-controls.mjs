@@ -1,4 +1,4 @@
-import {mountAuthoredWaterControls} from '../../authored-water-controls.mjs';
+import {mountAuthoredWaterControls} from '../../src/authored-water-controls.mjs';
 export function waterControlsFixture({sourceRoot=null,simulationRoot=null}={}){
  const nodes=new Map(),numbers=[],boundInputs=[];
  const input=selector=>{if(!nodes.has(selector)){const node={value:'',checked:false,dataset:{},classList:{add(){}},listeners:{},addEventListener(k,fn){this.listeners[k]=fn;}};nodes.set(selector,node);}return nodes.get(selector);};

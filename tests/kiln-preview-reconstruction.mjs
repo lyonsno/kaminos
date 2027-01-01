@@ -1,9 +1,9 @@
 // kaminos-test: node
 // Exercise the production adapters with rendering endpoints substituted. This
 // is scene/visibility/configuration evidence, never a native GPU witness.
-import test from'node:test';import assert from'node:assert/strict';import{readFileSync}from'node:fs';import{runInNewContext}from'node:vm';import * as THREE from'../lib/three.webgpu.js';import{sceneItemVisible,withViewportVisibility}from'../scene-visibility.mjs';import{flameSourceInputs}from'../scene-fire-domain.mjs';import{applySceneEnvironmentBackground}from'../scene-environment-background.mjs';
-import{createSceneRecordOperations}from'../scene-record-operations.mjs';
-const root=process.env.KILN_RECONSTRUCTION_SOURCE_ROOT;const source=readFileSync(root?root+'/inference-kiln-preview.mjs':new URL('../inference-kiln-preview.mjs',import.meta.url),'utf8');
+import test from'node:test';import assert from'node:assert/strict';import{readFileSync}from'node:fs';import{runInNewContext}from'node:vm';import * as THREE from'../lib/three.webgpu.js';import{sceneItemVisible,withViewportVisibility}from'../src/scene-visibility.mjs';import{flameSourceInputs}from'../src/scene-fire-domain.mjs';import{applySceneEnvironmentBackground}from'../src/scene-environment-background.mjs';
+import{createSceneRecordOperations}from'../src/scene-record-operations.mjs';
+const root=process.env.KILN_RECONSTRUCTION_SOURCE_ROOT;const source=readFileSync(root?root+'/src/inference-kiln-preview.mjs':new URL('../src/inference-kiln-preview.mjs',import.meta.url),'utf8');
 const pose={position:[0,-.2,0],rotation:[0,0,0],scale:[1,1,1]},record={id:'source',type:'flame-emitter',source:'kaminos:analytic-flame',transform:pose,emissionEnabled:true};
 test('the preview obeys group visibility while retaining authored objects for physics',()=>{
  const object=new THREE.Mesh(new THREE.BoxGeometry(),new THREE.MeshStandardMaterial()),entries=[{id:'prompt',object}],plan={objects:entries,groups:[{id:'lettering',objectIds:['prompt']}]},hidden=['@group:lettering'];let drawn;

@@ -1,8 +1,8 @@
 // kaminos-test: node
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-assert.ok(fs.existsSync(new URL('../simulation-transport.mjs',import.meta.url)), 'Shared fixed-tick transport is absent');
-const {createSimulationTransport}=await import('../simulation-transport.mjs');
+assert.ok(fs.existsSync(new URL('../src/simulation-transport.mjs',import.meta.url)), 'Shared fixed-tick transport is absent');
+const {createSimulationTransport}=await import('../src/simulation-transport.mjs');
 let step=12,paused=false,rate=1,dt=1/240,restarts=0,calls=[];
 const adapter={read:()=>({step,dt,paused,rate}),pause:v=>{paused=v;},rate:v=>{rate=v;},restart:()=>{step=0;restarts++;},advance:n=>{calls.push(n);step=n;}};
 const t=createSimulationTransport(adapter);

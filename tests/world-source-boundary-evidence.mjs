@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {boundaryFixture,validateBoundaryEvidence} from '../experiments/material-hierarchy/world-sources.mjs';
-import {depositWorldSources} from '../volume-world-sources.mjs';
+import {depositWorldSources} from '../src/volume-world-sources.mjs';
 function reference(){
  const f=boundaryFixture(),supply=depositWorldSources(f.sources.parcels,{dims:f.plan.materialDims,min:f.plan.min,pitch:f.plan.materialPitch});
  const values=Array(supply.length).fill(0);

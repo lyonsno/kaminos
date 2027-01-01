@@ -1,9 +1,9 @@
 // kaminos-test: node
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {fineGridPlan} from '../volume-fine-grid.mjs';
-import {pressureResolutionPlan} from '../volume-pressure-resolution.mjs';
-import {worldSmokePlan,intermediateSmokePlan} from '../volume-world-smoke.mjs';
+import {fineGridPlan} from '../src/volume-fine-grid.mjs';
+import {pressureResolutionPlan} from '../src/volume-pressure-resolution.mjs';
+import {worldSmokePlan,intermediateSmokePlan} from '../src/volume-world-smoke.mjs';
 
 test('independent widths cover an integer neighborhood in either resolution order',()=>{
  for(let velocity=2;velocity<=32;velocity++)for(let pressure=2;pressure<=32;pressure++){
@@ -23,8 +23,8 @@ test('shape refusal describes physical tiling rather than imposing divisor choic
  for(const value of [0.5,-1,NaN,Infinity])assert.throws(()=>fineGridPlan({materialDims:[32,64,32],velocity:value}),/velocity/i);
 });
 
-import {cellOverlaps,transferWork} from '../volume-grid-transfer.mjs';
-import {restrictPressureReference} from '../volume-pressure-resolution.mjs';
+import {cellOverlaps,transferWork} from '../src/volume-grid-transfer.mjs';
+import {restrictPressureReference} from '../src/volume-pressure-resolution.mjs';
 test('all overlap weights conserve constants and total cell volume across a natural width range',()=>{
  for(let source=2;source<=40;source++)for(let target=2;target<=40;target++){
   const coverage=new Float64Array(source);let visits=0;
@@ -45,7 +45,7 @@ test('noninteger and finer pressure maps preserve affine face flux, uniform expa
  }
 });
 
-import {gridTuningPlan} from '../volume-grid-tuning.mjs';
+import {gridTuningPlan} from '../src/volume-grid-tuning.mjs';
 test('material widths need no workgroup divisibility; derived lighting heights still fit',()=>{
  for(const resolution of [17,29,37,55,66]){
   const p=gridTuningPlan({resolution,gridHeightRatio:2,fineVelocity:13,finePressure:7,pressureSolver:'converged-open-top',pressureSolverIterations:12});

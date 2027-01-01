@@ -8,7 +8,7 @@ import {validatePressureWitness} from './world-grid-witness-contract.mjs';
 const [out]=process.argv.slice(2);
 if(!out)throw Error('Caller-owned output directory required');
 await fs.mkdir(out,{recursive:true});
-const root=process.cwd(),report={status:'failed',phase:'source',root},files=['volume-world-smoke.mjs','world-pressure-grid-witness.mjs','tools/world-grid-native-witness.mjs','tools/world-grid-witness-contract.mjs'];
+const root=process.cwd(),report={status:'failed',phase:'source',root},files=['src/volume-world-smoke.mjs','src/world-pressure-grid-witness.mjs','tools/world-grid-native-witness.mjs','tools/world-grid-witness-contract.mjs'];
 let browser,server;
 const hashes=async()=>Object.fromEntries(await Promise.all(files.map(async f=>[f,createHash('sha256').update(await fs.readFile(path.join(root,f))).digest('hex')])));
 try {
@@ -28,9 +28,9 @@ try {
  report.phase='browser';
  browser=await chromium.launch({executablePath:report.executable,headless:true,args:['--enable-unsafe-webgpu','--use-angle=metal','--use-mock-keychain','--password-store=basic']});
  const page=await browser.newPage();
- await page.goto(origin+'/world-pressure-grid-witness.mjs');
+ await page.goto(origin+'/src/world-pressure-grid-witness.mjs');
  report.phase='native';
- report.raw=await page.evaluate(async()=>await(await import('/world-pressure-grid-witness.mjs')).probePressureGrids());
+ report.raw=await page.evaluate(async()=>await(await import('/src/world-pressure-grid-witness.mjs')).probePressureGrids());
  validatePressureWitness(report.raw);
  report.phase='numerics';report.checks=[];
  for(const c of report.raw.cases){

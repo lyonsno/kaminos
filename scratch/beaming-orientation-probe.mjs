@@ -15,7 +15,7 @@ try {
   report.phase='native-material-orientation';
   report.probe=await page.evaluate(async()=>{
     const THREE=await import('/lib/three.webgpu.js');
-    const {mountDistributedSceneRadiance}=await import('/scene-distributed-radiance.mjs');
+    const {mountDistributedSceneRadiance}=await import('/src/scene-distributed-radiance.mjs');
     document.body.replaceChildren();document.body.style.margin='0';
     const renderer=new THREE.WebGPURenderer({antialias:false});renderer.setSize(256,256);renderer.toneMapping=THREE.NoToneMapping;
     document.body.append(renderer.domElement);await renderer.init();

@@ -5,8 +5,8 @@
 import { createHash } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
-import { readTrianglePrimitives } from '../poly-glb-io.mjs';
-import { buildPolyMesh, polyMeshCensus } from '../poly-mesh-core.mjs';
+import { readTrianglePrimitives } from '../src/poly-glb-io.mjs';
+import { buildPolyMesh, polyMeshCensus } from '../src/poly-mesh-core.mjs';
 
 function parseArgs(argv) {
   const args = new Map();
@@ -28,7 +28,7 @@ const primitives = readTrianglePrimitives(bytes).map(primitive => {
     attributes: { normals: !!primitive.normals, uvs: !!primitive.uvs }, census: polyMeshCensus(mesh, { sharpAngle }) };
 });
 const report = { schema: 'kaminos.poly-mesh-census.v0', source, sha256: createHash('sha256').update(bytes).digest('hex'), bytes: bytes.length,
-  kernel: 'poly-mesh-core.mjs', weld: 'exact-float32-position', elapsedMs: Math.round(performance.now() - started), primitives };
+  kernel: 'src/poly-mesh-core.mjs', weld: 'exact-float32-position', elapsedMs: Math.round(performance.now() - started), primitives };
 const text = `${JSON.stringify(report, null, 2)}\n`;
 if (args.has('--out')) { const out = resolve(args.get('--out')); await mkdir(dirname(out), { recursive: true }); await writeFile(out, text); }
 process.stdout.write(text);

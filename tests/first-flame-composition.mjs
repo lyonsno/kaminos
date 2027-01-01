@@ -1,18 +1,18 @@
 // kaminos-test: node
-import {createAuthoredFlameFeature} from '../authored-flame-feature.mjs';
-import {createSceneDisplayOwner} from '../scene-display-owner.mjs';
-import {createSceneEmissiveCamera} from '../scene-emissive-camera.mjs';
-import {mountSceneRadianceResources} from '../scene-radiance-resource-mount.mjs';
-import { createSceneEdits } from '../scene-edit-session.mjs';
-import { createFireLightingHistory } from '../fire-lighting-history.mjs';
-import { createWorkingScene } from '../working-scene.mjs';
+import {createAuthoredFlameFeature} from '../src/authored-flame-feature.mjs';
+import {createSceneDisplayOwner} from '../src/scene-display-owner.mjs';
+import {createSceneEmissiveCamera} from '../src/scene-emissive-camera.mjs';
+import {mountSceneRadianceResources} from '../src/scene-radiance-resource-mount.mjs';
+import { createSceneEdits } from '../src/scene-edit-session.mjs';
+import { createFireLightingHistory } from '../src/fire-lighting-history.mjs';
+import { createWorkingScene } from '../src/working-scene.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import * as THREE from '../lib/three.core.js';
 import vm from 'node:vm';
-import {createFireShadowCasters} from '../fire-shadow-casters.mjs';
-import {resolveFlameLightingRoute} from '../scene-authoring.mjs';
+import {createFireShadowCasters} from '../src/fire-shadow-casters.mjs';
+import {resolveFlameLightingRoute} from '../src/scene-authoring.mjs';
 const source=readFileSync(new URL('../index.html',import.meta.url),'utf8');
 
 test('capture completion refreshes the visible reduced caster diagnostics once',()=>{
@@ -87,7 +87,7 @@ test('first-field writes await lighting synchronization before resuming, includi
   const events=[],location={href:'http://localhost/#authoring=1'};
   const context={burnerGraphWriting:false,isSceneItemVisible:()=>true,syncAuthoredFireActivity:async()=>{},URL,URLSearchParams,structuredClone,location,history:{state:null,replaceState(a,b,url){location.href=String(url);}},
     volumePrototype:{setActive:async value=>events.push(['active',value]),setSceneCompositionPresentation(){}},
-    activeSceneComposition:null,authoredFlamePresent:false,workingScene:createWorkingScene(),
+    activeSceneComposition:null,setActiveSceneComposition:value=>{context.activeSceneComposition=value;},authoredFlamePresent:false,workingScene:createWorkingScene(),
     writeFlameSettingsState(){},ensureAuthoredFlameEmitter(){},renderSceneObjectList(){},refreshRenderingControls(){},flameInspector:null,
     fireLightFieldRouteParams:()=>new URLSearchParams(),window:{},async syncSceneRadianceRoute(){await Promise.resolve();events.push(['lighting',!!context.activeSceneComposition]);}};
   const start=source.indexOf('async function writeFirstFlameFieldStateUnchecked('),end=source.indexOf('async function addFirstFlameField',start);

@@ -10,7 +10,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 import serve
-import volume_settings_preset_migrate as migrate
+from tools import volume_settings_preset_migrate as migrate
 
 
 REMOVED_PERSISTENCE_CONTROLS = {
@@ -33,7 +33,7 @@ def require_store_api():
 
 
 def v2_fixture():
-    schema_path = ROOT / "volume-settings-preset-schema-v2.json"
+    schema_path = ROOT / "schemas/volume-settings-preset-schema-v2.json"
     assert schema_path.exists(), "schema v2 must exclude removed persistence widgets"
     schema = json.loads(schema_path.read_text())
     assert schema["identity"] == "kaminos-volume-settings-preset-schema-v2"

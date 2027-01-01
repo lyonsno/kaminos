@@ -1,9 +1,9 @@
 import {sceneContext,runInSceneContext,composePageSceneLifecycle} from './helpers/scene-context.mjs';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { buildSceneDocument, planSceneRestore, isReloadableSceneObjectRecord } from '../scene-persistence-core.js';
-import { createSceneEdits } from '../scene-edit-session.mjs';
-import { flamePoseInDomain,effectiveFlameDomainControls } from '../scene-flame-emitter.mjs';
+import { buildSceneDocument, planSceneRestore, isReloadableSceneObjectRecord } from '../src/scene-persistence-core.js';
+import { createSceneEdits } from '../src/scene-edit-session.mjs';
+import { flamePoseInDomain,effectiveFlameDomainControls } from '../src/scene-flame-emitter.mjs';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 
@@ -75,7 +75,7 @@ test('moving flame beyond analytic support keeps the authored pose and suspends 
 
 test('a legacy cluster composition reopens without placing an analytic source', () => {
   const html=readFileSync(new URL('../index.html',import.meta.url),'utf8');
-  const start=html.indexOf('  activeSceneComposition = restorePlan.composition;', html.indexOf('async function loadSceneFile'));
+  const start=html.indexOf('  setActiveSceneComposition(restorePlan.composition);', html.indexOf('async function loadSceneFile'));
   const end=html.indexOf("  setInfo('Loading scene...');",start);
   assert.ok(start>0 && end>start);
   let sourceWrites=0;
@@ -83,7 +83,7 @@ test('a legacy cluster composition reopens without placing an analytic source', 
     window:{__kaminosVolumeEmitterReceipt:{effective:{family:'cluster',sourceMode:'cluster'}}},
     defaultFlameEmitterPose:()=>({position:[0,0,0]}),
     writeAuthoredFlameEmitterPose:()=>{sourceWrites++;throw Error('analytic source not mounted');},
-    setAnnularBurner:()=>{}};
+    setActiveSceneComposition:value=>{context.activeSceneComposition=value;},setAnnularBurner:()=>{}};
   assert.doesNotThrow(()=>runInSceneContext(html.slice(start,end),context));
   assert.equal(sourceWrites,0);
 });
@@ -92,9 +92,9 @@ test('clearing a scene removes its old flame member before the next scene saves'
   const html=readFileSync(new URL('../index.html',import.meta.url),'utf8');
   const flame={id:'flame-emitter',type:'flame-emitter',object:{}};
   const removed=[];
-  const context={activeSceneComposition:{flame:{presetId:'old'}},authoredFlamePresent:true,volumePrimitives:{primitives:[{id:'old'}]},VOLUME_PRIMITIVE_SCHEMA:'kaminos.volume-primitives.v0',setVolumePrimitivesState(value){context.volumePrimitives=value;},isSceneItemVisible:()=>true,sceneCameras:null,colliderEditTargets:new Set(),burnableEditTargets:new Set(),sceneColliderCollection:{clear(){}},groupProxies:new Map(),flameSourceDataTargets:new Set(),meshDataTargets:new Set(),groupEditTargets:new Set(),proceduralMeshes:new Map(),compoundInsertionTargets:new Set(),compoundRetentionTargets:new Set(),sceneSpotLights:new Map(),sceneGiProxies:{clear(){},release(){},attach(){}},giProxyEditTargets:new Set(),applyGiProxySetting(){},giProxySettingFor:()=>null,rimLight:null,
+  const context={activeSceneComposition:{flame:{presetId:'old'}},setActiveSceneComposition:value=>{context.activeSceneComposition=value;},authoredFlamePresent:true,volumePrimitives:{primitives:[{id:'old'}]},VOLUME_PRIMITIVE_SCHEMA:'kaminos.volume-primitives.v0',setVolumePrimitivesState(value){context.volumePrimitives=value;},isSceneItemVisible:()=>true,sceneCameras:null,colliderEditTargets:new Set(),burnableEditTargets:new Set(),sceneColliderCollection:{clear(){}},groupProxies:new Map(),flameSourceDataTargets:new Set(),meshDataTargets:new Set(),groupEditTargets:new Set(),proceduralMeshes:new Map(),compoundInsertionTargets:new Set(),compoundRetentionTargets:new Set(),sceneSpotLights:new Map(),sceneGiProxies:{clear(){},release(){},attach(){}},giProxyEditTargets:new Set(),applyGiProxySetting(){},giProxySettingFor:()=>null,rimLight:null,
     authoringControlSessions:[],sceneControlHistory:null,assemblyProxies:new Map(),assemblyEditTargets:new Set(),authoredBurnerBeds:new Map(),FLAME_EMITTER_TYPE:'flame-emitter',scenePlacementTools:null,sceneMutationToken:0,sceneObjects:[flame],localLiquidDomainGuide:null,flameDomainGuide:null,
-    sceneLoadRequests:(await import('../scene-load-generation.mjs')).createSceneLoadRequests(),sceneMembershipEditTargets:new Set(),localLiquidGeneration:0,localLiquidHost:null,
+    sceneLoadRequests:(await import('../src/scene-load-generation.mjs')).createSceneLoadRequests(),sceneMembershipEditTargets:new Set(),localLiquidGeneration:0,localLiquidHost:null,
     scene:{remove:object=>removed.push(object)},disposeObjectTree:()=>{},
     greenroomPreviewState:null,currentMesh:null,sceneGroups:[],activeSceneObjectId:flame.id,
     activeSceneGroupId:null,glbSourceScene:null,transformControls:null,

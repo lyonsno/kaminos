@@ -1,6 +1,6 @@
 // kaminos-test: node
 import assert from 'node:assert/strict';
-import { pressureResolutionPlan, restrictPressureReference } from '../volume-pressure-resolution.mjs';
+import { pressureResolutionPlan, restrictPressureReference } from '../src/volume-pressure-resolution.mjs';
 
 assert.deepEqual(pressureResolutionPlan({ dims: [32, 64, 32] }).pressureDims, [32, 64, 32]);
 assert.deepEqual(pressureResolutionPlan({ dims: [32, 64, 32], mode: 'half' }).pressureDims, [16, 32, 16], 'pressure dimensions must vary independently of the material grid');
@@ -45,9 +45,9 @@ assert.equal(blocked.solids.reduce((a,b)=>a+b),1);
 assert.equal(blocked.expansion[0],0.25*7/8,'solid expansion is not injected');
 console.log('face-flux units, scalar preservation and obstacle restriction passed');
 // The normal scene inspector, not just hidden Volume controls, owns the choice.
-const {FLAME_PROPERTY_GROUPS}=await import('../flame-authoring.mjs');
+const {FLAME_PROPERTY_GROUPS}=await import('../src/flame-authoring.mjs');
 assert.ok(FLAME_PROPERTY_GROUPS.some(g=>g.view==='quality'&&g.fields.some(([id])=>id==='volume-pressure-resolution')),'normal scene Quality exposes pressure resolution');
-const profileModule=await import('../volume-pressure-resolution.mjs');
+const profileModule=await import('../src/volume-pressure-resolution.mjs');
 assert.equal(typeof profileModule.pressureProfileWindows,'function');
 assert.deepEqual(profileModule.pressureProfileWindows([1000n,2000n,5000n,6000n]),{mainThroughProjectionUs:5,afterMainThroughProjectionUs:4});
 for(const invalid of [[0n,2000n,5000n,6000n],[2000n,1000n,5000n,6000n],[1000n,2000n,0n,6000n],[1000n,2000n,5000n,4000n]])assert.equal(profileModule.pressureProfileWindows(invalid),null);

@@ -79,6 +79,7 @@ test('a volume created during document application inherits the outstanding hold
   const replacementHolds = [];
   Object.assign(f.context, {
     THREE: {}, camera: {}, controls: {}, readVolumeControls() {}, sharedGpu: {},
+    setVolumePrototype(value) { f.context.volumePrototype = value; },
     document: {getElementById() { return {}; }}, sceneAshAtmosphereSettings: {},
     fingerFluidPyroCompositionRequested: () => false,
     isFireLightFieldRoute: () => false, isAuthoredKilnCollisionRoute: () => false,

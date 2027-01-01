@@ -6,7 +6,7 @@ sys.path.insert(0,str(ROOT))
 import serve
 existing=runpy.run_path(str(ROOT/"tests/volume-settings-renderer-controls-store-contracts.py"))
 schema=json.loads(json.dumps(existing["SCHEMA"]))
-canonical=json.loads((ROOT/"volume-settings-preset-schema-v2.json").read_text())
+canonical=json.loads((ROOT/"schemas/volume-settings-preset-schema-v2.json").read_text())
 spec=next(c for c in canonical["rendererControls"] if c["key"]=="volume-raymarch-mode")
 schema["rendererControls"]=[spec]
 assert spec["additiveDefault"]=="numerical"

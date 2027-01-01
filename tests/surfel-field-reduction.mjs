@@ -1,7 +1,7 @@
 // kaminos-test: node
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {reduceSurfelRows} from '../surfel-field-reduction.mjs';
+import {reduceSurfelRows} from '../src/surfel-field-reduction.mjs';
 const row=(x,alpha=1,nz=1)=>[x,0,0,0,0,nz,.2,.4,.6,.1,.3,alpha];
 const meta={stride:12,count:4,gridSize:512,radius:.8/512};
 test('spatial reduction averages all material channels without merging opaque/glass or opposing walls',()=>{

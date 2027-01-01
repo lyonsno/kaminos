@@ -1,5 +1,5 @@
 import {restShapeValues} from './rest-skeleton-edit.mjs';
-import {installSceneControlHistory} from '../../scene-control-history.mjs';
+import {installSceneControlHistory} from '../../src/scene-control-history.mjs';
 
 // Contextual controls operate on the same snapshot target as viewport edits.
 export function mountSkeletonShapeControls({document,properties,invoke,edits,target,host,read,onError}){

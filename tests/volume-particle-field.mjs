@@ -1,8 +1,8 @@
 // kaminos-test: node
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createParticleField} from '../volume-particle-field.mjs';
-import {PARTICLE_STATE_WGSL} from '../volume-particle-state.mjs';
+import {createParticleField} from '../src/volume-particle-field.mjs';
+import {PARTICLE_STATE_WGSL} from '../src/volume-particle-state.mjs';
 import {withKaminosGpu,withGpuErrorScopes} from '../tools/shader-herder.mjs';
 const create=createParticleField;
 const particleWgsl='struct Particle {anchor:vec4<f32>,source:vec4<f32>,emission:vec4<f32>,motion:vec4<f32>,shape:vec4<f32>,state:vec4<f32>}';

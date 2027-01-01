@@ -1,5 +1,5 @@
 import {createNativeGpuRenderer} from '../lib/fracture/rigid-engine.js';
-import {createBurnFractureGpu} from '../burn-fracture-gpu.mjs';
+import {createBurnFractureGpu} from '../src/burn-fracture-gpu.mjs';
 
 // A clamped two-region cantilever isolates the production load extraction and
 // failure decision. The imported-object replay separately exercises contact.

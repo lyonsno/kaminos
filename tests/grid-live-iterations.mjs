@@ -1,7 +1,7 @@
 // kaminos-test: node
 import test from 'node:test';import assert from 'node:assert/strict';import vm from 'node:vm';import {readFileSync} from 'node:fs';
-import {createSceneEdits} from '../scene-edit-session.mjs';import {createFlameAuthoring} from '../flame-authoring.mjs';import {volumeSettingsPresetControlValuesEqual} from '../volume-settings-preset-contract.mjs';
-import {readAdaptiveMaterialControls,ADAPTIVE_MATERIAL_FIELDS} from '../volume-adaptive-material-controls.mjs';
+import {createSceneEdits} from '../src/scene-edit-session.mjs';import {createFlameAuthoring} from '../src/flame-authoring.mjs';import {volumeSettingsPresetControlValuesEqual} from '../src/volume-settings-preset-contract.mjs';
+import {readAdaptiveMaterialControls,ADAPTIVE_MATERIAL_FIELDS} from '../src/volume-adaptive-material-controls.mjs';
 const html=readFileSync(new URL('../index.html',import.meta.url),'utf8');
 const writer=html.slice(html.indexOf('function writeFlameSettingsState(state) {'),html.indexOf('function installFlameAuthoring()'));
 const range=html.slice(html.indexOf('function applyVolumeRangeSavedValue('),html.indexOf('// Whether a select offers a value'));

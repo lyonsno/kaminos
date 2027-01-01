@@ -4,9 +4,9 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {build} from 'esbuild';
 import {fileURLToPath} from 'node:url';
-import {createKaminosVolumePrototype} from '../volume-core.js';
+import {createKaminosVolumePrototype} from '../src/volume-core.js';
 const page=readFileSync(new URL('../index.html',import.meta.url),'utf8');
-const core=readFileSync(new URL('../volume-core.js',import.meta.url),'utf8');
+const core=readFileSync(new URL('../src/volume-core.js',import.meta.url),'utf8');
 
 test('the live host registers its fluid initializer before requesting a flame',async()=>{
  const start=page.indexOf('async function initKaminosVolumeRoute() {'),end=page.indexOf('// --- File Input Handling ---',start);

@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {Matrix4} from '../lib/three.core.js';
 import {captureRestTransform,applyRestTransform} from '../experiments/creature-motion/rest-skeleton-transform.mjs';
-import {createSceneEdits} from '../scene-edit-session.mjs';
+import {createSceneEdits} from '../src/scene-edit-session.mjs';
 const joint=(name,parent,head)=>({name,parent,head,tail:head.map((n,i)=>n+(i===1?1:0)),matrix:[[1,0,0,head[0]],[0,1,0,head[1]],[0,0,1,head[2]],[0,0,0,1]]});
 const fixture=()=>({schema:'kaminos.complete-creature-joints.v0',joints:[joint('pelvis',null,[0,0,0]),joint('forelimb-left-shoulder','pelvis',[-2,2,0]),joint('forelimb-right-shoulder','pelvis',[2,2,0]),joint('forelimb-left-elbow','forelimb-left-shoulder',[-2,1,0]),joint('forelimb-right-elbow','forelimb-right-shoulder',[2,1,0])]});
 const options={selected:['forelimb-left-shoulder'],active:'forelimb-left-shoulder',mirror:true,descendants:true,localToWorld:new Matrix4().toArray()};

@@ -2,9 +2,9 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 import { runInNewContext } from 'node:vm';
-import * as fluid from '../finger-fluid-webgpu-core.js';
-import * as cockpit from '../finger-fluid-oracle-cockpit.js';
-import { createWebGPUFingerFluidSolver } from '../finger-fluid-webgpu-core.js';
+import * as fluid from '../src/finger-fluid-webgpu-core.js';
+import * as cockpit from '../src/finger-fluid-oracle-cockpit.js';
+import { createWebGPUFingerFluidSolver } from '../src/finger-fluid-webgpu-core.js';
 
 // CPU command-encoding witness only. This spy does not execute WGSL or claim
 // numerical/GPU parity. The real factory, step, and readback paths run unchanged.

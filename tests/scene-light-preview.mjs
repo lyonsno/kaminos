@@ -1,15 +1,15 @@
 // kaminos-test: node
-import {createWorkingScene} from '../working-scene.mjs';
-import {createSceneLifecycle} from '../scene-lifecycle.mjs';
+import {createWorkingScene} from '../src/working-scene.mjs';
+import {createSceneLifecycle} from '../src/scene-lifecycle.mjs';
 import {sceneContext,runInSceneContext} from './helpers/scene-context.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
-import {createSceneGlbLoader} from '../scene-glb-loader.mjs';
+import {createSceneGlbLoader} from '../src/scene-glb-loader.mjs';
 import vm from 'node:vm';
-import {createLoadingTelemetryTracker} from '../asset-arrival.mjs';
+import {createLoadingTelemetryTracker} from '../src/asset-arrival.mjs';
 import * as THREE from '../lib/three.core.js';
-import { checkedSceneLightRecord } from '../scene-spot-light.mjs';
+import { checkedSceneLightRecord } from '../src/scene-spot-light.mjs';
 
 const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
 function source(start, end) {
@@ -21,7 +21,7 @@ function source(start, end) {
 function context() {
   const scene = new THREE.Scene();
   const state = sceneContext({
-    activeSceneComposition:null,THREE, checkedSceneLightRecord, structuredClone,viewportHelpersVisible:true,sceneSelection:{ids:[],activeId:null},
+    activeSceneComposition:null,setActiveSceneComposition:value=>{state.activeSceneComposition=value;},THREE, checkedSceneLightRecord, structuredClone,viewportHelpersVisible:true,sceneSelection:{ids:[],activeId:null},
     scene, sceneObjects: [], sceneGroups: [], rimLight: new THREE.SpotLight(), RIM_LIGHT_ID: '@rim-light',
     window: { _kaminosDirty() {} }, document: { getElementById: () => ({ checked: false, classList: { remove() {} } }) },
     sceneMutationToken: 0, greenroomPreviewGeneration: 0, greenroomPreviewState: null,
@@ -62,9 +62,9 @@ function context() {
   vm.runInContext(source('const sceneSpotLights=new Map();', 'function groupPivotPose('), state);
   vm.runInContext(source('function greenroomPreviewIsActive()', 'function greenroomPreviewDebugState('), state);
   vm.runInContext(source('function nextGreenroomPreviewGeneration(', 'function updateGreenroomPreviewControls('), state);
-  vm.runInContext(source('function removeGreenroomPreviewObject(', 'function sceneObjectTransformState('), state);
+  vm.runInContext(source('function removeGreenroomPreviewObject(', '\n}')+'\n}', state);
   vm.runInContext(source('async function restoreAuthoredSceneFromPreview(', 'function sceneObjectReloadabilityLabel('), state);
-  vm.runInContext(source('async function greenroomViewMesh(', 'function createSplatSceneObjectPlaceholder('), state);
+  vm.runInContext(source('async function greenroomViewMesh(', 'async function greenroomImportSplat('), state);
   vm.runInContext(source('async function importGreenroomPreviewToScene(', 'function addGreenroomMeshActions('), state);
   vm.runInContext(source('function restoreLoadedSceneRecord(', 'async function loadSceneObjects('),state);
   vm.runInContext(source('function createPageSceneLifecycle(', 'function loadTexture(').replace('const sceneLifecycle=createPageSceneLifecycle();',''),state);

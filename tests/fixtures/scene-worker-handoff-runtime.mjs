@@ -1,6 +1,6 @@
 import {workerData,threadId} from 'node:worker_threads';
-import {installSceneWorkerHost} from '../../scene-worker-handoff.mjs';
-import {createSceneFrameComposition} from '../../scene-frame-composition.mjs';
+import {installSceneWorkerHost} from '../../src/scene-worker-handoff.mjs';
+import {createSceneFrameComposition} from '../../src/scene-frame-composition.mjs';
 
 installSceneWorkerHost({port:workerData.port,createRuntime:async({payload})=>{
   let frames=0,value=payload.value;

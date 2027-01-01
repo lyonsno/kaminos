@@ -1,7 +1,7 @@
 // kaminos-test: node
 import assert from 'node:assert/strict';
 import {Box3,Vector3} from '../lib/three.core.js';
-import {createBurnFractureGpu} from '../burn-fracture-gpu.mjs';
+import {createBurnFractureGpu} from '../src/burn-fracture-gpu.mjs';
 import {withKaminosGpu} from '../tools/shader-herder.mjs';
 
 await withKaminosGpu(async({device})=>{

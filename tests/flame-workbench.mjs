@@ -1,16 +1,16 @@
 // kaminos-test: node
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {createFlameWorkbench,observeFlameInvestigation,createFlameInvestigation} from '../flame-workbench.mjs';
-import {createInvestigationRecording,investigationOperations} from '../investigation-recording.mjs';
+import {createFlameWorkbench,observeFlameInvestigation,createFlameInvestigation} from '../src/flame-workbench.mjs';
+import {createInvestigationRecording,investigationOperations} from '../src/investigation-recording.mjs';
 import definition from '../experiments/flame.experiment.mjs';
-import {openExperiment} from '../workbench-experiments.mjs';
+import {openExperiment} from '../src/workbench-experiments.mjs';
 import {readFileSync} from 'node:fs';
 import {runInSceneContext as runInNewContext} from './helpers/scene-context.mjs';
-import {createSceneEdits} from '../scene-edit-session.mjs';
-import {volumeSettingsPresetControlValuesEqual} from '../volume-settings-preset-contract.mjs';
+import {createSceneEdits} from '../src/scene-edit-session.mjs';
+import {volumeSettingsPresetControlValuesEqual} from '../src/volume-settings-preset-contract.mjs';
 import * as THREE from '../lib/three.core.js';
-import * as framing from '../scene-frame-selected.mjs';
+import * as framing from '../src/scene-frame-selected.mjs';
 
 function fixture() {
   let settings={domControls:{'volume-flow-rate':{value:1,rawValue:'1'},'volume-look-freeze':{value:0}},
@@ -172,7 +172,7 @@ test('the real host retains geometry, collision and confirmed-source notificatio
 test('explicit domain framing uses its actual bounds without admitting editor helpers as content',()=>{
   const source=readFileSync(new URL('../index.html',import.meta.url),'utf8');
   const functionSource=source.slice(source.indexOf('function frameAuthoredSelection() {'),source.indexOf('function groupEditState('));
-  const imported=source.match(/import \{ ([^}]+) \} from '\.\/scene-frame-selected\.mjs';/)[1].split(', ').map(name=>name.trim());
+  const imported=source.match(/import \{ ([^}]+) \} from '\.\/src\/scene-frame-selected\.mjs';/)[1].split(', ').map(name=>name.trim());
   const bindings=Object.fromEntries(imported.map(name=>[name,framing[name]]));
   const box=new THREE.Box3(new THREE.Vector3(1,-1,-2),new THREE.Vector3(3,3,0));
   const guide=new THREE.Box3Helper(box);guide.userData.kaminosEditorHelper=true;

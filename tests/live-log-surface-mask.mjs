@@ -2,7 +2,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from '../lib/three.webgpu.js';
-import {createLogSurfaceMask} from '../live-log-surface-mask.mjs';
+import {createLogSurfaceMask} from '../src/live-log-surface-mask.mjs';
 
 test('surface summary excludes empty bounding-box corners and interior cells',()=>{
   const sphere=new THREE.SphereGeometry(1,16,12);sphere.computeBoundingBox();

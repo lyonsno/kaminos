@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createSceneEdits } from '../scene-edit-session.mjs';
-import { installSceneControlHistory } from '../scene-control-history.mjs';
-import { installRelativeNumberDrag } from '../scene-control-history.mjs';
+import { createSceneEdits } from '../src/scene-edit-session.mjs';
+import { installSceneControlHistory } from '../src/scene-control-history.mjs';
+import { installRelativeNumberDrag } from '../src/scene-control-history.mjs';
 
 class Control extends EventTarget {
   constructor(){super();this.style={};}
@@ -179,7 +179,7 @@ test('parameter preview occupies the shared edit session until commit and repeat
 });
 
 test('a relative label drag suppresses the label click that would open a second empty edit',async()=>{
- const {installRelativeNumberDrag}=await import('../scene-control-history.mjs');
+ const {installRelativeNumberDrag}=await import('../src/scene-control-history.mjs');
  const f=fixture(),grip=new Control();grip.style={};grip.setPointerCapture=()=>{};grip.hasPointerCapture=()=>false;
  f.control.setPointerCapture=()=>{};f.control.hasPointerCapture=()=>false;f.control.value='1';globalThis.window=new Control();globalThis.document=new Control();
  try {
@@ -195,7 +195,7 @@ test('a relative label drag suppresses the label click that would open a second 
 
 
 test('number body drags from its starting value, while a click enters typing',async()=>{
- const {installRelativeNumberDrag}=await import('../scene-control-history.mjs');
+ const {installRelativeNumberDrag}=await import('../src/scene-control-history.mjs');
  const f=fixture(),grip=new Control();
  globalThis.window=new Control();globalThis.document=new Control();
  for(const el of [grip,f.control]) {el.style={};el.classList={add(){},remove(){}};el.dataset={};el.setPointerCapture=()=>{};el.hasPointerCapture=()=>false;}
@@ -218,7 +218,7 @@ test('number body drags from its starting value, while a click enters typing',as
 });
 
 test('locked scrub uses movement deltas when screen coordinates stop changing', async () => {
- const {installRelativeNumberDrag}=await import('../scene-control-history.mjs');
+ const {installRelativeNumberDrag}=await import('../src/scene-control-history.mjs');
  const input=new Control(),doc=new Control();globalThis.document=doc;globalThis.window=new Control();
  input.ownerDocument=doc;input.value='1';input.setPointerCapture=()=>{};input.hasPointerCapture=()=>false;
  input.requestPointerLock=()=>{doc.pointerLockElement=input;doc.fire('pointerlockchange');};
@@ -255,7 +255,7 @@ test('pointer capture released during lock acquisition does not cancel the numer
 });
 
 test('compact numeric presentation retains useful scale without trailing noise',async()=>{
- const module=await import('../scene-control-history.mjs');
+ const module=await import('../src/scene-control-history.mjs');
  assert.equal(typeof module.formatAuthoringNumber,'function');
  assert.equal(module.formatAuthoringNumber('0.123456789'),'0.123');
  assert.equal(module.formatAuthoringNumber('1234.56789'),'1230');
@@ -264,7 +264,7 @@ test('compact numeric presentation retains useful scale without trailing noise',
 });
 
 test('transform fields keep a fixed number of decimals instead of three significant figures',async()=>{
- const {formatAuthoringNumber}=await import('../scene-control-history.mjs');
+ const {formatAuthoringNumber}=await import('../src/scene-control-history.mjs');
  assert.equal(formatAuthoringNumber('12.3456789',3),'12.346');
  assert.equal(formatAuthoringNumber('-1234.5',3),'-1234.5','large positions keep their integer digits');
  assert.equal(formatAuthoringNumber('1.0000000000000002',3),'1');
@@ -276,12 +276,12 @@ test('transform fields keep a fixed number of decimals instead of three signific
   const tag=index.match(new RegExp(`<input[^>]*data-transform-field="${field.replace('.','\\.')}"[^>]*>`))?.[0]||'';
   assert.match(tag,/data-display-decimals="\d"/,`${field} declares its display decimals`);
  }
- const source=readFileSync(new URL('../scene-control-history.mjs',import.meta.url),'utf8');
+ const source=readFileSync(new URL('../src/scene-control-history.mjs',import.meta.url),'utf8');
  assert.match(source,/formatAuthoringNumber\(value,\s*input\.dataset\??\.displayDecimals\)/,'the display overlay honours the declared decimals');
 });
 
 test('typing into a numeric field starts from a tidy value, not float noise',async()=>{
- const {installRelativeNumberDrag}=await import('../scene-control-history.mjs');
+ const {installRelativeNumberDrag}=await import('../src/scene-control-history.mjs');
  const doc=new Control();globalThis.document=doc;globalThis.window=new Control();
  try {
   for(const [raw,shown] of [['-1.234567891234','-1.234568'],['1.0000000000000002','1'],['0.5','0.5'],['1234.56789','1234.568']]){
@@ -295,7 +295,7 @@ test('typing into a numeric field starts from a tidy value, not float noise',asy
 });
 
 test('late pointer-lock acquisition is released after the gesture already ended',async()=>{
- const {beginContinuousPointer}=await import('../continuous-pointer.mjs');
+ const {beginContinuousPointer}=await import('../src/continuous-pointer.mjs');
  const doc=new Control(),target={ownerDocument:doc};doc.defaultView={};let complete,exits=0;
  target.requestPointerLock=()=>new Promise(resolve=>complete=resolve);
  doc.exitPointerLock=()=>{exits++;doc.pointerLockElement=null;doc.fire('pointerlockchange');};
@@ -305,7 +305,7 @@ test('late pointer-lock acquisition is released after the gesture already ended'
 });
 
 test('browser unlock cancels once and a denied lock leaves bounded dragging available',async()=>{
- const {beginContinuousPointer}=await import('../continuous-pointer.mjs');
+ const {beginContinuousPointer}=await import('../src/continuous-pointer.mjs');
  const doc=new Control(),target={ownerDocument:doc};doc.defaultView={};let lost=0,unavailable=0;
  target.requestPointerLock=()=>{doc.pointerLockElement=target;doc.fire('pointerlockchange');};doc.exitPointerLock=()=>{doc.pointerLockElement=null;doc.fire('pointerlockchange');};
  const p=beginContinuousPointer(target,{x:0,y:0},{move(){},lost(){lost++;}});p.request();doc.exitPointerLock();p.stop();assert.equal(lost,1);
@@ -314,7 +314,7 @@ test('browser unlock cancels once and a denied lock leaves bounded dragging avai
 });
 
 test('Escape from typed parameter cancels before blur can commit it',async()=>{
- const {installRelativeNumberDrag}=await import('../scene-control-history.mjs');
+ const {installRelativeNumberDrag}=await import('../src/scene-control-history.mjs');
  const f=fixture(),doc=new Control();globalThis.document=doc;globalThis.window=new Control();
  f.control.ownerDocument=doc;f.control.value='1';f.control.blur=()=>{doc.activeElement=null;f.control.fire('blur');};
  try {

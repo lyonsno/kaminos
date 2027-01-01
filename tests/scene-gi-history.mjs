@@ -1,12 +1,12 @@
 // kaminos-test: node
 import assert from 'node:assert/strict';
-import {createSceneFrameComposition} from '../scene-frame-composition.mjs';
-import {resolveSceneGIControlState} from '../scene-gi-settings.mjs';
+import {createSceneFrameComposition} from '../src/scene-frame-composition.mjs';
+import {resolveSceneGIControlState} from '../src/scene-gi-settings.mjs';
 assert.equal(resolveSceneGIControlState().temporal,true,'Noah accepted temporal GI as the fresh-scene default');
 assert.equal(resolveSceneGIControlState({temporal:false}).temporal,false,'an explicit saved temporal setting remains authoritative');
 assert.equal(resolveSceneGIControlState({temporal:true,temporalWeight:.8}).temporalWeight,.8);
 for(const value of [{temporal:1},{temporalWeight:1},{temporalWeight:-1},{temporalWeight:NaN}])assert.throws(()=>resolveSceneGIControlState(value));
-const {default:History}=await import('../scene-gi-history.mjs');
+const {default:History}=await import('../src/scene-gi-history.mjs');
 const {PerspectiveCamera,Texture}=await import('../lib/three.webgpu.js');
 const camera=new PerspectiveCamera();camera.updateMatrixWorld();
 const sample={value:new Texture()};

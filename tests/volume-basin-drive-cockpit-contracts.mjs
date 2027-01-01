@@ -22,7 +22,7 @@ assert.doesNotMatch(
 );
 assert.match(index, /createVolumeBasinDriveSessionRecorder/);
 assert.match(index, /replayVolumeBasinDriveSession/);
-assert.match(index, /from ['"]\.\/volume-basin-drive-session\.mjs['"]/);
+assert.match(index, /from ['"]\.\/src\/volume-basin-drive-session\.mjs['"]/);
 assert.match(index, /function captureVolumeBasinDriveControlState\(/);
 assert.match(index, /function startVolumeBasinDriveSession\(/);
 assert.match(index, /function markVolumeBasinDriveSession\(/);

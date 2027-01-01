@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import {readFileSync} from 'node:fs';
-import {createSceneEnvironmentState} from '../scene-environment-state.mjs';
+import {createSceneEnvironmentState} from '../src/scene-environment-state.mjs';
 import {loadSceneAppearance} from './helpers/load-scene-appearance.mjs';
 const {THREE,createSceneAppearanceResources,applySceneSpotRecord,SCENE_HDR_PRESETS}=await loadSceneAppearance();
 const ctx={assertCurrent(){}};
@@ -79,7 +79,7 @@ test('actual page consumes the shared catalog, owner, settings and environment m
  assert.equal(c.appearance.lightingOptions.giOptions.filterImplementation,'separate');assert.equal(c.appearance.lightingOptions.giOptions.surfaceReuse,false);
  const floorStart=source.indexOf('  groundPlane=sceneAppearanceResources.initializeGround('),floorEnd=source.indexOf('\n',floorStart);
  assert(floorStart>=0);vm.runInContext(source.slice(floorStart,floorEnd),c);assert.equal(c.groundPlane,c.appearance.ground);assert.equal(c.groundPlane.geometry.type,'RingGeometry');
- const studioStart=source.indexOf('function installStartupStudioLights('),studioEnd=source.indexOf('\nlet materialSampleCanvas',studioStart);
+ const studioStart=source.indexOf('function installStartupStudioLights('),studioEnd=source.indexOf('\nfunction syncArrivalStudioLighting(',studioStart);
  assert(studioStart>=0&&studioEnd>studioStart);vm.runInContext(source.slice(studioStart,studioEnd),c);c.installStartupStudioLights(f.scene);
  assert.equal(studioSyncs,1);assert.equal(c.studioKeyLight,c.appearance.studio.key);
  const loadStart=source.indexOf('async function loadEnvironment('),loadEnd=source.indexOf('\nfunction applyEnvMap(',loadStart);

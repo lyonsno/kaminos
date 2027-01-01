@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from '../lib/three.core.js';
 import {createRestSkeletonEditor,loadRestEditorInput} from '../experiments/creature-motion/rest-skeleton.experiment.mjs';
-import {createSceneEdits,axisVector} from '../scene-edit-session.mjs';
+import {createSceneEdits,axisVector} from '../src/scene-edit-session.mjs';
 import fs from 'node:fs';
 const observedReferences=JSON.parse(fs.readFileSync(new URL('./fixtures/skeleton-reference-atlas.json',import.meta.url))).references;
 const explicitProfile=()=>({schema:'kaminos.quadruped-correspondence.v1',id:'synthetic-partial',authority:'Test only',trunk:['root','forelimb-left-shoulder'],fore:{left:['forelimb-left-shoulder','elbowL','wristL'],right:['forelimb-right-shoulder','elbowR','wristR']},hind:{left:['hipL','kneeL','ankleL'],right:['hipR','kneeR','ankleR']}});

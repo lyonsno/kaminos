@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { restoreSceneObjectGroups } from '../scene-membership-history.mjs';
+import { restoreSceneObjectGroups } from '../src/scene-membership-history.mjs';
 
 test('restoring a removed object recovers its order inside a surviving group', () => {
   const groups = [

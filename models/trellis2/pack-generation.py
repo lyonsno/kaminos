@@ -128,4 +128,8 @@ def main():
     if m['status']!='succeeded':raise SystemExit(1)
     print(json.dumps({'status':m['status'],'modelCalls':0,'tensorCount':len(m['tensors']),'manifest':str(a.out/'manifest.json')}))
 
-if __name__=='__main__':main()
+if __name__=='__main__':
+    if '--from-checkpoints' in sys.argv:
+        from checkpoint_package import main as prepare_checkpoints
+        prepare_checkpoints([value for value in sys.argv[1:] if value!='--from-checkpoints'])
+    else:main()

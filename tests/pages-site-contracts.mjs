@@ -37,7 +37,7 @@ test("Pages site keeps the flame boutique at the root and publishes the model di
   }
   const extra = walk(site).filter(file => !fs.existsSync(path.join(atlas, file)));
   for (const file of extra) {
-    assert.match(file, /^(inference-kit\/index\.html|inference-kit\/hand-mesh\/[^/]+\.(html|js|css)|models\/(?:mobrecon|wilor-hand-detector)\/[^/]+\.js|inference-kit\/klein\/(?:[^/]+\.(html|js)|assets\/[^/]+\.(jpg|png))|inference-kit\/unimate\/(index\.html|unimate-[\w-]+\.js|clips\/[\w-]+\.json)|inference-kit\/flux2-klein\/klein-duties\.js|inference-kit\/material-photo\/(?:[^/]+\.(html|js|css|png)|(?:images|examples|icons)\/[^/]+)|webgpu-inference-kit\/src\/.+\.js|models\/supermat\/supermat-[^/]+\.js|lib\/(?:three\.[^/]+\.js|addons\/math\/SimplexNoise\.js|addons\/tsl\/display\/[^/]+\.(js|LICENSE))|assets\/hdr\/[^/]+|scene-gi(?:-(?:settings|history|convergence|source-comparison))?\.mjs|scene-reflection(?:s|-(?:settings|query|reconstruction|lighting))\.mjs|scene-(?:lighting-filter|surface-lighting)\.mjs|annular-burner\.mjs|scene-(?:geometry|liquid-support|edit-session)\.mjs|finger-fluid-webgpu-core\.js|finger-fluid-[^/]+\.mjs|local-liquid-(?:transport|optical-query|inlet-continuity)\.mjs)$/, `${file} is outside the published set`);
+    assert.match(file, /^(inference-kit\/index\.html|inference-kit\/trellis2\/index\.html|models\/(?:trellis2|u2net)\/[\w.-]+\.js|models\/trellis2\/assets\/[\w-]+\.(?:jpg|glb)|models\/trellis2\/vendor\/[\w-]+\/(?:[\w.-]+\.(?:mjs|wasm)|(?:LICENSE|NOTICE)[\w.-]*)|src\/trellis-surfels\.mjs|lib\/three-mesh-bvh\.module\.js|inference-kit\/hand-mesh\/[^/]+\.(html|js|css)|models\/(?:mobrecon|wilor-hand-detector)\/[^/]+\.js|inference-kit\/klein\/(?:[^/]+\.(html|js)|assets\/[^/]+\.(jpg|png))|inference-kit\/unimate\/(index\.html|unimate-[\w-]+\.js|clips\/[\w-]+\.json)|inference-kit\/flux2-klein\/klein-duties\.js|inference-kit\/material-photo\/(?:[^/]+\.(html|js|css|png)|(?:images|examples|icons)\/[^/]+)|webgpu-inference-kit\/src\/.+\.js|models\/supermat\/supermat-[^/]+\.js|lib\/(?:three\.[^/]+\.js|addons\/math\/SimplexNoise\.js|addons\/tsl\/display\/[^/]+\.(js|LICENSE))|assets\/hdr\/[^/]+|src\/finger-fluid-webgpu-core\.js|src\/(?:scene-gi(?:-(?:settings|history|convergence|source-comparison))?\.mjs|scene-reflection(?:s|-(?:settings|query|reconstruction|lighting))\.mjs|scene-(?:lighting-filter|surface-lighting)\.mjs|annular-burner\.mjs|scene-(?:geometry|liquid-support|edit-session)\.mjs|finger-fluid-[^/]+\.mjs|local-liquid-(?:transport|optical-query|inlet-continuity)\.mjs))$/, `${file} is outside the published set`);
   }
   assert.ok(fs.existsSync(path.join(site, "inference-kit", "klein", "index.html")));
   assert.ok(fs.existsSync(path.join(site, "inference-kit", "unimate", "index.html")));
@@ -64,7 +64,7 @@ test("published model directory routes visitors to existing demos and builder gu
   assert.doesNotMatch(html, /Development branch/);
 });
 
-for(const [label,entry] of [["Hand mesh","inference-kit/hand-mesh/main.js"],["Klein","inference-kit/klein/index.html"],["UniMate","inference-kit/unimate/index.html"],["Material Photograph","inference-kit/material-photo/main.js"]]){
+for(const [label,entry] of [["Hand mesh","inference-kit/hand-mesh/main.js"],["Klein","inference-kit/klein/index.html"],["TRELLIS.2","models/trellis2/trellis-demo.js"],["UniMate","inference-kit/unimate/index.html"],["Material Photograph","inference-kit/material-photo/main.js"]]){
 test(`every relative module import in the ${label} demo resolves inside the site`, async () => {
   const site = await assembled();
   const pending = [path.join(site, entry)];
@@ -95,11 +95,24 @@ test('hand demo publishes code without model bundles or machine-local routes', a
   assert.doesNotMatch(main, /127\.0\.0\.1|\/scratch\/|\/Users\//);
 });
 
+test("TRELLIS.2 page publishes the workers, WASM and sample files it loads, and no weights", async () => {
+  const site = await assembled(), files = walk(site);
+  const html = fs.readFileSync(path.join(site, "inference-kit/trellis2/index.html"), "utf8");
+  for (const [, src] of html.matchAll(/<script type="module" src="([^"]+)"/g)) assert.ok(fs.existsSync(path.join(site, "inference-kit/trellis2", src)), src);
+  for (const [, url] of html.matchAll(/"three":"([^"]+)"/g)) assert.ok(fs.existsSync(path.join(site, "inference-kit/trellis2", url)), url);
+  for (const file of ["original-remesh-worker.js", "material-bake-worker.js", "mesh-cleanup-worker.js", "wasm-xatlas-worker.js",
+    "vendor/xatlas/xatlas-0.0.11.wasm", "vendor/fast-simplification/fast-simplification-0.2.0.wasm"])
+    assert.ok(files.includes(`models/trellis2/${file}`), file);
+  const demo = fs.readFileSync(path.join(site, "models/trellis2/trellis-demo.js"), "utf8");
+  for (const [, name] of [...demo.matchAll(/asset\('([^']+)'\)/g), ...demo.matchAll(/'([\w-]+\.jpg)'/g)]) assert.ok(files.includes(`models/trellis2/assets/${name}`), name);
+  assert.ok(!files.some(file => /^models\/trellis2\/.*\.(?:bin|npz|safetensors|mjs)$/.test(file) && !file.includes("/vendor/")), "no weights or tooling");
+});
+
 test("Pages workflow uploads the assembled site", () => {
   const workflow = fs.readFileSync(path.join(repoRoot, ".github", "workflows", "flame-atlas-pages.yml"), "utf8");
   assert.match(workflow, /node scripts\/assemble-pages-site\.mjs _site/);
   assert.match(workflow, /path:\s*_site\s*$/m);
-  for (const trigger of ["docs/inference-kit/**", "models/flux2-klein/index.html", "models/flux2-klein/klein-*.js", "models/unimate/index.html", "models/unimate/unimate-*.js",
+  for (const trigger of ["docs/inference-kit/**", "models/flux2-klein/index.html", "models/flux2-klein/klein-*.js", "models/trellis2/index.html", "models/trellis2/**/*.js", "models/trellis2/assets/**", "models/unimate/index.html", "models/unimate/unimate-*.js",
     "models/unimate/clips/**", "webgpu-inference-kit/src/**", "scripts/assemble-pages-site.mjs"]) {
     assert.ok(workflow.includes(`- ${trigger}`), `workflow does not trigger on ${trigger}`);
   }
@@ -131,7 +144,7 @@ test("Material Photograph publishes real results and renderer assets without loc
     const source=path.join(repoRoot,"demos","material-photo","examples",sample+".json.gz");
     assert.ok(fs.readFileSync(path.join(demo,"examples",sample+".json.gz")).equals(fs.readFileSync(source)));
   }
-  for(const file of ["lib/three.webgpu.js","lib/three.core.js","lib/three.tsl.js","lib/addons/tsl/display/BloomNode.js","lib/addons/tsl/display/BloomNode.LICENSE","scene-gi.mjs","scene-gi-settings.mjs","scene-lighting-filter.mjs","scene-surface-lighting.mjs","finger-fluid-webgpu-core.js","assets/hdr/empty_warehouse_01_1k.hdr"]){
+  for(const file of ["lib/three.webgpu.js","lib/three.core.js","lib/three.tsl.js","lib/addons/tsl/display/BloomNode.js","lib/addons/tsl/display/BloomNode.LICENSE","src/scene-gi.mjs","src/scene-gi-settings.mjs","src/scene-lighting-filter.mjs","src/scene-surface-lighting.mjs","src/finger-fluid-webgpu-core.js","assets/hdr/empty_warehouse_01_1k.hdr"]){
     assert.ok(fs.existsSync(path.join(site,file)),file+" must be served");
   }
   const config=await import(path.join(demo,"deployment.js"));

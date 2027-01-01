@@ -1,12 +1,12 @@
 // kaminos-test: node
 import test from 'node:test';import assert from 'node:assert/strict';
-import {createMaterialHierarchyGPU} from '../volume-material-hierarchy-gpu.mjs';
+import {createMaterialHierarchyGPU} from '../src/volume-material-hierarchy-gpu.mjs';
 globalThis.GPUBufferUsage={STORAGE:1,COPY_DST:2,COPY_SRC:4,UNIFORM:8,MAP_READ:16,INDIRECT:32};globalThis.GPUMapMode={READ:1};globalThis.GPUTextureUsage={TEXTURE_BINDING:1,COPY_DST:2,STORAGE_BINDING:4};
 function fixture(){const writes=[],passes=[],maps=[];const d={limits:{maxTextureDimension2D:16384,maxStorageBufferBindingSize:2**28,maxBufferSize:2**28,maxComputeWorkgroupsPerDimension:65535},createBuffer:s=>({...s,data:new ArrayBuffer(s.size),async mapAsync(){maps.push(s.label);},getMappedRange(){return this.data;},unmap(){},destroy(){}}),createTexture:s=>({...s,width:s.size[0],height:s.size[1],createView(){return this;},destroy(){}}),createShaderModule:s=>s,createComputePipeline:s=>({...s,getBindGroupLayout:i=>i}),createBindGroup:s=>s,queue:{writeBuffer(b,o,a){writes.push({label:b.label,bytes:a.byteLength});new Uint8Array(b.data,o,a.byteLength).set(new Uint8Array(a.buffer??a,a.byteOffset??0,a.byteLength));},writeTexture(){writes.push({label:'CPU texture upload'});},onSubmittedWorkDone:async()=>{}}};const encoder={clearBuffer(){},copyBufferToBuffer(){},beginComputePass({label}){passes.push(label);return{setPipeline(){},setBindGroup(){},dispatchWorkgroups(){},dispatchWorkgroupsIndirect(){},end(){}};}};const world=Object.fromEntries([0,1,2,4,5].map(k=>[k,{buffer:d.createBuffer({size:16})}]));for(const k of[8,9,10,11,14,15,16])world[k]={texture:k};return{d,encoder,world,writes,passes,maps};}
 test('live allocation submits GPU planning and indirect work without CPU grid writes or demand mapping',async()=>{const f=fixture(),h=createMaterialHierarchyGPU(f.d,{materialDims:[8,4,4],materialPitch:1,min:[0,0,0],max:[8,4,4]},'',{budget:8,maxDetail:2});try{for(let i=0;i<3;i++){h.encode(f.encoder,f.world,1);await new Promise(setImmediate);}assert.deepEqual(f.maps,[],'allocation must not depend on demand readback');assert.ok(f.passes.includes('GPU material allocation'),'GPU must choose the topology');assert.ok(f.writes.every(x=>!['material brick topology','material remapping','material brick work','CPU texture upload'].includes(x.label)),'CPU must not rebuild or upload grid lists');assert.equal(h.read().allocationBackend,'gpu-resident');}finally{h.destroy();}});
 
 test('Fine-follow observations convert simulated displacement to wall-clock seconds',async()=>{
- const {chooseFineCoverage}=await import('../volume-fine-coverage.mjs');
+ const {chooseFineCoverage}=await import('../src/volume-fine-coverage.mjs');
  const f=fixture(),originalNow=globalThis.performance,now={value:1000};
  globalThis.performance={now:()=>now.value};
  f.encoder.copyBufferToBuffer=(src,so,dst,offset,bytes)=>new Uint8Array(dst.data,offset,bytes).set(new Uint8Array(src.data,so,bytes));

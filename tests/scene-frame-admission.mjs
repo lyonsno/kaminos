@@ -1,6 +1,6 @@
 // kaminos-test: node
 import test from 'node:test';
-import {createSceneFrameComposition} from '../scene-frame-composition.mjs';
+import {createSceneFrameComposition} from '../src/scene-frame-composition.mjs';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import vm from 'node:vm';

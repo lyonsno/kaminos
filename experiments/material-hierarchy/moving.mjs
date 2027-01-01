@@ -1,5 +1,5 @@
-import {createWorldSmoke,worldSmokePlan} from '../../volume-world-smoke.mjs';
-import {resolveReactantCombustionConfig} from '../../volume-reactant-combustion.mjs';
+import {createWorldSmoke,worldSmokePlan} from '../../src/volume-world-smoke.mjs';
+import {resolveReactantCombustionConfig} from '../../src/volume-reactant-combustion.mjs';
 
 // A small native transport check. Seed a detached burning pocket and a uniform
 // velocity, then let the production flow/material kernels and feedback run.

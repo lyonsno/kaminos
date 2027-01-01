@@ -177,7 +177,7 @@ class Preparation(unittest.TestCase):
         self.assertEqual(result['jobId'], 'job-1')
 
     def test_selected_scene_face_count_agrees_with_producer(self):
-        from mesh_lod_preparation import source_description
+        from server.mesh_lod_preparation import source_description
         cases = [({'nodes':[{'mesh':0},{'mesh':0}]},60000),
                  ({'nodes':[{'children':[1]},{'mesh':0},{'mesh':0}], 'scene':1,
                    'scenes':[{'nodes':[2]},{'nodes':[0]}]},60000)]
@@ -185,7 +185,7 @@ class Preparation(unittest.TestCase):
             with self.subTest(scene_patch=scene_patch):
                 content=glb('selected-scene',60000,scene_patch=scene_patch)
                 path=self.root/'scene.glb';path.write_bytes(content)
-                script="import fs from 'node:fs';import {readGLBWorldMesh} from './mesh-lod-ladder.mjs';const b=fs.readFileSync(process.argv[1]);console.log((await readGLBWorldMesh(b.buffer.slice(b.byteOffset,b.byteOffset+b.byteLength))).faces.length/3);"
+                script="import fs from 'node:fs';import {readGLBWorldMesh} from './src/mesh-lod-ladder.mjs';const b=fs.readFileSync(process.argv[1]);console.log((await readGLBWorldMesh(b.buffer.slice(b.byteOffset,b.byteOffset+b.byteLength))).faces.length/3);"
                 producer=int(subprocess.check_output(['node','--input-type=module','-e',script,str(path)],cwd=serve.ROOT,text=True))
                 self.assertEqual(producer,expected)
                 description=source_description(content)

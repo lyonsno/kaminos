@@ -9,7 +9,7 @@ const report={status:'running',phase:'source',repoRoot:process.cwd(),origin,erro
 const write=()=>fs.writeFile(out+'/shadow.json',JSON.stringify(report,null,2));await write();let browser;
 try{
  report.source=execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim();
- report.files={};for(const file of ['fire-light-field-shadow.mjs','fire-shadow-filter.mjs','fire-shadow-sampling.mjs']){
+ report.files={};for(const file of ['src/fire-light-field-shadow.mjs','src/fire-shadow-filter.mjs','src/fire-shadow-sampling.mjs']){
   const response=await fetch(origin+'/'+file);assert.equal(response.status,200);
   const bytes=Buffer.from(await response.arrayBuffer()),local=await fs.readFile(file);assert.deepEqual(bytes,local,'wrong serving source');report.files[file]=createHash('sha256').update(bytes).digest('hex');
  }
@@ -19,9 +19,9 @@ try{
  browser=await chromium.launch({executablePath:report.browser,headless:true,args:['--enable-unsafe-webgpu','--use-angle=metal']});
  const page=await browser.newPage({viewport:{width:600,height:600},deviceScaleFactor:1});page.setDefaultTimeout(0);page.setDefaultNavigationTimeout(0);
  page.on('pageerror',e=>report.errors.push(e.message));page.on('console',m=>{if(m.type()==='error'&&!m.location().url.endsWith('/favicon.ico'))report.errors.push(m.text());});
- await page.goto(origin+'/fire-shadow-filter.mjs');report.phase='gpu';await write();
+ await page.goto(origin+'/src/fire-shadow-filter.mjs');report.phase='gpu';await write();
  report.setup=await page.evaluate(async()=>{
-  const T=await import('/lib/three.webgpu.js'),{createFireLightFieldShadow}=await import('/fire-light-field-shadow.mjs');
+  const T=await import('/lib/three.webgpu.js'),{createFireLightFieldShadow}=await import('/src/fire-light-field-shadow.mjs');
   document.body.replaceChildren();document.body.style.margin='0';
   const renderer=new T.WebGPURenderer();await renderer.init();renderer.setSize(600,600);document.body.append(renderer.domElement);
   if(!renderer.backend.isWebGPUBackend)throw Error('native WebGPU required');

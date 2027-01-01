@@ -1,7 +1,7 @@
 // kaminos-test: node
 import assert from 'node:assert/strict';
 import * as THREE from '../lib/three.webgpu.js';
-import {createSceneBurnStructure} from '../scene-burn-structure.mjs';
+import {createSceneBurnStructure} from '../src/scene-burn-structure.mjs';
 const mesh=new THREE.Mesh(new THREE.BoxGeometry(2,2,2),new THREE.MeshStandardMaterial()),parent=new THREE.Group();
 mesh.geometry.computeBoundingBox();let starts=0,stops=0,payload;
 const field={residentState:()=>({mesh,bounds:mesh.geometry.boundingBox,dimensions:[4,4,4],initial:new Uint32Array(64).fill(1)})};

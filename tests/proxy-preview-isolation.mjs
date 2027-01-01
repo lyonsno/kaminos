@@ -1,9 +1,9 @@
 // kaminos-test: node
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {configureMaterialSideAODepth} from '../scene-ao-depth.mjs';
-import {createInterfaceSurfelProducer} from '../proxy-snapshot.mjs';
-import {fireSweepArmAdmission,waterCadenceWindowAdmission} from '../proxy-evidence-admission.mjs';
+import {configureMaterialSideAODepth} from '../src/scene-ao-depth.mjs';
+import {createInterfaceSurfelProducer} from '../src/proxy-snapshot.mjs';
+import {fireSweepArmAdmission,waterCadenceWindowAdmission} from '../src/proxy-evidence-admission.mjs';
 
 test('an active proxy mesh stays out of the AO depth draw while ordinary meshes enter it',()=>{
  const drawn=[];
@@ -64,7 +64,7 @@ test('a fire sweep arm whose requested mode or controls did not take effect is e
  assert.equal(fireSweepArmAdmission(requested,{raySteps:6,renderScale:0.75,opticalStepping:'numerical'},null).admitted,false,'changed render scale is a different arm');
 });
 
-import {decodeHeatBlocks,HEAT_BLOCK_FLOATS} from '../proxy-snapshot.mjs';
+import {decodeHeatBlocks,HEAT_BLOCK_FLOATS} from '../src/proxy-snapshot.mjs';
 test('residual probe partials decode into a world-space heat-block snapshot',()=>{
  // grid 8 wide, 8 tall: 2 x 2 x 2 blocks of 4^3 cells, 20 floats per block.
  const grid=8,wx=2,wy=2,wz=2,partials=new Float32Array(wx*wy*wz*20);
@@ -112,7 +112,7 @@ test('a water cadence window is admitted only with the requested workload in eff
  assert.equal(waterCadenceWindowAdmission({label:'full',water:'full',stepEvery:1},{presentation:'proxy',timePolicy:'one-fixed-1/60-step-per-rendered-frame'}).admitted,false);
 });
 
-import {checkedViewportDisplay as checkedDisplay,VIEWPORT_FIRE_TOGGLE_HTML} from '../viewport-display-settings.mjs';
+import {checkedViewportDisplay as checkedDisplay,VIEWPORT_FIRE_TOGGLE_HTML} from '../src/viewport-display-settings.mjs';
 test('fire display is a validated viewport preference and heat-block summaries carry the peak',()=>{
  assert.equal(checkedDisplay().fire,'full');
  assert.equal(checkedDisplay({fire:'proxy'}).fire,'proxy');
@@ -123,7 +123,7 @@ test('fire display is a validated viewport preference and heat-block summaries c
  assert.ok(Math.abs(snapshot.summary.heatMax-0.5)<1e-6&&Math.abs(snapshot.summary.smokeMax-0.1)<1e-6);
 });
 
-import {nextHeatReference} from '../proxy-snapshot.mjs';
+import {nextHeatReference} from '../src/proxy-snapshot.mjs';
 test('the glow reference holds the field peak, so an overall dimming shows instead of being renormalised',()=>{
  let reference=nextHeatReference(0,0.8);
  assert.equal(reference,0.8);
@@ -136,7 +136,7 @@ test('the glow reference holds the field peak, so an overall dimming shows inste
  assert.equal(decodeHeatBlocks({partials,grid:4,gridY:4,workgroupsX:1,workgroupsY:1,workgroupsZ:1,floatsPerWorkgroup:20,step:16,fieldGeneration:7},{domain:{translation:[0,0,0],scale:1}}).fieldGeneration,7);
 });
 
-import {createFireSplatLayer} from '../proxy-fire-splats.mjs';
+import {createFireSplatLayer} from '../src/proxy-fire-splats.mjs';
 test('the splat glow is normalised by the snapshot field reference, or by its own peak without one',()=>{
  const snapshotAt=(heat,heatReference)=>{const partials=new Float32Array(20);partials.set([0,64*heat,0,0,64*heat*1.5,64*heat*1.5,0,0],12);
   const snapshot=decodeHeatBlocks({partials,grid:4,gridY:4,workgroupsX:1,workgroupsY:1,workgroupsZ:1,floatsPerWorkgroup:20,step:16,fieldGeneration:3},{domain:{translation:[0,0,0],scale:1}});

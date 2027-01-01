@@ -1,18 +1,18 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
-import * as fingerFluidCore from '../finger-fluid-webgpu-core.js';
+import * as fingerFluidCore from '../src/finger-fluid-webgpu-core.js';
 
 const source = readFileSync(
-  new URL('../finger-fluid-webgpu-core.js', import.meta.url),
+  new URL('../src/finger-fluid-webgpu-core.js', import.meta.url),
   'utf8',
 );
 const witnessSource = readFileSync(
-  new URL('../finger-fluid-moving-hill-support-witness.js', import.meta.url),
+  new URL('../src/finger-fluid-moving-hill-support-witness.js', import.meta.url),
   'utf8',
 );
 const witnessRunnerSource = readFileSync(
-  new URL('../finger-fluid-moving-hill-support-witness.mjs', import.meta.url),
+  new URL('../tools/finger-fluid-moving-hill-support-witness.mjs', import.meta.url),
   'utf8',
 );
 

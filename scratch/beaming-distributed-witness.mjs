@@ -22,14 +22,14 @@ try {
   await fs.access(executable);
   browser=await chromium.launch({executablePath:executable,headless:true,args:['--enable-unsafe-webgpu','--use-angle=metal','--disable-background-timer-throttling','--disable-renderer-backgrounding']});
   page=await browser.newPage({viewport:{width:1600,height:1000}});
-  if(process.argv.includes('--required-module-negative'))await page.route('**/scene-distributed-radiance.mjs',route=>route.fulfill({status:404,body:'deliberate owned witness missing module'}));
+  if(process.argv.includes('--required-module-negative'))await page.route('**/src/scene-distributed-radiance.mjs',route=>route.fulfill({status:404,body:'deliberate owned witness missing module'}));
   let rejectModuleLoad;const moduleFailure=new Promise((_,reject)=>{rejectModuleLoad=reject;});moduleFailure.catch(()=>{});
   if(process.argv.includes('--scattering-check')||process.argv.includes('--receiver-spacing-check')){
-    if(process.argv.includes('--disconnect-surface-trim'))await page.route('**/scene-distributed-radiance.mjs',async route=>{
+    if(process.argv.includes('--disconnect-surface-trim'))await page.route('**/src/scene-distributed-radiance.mjs',async route=>{
       const response=await route.fetch(),original=await response.text(),needle='received.mul(surfaceGain)';assert.equal(original.split(needle).length,2);
       const body=original.replace(needle,'received');report.disconnectedTrimInstrumentation={original,body,reportedControlRetained:true};await save();await route.fulfill({response,body});
     });
-    await page.route('**/scene-volume-gather.mjs',async route=>{
+    await page.route('**/src/scene-volume-gather.mjs',async route=>{
       const response=await route.fetch(),original=await response.text(),needle='  const resources=[];';assert.equal(original.split(needle).length,2);
       const body="import {installGatherProfiler} from './scratch/beaming-gather-profiler.mjs';\n"+original.replace(needle,needle+' installGatherProfiler(device);');
       report.gatherInstrumentation={original,body};await save();await route.fulfill({response,body});
@@ -45,7 +45,7 @@ try {
     });
   }
   if(process.argv.includes('--surface-cost-check')) {
-    await page.route('**/scene-surface-reconstruction.mjs',async route=>{
+    await page.route('**/src/scene-surface-reconstruction.mjs',async route=>{
       const response=await route.fetch(),original=await response.text();
       const needle='  const resources=[];';assert.equal(original.split(needle).length,2);
       const body=original.replace(needle,'  if(!window.__beamingSurfaceFixture||graph.count>window.__beamingSurfaceFixture.graph.count)window.__beamingSurfaceFixture={device,graph,front,back,dimensions};\n'+needle);
@@ -75,7 +75,7 @@ ${needle}`);
   }
   if(process.argv.includes('--orientation-diagnosis')) {
     // Owned browser instrumentation only; never changes the operator's tab or source.
-    await page.route('**/scene-distributed-radiance.mjs',async route=>{
+    await page.route('**/src/scene-distributed-radiance.mjs',async route=>{
       const response=await route.fetch();const original=await response.text();
       const needle='material.setupMaterialLightings=function(builder)';
       assert.ok(original.includes(needle));

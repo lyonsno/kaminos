@@ -26,7 +26,7 @@ test('domain outline remains visible after unrelated selection, but respects hel
  ctx.viewportHelpersVisible=true;ctx.selectionCaptureSuspended=true;ctx.refreshFlameDomainPreview();assert.equal(ctx.flameDomainGuide.visible,false);
 });
 
-import {pointerHitsBoxOutline} from '../scene-selection.mjs';
+import {pointerHitsBoxOutline} from '../src/scene-selection.mjs';
 test('outline picking uses a fixed pixel margin, leaves interior free, and rejects behind-eye geometry',()=>{
  const camera=new THREE.PerspectiveCamera(60,1,.1,100);camera.position.z=5;camera.updateMatrixWorld(true);
  const box=new THREE.Box3(new THREE.Vector3(-1,-1,-1),new THREE.Vector3(1,1,1));

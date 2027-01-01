@@ -73,7 +73,7 @@ as evidence for it.
 ## Replay
 
 ```sh
-node structural-source-assay-manifest.mjs \
+node tools/structural-source-assay-manifest.mjs \
   --input fixtures/phase-three-hip-cup-source-assay.v0.json \
   --output /tmp/kaminos-gate-zero-manifest.json
 ```

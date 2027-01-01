@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {getSceneObjectRecords,getSceneGroupRecords,buildSceneDocument,planSceneRestore} from '../scene-persistence-core.js';
-import {BURNER_DEFAULTS} from '../annular-burner.mjs';
+import {getSceneObjectRecords,getSceneGroupRecords,buildSceneDocument,planSceneRestore} from '../src/scene-persistence-core.js';
+import {BURNER_DEFAULTS} from '../src/annular-burner.mjs';
 const pose={position:[1,2,3],rotation:[0,0,0],scale:[1,1,1]};
 test('legacy burner geometry becomes ordinary procedural mesh data without losing its recipe',()=>{
  const [record]=getSceneObjectRecords({version:6,objects:[{id:'old-bed',type:'burner-bed',source:'kaminos:annular-bed',burner:BURNER_DEFAULTS,transform:pose}]});
@@ -20,15 +20,15 @@ test('procedural geometry is preserved in the same saved object list as imported
  const doc=buildSceneDocument({objects:[{id:'cube',type:'procedural-mesh',source:'kaminos:geometry',geometry,transform:pose}]});
  assert.deepEqual(planSceneRestore(doc).objects[0].geometry,geometry);
 });
-import {isReloadableSceneObjectRecord} from '../scene-persistence-core.js';
+import {isReloadableSceneObjectRecord} from '../src/scene-persistence-core.js';
 test('an authored spot light owns its data in the ordinary object record',()=>{
  const light={kind:'spot',enabled:true,color:'#ffffff',intensity:2,target:[0,0,0],azimuth:0,elevation:30,distance:3,angle:20,penumbra:.3};
  const record={id:'@rim-light',type:'light',source:'kaminos:scene-spot-light',light,transform:pose};
  const restored=planSceneRestore(buildSceneDocument({objects:[record]})).objects[0];
  assert.equal(restored.light.intensity,light.intensity);assert.equal(restored.light.aimDistance,light.distance);assert.equal(restored.light.target,undefined);assert.equal(restored.light.azimuth,undefined);assert.deepEqual(restored.transform,pose);assert.equal(isReloadableSceneObjectRecord(restored),true);
 });
-import {moveGroupMembers,identityGroupPose} from '../scene-group.mjs';
-import {checkedGeometry,checkedProceduralMesh} from '../scene-geometry.mjs';
+import {moveGroupMembers,identityGroupPose} from '../src/scene-group.mjs';
+import {checkedGeometry,checkedProceduralMesh} from '../src/scene-geometry.mjs';
 test('ordinary groups transform imported and generated members in the same frame',()=>{
  const before=identityGroupPose(),members={imported:{...before,position:[1,0,0]},generated:{...before,position:[0,2,0]}};
  const after={...before,position:[3,0,0],rotation:[0,0,Math.PI/2]};const moved=moveGroupMembers(before,after,members);

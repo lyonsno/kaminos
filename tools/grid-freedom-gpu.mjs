@@ -7,7 +7,7 @@ const [origin,out]=process.argv.slice(2);assert.ok(origin&&out,'origin and calle
 await fs.mkdir(out,{recursive:true});
 const executable=process.env.CHROME_EXECUTABLE;
 const report={status:'running',phase:'launch',repo:process.cwd(),head:execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim(),origin,executable,errors:[]};let context;
-const sourceFiles=['volume-fine-grid.mjs','volume-pressure-resolution.mjs','volume-grid-transfer.mjs','volume-world-smoke.mjs'];
+const sourceFiles=['src/volume-fine-grid.mjs','src/volume-pressure-resolution.mjs','src/volume-grid-transfer.mjs','src/volume-world-smoke.mjs'];
 report.sourceHashes=Object.fromEntries(await Promise.all(sourceFiles.map(async p=>[p,createHash('sha256').update(await fs.readFile(p)).digest('hex')])));
 try{
  assert.ok(executable&&!executable.includes('/Google Chrome.app/'),'independent browser executable required');
@@ -17,7 +17,7 @@ try{
  await page.goto(origin+'/api/runtime-config');report.runtime=await page.evaluate(()=>JSON.parse(document.body.innerText));assert.equal(report.runtime.source.repoRoot,report.repo);assert.equal(report.runtime.source.commit,report.head);
  report.phase='native-producers';
  const signal=await page.evaluate(async({benchmark})=>{
-  const fineModule=await import('/volume-fine-grid.mjs'),pressureModule=await import('/volume-pressure-resolution.mjs'),worldModule=await import('/volume-world-smoke.mjs');
+  const fineModule=await import('/src/volume-fine-grid.mjs'),pressureModule=await import('/src/volume-pressure-resolution.mjs'),worldModule=await import('/src/volume-world-smoke.mjs');
   const adapter=await navigator.gpu.requestAdapter();if(!adapter||adapter.isFallbackAdapter||adapter.info.vendor!=='apple')throw Error('native Apple adapter required');
   const device=await adapter.requestDevice({requiredFeatures:benchmark?['timestamp-query']:[]}),errors=[];device.addEventListener('uncapturederror',e=>errors.push(e.error.message));device.pushErrorScope('validation');const rows=[];
   try{

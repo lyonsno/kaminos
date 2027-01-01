@@ -1,8 +1,8 @@
-import {createGPUWorldSourceAtlas,depositWorldSources} from '../../volume-world-sources.mjs';
-import {createGPUImmersedCollection} from '../../volume-immersed-source-gpu.mjs';
-import {createGPUImmersedWorldSources} from '../../volume-immersed-world-source-gpu.mjs';
-import {createRuntimeImmersedSourceCache,compileImmersedSourceCollection,compileWorldSourceParcels} from '../../volume-immersed-source-collection.mjs';
-import {StochasticSignalSet,InletPerturbationField,inletDynamicsTauSteps,resolveInletDynamicsConfig,INLET_TURBULENCE_CORRELATION_SECONDS} from '../../volume-inlet-perturbation.mjs';
+import {createGPUWorldSourceAtlas,depositWorldSources} from '../../src/volume-world-sources.mjs';
+import {createGPUImmersedCollection} from '../../src/volume-immersed-source-gpu.mjs';
+import {createGPUImmersedWorldSources} from '../../src/volume-immersed-world-source-gpu.mjs';
+import {createRuntimeImmersedSourceCache,compileImmersedSourceCollection,compileWorldSourceParcels} from '../../src/volume-immersed-source-collection.mjs';
+import {StochasticSignalSet,InletPerturbationField,inletDynamicsTauSteps,resolveInletDynamicsConfig,INLET_TURBULENCE_CORRELATION_SECONDS} from '../../src/volume-inlet-perturbation.mjs';
 export async function run(){
  const adapter=await navigator.gpu.requestAdapter();if(adapter?.info.vendor!=='apple'||adapter.isFallbackAdapter)throw Error('Native Apple GPU required');const device=await adapter.requestDevice({requiredLimits:{maxStorageBuffersPerShaderStage:8}}),errors=[],result={adapter:{vendor:adapter.info.vendor},cases:[],errors};device.addEventListener('uncapturederror',e=>errors.push(e.error.message));device.pushErrorScope('validation');let scopeOpen=true,fields,world,atlas;
  try{

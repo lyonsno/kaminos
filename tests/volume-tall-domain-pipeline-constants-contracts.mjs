@@ -7,7 +7,7 @@ import { readFileSync } from 'node:fs';
 // Since grid dimensions became runtime values (Noah 2026-10-12) every entry
 // point seats GRID and GRID_Y together from its uniforms and no pipeline
 // carries a shape constant, so that failure cannot recur.
-const source = readFileSync(new URL('../volume-core.js', import.meta.url), 'utf8');
+const source = readFileSync(new URL('../src/volume-core.js', import.meta.url), 'utf8');
 assert.ok(!/override GRID_Y: u32/.test(source), 'no tall-domain height override remains');
 assert.match(source, /  GRID = u32\(u\.grid_shape\.x\);\n  GRID_Y = u32\(u\.grid_shape\.y\);/, 'GRID and GRID_Y are seated together');
 const constantObjects = [...source.matchAll(/(?:constants\s*:\s*|Constants\s*=\s*)\{([^{}]*)\}/g)]
@@ -36,6 +36,6 @@ const lightField = source.slice(source.indexOf('function fireIrradianceLightFiel
 // domain box the camera samples, which spans y [-1, -1 + 2 gridHeight/gridSize].
 assert.match(lightField,/const bounds = fineDomainBounds\(\)/);
 assert.match(lightField,/worldMax: bounds\.max,\s*worldBoundsAuthority: 'full-volume-domain-equal-cell-pitch-v1'/);
-const { raymarchDomainBox } = await import('../volume-grid-shape.mjs');
+const { raymarchDomainBox } = await import('../src/volume-grid-shape.mjs');
 assert.deepEqual(raymarchDomainBox(64, 128).max, [1, 3, 1], 'the auto box reaches y = 3');
 console.log('volume tall-domain pipeline constants contracts passed');

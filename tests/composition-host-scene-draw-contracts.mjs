@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
-import {createSceneFrameRuntime} from '../scene-frame-runtime.mjs';
+import {createSceneFrameRuntime} from '../src/scene-frame-runtime.mjs';
 const html=fs.readFileSync(new URL('../index.html',import.meta.url),'utf8');
 const start=html.indexOf('  const sceneFrameRuntime=createSceneFrameRuntime('),end=html.indexOf('  let sceneFrameCount',start);
 const hostStart=html.indexOf('  compositionHost = {'),hostEnd=html.indexOf('    async presentGlb(',hostStart);

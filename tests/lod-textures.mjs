@@ -7,7 +7,7 @@ const mesh={vertices:new Float32Array([0,0,0,1,0,0,0,1,0]),triangles:new Uint32A
 const textures=size=>({width:size,height:size,alphaMode:'OPAQUE',baseColor:Uint8Array.from({length:size*size*4},(_,i)=>i%4===3?255:(i*13)%256),metallicRoughness:new Uint8Array(size*size*4).fill(255)});
 
 test('texture variants preserve every geometry/UV accessor and use actual mip-chain memory', async()=>{
-  const {buildTextureVariants,geometrySignature,textureInfo}=await import('../lod-textures.mjs');
+  const {buildTextureVariants,geometrySignature,textureInfo}=await import('../src/lod-textures.mjs');
   const base=await encodeTrellisPbrGLB(mesh,{textures:textures(8)});
   const variants=await buildTextureVariants({baseGLB:base,sizes:[8,4,2]});
   assert.deepEqual(variants.map(v=>v.textureSize),[8,4,2]);
@@ -19,7 +19,7 @@ test('texture variants preserve every geometry/UV accessor and use actual mip-ch
 });
 
 test('independent texture allocation refines maps at fixed geometry and demotes only for its own memory budget', async()=>{
-  const {allocateTextureLods}=await import('../scene-lod-textures.mjs');
+  const {allocateTextureLods}=await import('../src/scene-lod-textures.mjs');
   const variants=[{sha256:'low',textureSize:64,gpuBytes:100,relativeTexelSize:1/64},{sha256:'high',textureSize:4096,gpuBytes:1000,relativeTexelSize:1/4096}];
   const candidates=[{id:'wall',variants,pixelsPerUnit:1000,worldDiag:1}];
   assert.equal(allocateTextureLods(candidates).allocations.wall.sha256,'high');
@@ -33,8 +33,8 @@ test('independent texture allocation refines maps at fixed geometry and demotes 
 
 test('texture residency changes maps without replacing geometry and ignores replies after release',async()=>{
   const THREE=await import('../lib/three.core.js');
-  const {buildTextureVariants,geometrySignature}=await import('../lod-textures.mjs');
-  const {createTextureResidency}=await import('../scene-lod-textures.mjs');
+  const {buildTextureVariants,geometrySignature}=await import('../src/lod-textures.mjs');
+  const {createTextureResidency}=await import('../src/scene-lod-textures.mjs');
   const base=await encodeTrellisPbrGLB(mesh,{textures:textures(8)}),[variant]=await buildTextureVariants({baseGLB:base,sizes:[4]});
   const makeRoot=()=>{const root=new THREE.Group(),geometry=new THREE.BufferGeometry();geometry.setAttribute('position',new THREE.BufferAttribute(mesh.vertices.slice(),3));
     const material=new THREE.MeshStandardMaterial({map:new THREE.Texture({width:8,height:8})});root.add(new THREE.Mesh(geometry,material));return root;};
@@ -56,8 +56,8 @@ test('texture residency changes maps without replacing geometry and ignores repl
 
 test('wrong appearance identity and geometry retain the working maps with a visible failure',async()=>{
   const THREE=await import('../lib/three.core.js');
-  const {geometrySignature,buildTextureVariants}=await import('../lod-textures.mjs');
-  const {createTextureResidency}=await import('../scene-lod-textures.mjs');
+  const {geometrySignature,buildTextureVariants}=await import('../src/lod-textures.mjs');
+  const {createTextureResidency}=await import('../src/scene-lod-textures.mjs');
   const base=await encodeTrellisPbrGLB(mesh,{textures:textures(8)}),[variant]=await buildTextureVariants({baseGLB:base,sizes:[4]});
   const root=new THREE.Group();root.add(new THREE.Mesh(new THREE.BufferGeometry(),new THREE.MeshStandardMaterial({map:new THREE.Texture({width:8,height:8})})));
   const original=root.children[0].material.map;

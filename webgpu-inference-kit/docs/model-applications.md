@@ -59,6 +59,10 @@ Pause applies to an admitted cooperative inference. It waits behind an active CP
 
 `cooperative: false` explicitly uses the model's direct execution path, retaining outer session admission and cleanup. It has no GPU pause or mid-model cancellation contract. For a host that already owns an admitted invocation, use the direct pipeline/adapter rather than enqueueing an application run inside that same session job.
 
+## Turn an image into a 3D model with TRELLIS.2
+
+`createTrellisApp()` → `generate({ image })` returns a finished GLB. It has the same `load`, `pause`, `resume`, `stop`, `snapshot` and `destroy` as the applications above, and accepts the host's `session` and `foreground`. It is imported from a Kaminos checkout rather than npm; see the [TRELLIS.2 guide](https://github.com/lyonsno/kaminos/tree/main/models/trellis2#use-it-in-your-app).
+
 ## Animate a skeleton with UniMate
 
 UniMate retains its existing host-injected consumer interface:

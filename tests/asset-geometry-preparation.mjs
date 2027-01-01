@@ -5,9 +5,10 @@ import vm from 'node:vm';
 import {readFileSync} from 'node:fs';
 import {Worker as NodeWorker} from 'node:worker_threads';
 import * as THREE from '../lib/three.core.js';
-import * as arrival from '../asset-arrival.mjs';
-import {findRestingPlanes,chooseLevelingPlane,levelingWorldDelta} from '../asset-resting-plane.mjs';
-import {snapshotAssetGeometry,restoreAssetGeometry,assetWorldGeometry,prepareAssetGeometryArrival,prepareAssetGeometryOffThread,prepareAssetBoundsOffThread,createAssetBoundsCache} from '../asset-geometry-preparation.mjs';
+import * as arrival from '../src/asset-arrival.mjs';
+import {sceneObjectWorldGeometry} from '../src/asset-geometry-preparation.mjs';
+import {findRestingPlanes,chooseLevelingPlane,levelingWorldDelta} from '../src/asset-resting-plane.mjs';
+import {snapshotAssetGeometry,restoreAssetGeometry,assetWorldGeometry,prepareAssetGeometryArrival,prepareAssetGeometryOffThread,prepareAssetBoundsOffThread,createAssetBoundsCache} from '../src/asset-geometry-preparation.mjs';
 const html=readFileSync(new URL('../index.html',import.meta.url),'utf8');
 const section=(a,b)=>html.slice(html.indexOf(a),html.indexOf(b,html.indexOf(a)));
 function model(){
@@ -20,8 +21,8 @@ function model(){
  root.rotation.x=.12;root.position.set(.4,.7,-.2);return root;
 }
 function reference(root,options){
- const c={THREE,...arrival,findRestingPlanes,chooseLevelingPlane,levelingWorldDelta,groundPlane:{position:{y:options.groundY}},controls:{target:new THREE.Vector3(options.anchor[0],0,options.anchor[1])},camera:{position:new THREE.Vector3(...options.viewDirection).add(new THREE.Vector3(options.anchor[0],0,options.anchor[1]))},appendArrivalObstacles:()=>options.obstacles,recordAssetArrivalLightingAndGI(){}};
- vm.createContext(c);vm.runInContext(section('function applyAssetArrival(', '// Floor footprints')+section('function levelObjectOnArrival(', 'function levelingStillApplied(')+section('function sceneObjectWorldGeometry(', 'function sceneObjectWorldPoints('),c);
+ const c={THREE,...arrival,sceneObjectWorldGeometry,findRestingPlanes,chooseLevelingPlane,levelingWorldDelta,groundPlane:{position:{y:options.groundY}},controls:{target:new THREE.Vector3(options.anchor[0],0,options.anchor[1])},camera:{position:new THREE.Vector3(...options.viewDirection).add(new THREE.Vector3(options.anchor[0],0,options.anchor[1]))},appendArrivalObstacles:()=>options.obstacles,recordAssetArrivalLightingAndGI(){}};
+ vm.createContext(c);vm.runInContext(section('function applyAssetArrival(', '// Floor footprints')+section('function levelObjectOnArrival(', 'function levelingStillApplied('),c);
  c.sceneObjectRestingAnalysis=object=>{const {points,triangles}=c.sceneObjectWorldGeometry(object,{triangles:true});const analysis=findRestingPlanes(points,triangles);return{analysis,choice:chooseLevelingPlane(analysis)};};
  const placement=c.applyAssetArrival(root,options.mode),box=new THREE.Box3().setFromObject(root,true);
  return{placement:structuredClone(placement),pose:{position:root.position.toArray(),quaternion:root.quaternion.toArray(),scale:root.scale.toArray(),matrix:root.matrix.toArray()},leveling:root.userData.kaminosLeveling??null,arrivalData:root.userData.kaminosAssetArrival??null,bounds:box.isEmpty()?null:{min:box.min.toArray(),max:box.max.toArray()},framing:options.mode==='fresh'&&placement?arrival.computeAssetArrivalFraming({...options.framing,points:c.sceneObjectWorldGeometry(root).points}):null};

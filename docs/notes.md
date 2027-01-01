@@ -97,7 +97,7 @@ This is honest labeling between cooperating local tools, not protection against 
 ## Witness
 
 ```sh
-node notes-witness.mjs --out <dir> --playwright <playwright-core/index.mjs> --browser <chrome-for-testing>
+node tools/notes-witness.mjs --out <dir> --playwright <playwright-core/index.mjs> --browser <chrome-for-testing>
 ```
 
 This serves the checkout with its own notes log and drives the page with real keys and clicks. It exercises:

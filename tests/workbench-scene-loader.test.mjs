@@ -1,11 +1,11 @@
 // kaminos-test: node
 import test from 'node:test';
-import {createSceneGlbLoader} from '../scene-glb-loader.mjs';
+import {createSceneGlbLoader} from '../src/scene-glb-loader.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
-import {createWorkingScene} from '../working-scene.mjs';
-import {createLoadingTelemetryTracker} from '../asset-arrival.mjs';
+import {createWorkingScene} from '../src/working-scene.mjs';
+import {createLoadingTelemetryTracker} from '../src/asset-arrival.mjs';
 
 const source=fs.readFileSync(process.env.KAMINOS_LOADER_TEST_INDEX || new URL('../index.html',import.meta.url),'utf8');
 const body=source.slice(source.indexOf('async function showGLB('),source.indexOf('// --- OBJ Inspector ---'));

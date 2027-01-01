@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {sharedDeviceHostRequirements} from '../authoring-image-generation.mjs';
-import {createRuntimeConfigLoader} from '../runtime-config-once.mjs';
-import {createSceneRenderObjects} from '../scene-render-bootstrap.mjs';
+import {sharedDeviceHostRequirements} from '../src/authoring-image-generation.mjs';
+import {createRuntimeConfigLoader} from '../src/runtime-config-once.mjs';
+import {createSceneRenderObjects} from '../src/scene-render-bootstrap.mjs';
 const source = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
 const start = source.indexOf('async function initScene()');
 const setupEnd = source.indexOf('  if (samHostConfig?.mounted) {', start);

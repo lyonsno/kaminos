@@ -5,7 +5,7 @@ import {
   REACTANT_COMBUSTION_WGSL, REACTION_LAW_REACTANT,
   reactantBurnStep, reactantMaterialSurvival, reactantCombustionUniformValues,
   resolveReactantCombustionConfig,
-} from '../volume-reactant-combustion.mjs';
+} from '../src/volume-reactant-combustion.mjs';
 import { evalWgslBatch, withKaminosGpu } from '../tools/shader-herder.mjs';
 
 // The production shader and uniform packer are intact. Private uniforms are

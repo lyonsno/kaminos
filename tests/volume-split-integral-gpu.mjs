@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {withKaminosGpu,evalWgslBatch} from '../tools/shader-herder.mjs';
-import {SPLIT_OPTICAL_MATH_WGSL,splitIntegralSettings} from '../volume-split-integral.mjs';
+import {SPLIT_OPTICAL_MATH_WGSL,splitIntegralSettings} from '../src/volume-split-integral.mjs';
 
 test('local contributions compose through foreground transmission and evolve light/opacity independently',async()=>{
  await withKaminosGpu(async ctx=>{
@@ -21,7 +21,7 @@ test('settings reject impossible budgets and preserve independent optical lifeti
  assert.deepEqual([splitIntegralSettings({memory:3,opacityMemory:8}).memory,splitIntegralSettings({memory:3,opacityMemory:8}).opacityMemory],[3,8]);
 });
 
-import {SPLIT_OPTICAL_WGSL,SPLIT_FIXED_ALLOCATION_WGSL,createSplitIntegral} from '../volume-split-integral.mjs';
+import {SPLIT_OPTICAL_WGSL,SPLIT_FIXED_ALLOCATION_WGSL,createSplitIntegral} from '../src/volume-split-integral.mjs';
 test('production retained banks compose two local samples, refresh one, preserve pause and reset source',async()=>{
  await withKaminosGpu(async({device:d})=>{
   assert.equal(d.limits.maxStorageBuffersPerShaderStage,10);
@@ -65,7 +65,7 @@ test('production retained banks compose two local samples, refresh one, preserve
  },{requiredLimits:{maxStorageBuffersPerShaderStage:10}});
 });
 
-import {SPLIT_OPTICAL_OFF_WGSL,splitOpticalShader} from '../volume-split-integral.mjs';
+import {SPLIT_OPTICAL_OFF_WGSL,splitOpticalShader} from '../src/volume-split-integral.mjs';
 test('ordinary shader hooks admit an empty layout without retained-buffer bindings',async()=>{
  await withKaminosGpu(async({device:d})=>{
   const code=`${SPLIT_OPTICAL_OFF_WGSL}
@@ -121,7 +121,7 @@ test('the shared arena preserves independently copied World and Middle velocity 
 });
 
 
-import {allocateRayStrata} from '../volume-history-allocation.mjs';
+import {allocateRayStrata} from '../src/volume-history-allocation.mjs';
 test('shared-slot fixed allocator keeps ordinary Fixed sample positions and represented intervals',async()=>{
  const inputs=[];for(const [start,end] of [[0,2],[.125,18.25],[10,10.01]])for(const count of [1,2,3])for(const phase of [.125,.5,.875])for(let i=0;i<count;i++)inputs.push([start,end,count,phase,i]);
  await withKaminosGpu(async ctx=>{
@@ -130,7 +130,7 @@ test('shared-slot fixed allocator keeps ordinary Fixed sample positions and repr
  });
 });
 
-import {HISTORY_ALLOCATION_WGSL} from '../volume-history-allocation.mjs';
+import {HISTORY_ALLOCATION_WGSL} from '../src/volume-history-allocation.mjs';
 import {extractWgslFunction} from '../tools/shader-herder.mjs';
 test('split Fixed allocation preserves the ordinary allocator float operations',async()=>{
  const legacyStruct=`struct LegacyRay {cursor:f32,end:f32,mass:f32,total:f32,segmentEnd:f32,weight:f32,left:f32,width:f32,intervalStart:f32,start:f32,freshPoint:f32,candidate:f32,currentPoint:f32,guidedCount:u32,guidedIndex:u32,freshPending:u32}`;

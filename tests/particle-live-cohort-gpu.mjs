@@ -2,9 +2,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {withKaminosGpu} from '../tools/shader-herder.mjs';
-import {createLiveParticleCohort} from '../volume-particle-live-cohort.mjs';
-import {createPacketCandidateIndex,createPacketCandidates,PACKET_BUNDLE_STRUCT_WGSL} from '../volume-packet-candidates.mjs';
-import {packPacketBundles,finitePacketBundle} from '../volume-packet-bundle.mjs';
+import {createLiveParticleCohort} from '../src/volume-particle-live-cohort.mjs';
+import {createPacketCandidateIndex,createPacketCandidates,PACKET_BUNDLE_STRUCT_WGSL} from '../src/volume-packet-candidates.mjs';
+import {packPacketBundles,finitePacketBundle} from '../src/volume-packet-bundle.mjs';
 
 test('live source membership separates movers, fresh soot and reused slots on a shared native index',async()=>{
  await withKaminosGpu(async({device})=>{

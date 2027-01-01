@@ -1,4 +1,4 @@
-import {installRelativeNumberDrag,installSceneControlHistory} from '../scene-control-history.mjs';
+import {installRelativeNumberDrag,installSceneControlHistory} from '../src/scene-control-history.mjs';
 import {installAshRefinementControls} from './refinement-controls.mjs';
 import {checkedAshSettings} from './scene-record.mjs';
 // Native selection inspector; all controls call the same authored operations.

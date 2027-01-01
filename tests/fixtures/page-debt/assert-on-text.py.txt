@@ -1,0 +1,5 @@
+# Sample for tests/page-debt-contracts.mjs: a Python test that searches the page's source.
+import re
+from pathlib import Path
+page = Path(__file__).resolve().parent.parent.joinpath('index.html').read_text()
+assert re.search(r'function clampUnit\(', page)

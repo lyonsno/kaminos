@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {
   EDGE_BOUNDARY,EDGE_NONMANIFOLD,EDGE_SHARP,EDGE_UV_SEAM,EDGE_NORMAL_SEAM,EDGE_FLIPPED,
   buildPolyMesh,classifyEdges,faceComponents,selectLinkedFaces,growFaceSelection,shrinkFaceSelection,polyMeshCensus,
-} from '../poly-mesh-core.mjs';
+} from '../src/poly-mesh-core.mjs';
 
 // Each cube side owns four render vertices, its own normal and its own atlas cell,
 // as an exporter splits a UV-atlased mesh along charts.

@@ -1,6 +1,6 @@
 // kaminos-test: node — TRELLIS in the page on the app GPU host, with controlled model stages
 import test from 'node:test';import assert from 'node:assert/strict';
-import {runTrellisInPage} from '../authoring-trellis-page.mjs';
+import {runTrellisInPage} from '../src/authoring-trellis-page.mjs';
 
 const glb=new Uint8Array([0x67,0x6c,0x54,0x46,2,0,0,0,12,0,0,0]).buffer;
 function fixture({jobStatus='succeeded',release='released'}={}){
@@ -84,7 +84,7 @@ test('selected pixels are required; the checkpoint package image is never used i
 });
 
 test('the real app GPU host and the real TRELLIS bridge compose, with frames on the one app service',async()=>{
-  const {createAppGpuHost}=await import('../app-gpu-host.mjs');
+  const {createAppGpuHost}=await import('../src/app-gpu-host.mjs');
   const kit=await import('../webgpu-inference-kit/src/core.js');
   const {createTrellisSharedHost}=await import('../models/trellis2/shared-host.js');
   const device={features:new Set(),limits:{maxBufferSize:2**30,maxStorageBufferBindingSize:2**29},lost:new Promise(()=>{}),
@@ -105,7 +105,7 @@ test('the real app GPU host and the real TRELLIS bridge compose, with frames on 
 });
 
 test('the checkpoint package is read from the server mount, identity-checked against the runtime config',async()=>{
-  const {createTrellisPageCheckpoints}=await import('../authoring-trellis-page.mjs');
+  const {createTrellisPageCheckpoints}=await import('../src/authoring-trellis-page.mjs');
   const {createHash}=await import('node:crypto');
   const tensor=new Float32Array([1,2,3]).buffer,sha=b=>createHash('sha256').update(new Uint8Array(b)).digest('hex');
   const manifestBytes=new TextEncoder().encode(JSON.stringify({image:{pixelTensor:'px'},tensors:{px:{file:'px.f32',byteLength:12,sha256:sha(tensor)}}}));
@@ -186,7 +186,7 @@ test('a failed decode is captured before the route is released: tensor bytes, bo
 });
 
 test('scene frames are served while checkpoints load and while the mesh is cleaned and unwrapped',async()=>{
-  const {createAppGpuHost}=await import('../app-gpu-host.mjs');
+  const {createAppGpuHost}=await import('../src/app-gpu-host.mjs');
   const kit=await import('../webgpu-inference-kit/src/core.js');
   const {createTrellisSharedHost}=await import('../models/trellis2/shared-host.js');
   const device={features:new Set(),limits:{maxBufferSize:2**30,maxStorageBufferBindingSize:2**29},lost:new Promise(()=>{}),
@@ -230,7 +230,7 @@ function surfelRun({failMaterial=false,res=8,failGeometry=false,coords=[[2,2,3],
 }
 
 test('every page run also yields a surfel asset from the decoded field, read before the route is released',async()=>{
-  const {readSurfelGLBExtension}=await import('../trellis-surfels.mjs');
+  const {readSurfelGLBExtension}=await import('../src/trellis-surfels.mjs');
   const result=await call(surfelRun());
   assert.equal(result.glb,glb,'the mesh is unchanged');
   assert.equal(result.surfels.count,5);assert.equal(result.surfels.status,'built');
@@ -302,8 +302,8 @@ for(const options of [{res:1024},{failGeometry:true}])test(`raw fields survive o
 
 
 test('a 1024 page return publishes mesh levels while reporting unsupported automatic surfel levels',async()=>{
-  const {runGenerationLevels}=await import('../generation-levels-runner.mjs');
-  const {prepareGenerationLevels}=await import('../lod-generation-levels.mjs');
+  const {runGenerationLevels}=await import('../src/generation-levels-runner.mjs');
+  const {prepareGenerationLevels}=await import('../src/lod-generation-levels.mjs');
   const {encodeTrellisGeometryGLB}=await import('../models/trellis2/trellis-mesh.js');
   const {finishTrellisMesh}=await import('../models/trellis2/trellis-material.js');
   const {createWasmXatlasUnwrapper}=await import('../models/trellis2/wasm-xatlas.js');

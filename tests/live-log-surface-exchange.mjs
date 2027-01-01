@@ -1,9 +1,9 @@
 // kaminos-test: node
-import {liveLogHeatWGSL} from '../live-log-heat-gpu.mjs';
+import {liveLogHeatWGSL} from '../src/live-log-heat-gpu.mjs';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from '../lib/three.webgpu.js';
-import {createLogSurfaceMask} from '../live-log-surface-mask.mjs';
+import {createLogSurfaceMask} from '../src/live-log-surface-mask.mjs';
 
 test('thermal surface cells carry an actual point and outward normal, not an interior centre',()=>{
   const geometry=new THREE.BoxGeometry(2,2,2);geometry.computeBoundingBox();

@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
 const root = resolve(import.meta.dirname, '..');
-const witness = readFileSync(resolve(root, 'volume-settings-preset-witness.mjs'), 'utf8');
+const witness = readFileSync(resolve(root, 'tools/volume-settings-preset-witness.mjs'), 'utf8');
 const cockpit = readFileSync(resolve(root, 'index.html'), 'utf8');
 const server = readFileSync(resolve(root, 'serve.py'), 'utf8');
 

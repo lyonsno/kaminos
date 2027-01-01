@@ -5,7 +5,7 @@ import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
 
 // Execute the actual shared-header event wiring with both workspace states.
-const source=readFileSync(new URL('../authoring-workspace.mjs',import.meta.url),'utf8');
+const source=readFileSync(new URL('../src/authoring-workspace.mjs',import.meta.url),'utf8');
 const start=source.indexOf("  header.querySelectorAll('[data-workbench-tab]')");
 const end=source.indexOf("  inspector.querySelectorAll",start);
 assert.ok(start>=0&&end>start);

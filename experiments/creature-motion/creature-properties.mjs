@@ -1,4 +1,4 @@
-import {mountPlaybackControls} from '../../playback-controls.mjs';
+import {mountPlaybackControls} from '../../src/playback-controls.mjs';
 
 export function mountCreatureProperties({document,read,invoke,save,open,behaviorContext=null}) {
  const el=(tag,text)=>{const n=document.createElement(tag);if(text!==undefined)n.textContent=text;return n;};

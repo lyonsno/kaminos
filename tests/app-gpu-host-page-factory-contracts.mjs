@@ -1,6 +1,6 @@
 // kaminos-test: node — the page's appGpuHost factory (index.html) hands every caller the one host
 import test from 'node:test';import assert from 'node:assert/strict';import fs from 'node:fs';import vm from 'node:vm';
-import {createAppGpuHost} from '../app-gpu-host.mjs';
+import {createAppGpuHost} from '../src/app-gpu-host.mjs';
 import * as kit from '../webgpu-inference-kit/src/core.js';
 const html=fs.readFileSync(new URL('../index.html',import.meta.url),'utf8');
 const a=html.indexOf('  // Reserved before the first await');const b=html.indexOf('  window.kaminosAppGpu=appGpuHost;',a);

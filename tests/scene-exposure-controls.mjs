@@ -1,6 +1,6 @@
 // kaminos-test: node
 import assert from 'node:assert/strict';
-import * as camera from '../scene-emissive-camera.mjs';
+import * as camera from '../src/scene-emissive-camera.mjs';
 import {installPageSceneDraw} from './helpers/page-scene-draw.mjs';
 assert.equal(typeof camera.bindSceneExposureControls,'function','scene exposure must edit the canonical flame EV while matched');
 class Control extends EventTarget {

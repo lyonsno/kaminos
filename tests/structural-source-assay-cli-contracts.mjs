@@ -11,7 +11,7 @@ const validOutput = join(directory, 'valid-manifest.json');
 
 function run(input, output) {
   return spawnSync(process.execPath, [
-    new URL('../structural-source-assay-manifest.mjs', import.meta.url).pathname,
+    new URL('../tools/structural-source-assay-manifest.mjs', import.meta.url).pathname,
     '--input', input,
     '--output', output,
   ], {
@@ -22,7 +22,7 @@ function run(input, output) {
 
 function runArgs(args) {
   return spawnSync(process.execPath, [
-    new URL('../structural-source-assay-manifest.mjs', import.meta.url).pathname,
+    new URL('../tools/structural-source-assay-manifest.mjs', import.meta.url).pathname,
     ...args,
   ], {
     cwd: root.pathname,

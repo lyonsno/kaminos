@@ -1,9 +1,9 @@
 // kaminos-test: node
 import assert from 'node:assert/strict';
-import * as replay from '../burn-fracture-replay.mjs';
+import * as replay from '../src/burn-fracture-replay.mjs';
 const {readBurnReplay,replayRegionBodies}=replay;
 import {Box3,Vector3} from '../lib/three.core.js';
-import {checkBurnFractureInput} from '../burn-fracture-core.mjs';
+import {checkBurnFractureInput} from '../src/burn-fracture-core.mjs';
 // Schema fields from the retained native R3 snapshot; values test validation only.
 const snapshot={identity:'frozen-material-residue-snapshot-v1',material:new Array(64).fill(0),initial:new Array(8).fill(1),read:{identity:'finite-wood-residue-v1',sourceWorld:[1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1],steps:600}};
 assert.equal(readBurnReplay({snapshot}).n,2);assert.equal(readBurnReplay({snapshots:[snapshot]}).steps,600);

@@ -1,6 +1,6 @@
 // kaminos-test: node
 import test from 'node:test';import assert from 'node:assert/strict';
-import * as module from '../authoring-trellis-generation.mjs';
+import * as module from '../src/authoring-trellis-generation.mjs';
 const {createTrellisAuthoringGeneration,TRELLIS_PIPELINE_ID}=module;
 const deferred=()=>{let resolve,reject;const promise=new Promise((a,b)=>{resolve=a;reject=b;});return{promise,resolve,reject};};
 const tick=()=>new Promise(r=>setImmediate(r));

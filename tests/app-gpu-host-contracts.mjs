@@ -1,6 +1,6 @@
 // kaminos-test: node
 import test from 'node:test';import assert from 'node:assert/strict';
-import {createAppGpuHost} from '../app-gpu-host.mjs';
+import {createAppGpuHost} from '../src/app-gpu-host.mjs';
 import {createWebGpuForegroundService} from '../webgpu-inference-kit/src/core.js';
 
 function fixture(){

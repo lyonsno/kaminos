@@ -1,7 +1,7 @@
 // kaminos-test: node
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import * as world from '../volume-world-smoke.mjs';
+import * as world from '../src/volume-world-smoke.mjs';
 test('transition is compact, smooth and measured in coarse cells',()=>{
  const args={fineDims:[32,64,32],mapping:[0,0,0,1],flowPitch:.5,cells:2};
  assert.equal(world.worldTransitionSample([0,1,0],args).weight,0,'interior remains the donor');

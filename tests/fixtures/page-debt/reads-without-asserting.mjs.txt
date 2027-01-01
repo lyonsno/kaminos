@@ -1,0 +1,6 @@
+// Sample for tests/page-debt-contracts.mjs: copies the page into a scratch directory for a server it starts.
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'served-'));
+fs.writeFileSync(path.join(dir, 'index.html'), fs.readFileSync(new URL('../index.html', import.meta.url)));

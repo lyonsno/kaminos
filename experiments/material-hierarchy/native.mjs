@@ -1,5 +1,5 @@
-import {createWorldSmoke,worldSmokePlan} from '../../volume-world-smoke.mjs';
-import {resolveReactantCombustionConfig} from '../../volume-reactant-combustion.mjs';
+import {createWorldSmoke,worldSmokePlan} from '../../src/volume-world-smoke.mjs';
+import {resolveReactantCombustionConfig} from '../../src/volume-reactant-combustion.mjs';
 import {validateNativeEvidence} from './acceptance.mjs';
 import {movingPocket} from './moving.mjs';
 import {validateMovingEvidence} from './moving-acceptance.mjs';

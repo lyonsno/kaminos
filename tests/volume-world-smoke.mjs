@@ -1,7 +1,7 @@
 // kaminos-test: node
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { worldSmokePlan, worldSmokeMapping } from '../volume-world-smoke.mjs';
+import { worldSmokePlan, worldSmokeMapping } from '../src/volume-world-smoke.mjs';
 test('world field separates material cells from flow and pressure cells',()=>{
   const p=worldSmokePlan({flow:16,material:32,extent:3});
   assert.deepEqual(p.flowDims,[16,32,16]);assert.deepEqual(p.materialDims,[32,64,32]);

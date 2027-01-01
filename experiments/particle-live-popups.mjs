@@ -1,4 +1,4 @@
-import {bindParticleNumber} from '../particle-number-control.mjs';
+import {bindParticleNumber} from '../src/particle-number-control.mjs';
 
 const SVG='http://www.w3.org/2000/svg';
 const clamp=(v,lo,hi)=>Math.min(hi,Math.max(lo,v));

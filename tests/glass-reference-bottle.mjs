@@ -1,7 +1,7 @@
 // kaminos-test: node
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createReferenceBottle} from '../glass-reference-bottle.mjs';
+import {createReferenceBottle} from '../src/glass-reference-bottle.mjs';
 test('reference bottle has a closed shell including inner wall, lip and bottom',()=>{
  const c=createReferenceBottle(),g=c.root.geometry,p=g.getAttribute('position'),edges=new Map(),ix=g.index.array;
  const key=i=>[p.getX(i),p.getY(i),p.getZ(i)].map(v=>Math.round(v*1e6)).join(',');

@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as Core from '../lib/three.core.js';
-import {createSceneRenderObjects,createSceneRenderer} from '../scene-render-bootstrap.mjs';
+import {createSceneRenderObjects,createSceneRenderer} from '../src/scene-render-bootstrap.mjs';
 
 function fixture({fail=false,mismatch=false}={}){
   const calls=[],device={queue:{},destroy(){throw Error('borrowed device must not be destroyed');}},canvas={};

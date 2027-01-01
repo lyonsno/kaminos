@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 
-schema = json.loads((ROOT / "volume-settings-preset-schema-v2.json").read_text())
+schema = json.loads((ROOT / "schemas/volume-settings-preset-schema-v2.json").read_text())
 assert schema["controlCount"] == len(schema["controls"])
 controls_by_key = {descriptor["key"]: descriptor for descriptor in schema["controls"]}
 for key, param, tag_name, control_type in (
@@ -26,7 +26,7 @@ for key, param, tag_name, control_type in (
     )
 
 import serve
-import volume_settings_preset_migrate as migrate
+from tools import volume_settings_preset_migrate as migrate
 
 
 ADDITIVE_DEFAULTS = {
@@ -208,7 +208,7 @@ def main():
             raise AssertionError("migration default-filled a missing non-additive control")
         assert tree_digest(target) == before
 
-        migration_source = (ROOT / "volume_settings_preset_migrate.py").read_text()
+        migration_source = (ROOT / "tools/volume_settings_preset_migrate.py").read_text()
         assert "MIGRATION_DEFAULTS" not in migration_source
         assert "MIGRATION_PROFILES" not in migration_source
 

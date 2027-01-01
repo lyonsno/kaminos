@@ -4,7 +4,7 @@ import { join } from 'node:path';
 
 const root = new URL('..', import.meta.url).pathname;
 const index = readFileSync(join(root, 'index.html'), 'utf8');
-const presetWitness = readFileSync(join(root, 'volume-settings-preset-witness.mjs'), 'utf8');
+const presetWitness = readFileSync(join(root, 'tools/volume-settings-preset-witness.mjs'), 'utf8');
 
 function sourceBetween(startNeedle, endNeedle, message) {
   const start = index.indexOf(startNeedle);
@@ -66,7 +66,7 @@ for (const id of [
   assert.doesNotMatch(index, new RegExp(`id="${id}"`), `deleted raymarch control ${id} is absent from the cockpit`);
 }
 
-// The Topology Lab Shell left the cockpit entirely on 2026-10-18 (retiredControls; see volume-retired-control-migration.mjs).
+// The Topology Lab Shell left the cockpit entirely on 2026-10-18 (retiredControls; see src/volume-retired-control-migration.mjs).
 assert.doesNotMatch(index, /data-volume-retired-control-state="topology-shell"/, 'the shell lab is retired through the schema, not kept as hidden state');
 
 assert.match(index, /id="volume-oracle-activity-cue"/, 'Oracle cueing remains in the operator cockpit');

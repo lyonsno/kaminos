@@ -1,6 +1,6 @@
 // kaminos-test: node
-import test from 'node:test';import assert from 'node:assert/strict';
-const url=new URL('../authoring-trellis-operation.mjs',import.meta.url);
+import test from 'node:test';import {access} from 'node:fs/promises';import assert from 'node:assert/strict';
+const url=new URL('../src/authoring-trellis-operation.mjs',import.meta.url);
 const module=await import(url).catch(e=>{if(e.code==='ERR_MODULE_NOT_FOUND'&&e.url===url.href)return {};throw e;});
 const create=options=>{assert.equal(typeof module.createTrellisAuthoringOperation,'function','actual TRELLIS page composition must be reusable inside the scene worker');return module.createTrellisAuthoringOperation(options);};
 const pixels=new Float32Array(512*512*3),glb=new Uint8Array([103,108,84,70,2,0,0,0,12,0,0,0]).buffer;
@@ -9,12 +9,12 @@ function fixture(options={}){
  const deps={
   './authoring-trellis-page.mjs':{createTrellisPageCheckpoints:async()=>({manifest:{pipelineType:'512',image:{}},manifestSha256:'observed',fetchTensor:async()=>pixels}),
    runTrellisInPage:async options=>{calls.push(['run',options]);return {glb,runId:options.runId,route:'trellis2.image-generation.webgpu.v0',timing:{scheduling:{kind:'per-duty-fence-task'}},receiptValidation:{ok:true}};}},
-  './models/trellis2/mesh-cleanup.js':{createBrowserMeshPostprocess:options=>{calls.push(['cleanup',options]);return async m=>m;}},
-  './models/trellis2/wasm-xatlas.js':{createWasmXatlasUnwrapper:options=>{calls.push(['unwrap',options]);return async m=>m;}},
-  './models/trellis2/material-bake.js':{createBrowserMaterialBaker:()=>async()=>({})},
+  '../models/trellis2/mesh-cleanup.js':{createBrowserMeshPostprocess:options=>{calls.push(['cleanup',options]);return async m=>m;}},
+  '../models/trellis2/wasm-xatlas.js':{createWasmXatlasUnwrapper:options=>{calls.push(['unwrap',options]);return async m=>m;}},
+  '../models/trellis2/material-bake.js':{createBrowserMaterialBaker:()=>async()=>({})},
  };
  const operation=create({appGpuHost:async()=>app,target:'scene-worker',request:async()=>({ok:true,json:async()=>({trellisPage:{mounted:true}})}),
-  loadModule:async path=>{assert.ok(deps[path],path);return deps[path];},WorkerClass:class{},...options});
+  loadModule:async path=>{await access(new URL(path,url));assert.ok(deps[path],path);return deps[path];},WorkerClass:class{},...options});
  return {operation,calls,device,app,deps};
 }
 test('ordinary TRELLIS operation retains actual host, sampler forwarding and finishing defaults without page globals',async()=>{
@@ -46,11 +46,11 @@ function opaquePhoto(t,loadRunnerModule){
  let h;h=fixture({request:async path=>path==='/api/runtime-config'
   ?{ok:true,json:async()=>({trellisPage:{mounted:true}})}
   :{ok:true,blob:async()=>new Blob([new Uint8Array([137,80,78,71,13,10,26,10])],{type:'image/png'})},
-  loadModule:async path=>path==='./models/u2net/u2net-webgpu.js'?loadRunnerModule():h.deps[path]});
+  loadModule:async path=>path==='../models/u2net/u2net-webgpu.js'?loadRunnerModule():h.deps[path]});
  h.deps['./authoring-trellis-page.mjs'].createTrellisPageCheckpoints=async()=>({manifest:{pipelineType:'512'},manifestSha256:'fixture'});
- h.deps['./models/trellis2/alpha-preparation.js']={prepareTrellisAlphaRgba:async()=>{throw Error('prepared runner reached');}};
- h.deps['./models/trellis2/generation-inputs.js']={normalizePreparedTrellisRgb:()=>assert.fail('not a generation test')};
- h.deps['./models/u2net/rembg-u2net.js']={removeForegroundU2Net:async input=>({rgba:input.pixels,width:1,height:1,provenance:{route:'fixture'}})};
+ h.deps['../models/trellis2/alpha-preparation.js']={prepareTrellisAlphaRgba:async()=>{throw Error('prepared runner reached');}};
+ h.deps['../models/trellis2/generation-inputs.js']={normalizePreparedTrellisRgb:()=>assert.fail('not a generation test')};
+ h.deps['../models/u2net/rembg-u2net.js']={removeForegroundU2Net:async input=>({rgba:input.pixels,width:1,height:1,provenance:{route:'fixture'}})};
  h.app.beginRun=async()=>({finish:async()=>{}});h.app.queue={onSubmittedWorkDone:async()=>{}};
  h.photo=()=>h.operation.run({image:{source:'/opaque.png'}});return h;
 }
@@ -86,4 +86,29 @@ test('a live U2Net runner stays owned when queue settlement fails and is dispose
  await assert.rejects(h.operation.retire(),/queue not settled/);assert.equal(disposed,0);
  await h.operation.retire();assert.equal(disposed,1);assert.equal(settled,2);
  await h.operation.retire();assert.equal(disposed,1);
+});
+
+test('a server without a checkpoint package uses the hosted weights, downloaded before the GPU is asked for',async()=>{
+ const order=[],phases=[];let loads=0;
+ const pack={manifest:{pipelineType:'512'},manifestSha256:'hosted',fetchTensor:async()=>pixels,
+  download:async({onProgress})=>{order.push('download');onProgress({doneBytes:5,totalBytes:10});}};
+ const h=fixture({request:async()=>({ok:true,json:async()=>({})}),appGpuHost:async()=>{order.push('gpu');return {device:{}};},
+  loadHostedWeights:async()=>{loads++;if(loads===1)throw Error('offline');return pack;}});
+ h.deps['./authoring-trellis-page.mjs'].createTrellisPageCheckpoints=()=>assert.fail('this server mounts nothing');
+ await assert.rejects(h.operation.prepare({}),/offline/);
+ await h.operation.prepare({onPhase:e=>phases.push(e)});assert.deepEqual(order,['download']);
+ assert.deepEqual(phases,[{phase:'weight-download',doneBytes:5,totalBytes:10}]);
+ const out=await h.operation.run({pixels});assert.deepEqual(order,['download','download','gpu']);assert.equal(loads,2,'a failed load is retried, a good one is kept');
+ assert.equal(h.calls.find(x=>x[0]==='run')[1].provenance.checkpointManifestSha256,'hosted');assert.equal(out.glb,glb);
+ await assert.rejects(h.operation.run({pixels:'package'}),/no prepared image/);
+});
+
+test('a server error is reported, never answered with an 11 GB download',async()=>{
+ const h=fixture({request:async()=>({ok:false,status:503,json:async()=>({})}),loadHostedWeights:()=>assert.fail('hosted weights are for a server that says it has none')});
+ await assert.rejects(h.operation.prepare({}),/configuration HTTP 503/);
+});
+test('Stop reaches weight reads that have to go to the network',async()=>{
+ const stop=new AbortController(),seen=[];const pack={manifest:{pipelineType:'512'},manifestSha256:'hosted',download:async()=>{},fetchTensor:async(name,options)=>{seen.push(options?.signal);return pixels;}};
+ const h=fixture({request:async()=>({ok:true,json:async()=>({})}),loadHostedWeights:async({signal})=>{assert.equal(signal,stop.signal);return pack;}});
+ await h.operation.run({pixels,signal:stop.signal});await h.calls.find(x=>x[0]==='run')[1].fetchTensor('a');assert.deepEqual(seen,[stop.signal]);
 });

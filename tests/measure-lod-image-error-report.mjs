@@ -21,7 +21,7 @@ const standIn = () => new Promise(resolve => {
 });
 // What the page returns for a complete measurement: the 26 view directions, each with consistent
 // sample accounting (512x512 views: 1000 reference pixels, 900 shared, 50 on another surface).
-import {viewDirections} from '../lod-image-compare.mjs';
+import {viewDirections} from '../src/lod-image-compare.mjs';
 const stat = count => ({max: count ? 0.1 : 0, p95: count ? 0.05 : 0, mean: count ? 0.01 : 0, count});
 const n = 512 * 512;
 const viewAt = d => ({direction: d.map(x => +x.toFixed(4)), referenceCoverage: 1000 / n, silhouetteMismatch: 120 / 1020, differentSurface: 50 / 900,

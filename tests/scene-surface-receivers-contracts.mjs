@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {surfaceReceiverLayout,interpolateReceiverValues,validateReceiverSpacing} from '../scene-surface-receivers.mjs';
+import {surfaceReceiverLayout,interpolateReceiverValues,validateReceiverSpacing} from '../src/scene-surface-receivers.mjs';
 function grid(n=16,z=0){const vertices=[],triangles=[];
  for(let y=0;y<=n;y++)for(let x=0;x<=n;x++)vertices.push({position:[x/n,y/n,z],normal:[0,0,1],twoSided:true});
  for(let y=0;y<n;y++)for(let x=0;x<n;x++){const a=x+(n+1)*y,b=a+1,c=a+n+1,d=c+1;triangles.push(a,b,c,b,d,c);}

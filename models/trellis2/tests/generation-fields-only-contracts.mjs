@@ -10,7 +10,7 @@ const manifest=new TextEncoder().encode(JSON.stringify(m)),sha=Buffer.from(await
 let assets=0,devices=0,profileOptions;
 const device={createBuffer(d){return{size:d.size,destroy(){}};},destroy(){},pushErrorScope(){},async popErrorScope(){return null;},
   addEventListener(){},lost:new Promise(()=>{})},
-  adapter={info:{vendor:'apple',architecture:'metal-3',isFallbackAdapter:false},
+  adapter={info:{vendor:'apple',architecture:'metal-3',isFallbackAdapter:false},features:new Set(),
     limits:{maxStorageBufferBindingSize:4294967292,maxBufferSize:4294967292,maxComputeWorkgroupsPerDimension:65535},
     async requestDevice(){devices++;return device;}};
 Object.defineProperty(globalThis,'navigator',{configurable:true,value:{gpu:{async requestAdapter(){return adapter;}}}});
@@ -57,6 +57,14 @@ assert.equal(fields.status,'succeeded','explicit fields-only execution must bypa
 assert.equal(assets,0);assert.equal(fields.assetMode,'retained-fields-only');assert.equal(fields.assetArtifact,undefined);
 assert.equal(Object.keys(fields.outputs).length,16);assert.ok(profileOptions.requiredStages.includes('decoder-sparse-conv'));
 assert.match(fields.handoff,/fields/);assert.doesNotMatch(fields.handoff,/become retained PBR GLB/);
+adapter.info.vendor='nvidia';
+const experimental=await runGenerationWitness(sha,{assetMode:'retained-fields-only',hardwarePolicy:'experimental-native-webgpu'});
+assert.equal(experimental.status,'succeeded',experimental.error?.message);
+assert.equal(experimental.hardware.policy,'experimental-native-webgpu');
+assert.equal(experimental.hardware.supportStatus,'experimental');
+const refused=await runGenerationWitness(sha,{assetMode:'retained-fields-only'});
+assert.equal(refused.status,'failed');assert.match(refused.error.message,/native Apple/);
+adapter.info.vendor='apple';
 const ordinary=await runGenerationWitness(sha);assert.equal(ordinary.status,'failed');
 assert.equal(ordinary.error.message,'intentional raw-asset sentinel');assert.equal(assets,1);
 const before=devices,bad=await runGenerationWitness(sha,{assetMode:'unknown'});

@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
-const css = readFileSync(new URL('../authoring-workspace.css', import.meta.url), 'utf8');
+const css = readFileSync(new URL('../src/authoring-workspace.css', import.meta.url), 'utf8');
 const rules = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map(([, selector, body]) => ({ selectors: selector.split(',').map(s => s.trim()), body }));
 const navigation = rules.filter(rule => rule.selectors.includes('.flame-inspector-navigation')).map(rule => rule.body).join(';');
 assert.match(navigation, /position:\s*sticky/, 'the flame navigation sticks to the top of the scrolling inspector');

@@ -3,8 +3,8 @@
 import test from 'node:test';import assert from 'node:assert/strict';
 import fs from 'node:fs';import path from 'node:path';import {fileURLToPath} from 'node:url';
 import {createHash} from 'node:crypto';
-import {createTrellisPageAuthoringGeneration} from '../authoring-trellis-page.mjs';
-import {createTrellisAuthoringPersistence} from '../authoring-trellis-persistence.mjs';
+import {createTrellisPageAuthoringGeneration} from '../src/authoring-trellis-page.mjs';
+import {createTrellisAuthoringPersistence} from '../src/authoring-trellis-persistence.mjs';
 
 const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
 const html=fs.readFileSync(path.join(root,'index.html'),'utf8');
@@ -21,7 +21,7 @@ const pagePersist=({loadModule,window})=>{let stored=0,heroSha;
     return {ok:true,json:async()=>({result})};
   };
   const create=options=>createTrellisAuthoringPersistence({...options,request,
-    loadModule:specifier=>specifier==='./trellis-reconstruction.mjs'?import('../trellis-reconstruction.mjs'):loadModule(specifier)});
+    loadModule:specifier=>specifier==='./trellis-reconstruction.mjs'?import('../src/trellis-reconstruction.mjs'):loadModule(specifier)});
   const persist=new Function('createTrellisAuthoringPersistence','window','setInfo','console',`${source};return persistTrellisPageRun;`)(create,window,()=>{},{warn(){}});
   return {persist,stored:()=>stored,heroSha:()=>heroSha};};
 const settle=()=>new Promise(r=>setTimeout(r,0));

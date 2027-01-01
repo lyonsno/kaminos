@@ -7,7 +7,7 @@ import {createHash} from 'node:crypto';
 const hex = a => createHash('sha256').update(new Uint8Array(a.buffer, a.byteOffset, a.byteLength)).digest('hex');
 
 test('the generation-level module runs in a page: no Node-only imports or globals', () => {
-  const source = fs.readFileSync(new URL('../lod-generation-levels.mjs', import.meta.url), 'utf8');
+  const source = fs.readFileSync(new URL('../src/lod-generation-levels.mjs', import.meta.url), 'utf8');
   assert.doesNotMatch(source, /from ['"]node:|require\(|\bprocess\.|\bBuffer\b|import\(['"]node:/);
 });
 
@@ -28,7 +28,7 @@ function heroGLB() {
 
 test('from an in-memory decode and fields to published, registered levels through the given fetch', async () => {
   const THREE = await import('three'), {MeshBVH} = await import('three-mesh-bvh');
-  const {prepareGenerationLevels} = await import('../lod-generation-levels.mjs');
+  const {prepareGenerationLevels} = await import('../src/lod-generation-levels.mjs');
   const {finishTrellisMesh} = await import('../models/trellis2/trellis-material.js');
   const {createWasmXatlasUnwrapper} = await import('../models/trellis2/wasm-xatlas.js');
   const {NodeTrellisUVWorker} = await import('../models/trellis2/node-uv-worker.mjs');
@@ -61,7 +61,7 @@ test('from an in-memory decode and fields to published, registered levels throug
 });
 
 test('a failure leaves the report at its phase with the error, and nothing is stored', async () => {
-  const THREE = await import('three'), {MeshBVH} = await import('three-mesh-bvh'), {prepareGenerationLevels} = await import('../lod-generation-levels.mjs');
+  const THREE = await import('three'), {MeshBVH} = await import('three-mesh-bvh'), {prepareGenerationLevels} = await import('../src/lod-generation-levels.mjs');
   const calls = [], fetch = async (url, init = {}) => { calls.push(`${init.method || 'GET'} ${url.split('?')[0]}`);
     return new Response(JSON.stringify({levels: [{sha256: 'b'.repeat(64), faces: 200, route: 'closed-remesh+projection+trellis-simplify'}]}), {headers: {'Content-Type': 'application/json'}}); };
   const report = await prepareGenerationLevels({textureLevels: false,decode: {vertices: new Float32Array(9), triangles: new Uint32Array([0, 1, 2])}, materialFields: {}, source: 'a'.repeat(64),
@@ -72,7 +72,7 @@ test('a failure leaves the report at its phase with the error, and nothing is st
 
 // Review M1/N1/N2: publication counts only with receipts that name what was stored and registered.
 async function publishWith({ingest, register, targets = [200], existingLevels = [], completeMissing = false, replace = false}) {
-  const THREE = await import('three'), {MeshBVH} = await import('three-mesh-bvh'), {prepareGenerationLevels} = await import('../lod-generation-levels.mjs');
+  const THREE = await import('three'), {MeshBVH} = await import('three-mesh-bvh'), {prepareGenerationLevels} = await import('../src/lod-generation-levels.mjs');
   const {finishTrellisMesh} = await import('../models/trellis2/trellis-material.js');
   const {createWasmXatlasUnwrapper} = await import('../models/trellis2/wasm-xatlas.js');
   const {NodeTrellisUVWorker} = await import('../models/trellis2/node-uv-worker.mjs');
@@ -161,7 +161,7 @@ test('confirmation review: a registration response whose body cannot be read kee
 
 // Surfels-only runs (no finished mesh): levels keyed to the surfel asset's sha, referenced to the raw decode.
 test('raw-decode reference: no hero, error and normal maps from the decode, registered under the given source', async () => {
-  const THREE = await import('three'), {MeshBVH} = await import('three-mesh-bvh'), {prepareGenerationLevels} = await import('../lod-generation-levels.mjs');
+  const THREE = await import('three'), {MeshBVH} = await import('three-mesh-bvh'), {prepareGenerationLevels} = await import('../src/lod-generation-levels.mjs');
   const {finishTrellisMesh} = await import('../models/trellis2/trellis-material.js');
   const {createWasmXatlasUnwrapper} = await import('../models/trellis2/wasm-xatlas.js');
   const {NodeTrellisUVWorker} = await import('../models/trellis2/node-uv-worker.mjs');
@@ -188,7 +188,7 @@ test('raw-decode reference: no hero, error and normal maps from the decode, regi
 });
 
 test('raw-decode reference refuses a hero, and an unknown reference is refused', async () => {
-  const THREE = await import('three'), {MeshBVH} = await import('three-mesh-bvh'), {prepareGenerationLevels} = await import('../lod-generation-levels.mjs');
+  const THREE = await import('three'), {MeshBVH} = await import('three-mesh-bvh'), {prepareGenerationLevels} = await import('../src/lod-generation-levels.mjs');
   const base = {decode: {vertices: new Float32Array(9), triangles: new Uint32Array([0, 1, 2])}, materialFields: {}, source: 'c'.repeat(64), THREE, MeshBVH, finish: () => {}, targets: [200],
     fetch: async () => { throw Error('no request expected'); }};
   const withHero = await prepareGenerationLevels({textureLevels: false,...base, reference: 'raw-decode', heroGLB: heroGLB()});
@@ -198,7 +198,7 @@ test('raw-decode reference refuses a hero, and an unknown reference is refused',
 });
 
 test('the module declares the references it accepts, and that declaration is what it checks', async () => {
-  const mod = await import('../lod-generation-levels.mjs');
+  const mod = await import('../src/lod-generation-levels.mjs');
   assert.deepEqual(mod.GENERATION_LEVEL_REFERENCES, ['hero', 'raw-decode']);
   assert.ok(Object.isFrozen(mod.GENERATION_LEVEL_REFERENCES));
   const THREE = await import('three'), {MeshBVH} = await import('three-mesh-bvh');
@@ -209,8 +209,8 @@ test('the module declares the references it accepts, and that declaration is wha
 
 test('surfelFactors builds, measures and registers merged surfel levels with hero normals under SURFEL_TIER_ROUTE', async () => {
   const THREE = await import('three'), {MeshBVH} = await import('three-mesh-bvh');
-  const {prepareGenerationLevels, SURFEL_TIER_ROUTE} = await import('../lod-generation-levels.mjs');
-  const {readSurfelGLBExtension} = await import('../trellis-surfels.mjs');
+  const {prepareGenerationLevels, SURFEL_TIER_ROUTE} = await import('../src/lod-generation-levels.mjs');
+  const {readSurfelGLBExtension} = await import('../src/trellis-surfels.mjs');
   assert.equal(SURFEL_TIER_ROUTE, 'trellis-surfels+hero-normals');
   // A sheet across a 32-grid at z=16, matching a hero mesh at the same world bounds.
   const resolution = 32, coords = [[2,2,16],[29,2,16],[2,29,16],[29,29,16]];
@@ -281,13 +281,13 @@ test('surfelFactors builds, measures and registers merged surfel levels with her
 
 test('arbitrary GLB (no decode or materialFields): remeshes, bakes PBR textures + gated normal map from the source GLB in its world frame', async () => {
   const THREE = await import('three'), {MeshBVH} = await import('three-mesh-bvh');
-  const {prepareGenerationLevels} = await import('../lod-generation-levels.mjs');
+  const {prepareGenerationLevels} = await import('../src/lod-generation-levels.mjs');
   const {finishTrellisMesh, encodeTrellisTexturePNG} = await import('../models/trellis2/trellis-material.js');
   const {createWasmXatlasUnwrapper} = await import('../models/trellis2/wasm-xatlas.js');
   const {NodeTrellisUVWorker} = await import('../models/trellis2/node-uv-worker.mjs');
-  const {decodePNGBytes} = await import('../lod-mesh-bake.mjs');
+  const {decodePNGBytes} = await import('../src/lod-mesh-bake.mjs');
 
-  const bakeMod = fs.readFileSync(new URL('../lod-mesh-bake.mjs', import.meta.url), 'utf8');
+  const bakeMod = fs.readFileSync(new URL('../src/lod-mesh-bake.mjs', import.meta.url), 'utf8');
   assert.doesNotMatch(bakeMod, /from ['"]node:|require\(|\bprocess\.|\bBuffer\b|import\(['"]node:/);
 
   // Build an arbitrary GLB with identity node matrix (not TRELLIS -90 deg X), embedded 32x32 PNG baseColor and metallicRoughness textures, UV0 and vertex normals.
@@ -358,7 +358,7 @@ test('arbitrary GLB (no decode or materialFields): remeshes, bakes PBR textures 
   assert.deepEqual([...bakedMR.rgba.subarray(0, 4)], [0, 140, 60, 255]);
 
   // Review M1: linear baseColorFactor and COLOR_0 vertex colors must be multiplied in linear light and encoded to sRGB
-  const {readGLBLocalSurfaceAndMaterials, createGLBMeshMaterialBaker} = await import('../lod-mesh-bake.mjs');
+  const {readGLBLocalSurfaceAndMaterials, createGLBMeshMaterialBaker} = await import('../src/lod-mesh-bake.mjs');
   const col = new Float32Array([0.5, 1.0, 0.25, 1, 0.5, 1.0, 0.25, 1, 0.5, 1.0, 0.25, 1, 0.5, 1.0, 0.25, 1]);
   const colChunks = [pos, nrm, uv, idx, col].map(pad4);
   const colBin = new Uint8Array(colChunks.reduce((s, c) => s + c.padded.length, 0));

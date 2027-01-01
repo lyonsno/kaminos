@@ -3,7 +3,7 @@ import {createGpuSkinDeformer} from '../creature-motion/gpu-skin-deformer.mjs';
 import {createGpuFleshVolume} from './gpu-volume.mjs';
 import {prepareSmoothFleshEmbedding} from './embedding.mjs';
 import {addFleshOffsets,torsoNodeWeights,prepareMovementSupports} from './torso.mjs';
-import {skinTransport,transportDualQuaternions} from '../../hindquarter-live-core.mjs';
+import {skinTransport,transportDualQuaternions} from '../../src/hindquarter-live-core.mjs';
 import {prepareGpuPhysicalEmbedding} from '../creature-motion/gpu-skin-data.mjs';
 
 const smoothEmbeddings=new WeakMap();

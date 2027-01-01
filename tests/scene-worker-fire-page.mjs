@@ -1,7 +1,7 @@
 // kaminos-test: node
 import test from 'node:test';
 import assert from 'node:assert/strict';
-const module=await import('../scene-worker-fire-page.mjs').catch(error=>{if(error.code!=='ERR_MODULE_NOT_FOUND'||error.url!==new URL('../scene-worker-fire-page.mjs',import.meta.url).href)throw error;return {};});
+const module=await import('../src/scene-worker-fire-page.mjs').catch(error=>{if(error.code!=='ERR_MODULE_NOT_FOUND'||error.url!==new URL('../src/scene-worker-fire-page.mjs',import.meta.url).href)throw error;return {};});
 class Element {
  constructor(tag='div'){this.tagName=tag.toUpperCase();this.dataset={};this.children=[];this.listeners={};this.hidden=false;this.value='';this.type='';this.min='';this.max='';this.step='';this.style={};this.attributes={};}
  appendChild(child){this.append(child);return child;}
@@ -92,7 +92,7 @@ test('a pending edit cannot leave a newly selected domain waiting for another UI
  assert.equal(f.calls.at(-1).name,'fire.inspect');assert.equal(f.calls.at(-1).input.id,'flame-field');assert.equal(f.field('volume-physical-exposure').value,'1');f.owner.dispose();
 });
 test('page editor mounts the fire panel and read-only inspection does not count as a pending edit',async()=>{
- const {mountSceneWorkerEditor}=await import('../scene-worker-editor-page.mjs');
+ const {mountSceneWorkerEditor}=await import('../src/scene-worker-editor-page.mjs');
  const f=fixture(),root=f.root,section=f.section,nodes=new Map([['selected-flame-fields',root],['selected-flame-properties',section],['transform-inspector-name',new Element()],['transform-inspector-id',new Element()]]);f.owner.dispose();
  const document={defaultView:{addEventListener(){},removeEventListener(){}},activeElement:null,addEventListener(){},removeEventListener(){},querySelectorAll:()=>[],createElement:tag=>Object.assign(new Element(tag),{ownerDocument:document}),getElementById:id=>nodes.get(id)??f.sources.get(id)??null};
  const window={addEventListener(){},removeEventListener(){},history:{state:null,replaceState(){}}};
@@ -119,7 +119,7 @@ test('emitter radius above the legacy slider maximum stays editable',async()=>{
  f.owner.dispose();
 });
 test('worker outliner keeps disclosure and label together in the ordinary compact leading cell',async()=>{
- const {mountSceneWorkerEditor}=await import('../scene-worker-editor-page.mjs');
+ const {mountSceneWorkerEditor}=await import('../src/scene-worker-editor-page.mjs');
  const list=new Element(),empty=new Element(),nodes=new Map([['scene-object-list',list],['transform-inspector-empty',empty]]);
  const ui={objects:[{id:'source',type:'flame-emitter'}],fields:[{id:'flame-field',label:'Fire & smoke'}],selection:{ids:[],activeId:null}};
  const document={activeElement:null,createElement:tag=>new Element(tag),querySelectorAll:()=>[],getElementById:id=>nodes.get(id)??null};
@@ -129,7 +129,7 @@ test('worker outliner keeps disclosure and label together in the ordinary compac
  let stopped=false;toggle.onclick({stopPropagation(){stopped=true;}});assert.equal(stopped,true);const collapsed=list.children.find(node=>node.dataset.sceneWorkerItemId==='flame-field').children[0].children[0];assert.equal(collapsed.attributes['aria-expanded'],'false');assert.equal(list.children.some(node=>node.dataset.sceneWorkerItemId==='source'),false);editor.dispose();
 });
 test('a single valid flame field suppresses the irrelevant empty transform prompt',async()=>{
- const {mountSceneWorkerEditor}=await import('../scene-worker-editor-page.mjs');const empty=new Element();
+ const {mountSceneWorkerEditor}=await import('../src/scene-worker-editor-page.mjs');const empty=new Element();
  let ui={objects:[],fields:[{id:'flame-field'}],selection:{ids:['flame-field'],activeId:'flame-field'}};
  const editor=mountSceneWorkerEditor({document:{getElementById:id=>id==='transform-inspector-empty'?empty:null,querySelectorAll:()=>[]},window:{addEventListener(){},removeEventListener(){}},page:{request:()=>({completion:Promise.resolve({output:{}})})},readCamera:()=>({}),readUi:()=>ui});
  editor.render(ui);assert.equal(empty.hidden,true);
@@ -165,8 +165,8 @@ test('fire field inspector selects the requested emitter for placement, includin
 
 test('source actions respect the worker assembly boundary and reach a placeable ordinary source',async()=>{
  const THREE=await import('../lib/three.webgpu.js');
- const {createWorkingScene}=await import('../working-scene.mjs');
- const {createSceneWorkerAuthoring}=await import('../scene-worker-authoring.mjs');
+ const {createWorkingScene}=await import('../src/working-scene.mjs');
+ const {createSceneWorkerAuthoring}=await import('../src/scene-worker-authoring.mjs');
  const scene=createWorkingScene();
  for(const id of ['loose','outlet'])scene.put({id,type:'flame-emitter',label:id,object:new THREE.Group()});
  scene.setGroups([{id:'burner',label:'Burner',objectIds:['outlet'],assembly:{kind:'burner',roles:{outlet:'outlet'}}}]);

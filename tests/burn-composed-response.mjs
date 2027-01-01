@@ -1,5 +1,5 @@
 // kaminos-test: node
-import test from 'node:test';import assert from 'node:assert/strict';import * as THREE from '../lib/three.webgpu.js';import {createBurnMaterial,BURN_SURFACE_WGSL} from '../burn-table-material.mjs';
+import test from 'node:test';import assert from 'node:assert/strict';import * as THREE from '../lib/three.webgpu.js';import {createBurnMaterial,BURN_SURFACE_WGSL} from '../src/burn-table-material.mjs';
 test('every resident burn composes scorch/crust reflection with temperature-owned emission',()=>{
  const original=new THREE.MeshStandardMaterial({color:'#b8b2a8'}),state=THREE.TSL.vec4(.8,.7,.5,1),presence=state.w;
  for(const legacy of ['crust','incineration']){

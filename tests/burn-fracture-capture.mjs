@@ -5,7 +5,7 @@ import vm from 'node:vm';
 import * as THREE from '../lib/three.core.js';
 
 const page=readFileSync(new URL('../index.html',import.meta.url),'utf8');
-const body=readFileSync(new URL('../scene-burn-body.mjs',import.meta.url),'utf8');
+const body=readFileSync(new URL('../src/scene-burn-body.mjs',import.meta.url),'utf8');
 const a=body.indexOf('    // Detached fragments remain'),b=body.indexOf('    structure=createSceneBurnStructure',a);
 assert.ok(a>=0&&b>a);
 const scene=new THREE.Scene(),root=new THREE.Group(),physical=new THREE.Mesh(),overlay=new THREE.Object3D();

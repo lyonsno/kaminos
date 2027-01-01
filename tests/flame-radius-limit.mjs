@@ -1,10 +1,10 @@
 // kaminos-test: node
-import {GRID_TUNING_FIELDS} from '../volume-grid-tuning.mjs';
-import {readAdaptiveMaterialControls} from '../volume-adaptive-material-controls.mjs';
+import {GRID_TUNING_FIELDS} from '../src/volume-grid-tuning.mjs';
+import {readAdaptiveMaterialControls} from '../src/volume-adaptive-material-controls.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {immersedControlsForFlamePose,immersedRadiusClamp,immersedRadiusBounds,defaultFlameEmitterPose} from '../scene-flame-emitter.mjs';
-import {resolveImmersedSourceConfig} from '../volume-core.js';
+import {immersedControlsForFlamePose,immersedRadiusClamp,immersedRadiusBounds,defaultFlameEmitterPose} from '../src/scene-flame-emitter.mjs';
+import {resolveImmersedSourceConfig} from '../src/volume-core.js';
 import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
 test('pose scaling preserves radii on both sides of the former upper bound',()=>{

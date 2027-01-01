@@ -1,7 +1,7 @@
 // kaminos-test: node
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createDeferredSurfaceSplats} from '../deferred-surface-splats.mjs';
+import {createDeferredSurfaceSplats} from '../src/deferred-surface-splats.mjs';
 test('coverage reconstruction keeps material transmission separate and resolves once per surface layer',()=>{
  const data=new Float32Array([0,0,0,0,0,1,1,.5,0,.2,.3,1, 0,0,-.1,0,0,1,1,.5,0,.2,.3,.2]);
  const footprint=new Float32Array([1,0,0,.01,0,1,0,.01, 1,0,0,.01,0,1,0,.01]);

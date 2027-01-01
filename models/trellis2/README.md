@@ -26,32 +26,63 @@ Materials include color, roughness and metallic textures.
 - **Stage-by-stage loading:** load and release each model's weights as the
   pipeline progresses instead of keeping all models in GPU memory together.
 
-TRELLIS generation runs on WebGPU. Image preparation and mesh finishing use
-local Python and worker tools.
+Everything runs in the browser, from the picture to the finished mesh.
 
-## Using the port
+## Try it
 
-This is currently a **developer port**, provided as JavaScript adapters and
-local command-line tools. The command-line workflow starts with a prepared
-weight package; a direct installer for the original model checkpoints is not
-included yet.
+**[Open the page](https://lyonsno.github.io/kaminos/inference-kit/trellis2/)**, drop in
+a picture of one object, and download the GLB. There is nothing to install and no
+account to make. Your picture stays on your computer.
 
-Start with the [developer setup and generation guide](developer-guide.md).
-It explains the required files, dependencies and commands for taking an image
-through to a GLB. The current command-line workflow uses Apple Silicon macOS
-and an independent Chrome for Testing browser.
+- **The first run downloads 11 GB** and keeps it in your browser. Later runs start at once.
+- **A run takes 20 to 35 minutes** on an M4 Max (21, 27 and 35 minutes in three runs of the helmet sample). You can pause or stop it.
+- **You need** desktop Chrome or Edge and a GPU with `shader-f16`. It is developed on
+  high-memory Apple Silicon Macs; the helmet sample peaked at about 10 GB across the browser's
+  processes. Other GPUs are untested, so
+  [tell us](https://github.com/lyonsno/kaminos/issues) how yours does.
 
-For application integration, the two main entrypoints are:
+## Use it in your app
 
-- [`createTrellisImageGenerationAdapter`](trellis-generation.js): run the
-  complete model through an inference-kit route.
-- [`createTrellisSharedHost`](shared-host.js): connect generation to Kaminos'
-  existing GPU device and renderer.
+```js
+import { createTrellisApp } from './models/trellis2/trellis-app.js';
 
-The model code lives in this directory. Installing
-`@kaminos/webgpu-inference-kit` installs the reusable runtime, not the TRELLIS
-weights or these model tools. Integration with Kaminos' normal Generate panel
-is in development.
+const trellis = await createTrellisApp();
+const { glb } = await trellis.generate({
+  image: file,                      // a File or Blob: PNG, JPEG, WebP or AVIF
+  onPhase: event => {
+    if (event.phase === 'weight-download') console.log(event.doneBytes, 'of', event.totalBytes);
+    else console.log(event.phase);
+  },
+});
+// glb is an ArrayBuffer. Keep the app for more images, then release it:
+await trellis.destroy();
+```
+
+That one call downloads the weights if the browser does not have them, removes the
+background, generates, and finishes the mesh and textures. The code is plain browser
+modules: serve a Kaminos checkout over HTTPS or localhost and import the file. There
+is no npm package yet.
+
+| To | Use |
+| --- | --- |
+| Download before the first image | `await trellis.load({ onProgress })` |
+| Ask whether the weights are stored | `await trellis.weightStatus()` |
+| Delete them | `await trellis.clearWeights()` |
+| Pause, resume or stop | `trellis.pause()`, `trellis.resume()`, `trellis.stop()`, or pass `signal` |
+| Choose mesh and texture size | `generate({ image, targetFaces: 100000, textureSize: 2048 })` |
+| Show the rough shape early | `generate({ image, onPreview })` |
+| Share your renderer's GPU device | `createTrellisApp({ session, foreground })` |
+| Serve the weights yourself | copy [the package](https://huggingface.co/BasinShapers/trellis2-webgpu), then `createTrellisApp({ weights: { ...TRELLIS_HOSTED_WEIGHTS, baseUrl } })`; both come from `trellis-app.js` |
+
+The [page's own source](trellis-demo.js) is a complete example.
+
+## Use it in Kaminos
+
+Run `python3 serve.py 8095`, open Generate and choose TRELLIS 2. Without a local
+checkpoint package, Kaminos downloads the same published weights on the first run.
+
+Preparing your own checkpoints, the 1024 profile, and lower-level access are in the
+[developer guide](developer-guide.md).
 
 ## Choosing an input and output size
 
@@ -59,13 +90,15 @@ Use a clear view of one object, with its whole outline visible. Background
 preparation happens before the model sees the image; mesh cleanup is for the
 generated surface, not for removing a photographed background.
 
-Start with the 512 profile and eight sampling steps. The 1024 profile adds a
-second shape-generation pass for more detail and takes longer. The finishing
-command lets you choose the target triangle count independently of generation.
+The published weights are the 512 profile with eight sampling steps. The 1024 profile adds a
+second shape-generation pass for more detail, takes longer, and needs
+[your own checkpoint package](developer-guide.md). The ordinary Generate route targets 200,000 faces. Retained-output developer
+finishing tools can choose another target without rerunning the model.
 These profile sizes describe the model's 3D grid, not the texture dimensions;
-the finishing tools bake 1K textures.
+the ordinary route bakes 1K textures.
 
-This version uses float32 model weights and is developed on high-memory Apple
+This version uses a float32 weight interface with lossless BF16/F16 storage
+where applicable, and is developed on high-memory Apple
 Silicon Macs. Support for 16–18 GB machines is being worked on. See the
 [developer guide](developer-guide.md#memory-and-performance) for current memory
 measurements and performance considerations.
@@ -74,4 +107,4 @@ measurements and performance considerations.
 
 - [Microsoft TRELLIS 2](https://github.com/microsoft/TRELLIS.2) — the original model.
 - [Meta DINOv3](https://huggingface.co/facebook/dinov3-vitl16-pretrain-lvd1689m) — the image encoder.
-- [TRELLIS2MLX](https://github.com/lyonsno/trellis2mlx) — the Apple Silicon MLX port whose image-preparation and mesh-cleanup utilities this workflow uses.
+- [TRELLIS2MLX](https://github.com/lyonsno/trellis2mlx) — the Apple Silicon MLX port supplying setup tables and numerical-reference tools.

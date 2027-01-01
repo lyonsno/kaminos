@@ -3,7 +3,7 @@
 // own coarse surfels. Pass policy is the GI renderer's; this only resolves, loads and places.
 import test from 'node:test';import assert from 'node:assert/strict';import fs from 'node:fs';import {createHash} from 'node:crypto';
 import * as THREE from '../lib/three.core.js';
-import {createGiProxyRegistry} from '../scene-gi-proxies.mjs';
+import {createGiProxyRegistry} from '../src/scene-gi-proxies.mjs';
 
 const HERO='a'.repeat(64),SURF='b'.repeat(64);
 const tierBytes=faces=>new TextEncoder().encode(`tier-${faces}`).buffer;
@@ -142,11 +142,11 @@ test('GI-PROXY-01: clearing the registry (a cleared or reopened scene) disposes 
 test('GI-PROXY-01: the page clears the registry when it clears a scene, and releases a removed object',async()=>{
   const fs=await import('node:fs'),html=fs.readFileSync(new URL('../index.html',import.meta.url),'utf8');
   const body=name=>{const a=html.indexOf(`function ${name}(`);let depth=0,i=html.indexOf(") {",a)+2;for(;i<html.length;i++){if(html[i]==='{')depth++;else if(html[i]==='}'&&--depth===0)break;}return html.slice(a,i);};
-  const {createWorkingScene}=await import('../working-scene.mjs'),{createSceneLifecycle}=await import('../scene-lifecycle.mjs'),vm=await import('node:vm');
+  const {createWorkingScene}=await import('../src/working-scene.mjs'),{createSceneLifecycle}=await import('../src/scene-lifecycle.mjs'),vm=await import('node:vm');
   const {registry}=world(),{root}=sceneObject(heroSource);await registry.attach(root);let disposed=0;
   registry.get(root).proxyRoot.traverse(node=>node.geometry?.addEventListener('dispose',()=>disposed++));
   const h=vm.createContext({authoredFireUnits:new Map(),createSceneLifecycle,prepareSavedSceneAssets:async()=>null,workingScene:createWorkingScene(),scene:{remove(){}},disposeObjectTree(){},setSceneObjectMounted(){},restoreLoadedSceneRecord(){},setSceneGroupsFromRecords(){},setSceneSelection(){},setActiveSceneObject(){},setActiveSceneGroup(){},
-    volumePrototype:null,setVolumePrimitivesState(){},VOLUME_PRIMITIVE_SCHEMA:"kaminos.volume-primitives.v0",clearSceneEditingState(){},clearSceneTransient(){},projectClearedScene(){},sceneGiProxies:registry,waterFeature:{clear(){}},authoredAsh:new Map(),retireSceneFlame:async()=>{},flameFeature:{clear:async()=>{}},setInfo(){},sceneSpotLights:new Map()});
+    volumePrototype:null,setActiveSceneComposition:value=>{h.activeSceneComposition=value;},setVolumePrimitivesState(){},VOLUME_PRIMITIVE_SCHEMA:"kaminos.volume-primitives.v0",clearSceneEditingState(){},clearSceneTransient(){},projectClearedScene(){},sceneGiProxies:registry,waterFeature:{clear(){}},authoredAsh:new Map(),retireSceneFlame:async()=>{},flameFeature:{clear:async()=>{}},setInfo(){},sceneSpotLights:new Map()});
   const extract=name=>{const a=html.indexOf('function '+name+'('),b=html.indexOf('\n}',a)+2;assert.ok(a>=0&&b>a);return html.slice(a,b);};
   vm.runInContext(extract('createPageSceneLifecycle')+'\n'+extract('clearSceneDomains'),h);
   h.sceneLifecycle=h.createPageSceneLifecycle();

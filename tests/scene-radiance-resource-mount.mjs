@@ -1,12 +1,12 @@
 // kaminos-test: node
 import test from 'node:test';import assert from 'node:assert/strict';
-import {resolveFlameLightingRoute} from '../scene-authoring.mjs';
-const m=await import('../scene-radiance-resource-mount.mjs').catch(error=>{if(error.code!=='ERR_MODULE_NOT_FOUND')throw error;return {};});
+import {resolveFlameLightingRoute} from '../src/scene-authoring.mjs';
+const m=await import('../src/scene-radiance-resource-mount.mjs').catch(error=>{if(error.code!=='ERR_MODULE_NOT_FOUND')throw error;return {};});
 const api=()=>{assert.equal(typeof m.mountSceneRadianceResources,'function','default hybrid radiance must mount from worker-local resources and source state');return m.mountSceneRadianceResources;};
 function fixture(params){
  const calls=[],lighting={kind:'actual module mount result'},device={},renderer={},scene={},prototype={},surfaceLighting={},rebuild={hold(){},prepare(){}};
  let records=[{id:'first'}],controls={density:1};
- const options={params,device,renderer,scene,prototype,surfaceLighting,rebuild,shadowSettings:{shadowResolution:12,pointCount:4},
+ const options={params,giProxies:{get(){}},device,renderer,scene,prototype,surfaceLighting,rebuild,shadowSettings:{shadowResolution:12,pointCount:4},
   readSourceRecords:()=>records,readControls:()=>controls,getSourceGuide:()=>({position:[1,2,3],radius:.1}),onStatus:()=>{},
   loadModule:async route=>{calls.push(['module',route]);return {
    mountDistributedSceneRadiance:input=>{calls.push(['distributed',input]);return lighting;},
@@ -18,7 +18,7 @@ function fixture(params){
 test('normalized default fire route mounts the actual hybrid surface/smoke provider',async()=>{
  const f=fixture(resolveFlameLightingRoute('volume_light_field=1')),r=await api()(f.options);
  assert.equal(r,f.lighting);assert.equal(f.calls[0][1],'hybrid');const input=f.calls[1][1];
- for(const key of ['device','renderer','scene','prototype','surfaceLighting','rebuild','getSourceGuide','onStatus'])assert.equal(input[key],f.options[key],key);
+ for(const key of ['device','renderer','scene','prototype','surfaceLighting','giProxies','rebuild','getSourceGuide','onStatus'])assert.equal(input[key],f.options[key],key);
  assert.equal(input.shadowResolution,12);assert.equal(input.smokeRefinement,1);
  const rows=[{id:'replacement'}],controls={density:2};f.setSource(rows,controls);
  assert.equal(input.getSourceRegions('transform','domain'),rows);

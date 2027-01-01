@@ -1,6 +1,6 @@
 // kaminos-test: node
 import test from 'node:test';import assert from 'node:assert/strict';
-const module=await import('../scene-display-graph.mjs').catch(error=>{if(error.code!=='ERR_MODULE_NOT_FOUND')throw error;return {};});
+const module=await import('../src/scene-display-graph.mjs').catch(error=>{if(error.code!=='ERR_MODULE_NOT_FOUND')throw error;return {};});
 const api=()=>{assert.equal(typeof module.createSceneDisplayGraph,'function','ordinary display graph must construct with worker-local scene resources');assert.equal(typeof module.prepareSceneEmissionSource,'function');return module;};
 function fixture(){
  const calls=[],THREE={TSL:{output:{kind:'output'},emissive:{kind:'emissive'},mrt:nodes=>({outputNodes:nodes})}};

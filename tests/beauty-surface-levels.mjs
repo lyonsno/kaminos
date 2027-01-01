@@ -3,10 +3,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import * as THREE from '../lib/three.core.js';
-import {createGiProxyRegistry} from '../scene-gi-proxies.mjs';
-import {createSceneBeautyLodController} from '../scene-lod-budget.mjs';
-import {prepareLowTiers} from '../mesh-lod-ladder.mjs';
-import {prepareGenerationLevels} from '../lod-generation-levels.mjs';
+import {createGiProxyRegistry} from '../src/scene-gi-proxies.mjs';
+import {createSceneBeautyLodController} from '../src/scene-lod-budget.mjs';
+import {prepareLowTiers} from '../src/mesh-lod-ladder.mjs';
+import {prepareGenerationLevels} from '../src/lod-generation-levels.mjs';
 import {encodeTrellisPbrGLB} from '../models/trellis2/trellis-material.js';
 
 const hero='a'.repeat(64), beauty='b'.repeat(64), shared='c'.repeat(64);

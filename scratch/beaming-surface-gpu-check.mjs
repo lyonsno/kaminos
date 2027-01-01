@@ -11,7 +11,7 @@ export function assertSurfaceGPUFrame(name,actual,expected) {
   return maxError;
 }
 export async function checkSurfaceGPU() {
-  const {surfaceGraph,reconstructSurfaceCPU,createSurfaceReconstruction}=await import('/scene-surface-reconstruction.mjs');
+  const {surfaceGraph,reconstructSurfaceCPU,createSurfaceReconstruction}=await import('/src/scene-surface-reconstruction.mjs');
   const adapter=await navigator.gpu.requestAdapter();
   const device=await adapter.requestDevice();const errors=[];
   device.addEventListener('uncapturederror',e=>errors.push(e.error.message));
@@ -42,7 +42,7 @@ export async function checkSurfaceGPU() {
 
 export async function measureSurfaceGPU({device,graph,front,back,dimensions}) {
   if(!device.features.has('timestamp-query'))return {status:'unsupported',reason:'effective device has no timestamp-query'};
-  const {createSurfaceReconstruction}=await import('/scene-surface-reconstruction.mjs');
+  const {createSurfaceReconstruction}=await import('/src/scene-surface-reconstruction.mjs');
   const textures=[0,1].map(()=>device.createTexture({size:dimensions,format:'rgba32float',usage:GPUTextureUsage.STORAGE_BINDING|GPUTextureUsage.TEXTURE_BINDING|GPUTextureUsage.COPY_DST}));
   const filter=createSurfaceReconstruction(device,{graph,front:textures[0],back:textures[1],dimensions});
   const queries=device.createQuerySet({type:'timestamp',count:2});

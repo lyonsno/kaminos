@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
 const index = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
-const schema = JSON.parse(readFileSync(new URL('../volume-settings-preset-schema-v2.json', import.meta.url), 'utf8'));
+const schema = JSON.parse(readFileSync(new URL('../schemas/volume-settings-preset-schema-v2.json', import.meta.url), 'utf8'));
 const NEW = ['volume-emitter-line-weight', 'volume-emitter-jet-jitter', 'volume-emitter-inlet-turbulence', 'volume-emitter-inlet-turbulence-scale', 'volume-emitter-puff', 'volume-emitter-puff-period'];
 const SNAPSHOT = { 'volume-emitter-line-weight': 'emitterLineWeight', 'volume-emitter-jet-jitter': 'emitterJetJitter', 'volume-emitter-inlet-turbulence': 'emitterInletTurbulence', 'volume-emitter-inlet-turbulence-scale': 'emitterInletTurbulenceScale', 'volume-emitter-puff': 'emitterPuff', 'volume-emitter-puff-period': 'emitterPuffPeriod' };
 
@@ -58,7 +58,7 @@ test('spiral and concentric are gone from the pattern select; retired-from-the-i
   // The layout engine must keep these controls authorable: saved layouts name
   // them and the validator rejects a layout naming a control the page does not
   // author (a 3d73ef32 exclusion made every saved layout fail to load).
-  const layoutEngine = readFileSync(new URL('../volume-cockpit-layout.mjs', import.meta.url), 'utf8');
+  const layoutEngine = readFileSync(new URL('../src/volume-cockpit-layout.mjs', import.meta.url), 'utf8');
   const authorable = layoutEngine.slice(layoutEngine.indexOf('function isAuthorableControl'), layoutEngine.indexOf('\n}\n', layoutEngine.indexOf('function isAuthorableControl')));
   const authorableCode = authorable.split('\n').filter(line => !line.trim().startsWith('//')).join('\n');
   assert.doesNotMatch(authorableCode, /data-volume-ui-retired/, 'retired-from-the-interface rows stay layout-authorable (the exclusion is absent from the code; the comment may name it)');

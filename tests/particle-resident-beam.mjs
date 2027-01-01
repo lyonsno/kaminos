@@ -1,7 +1,7 @@
 // kaminos-test: node
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {residentBeamPlan,residentBeamRefresh,residentBeamFitsFine} from '../particle-resident-beam.mjs';
+import {residentBeamPlan,residentBeamRefresh,residentBeamFitsFine} from '../src/particle-resident-beam.mjs';
 
 test('rotating acquisition sends one centered ray to both histories and revisits all nine slots',()=>{
  const p=residentBeamPlan({width:9,sections:12,stride:3});
@@ -15,7 +15,7 @@ test('rotating acquisition sends one centered ray to both histories and revisits
  assert.throws(()=>residentBeamRefresh(p,-1),/schedule/);
 });
 
-import {createParticleLightSliceView} from '../volume-particle-light-slice-view.mjs';
+import {createParticleLightSliceView} from '../src/volume-particle-light-slice-view.mjs';
 test('native renderer borrows exactly one same-step resident output without assuming resource ownership',()=>{
  const previous=globalThis.GPUBufferUsage;
  globalThis.GPUBufferUsage={STORAGE:128,COPY_DST:8};

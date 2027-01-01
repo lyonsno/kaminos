@@ -1,8 +1,8 @@
 // kaminos-test: node
 import assert from 'node:assert/strict';
 import {installPageSceneDraw} from './helpers/page-scene-draw.mjs';
-import {applySceneEmissiveCamera} from '../scene-emissive-camera.mjs';
-import {withViewportVisibility} from '../scene-visibility.mjs';
+import {applySceneEmissiveCamera} from '../src/scene-emissive-camera.mjs';
+import {withViewportVisibility} from '../src/scene-visibility.mjs';
 for(const matching of [true,false])for(const mountTransform of [true,false])for(const hasCameraSetter of [true,false]) {
   const raw={},matched={},draws=[];
   const pipeline={outputNode:matched,outputColorTransform:mountTransform,

@@ -1,7 +1,7 @@
 // kaminos-test: node
 import assert from 'node:assert/strict';
-import {integrateVolumeRay} from '../scene-volume-gather.mjs';
-import {readFireShadowSceneSettings,fireShadowSceneRoute} from '../fire-shadow-scene-settings.mjs';
+import {integrateVolumeRay} from '../src/scene-volume-gather.mjs';
+import {readFireShadowSceneSettings,fireShadowSceneRoute} from '../src/fire-shadow-scene-settings.mjs';
 for(const phase of [1/512,.17,.5,.93,511/512]){
  const result=integrateVolumeRay(()=>[2,1,.5,3],2,.17,phase);
  assert(Math.abs(result[0]-2*(1-Math.exp(-6))/3)<1e-12,'jitter preserves a constant emitting/extinguishing segment');
@@ -9,7 +9,7 @@ for(const phase of [1/512,.17,.5,.93,511/512]){
 const left=integrateVolumeRay(t=>[t,0,0,0],1,.25,.1)[0],right=integrateVolumeRay(t=>[t,0,0,0],1,.25,.9)[0];
 assert(right>left,'phase must change the actual integration sample, not only metadata');
 assert(Math.abs((left+right)/2-.5)<1e-12,'complementary strata cover the full interval without dropping its ends');
-const noise=await import('../scene-light-noise.mjs');
+const noise=await import('../src/scene-light-noise.mjs');
 assert.equal(typeof noise.smokeNoiseAddress,'function');
 const samples=[];
 for(let frame=0;frame<32;frame++)samples.push(noise.smokeNoiseAddress([3,5,7],frame,4));

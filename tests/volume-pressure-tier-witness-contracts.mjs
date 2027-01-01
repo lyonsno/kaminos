@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { pressureTierDispatchEvidence } from '../volume-pressure-tier-witness-contract.mjs';
+import { pressureTierDispatchEvidence } from '../src/volume-pressure-tier-witness-contract.mjs';
 
 const dimensions = [64, 128, 64];
 const dispatch = (tier, workgroupsY, pressureBuffer) => ({
@@ -23,7 +23,7 @@ for (const [name, candidate] of [
   assert.equal(pressureTierDispatchEvidence(candidate, dimensions).bounded, false, name);
 }
 
-const witness = readFileSync(new URL('../volume-witness.mjs', import.meta.url), 'utf8');
+const witness = readFileSync(new URL('../tools/volume-witness.mjs', import.meta.url), 'utf8');
 assert.match(witness, /pressureTierDispatchEvidence\(stateLedger, expectedGridDimensions\)/);
 assert.doesNotMatch(witness, /pressureJacobiFullGridEquivalentPasses\) < 3/);
 console.log('volume pressure-tier witness contracts passed');

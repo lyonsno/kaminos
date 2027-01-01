@@ -8,9 +8,9 @@ import { readFileSync } from 'node:fs';
 // real index.html wiring and the real prototype (stubbed DOM, no GPU).
 const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
 const routeStart = html.indexOf('function createPageVolumePrototype()');
-const constructAt = html.indexOf('volumePrototype = createKaminosVolumePrototype({', routeStart);
+const constructAt = html.indexOf('setVolumePrototype(createKaminosVolumePrototype({', routeStart);
 assert.ok(routeStart >= 0 && constructAt > routeStart, 'volume route constructs the prototype');
-const contextLine = html.slice(constructAt, html.indexOf('\n  });', constructAt)).match(/sharedGpuContext:\s*([^\n]+?),\n/);
+const contextLine = html.slice(constructAt, html.indexOf('\n  }));', constructAt)).match(/sharedGpuContext:\s*([^\n]+?),\n/);
 assert.ok(contextLine, 'prototype construction passes a sharedGpuContext expression');
 const contextFor = (compositionRequested, sharedGpu) => new Function('fingerFluidPyroCompositionRequested', 'sharedGpu',
   `return (${contextLine[1]});`)(() => compositionRequested, sharedGpu);
@@ -29,7 +29,7 @@ globalThis.document = stub();
 globalThis.window = globalThis.window || stub();
 globalThis.requestAnimationFrame = () => 0;
 globalThis.ResizeObserver = class { observe() {} disconnect() {} };
-const { createKaminosVolumePrototype } = await import('../volume-core.js');
+const { createKaminosVolumePrototype } = await import('../src/volume-core.js');
 const hostShared = { identity: 'kaminos-three-volume-shared-webgpu-device-v0', device: { queue: { submit() {} } } };
 hostShared.queue = hostShared.device.queue;
 const solverDevice = { queue: { submit() {} } };

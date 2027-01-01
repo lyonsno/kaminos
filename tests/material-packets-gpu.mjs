@@ -2,9 +2,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {withKaminosGpu} from '../tools/shader-herder.mjs';
-import {createMaterialPacketBuilder,MATERIAL_PACKET_BUILD_WGSL} from '../volume-material-packets.mjs';
-import {createMaterialPacketNetwork,materialPacketTransportWgsl} from '../volume-material-packet-transport.mjs';
-import {gaussianNormalInterval,opticalGaussian,opticalGaussianSegment} from '../volume-optical-gaussian.mjs';
+import {createMaterialPacketBuilder,MATERIAL_PACKET_BUILD_WGSL} from '../src/volume-material-packets.mjs';
+import {createMaterialPacketNetwork,materialPacketTransportWgsl} from '../src/volume-material-packet-transport.mjs';
+import {gaussianNormalInterval,opticalGaussian,opticalGaussianSegment} from '../src/volume-optical-gaussian.mjs';
 function fixture(d,records){
  const buffers=[],make=(size,usage)=>{const b=d.createBuffer({size,usage});buffers.push(b);return b;};
  const particles=make(records.length*4,GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST),options=make(592,GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST),f=new Float32Array(148);

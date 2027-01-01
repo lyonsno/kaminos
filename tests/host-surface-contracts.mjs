@@ -3,10 +3,10 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 const root = new URL('..', import.meta.url).pathname;
-const hostSurfaceCorePath = join(root, 'host-surface-core.js');
-const hostSurfaceWitnessPath = join(root, 'host-surface-witness.mjs');
-const fingerJuiceCorePath = join(root, 'finger-juice-host-core.js');
-const lermsHostCorePath = join(root, 'lerms-timeline-host-core.js');
+const hostSurfaceCorePath = join(root, 'src/host-surface-core.js');
+const hostSurfaceWitnessPath = join(root, 'tools/host-surface-witness.mjs');
+const fingerJuiceCorePath = join(root, 'src/finger-juice-host-core.js');
+const lermsHostCorePath = join(root, 'src/lerms-timeline-host-core.js');
 const indexPath = join(root, 'index.html');
 
 assert.ok(existsSync(hostSurfaceCorePath), 'generic Kaminos host-surface core exists');
@@ -232,3 +232,15 @@ assert.ok(genericState.downgrades.includes('timeline_playback_not_behavior_engin
 assert.ok(genericState.sourceDowngrades.includes('timeline_playback_not_behavior_engine'));
 assert.ok(genericState.sourceCustody.lermsOwns.includes('timelineBehaviorTruth'));
 assert.ok(genericState.rejectedDebugSurfaces.every(surface => surface.acceptanceSurface === false));
+
+// The page's shared module holds the host-surface state and is the only code that replaces it.
+globalThis.window = globalThis;
+const shared = await import('../src/page/shared.mjs');
+const idle = shared.kaminosHostSurfaceState;
+assert.deepEqual([idle.schema, idle.route, idle.status, idle.sourceAuthority], [hostSurface.KAMINOS_HOST_SURFACE_STATE_SCHEMA, hostSurface.KAMINOS_HOST_SURFACE_ROUTE, 'idle', 'none'], 'no host is claimed before one reports');
+assert.equal(shared.publishKaminosHostSurfaceState(null), idle, 'nothing to publish leaves the state alone');
+const published = shared.publishKaminosHostSurfaceState({ hostSurface: genericState }, 'loading');
+assert.deepEqual(published, { ...genericState, status: 'loading' }, 'a packet that wraps its host surface publishes the surface, with the status given');
+assert.equal(shared.kaminosHostSurfaceState, published, 'importers see the new state');
+assert.equal(window.__kaminosHostSurfaceDebugState, published, 'and so does the debug name on window');
+assert.deepEqual(shared.publishKaminosHostSurfaceState(genericState), { ...genericState, status: 'loaded' }, 'an unwrapped surface is published as it is, and counts as loaded unless told otherwise');

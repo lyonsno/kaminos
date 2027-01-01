@@ -21,7 +21,7 @@ import { createGenerationCommandRunner } from '../trellis2/generate-image.mjs';
 import { validateMetalFinishing } from '../trellis2/metal-remesh-finishing.mjs';
 import { startProcessMemory } from '../trellis2/process-memory.mjs';
 import { gitSourceIdentity } from '../trellis2/source-attestation.mjs';
-import { fluidBrowserLaunch } from '../../finger-fluid-browser-launch.mjs';
+import { fluidBrowserLaunch } from '../../tools/finger-fluid-browser-launch.mjs';
 
 const sha = bytes => createHash('sha256').update(bytes).digest('hex');
 

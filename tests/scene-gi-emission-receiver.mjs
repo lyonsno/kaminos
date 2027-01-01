@@ -1,7 +1,7 @@
 // kaminos-test: node
 // Exercise the real receiving graph and vendored material output selection.
 import {test} from 'node:test';import assert from 'node:assert/strict';import {readFileSync} from 'node:fs';import vm from 'node:vm';
-const gi=readFileSync(new URL('../scene-gi.mjs',import.meta.url),'utf8'),vendor=readFileSync(new URL('../lib/three.webgpu.js',import.meta.url),'utf8');
+const gi=readFileSync(new URL('../src/scene-gi.mjs',import.meta.url),'utf8'),vendor=readFileSync(new URL('../lib/three.webgpu.js',import.meta.url),'utf8');
 const route=gi.slice(gi.indexOf('  function route()'),gi.indexOf('  let frames = 0;'));
 const start=vendor.indexOf('\tsetup( builder ) {',vendor.indexOf('class NodeMaterial ')),end=vendor.indexOf('\n\t/**',start);
 assert.ok(start>0&&end>start,'actual vendored material setup must be present');

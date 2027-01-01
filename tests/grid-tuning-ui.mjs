@@ -1,10 +1,10 @@
 // kaminos-test: node
 import assert from 'node:assert/strict';
-import {createGridTuningInspector} from '../volume-grid-tuning-ui.mjs';
-import {GRID_TUNING_FIELDS,gridTuningPlan} from '../volume-grid-tuning.mjs';
-import {createSceneEdits} from '../scene-edit-session.mjs';
-import {createFlameAuthoring} from '../flame-authoring.mjs';
-import {installSceneControlHistory} from '../scene-control-history.mjs';
+import {createGridTuningInspector} from '../src/volume-grid-tuning-ui.mjs';
+import {GRID_TUNING_FIELDS,gridTuningPlan} from '../src/volume-grid-tuning.mjs';
+import {createSceneEdits} from '../src/scene-edit-session.mjs';
+import {createFlameAuthoring} from '../src/flame-authoring.mjs';
+import {installSceneControlHistory} from '../src/scene-control-history.mjs';
 class Element {
  constructor(tag){this.tagName=tag.toUpperCase();this.children=[];this.dataset={};this.listeners={};this.value='';}
  append(...nodes){this.children.push(...nodes);} prepend(...nodes){this.children.unshift(...nodes);}

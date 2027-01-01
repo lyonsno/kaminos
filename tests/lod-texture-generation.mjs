@@ -4,9 +4,9 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import {MeshBVH} from 'three-mesh-bvh';
 import {encodeTrellisPbrGLB} from '../models/trellis2/trellis-material.js';
-import {digestBytes,geometrySignature,publishTextureVariants,buildTextureVariants} from '../lod-textures.mjs';
-import {prepareMeshTextureLevels} from '../lod-texture-generation.mjs';
-import {prepareGenerationLevels} from '../lod-generation-levels.mjs';
+import {digestBytes,geometrySignature,publishTextureVariants,buildTextureVariants} from '../src/lod-textures.mjs';
+import {prepareMeshTextureLevels} from '../src/lod-texture-generation.mjs';
+import {prepareGenerationLevels} from '../src/lod-generation-levels.mjs';
 const mesh={vertices:new Float32Array([0,0,0,1,0,0,0,1,0]),triangles:new Uint32Array([0,1,2]),uvs:new Float32Array([0,0,1,0,0,1])};
 async function asset(size){return encodeTrellisPbrGLB(mesh,{textures:{width:size,height:size,alphaMode:'OPAQUE',baseColor:new Uint8Array(size*size*4).fill(255),metallicRoughness:new Uint8Array(size*size*4).fill(127)}});}
 const response=(body,ok=true)=>({ok,json:async()=>body});

@@ -7,7 +7,7 @@ import {
   buildGeneratedMotionTrackHarness,
   sampleMotionTrack,
   simulateMotionTrack,
-} from '../motion-core.js';
+} from '../src/motion-core.js';
 
 const track = adaptGeneratedJointMotionToTrack(DEFAULT_DIP_WAVE_GENERATED_MOTION_FIXTURE);
 

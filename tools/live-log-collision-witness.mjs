@@ -15,7 +15,7 @@ try{
   report.phase='launch';await save();
   browser=await chromium.launch({executablePath:report.executable,headless:true,args:['--enable-unsafe-webgpu','--use-angle=metal','--use-mock-keychain','--password-store=basic']});
   const page=await browser.newPage();page.setDefaultTimeout(0);report.browserVersion=browser.version();report.sources=[];
-  for(const name of ['live-log-heat-gpu.mjs','live-log-heat-core.mjs','live-log-surface-mask.mjs','tools/live-log-collision-fixture.html']){
+  for(const name of ['src/live-log-heat-gpu.mjs','src/live-log-heat-core.mjs','src/live-log-surface-mask.mjs','tools/live-log-collision-fixture.html']){
     const actual=await(await page.request.get(origin+'/'+name)).body(),expected=await fs.readFile(path.join(report.repoRoot,name));
     const sha=bytes=>createHash('sha256').update(bytes).digest('hex');assert.equal(sha(actual),sha(expected),name);report.sources.push({name,sha256:sha(actual)});
   }

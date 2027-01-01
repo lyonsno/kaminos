@@ -9,7 +9,7 @@ const browser=await puppeteer.launch({executablePath:chrome,headless:true,args:[
 try{
   const page=await browser.newPage();await page.goto(url+'/favicon.ico').catch(()=>{});
   const rows=await page.evaluate(async()=>{
-    const {prepareImageForTrellis}=await import('/authoring-trellis-page.mjs');
+    const {prepareImageForTrellis}=await import('/src/authoring-trellis-page.mjs');
     const canvas=new OffscreenCanvas(8,8),ctx=canvas.getContext('2d');ctx.fillStyle='rgb(200,100,50)';ctx.fillRect(0,0,8,8);
     const out=[];
     for(const type of ['image/jpeg','image/webp','image/png']){
@@ -21,8 +21,13 @@ try{
         out.push({type,route:r.provenance.route,nativeFormat:r.provenance.decoder.nativeFormat,seen});
       }catch(error){out.push({type,error:error.message});}
     }
-    return out;
-  });
+    // Transparency must survive, whatever native format the browser decodes it to.
+    ctx.clearRect(0,0,8,4);const bytes=new Uint8Array(await (await canvas.convertToBlob({type:'image/webp',quality:0.95})).arrayBuffer());
+    const clear=await prepareImageForTrellis({bytes,removeForegroundU2Net:()=>{throw Error('a transparent image was segmented');},
+      prepareTrellisAlphaRgba:async o=>({alpha:[o.pixels[3],o.pixels[8*7*4+3]]}),runner:async()=>({})}).catch(error=>({error:error.message}));
+    return {out,clear};
+  }).then(({out,clear})=>{console.log(JSON.stringify(clear));assert.equal(clear.error,undefined,clear.error);
+    assert.equal(clear.provenance.route,'input-alpha');assert.deepEqual(clear.alpha,[0,255]);return out;});
   console.log(JSON.stringify(rows));
   for(const row of rows){
     assert.equal(row.error,undefined,`${row.type}: ${row.error}`);

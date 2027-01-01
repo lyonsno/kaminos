@@ -1,7 +1,7 @@
 // kaminos-test: node
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {fitSurfaceFootprints} from '../surface-splat-footprints.mjs';
+import {fitSurfaceFootprints} from '../src/surface-splat-footprints.mjs';
 const row=(x,y,n=[0,0,1])=>[x,y,0,...n,1,.5,0,0,.3,1];
 test('source support fits tangent ellipses without shifting the retained surface centre',()=>{
  const src=new Float32Array([...row(-.03,0),...row(.03,0),...row(0,-.002),...row(0,.002)]),r=new Float32Array(row(0,0));

@@ -3,7 +3,7 @@
 // scene, read them with their context, and answer into the same thread.
 // `node tools/notes.mjs --help`; docs/notes.md describes the whole flow.
 import {readFileSync} from 'node:fs';
-import {checkedPost, describeNote, foldNotes, formatRef, normalizeName, notesFor, parseRef, shellArg} from '../notes-core.mjs';
+import {checkedPost, describeNote, foldNotes, formatRef, normalizeName, notesFor, parseRef, shellArg} from '../src/notes-core.mjs';
 
 const USAGE = `Kaminos notes from a terminal.
 

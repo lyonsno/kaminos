@@ -22,6 +22,16 @@ PROFILE = next(node for node in TRY.body if isinstance(node, ast.If)
 
 
 class PreparedCompactReuse(unittest.TestCase):
+    def test_checkpoint_only_base_gets_a_new_image_slot_without_a_stand_in(self):
+        start = next(i for i, node in enumerate(TRY.body) if isinstance(node, ast.Assign)
+                     and any(isinstance(target, ast.Name) and target.id == 'original_image' for target in node.targets))
+        statements = ast.Module(body=TRY.body[start:start + 3], type_ignores=[])
+        for original, expected in [({}, ('image.pixels', set())),
+                                   ({'image': {'pixelTensor': 'retained-pixels'}}, ('retained-pixels', {'retained-pixels'}))]:
+            namespace = {'original': original}
+            exec(compile(statements, str(SCRIPT), 'exec'), namespace)
+            self.assertEqual((namespace['image_tensor'], namespace['needed']), expected)
+
     def reuse(self, descriptor, physical_name="weight.f32", data=b"12345678"):
         with tempfile.TemporaryDirectory() as temporary:
             base, out = Path(temporary) / "base", Path(temporary) / "out"

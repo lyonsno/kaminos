@@ -1,6 +1,6 @@
 import * as THREE from '../lib/three.webgpu.js';
-import {createLocalSceneVisibility} from '../scene-local-visibility.mjs';
-import {createBvhReproject} from '../scene-bvh-reproject.mjs';
+import {createLocalSceneVisibility} from '../src/scene-local-visibility.mjs';
+import {createBvhReproject} from '../src/scene-bvh-reproject.mjs';
 export async function runResidentLightFixture(){
  const adapter=await navigator.gpu.requestAdapter(),device=await adapter.requestDevice();
  const owned=[],rows=[];let reproject;

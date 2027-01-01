@@ -2,9 +2,9 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
-import { reconcileVolumeCockpitLayoutDocument, VOLUME_COCKPIT_LAYOUT_IDENTITY } from '../volume-cockpit-layout.mjs';
+import { reconcileVolumeCockpitLayoutDocument, VOLUME_COCKPIT_LAYOUT_IDENTITY } from '../src/volume-cockpit-layout.mjs';
 
-const core = readFileSync(new URL('../volume-core.js', import.meta.url), 'utf8');
+const core = readFileSync(new URL('../src/volume-core.js', import.meta.url), 'utf8');
 const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
 const statusStatement = html.match(/document\.getElementById\('volume-ray-start-noise-val'\)\.textContent[^;]*;/)?.[0];
 assert.ok(statusStatement, 'ray-start status must be synchronized from the live controls');
@@ -30,7 +30,7 @@ for(const [sceneDepthStartT,expected] of [[0,.5],[.25,.5],[2,2]]) {
   'segmented optical stepping starts inside both the volume and its owned depth interval');
 }
 
-const schema = JSON.parse(readFileSync(new URL('../volume-settings-preset-schema-v2.json', import.meta.url)));
+const schema = JSON.parse(readFileSync(new URL('../schemas/volume-settings-preset-schema-v2.json', import.meta.url)));
 assert.deepEqual(schema.rendererControls.find(c => c.key === 'volume-ray-start-noise'),
   {key:'volume-ray-start-noise',param:'volume_ray_start_noise',tagName:'INPUT',type:'checkbox',additiveDefault:true});
 const layout = {identity:VOLUME_COCKPIT_LAYOUT_IDENTITY,layoutId:'ray',label:'Ray',groups:[
@@ -39,7 +39,7 @@ const layout = {identity:VOLUME_COCKPIT_LAYOUT_IDENTITY,layoutId:'ray',label:'Ra
 assert.deepEqual(reconcileVolumeCockpitLayoutDocument({document:layout,
   authorableControlIds:['volume-steps','volume-ray-start-noise']}).document.groups[0].controlIds,
   ['volume-steps','volume-ray-start-noise']);
-const { RAY_START_WGSL, createRayStartTexture } = await import('../volume-ray-start.mjs');
+const { RAY_START_WGSL, createRayStartTexture } = await import('../src/volume-ray-start.mjs');
 assert.match(RAY_START_WGSL, /if \(enabled < 0\.5 \|\| fullGridCapture\) \{ return 0\.5; \}/);
 assert.match(RAY_START_WGSL, /textureLoad/);
 assert.doesNotMatch(RAY_START_WGSL, /u\.time|frameCount|sin\(/);

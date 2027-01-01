@@ -7,7 +7,7 @@ import {
   MUSCULATURE_SOURCE_M0_VALIDATION_SCHEMA,
   PASS_MUSCULATURE_SOURCE_ONLY,
   validateMusculatureSourceM0,
-} from '../musculature-source-m0-core.mjs';
+} from '../tools/musculature-source-m0-core.mjs';
 
 const H = index => index.toString(16).repeat(64).slice(0, 64);
 

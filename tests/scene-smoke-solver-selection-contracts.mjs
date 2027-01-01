@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
-const source=readFileSync(new URL('../volume-core.js',import.meta.url),'utf8');
+const source=readFileSync(new URL('../src/volume-core.js',import.meta.url),'utf8');
 const start=source.indexOf('    if (uniforms[368] > 1.5) {',source.indexOf('if(distributedGroup)'));
 const end=source.indexOf('    if (uniforms[368] <= 1.5',start);
 assert.ok(start>0&&end>start);

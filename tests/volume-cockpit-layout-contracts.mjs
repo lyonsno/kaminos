@@ -4,12 +4,12 @@ import { join } from 'node:path';
 
 const root = join(import.meta.dirname, '..');
 const index = readFileSync(join(root, 'index.html'), 'utf8');
-const cockpitLayoutSource = readFileSync(join(root, 'volume-cockpit-layout.mjs'), 'utf8');
-const schema = JSON.parse(readFileSync(join(root, 'volume-settings-preset-schema-v2.json'), 'utf8'));
+const cockpitLayoutSource = readFileSync(join(root, 'src/volume-cockpit-layout.mjs'), 'utf8');
+const schema = JSON.parse(readFileSync(join(root, 'schemas/volume-settings-preset-schema-v2.json'), 'utf8'));
 
 assert.match(
   index,
-  /from ['"]\.\/volume-cockpit-layout\.mjs['"]/,
+  /from ['"]\.\/src\/volume-cockpit-layout\.mjs['"]/,
   'the primary viewer must load the explicit two-root cockpit contract',
 );
 assert.match(index, /id="volume-primary-control-root"[^>]+data-volume-control-root="primary"/, 'left controls have an explicit canonical root');
@@ -71,7 +71,7 @@ const {
   VOLUME_AUTHORED_MIX_CONTROL_IDS,
   VOLUME_COCKPIT_CONTROL_ROOT_IDS,
   validateVolumeCockpitControlInventory,
-} = await import('../volume-cockpit-layout.mjs');
+} = await import('../src/volume-cockpit-layout.mjs');
 
 assert.deepEqual(VOLUME_COCKPIT_CONTROL_ROOT_IDS, [
   'volume-primary-control-root',

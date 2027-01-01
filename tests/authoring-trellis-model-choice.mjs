@@ -1,7 +1,7 @@
 // kaminos-test: node
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {installMeshModelChoice} from '../authoring-trellis-generation.mjs';
+import {installMeshModelChoice} from '../src/authoring-trellis-generation.mjs';
 
 // Small DOM fixture for the real component. Select assignment follows browser behavior:
 // assigning an absent option clears selection. A browser witness also exercises native DOM.

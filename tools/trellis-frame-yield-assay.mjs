@@ -64,7 +64,7 @@ try{
   const raw=await fs.readFile(path.join(root,'manifest.json'));if(sha(raw)!==cfg.fixtureManifestHashes[group])throw Error('changed fixture manifest '+group);
   report.fixtures[group]=JSON.parse(raw);
  }
- const{fluidBrowserLaunch}=await import(pathToFileURL(path.join(cfg.repoRoot,'finger-fluid-browser-launch.mjs')));
+ const{fluidBrowserLaunch}=await import(pathToFileURL(path.join(cfg.repoRoot,'tools/finger-fluid-browser-launch.mjs')));
  const launch=fluidBrowserLaunch({executable:cfg.chrome,debugPort:cfg.debugPort,userDataDir:path.join(out,'browser-profile'),width:1280,height:900});
  report.browserLaunch={...launch,args:['--headless=new','--enable-unsafe-webgpu',...launch.args]};report.phase='server';await persist();
  server=spawn(cfg.python,[path.join(cfg.repoRoot,'tools/trellis-frame-yield-server.py'),process.argv[2]],{cwd:cfg.repoRoot,stdio:['ignore','pipe','pipe']});

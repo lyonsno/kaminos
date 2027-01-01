@@ -1,6 +1,6 @@
 // kaminos-test: node
 import assert from 'node:assert/strict';
-import {isSurfaceAssetSource,surfaceFieldURL,surfaceAssetSources} from '../surface-asset-source.mjs';
+import {isSurfaceAssetSource,surfaceFieldURL,surfaceAssetSources} from '../src/surface-asset-source.mjs';
 const source='http://127.0.0.1:18714/api/read?root=generated-meshes&path=room%2Froom.surface.json';
 assert(isSurfaceAssetSource(source));assert(!isSurfaceAssetSource(source.replace('generated-meshes','scratch')));assert(!isSurfaceAssetSource(source.replace('room%2F','..%2F')));
 const manifest={schema:'kaminos.surface-fields-asset.v1',name:'Room',base:'factor-2/',shadowProxy:'shadow-proxy/',files:{}};

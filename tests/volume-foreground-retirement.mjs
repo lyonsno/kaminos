@@ -1,18 +1,18 @@
 // kaminos-test: node
-import {createSceneLifecycle} from '../scene-lifecycle.mjs';
+import {createSceneLifecycle} from '../src/scene-lifecycle.mjs';
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
-import {createAuthoredFlameFeature} from '../authored-flame-feature.mjs';
-import {createSceneSimulationActivity} from '../scene-simulation-activity.mjs';
-import {createSceneEdits} from '../scene-edit-session.mjs';
-import {createWorkingScene} from '../working-scene.mjs';
+import {createAuthoredFlameFeature} from '../src/authored-flame-feature.mjs';
+import {createSceneSimulationActivity} from '../src/scene-simulation-activity.mjs';
+import {createSceneEdits} from '../src/scene-edit-session.mjs';
+import {createWorkingScene} from '../src/working-scene.mjs';
 import {createWebGpuForegroundService} from '../webgpu-inference-kit/src/foreground-opportunity.js';
 
 // Execute the production renderer lifecycle against the exact kit service used
 // by Generate. GPU encoding is replaced; admission and callback ordering are real.
-const source=readFileSync(process.env.KAMINOS_LIFECYCLE_SOURCE || new URL('../volume-core.js',import.meta.url),'utf8');
+const source=readFileSync(process.env.KAMINOS_LIFECYCLE_SOURCE || new URL('../src/volume-core.js',import.meta.url),'utf8');
 const scheduling=source.slice(source.indexOf('  let foregroundRequester = null;'),source.indexOf('  function invalidateRaymarchReadouts('));
 const activation=source.slice(source.indexOf('    async setActive(active) {'),source.indexOf('    setForegroundOpportunityRequester,'));
 const disposal=source.slice(source.lastIndexOf('\n    async dispose() {')>=0 ? source.lastIndexOf('\n    async dispose() {') : source.lastIndexOf('\n    dispose() {'),source.lastIndexOf('\n  };'));
@@ -136,7 +136,7 @@ function authoredField(f){
  const initial={composition:{schema:'test'},sourcePresent:true,settings:{id:'old'},route:{volume_light_field:'1'}};
  const context={URL,URLSearchParams,structuredClone,burnerGraphWriting:false,
   location:{href:'http://localhost/#volume_light_field=1'},history:{state:null,replaceState(_,__,url){context.location.href=String(url);}},
-  writes:[],activeSceneComposition:initial.composition,authoredFlamePresent:true,settings:initial.settings,workingScene:createWorkingScene(),
+  writes:[],activeSceneComposition:initial.composition,setActiveSceneComposition:value=>{context.activeSceneComposition=value;},authoredFlamePresent:true,settings:initial.settings,workingScene:createWorkingScene(),
   volumePrototype:{...f.api,setSceneCompositionPresentation(){assert.equal(f.api.isActive(),false,'pause before changing scene presentation');}},
   firstFlameFieldState:()=>({composition:context.activeSceneComposition,sourcePresent:context.authoredFlamePresent,settings:context.settings,
    route:Object.fromEntries(new URL(context.location.href).hash.slice(1)?new URLSearchParams(new URL(context.location.href).hash.slice(1)):[])}),

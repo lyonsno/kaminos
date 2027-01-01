@@ -11,13 +11,13 @@ import {createGivenPaletteMotion} from './given-palette-motion.mjs';
 import {attachGivenPalettePlayback} from './given-palette-playback.mjs';
 import {givenSourceSoleHeight} from './given-motion-source.mjs';
 import {createWalkingPoseAdapter} from './walking-pose.mjs';
-import {createWorkbenchSceneHost} from '../../workbench-scene-host.mjs';
+import {createWorkbenchSceneHost} from '../../src/workbench-scene-host.mjs';
 import {createSkinCaseSelection,validateSkinCaseChoices} from './skin-case-selection.mjs';
 import {loadFullBodySkin} from './full-body-source.mjs';
 import {mountCreatureProperties} from './creature-properties.mjs';
 import {createWanderMotion,wanderAreaInPlacement} from './wander-motion.mjs';
 import {createLiveActorRoot} from './live-actor-root.mjs';
-import {registerSceneObjectPoseHistory} from '../../scene-object-pose-history.mjs';
+import {registerSceneObjectPoseHistory} from '../../src/scene-object-pose-history.mjs';
 import {createCreatureAttention,deriveHeadProfile,sceneObjectInterests,flameInterests,lightSamplePoints} from './creature-attention.mjs';
 
 function checkAuthoredTransform(t){

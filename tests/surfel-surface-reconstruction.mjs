@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {PerspectiveCamera,Color} from '../lib/three.core.js';
-import {createSurfelGlass} from '../trellis-surfel-glass.mjs';
+import {createSurfelGlass} from '../src/trellis-surfel-glass.mjs';
 
 test('nested surface passes override and restore opaque-only host state, including on failure',()=>{
  const c=createSurfelGlass(new Float32Array([0,0,0,0,0,1,1,.5,0,.1,.2,.3]),{count:1,stride:12,radius:.01});

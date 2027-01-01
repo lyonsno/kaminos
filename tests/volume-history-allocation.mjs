@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import fs from 'node:fs';
 import vm from 'node:vm';
-import {opticalSteppingConfig, resolveOpticalStepping,validateOpticalPreviewArm} from '../volume-optical-native.mjs';
-import {allocateRayStrata,historyAllocationGeometry,createRayAllocationHistory} from '../volume-history-allocation.mjs';
+import {opticalSteppingConfig, resolveOpticalStepping,validateOpticalPreviewArm} from '../src/volume-optical-native.mjs';
+import {allocateRayStrata,historyAllocationGeometry,createRayAllocationHistory} from '../src/volume-history-allocation.mjs';
 
 test('fixed-count allocations are available on the joined emissive route',()=>{
   for(const mode of ['budgeted','joins','history']){
@@ -88,7 +88,7 @@ test('an actual fresh observation survives a dominant join/history proposal at 1
 });
 
 // Replay the actual guided branch expressions; unrelated flag users cannot satisfy this.
-const core=fs.readFileSync(process.env.RAY_CORE_SOURCE??new URL('../volume-core.js',import.meta.url),'utf8');
+const core=fs.readFileSync(process.env.RAY_CORE_SOURCE??new URL('../src/volume-core.js',import.meta.url),'utf8');
 test('guided interior phase honors both independent jitter controls',()=>{
  const expression=core.match(/let phase=select\(\.5,[^;]+;/)[0].replace('let phase=','').replaceAll('in.pos.xy','pixel').replaceAll('1u','1').slice(0,-1);
  for(const blue of [0,1])for(const interior of [0,1]){

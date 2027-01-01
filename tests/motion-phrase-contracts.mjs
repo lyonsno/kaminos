@@ -7,7 +7,7 @@ import {
   normalizeMotionPlan,
   sampleMotionPlan,
   simulateMotionPlan,
-} from '../motion-core.js';
+} from '../src/motion-core.js';
 
 assert.equal(MOTION_PLAN_SCHEMA, 'kaminos.motion-plan.v0');
 

@@ -3,7 +3,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
-import {resolveStartupSceneDefaults} from '../user-preferences.mjs';
+import {resolveStartupSceneDefaults} from '../src/user-preferences.mjs';
 test('explicit scene defaults prevent stale per-port tweaks being restored first',()=>{
  const text=readFileSync(new URL('../index.html',import.meta.url),'utf8');
  const start=text.indexOf('function restoreSettings() {'),end=text.indexOf('// Auto-save on any sidebar control change',start);

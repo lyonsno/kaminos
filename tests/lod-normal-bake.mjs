@@ -2,8 +2,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import zlib from 'node:zlib';
-import {bakeTangentNormalMap, addNormalMapToGLB} from '../lod-normal-bake.mjs';
-import {readGLBWorldMesh} from '../mesh-lod-ladder.mjs';
+import {bakeTangentNormalMap, addNormalMapToGLB} from '../src/lod-normal-bake.mjs';
+import {readGLBWorldMesh} from '../src/mesh-lod-ladder.mjs';
 
 const unit = v => { const l = Math.hypot(...v); return v.map(x => x / l); };
 const cross = (a, b) => [a[1]*b[2]-a[2]*b[1], a[2]*b[0]-a[0]*b[2], a[0]*b[1]-a[1]*b[0]];
@@ -124,7 +124,7 @@ test('world normals come back with the world mesh, through the node transform', 
 });
 
 test('hero sampler looks along the level normal: a nearby strand does not stand in for the body behind it', async () => {
-  const THREE = await import('three'), {MeshBVH} = await import('three-mesh-bvh'), {createHeroNormalSampler} = await import('../lod-normal-bake.mjs');
+  const THREE = await import('three'), {MeshBVH} = await import('three-mesh-bvh'), {createHeroNormalSampler} = await import('../src/lod-normal-bake.mjs');
   // Body: a large plane at z = 0 facing +z. Strand: a thin vertical sheet at x = 0.003 facing +x.
   const vertices = new Float32Array([-1,-1,0, 1,-1,0, 1,1,0, -1,1,0,  0.003,-0.01,-0.01, 0.003,0.01,-0.01, 0.003,0,0.05]);
   const faces = new Uint32Array([0,1,2, 0,2,3, 4,5,6]);
@@ -151,7 +151,7 @@ test('the bake tells the sampler how large a texel is on the surface', () => {
 });
 
 test('with a footprint the hero sampler averages detail finer than a texel instead of picking one strand', async () => {
-  const THREE = await import('three'), {MeshBVH} = await import('three-mesh-bvh'), {createHeroNormalSampler} = await import('../lod-normal-bake.mjs');
+  const THREE = await import('three'), {MeshBVH} = await import('three-mesh-bvh'), {createHeroNormalSampler} = await import('../src/lod-normal-bake.mjs');
   // Two half-planes at z = 0 meeting at x = 0, shaded leaning -x on the left and +x on the right.
   const l = [-0.6, 0, 0.8], r = [0.6, 0, 0.8];
   const vertices = new Float32Array([-1,-1,0, 0,-1,0, 0,1,0, -1,1,0,  0,-1,0, 1,-1,0, 1,1,0, 0,1,0]);
@@ -171,7 +171,7 @@ test('with a footprint the hero sampler averages detail finer than a texel inste
 // Raw-decode winding is not consistent: face geometric normals averaged over the 3x3 texel footprint
 // (turned toward the level normal before summing) neither cancel across opposite windings nor depend on face order.
 test('decode face normals + 3x3 footprint survive inconsistent winding and face order, with no per-vertex eigensolve', async () => {
-  const THREE = await import('three'), {MeshBVH} = await import('three-mesh-bvh'), mod = await import('../lod-normal-bake.mjs');
+  const THREE = await import('three'), {MeshBVH} = await import('three-mesh-bvh'), mod = await import('../src/lod-normal-bake.mjs');
   assert.equal(mod.windingFreeVertexNormals, undefined, 'per-vertex normal eigensolve removed');
   const {createHeroNormalSampler} = mod;
   const a = Math.PI / 18, vertices = new Float32Array([-1,0,0, 1,0,0, 0,1,0, 0,-Math.cos(a),Math.sin(a)]);
@@ -186,7 +186,7 @@ test('decode face normals + 3x3 footprint survive inconsistent winding and face 
 });
 
 test('decode face normals: a flat edge between oppositely wound coplanar faces never cancels', async () => {
-  const THREE = await import('three'), {MeshBVH} = await import('three-mesh-bvh'), {createHeroNormalSampler} = await import('../lod-normal-bake.mjs');
+  const THREE = await import('three'), {MeshBVH} = await import('three-mesh-bvh'), {createHeroNormalSampler} = await import('../src/lod-normal-bake.mjs');
   const vertices = new Float32Array([-1,0,0, 1,0,0, 0,1,0, 0,-1,0]), faces = new Uint32Array([0,1,2, 0,1,3]); // second face reversed
   const sampler = createHeroNormalSampler({hero: {vertices, faces}, THREE, MeshBVH, reach: 0.1, footprint: true, faceNormals: true});
   const n = sampler([0, 0, 0.001], [0, 0, 1], 0.02);

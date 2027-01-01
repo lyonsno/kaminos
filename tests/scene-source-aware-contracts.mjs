@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import * as sampler from '../scene-volume-gather.mjs';
+import * as sampler from '../src/scene-volume-gather.mjs';
 
 assert.equal(typeof sampler.sourceRaySample,'function',
   'source-aware mode must provide a weighted ray covering the finite source domain');

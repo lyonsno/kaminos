@@ -5,7 +5,13 @@ import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import fs from 'node:fs';
 import * as THREE from '../lib/three.core.js';
-import * as emitters from '../scene-flame-emitter.mjs';
+import * as emitters from '../src/scene-flame-emitter.mjs';
+import {createWorkingScene} from '../src/working-scene.mjs';
+import {createSceneMembershipOperations} from '../src/scene-membership-operations.mjs';
+import {sceneObjectTransformState} from '../src/scene-object-state.mjs';
+import {createSceneEdits} from '../src/scene-edit-session.mjs';
+import {checkedFireSourceRecord,flameSourceInputs} from '../src/scene-fire-domain.mjs';
+
 const html=fs.readFileSync(new URL('../index.html',import.meta.url),'utf8');
 const block=(name,next)=>html.slice(html.indexOf(`function ${name}(`),html.indexOf(`function ${next}(`));
 const pose=x=>({position:[x,-.5,0],rotation:[0,0,0],scale:[1,1,1]});
@@ -36,8 +42,8 @@ test('ordinary Duplicate accepts flame source objects',()=>{
 });
 
 test('source property edits publish only the target data and Undo keeps the other supply unchanged',async()=>{
- const {createSceneEdits}=await import('../scene-edit-session.mjs');
- const {checkedFireSourceRecord,fireControlOwner,flameSourceInputs}=await import('../scene-fire-domain.mjs');
+ const {createSceneEdits}=await import('../src/scene-edit-session.mjs');
+ const {checkedFireSourceRecord,fireControlOwner,flameSourceInputs}=await import('../src/scene-fire-domain.mjs');
  const sourceHtml=process.env.KAMINOS_AUTHORING_SOURCE?fs.readFileSync(process.env.KAMINOS_AUTHORING_SOURCE,'utf8'):html;
  const start=sourceHtml.indexOf('const flameSourceDataTargets=new Set();');
  assert.ok(start>=0,'source property edits need a per-object history target');
@@ -80,7 +86,72 @@ test('compatibility state follows the remaining source after deleting the origin
  const remaining={...record('other',.35),emissionEnabled:false};
  const h={window:{},structuredClone,sceneObjects:[remaining],FLAME_EMITTER_ID:'flame-emitter',primaryAuthoredFlameSource:()=>remaining,authoredFlamePresent:true,
  flameEmitterPose:remaining.transform,authoredFlameSourceRecords:()=>[remaining],flameDomainTranslation:[0,0,0],flameDomainScale:1,flameDomainFollowSource:true,flameEmitterInjectionSuspended:false};
- sceneContext(h);vm.runInContext(html.slice(html.indexOf('window.kaminosFlameEmitterState ='),html.indexOf('function cloneTransformState(')),h);
+ const stateStart=html.indexOf('window.kaminosFlameEmitterState =');assert.ok(stateStart>=0);
+ sceneContext(h);vm.runInContext(html.slice(stateStart,html.indexOf('\n});',stateStart)+4),h);
  assert.equal(h.window.kaminosFlameEmitterState().registered,true);
  assert.equal(h.window.kaminosFlameEmitterState().emissionEnabled,false);
+});
+
+for(const follow of [true,false])for(const toolbar of [false,true])test('ordinary flame Duplicate preserves history and domain follow '+follow+' on '+(toolbar?'toolbar':'shortcut'),async()=>{
+ const h=host(),scene=createWorkingScene(),original='flame-emitter';
+ let finish,supply,serial=0;
+ const read=id=>sceneObjectTransformState(scene.find(id).object);
+ const edits=createSceneEdits({read,write:(id,pose)=>h.applySceneObjectTransformState(scene.find(id).object,pose)});
+ const select=id=>scene.select([id],id);
+ Object.assign(h,{
+  workingScene:scene,createSceneMembershipOperations,sceneObjectTransformState,checkedFireSourceRecord,flameSourceInputs,
+  CAMERA_TYPE:'camera',PROCEDURAL_MESH_TYPE:'procedural-mesh',LOCAL_LIQUID_EMITTER_TYPE:'local-liquid-emitter',
+  scenePlacementTools:{edits,finish(){},startDuplicate(complete){finish=complete;return true;}},
+  sceneObjectDisplayLabel:entry=>entry.label,makeSceneObjectId:()=>'copy-'+(++serial),
+  assertSceneConstructionAvailable(){},assemblyEditing:null,sceneSelectionHistory:null,selectedRootIds:()=>[original],sceneSelectionMembers:ids=>ids,
+  sceneCameras:null,setActiveSceneObject:select,setSceneSelection:(ids,id)=>scene.select(ids,id,['flame-field']),
+  registerSceneObject(object,data){const entry={...data,object};object.userData.kaminosSceneObject={...data};scene.put(entry);return entry;},
+  serializeSceneObject({object,...data}){return {...data,transform:sceneObjectTransformState(object)};},
+  isReloadableSceneObjectRecord:()=>true,setInfo(){},createSceneGroupForObjects(){},updateTransformInspector(){},
+  hybridSplatOverlayState:{},splatCorrectionMode:null,transformControls:null,sceneGiProxies:{release(){}},
+  setSceneObjectMounted:entry=>h.scene.add(entry.object),sceneDocument:{authoringChanged(){}},prepareSceneNavigationRoot(){},
+  applyMaterialStateToObject(){},canCollideWithFire:()=>false,writeObjectBurnable(){},setVolumeControlValue(){},
+  flameDomainFollowSource:follow,flameDomainTranslation:[0,0,0],flameDomainScale:1,
+  readVolumeControls:()=>({emitterSourceLaw:'immersed-source'}),volumePrototype:{setImmersedSources:rows=>{supply=rows.map(row=>row.id);}},
+ });
+ h.window.kaminosBurnerAuthoring={remove:()=>assert.fail('rollback submitted a new burner edit')};
+ vm.runInContext(html.match(/^function setFlameDomainFollowSource\([^\n]+/m)[0]+'\n'+block('createPageSceneMembershipOperations','shouldIgnoreSceneObjectDeleteShortcut')
+  +html.slice(html.indexOf('function canDuplicateObject('),html.indexOf('const sceneMembershipBatch=createPageSceneMembershipBatch()'))
+  +html.slice(html.indexOf('function duplicateSceneSelection('),html.indexOf('async function importSceneMesh('))
+  +block('duplicateSelectedSceneObjects','groupSelectedObjects')
+  +'\nsceneMembership.attachHistory(scenePlacementTools.edits);',h);
+ h.ensureAuthoredFlameEmitter({...record(original,-.3),emission:{domainId:'flame-field',settings:{'volume-emitter-source-law':{value:'immersed-source'}}}});
+ scene.put({id:'sibling',type:'glb',label:'Sibling',object:new THREE.Group()});
+ select(original);h.syncAuthoredFlameSources();
+ const duplicate=()=>toolbar?h.duplicateSelectedSceneObjects({interactive:true})[0]:h.duplicateSceneSelection(original,{interactive:true});
+ edits.apply(original,pose(-.2));edits.apply(original,pose(-.1));edits.undo();
+ const before=edits.state();
+ assert.equal(before.undoCount,1);assert.equal(before.redoCount,1);
+ const canceled=duplicate();assert.equal(h.flameDomainFollowSource,false);
+ finish({commit:false});
+ assert.deepEqual(edits.state(),before);assert.equal(scene.activeObjectId,original);
+ assert.equal(h.flameDomainFollowSource,follow);assert.deepEqual([...supply],[original]);
+ assert.ok(!scene.find(canceled)&&!scene.retained(canceled));
+ duplicate();h.setSceneSelection(['flame-field'],'flame-field');finish({commit:false});
+ assert.equal(scene.activeFieldId,'flame-field');assert.deepEqual(edits.state(),before);
+ select(original);
+ const copy=duplicate();h.applySceneObjectTransformState(scene.find(copy).object,pose(.55));
+ finish({commit:true});
+ assert.equal(edits.state().undoCount,2);assert.equal(edits.state().redoCount,0);
+ await edits.undo();
+ assert.deepEqual(edits.state(),before);assert.equal(scene.activeObjectId,original);
+ assert.equal(h.flameDomainFollowSource,follow);assert.deepEqual([...supply],[original]);
+ await edits.redo();
+ assert.equal(scene.activeObjectId,copy);assert.deepEqual(read(copy),pose(.55));
+ assert.equal(h.flameDomainFollowSource,false);assert.deepEqual([...supply],[original,copy]);
+ assert.equal(edits.state().undoCount,2);assert.equal(edits.state().redoCount,0);
+ await edits.undo();edits.apply(scene.activeObjectId,pose(.25));
+ assert.deepEqual(read(original),pose(.25));assert.equal(scene.find('sibling').object.position.x,0);
+ h.setSceneSelection(['flame-field'],'flame-field');
+ h.duplicateSceneSelection(original,{interactive:true});
+ finish({commit:false});
+ assert.equal(scene.activeFieldId,'flame-field','explicit Duplicate must restore the original editing target');
+ const immediate=h.duplicateSceneObject(original);
+ await edits.undo();assert.equal(scene.activeFieldId,'flame-field');
+ await edits.redo();assert.equal(scene.activeObjectId,immediate);
 });

@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {Group, Mesh, BoxGeometry, MeshStandardMaterial, Texture} from '../lib/three.core.js';
-import {createGeneratedGlass} from '../generated-glass.mjs';
+import {createGeneratedGlass} from '../src/generated-glass.mjs';
 import {MeshStandardNodeMaterial,TSL} from '../lib/three.webgpu.js';
 
 test('glass modes preserve spatial PBR nodes installed by the raw-field loader',()=>{

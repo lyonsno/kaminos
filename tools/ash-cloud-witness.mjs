@@ -2,8 +2,8 @@ import {mkdirSync,writeFileSync,readFileSync} from 'node:fs';
 import {resolve} from 'node:path';
 import {createHash} from 'node:crypto';
 import assert from 'node:assert/strict';
-import {verifyAuthoringServer} from '../scene-authoring-witness-identity.mjs';
-import {fluidBrowserLaunch} from '../finger-fluid-browser-launch.mjs';
+import {verifyAuthoringServer} from './scene-authoring-witness-identity.mjs';
+import {fluidBrowserLaunch} from './finger-fluid-browser-launch.mjs';
 import {acceptAshFlameRaster} from './ash-cloud-contracts.mjs';
 const args=new Map();for(let i=2;i<process.argv.length;i+=2)args.set(process.argv[i],process.argv[i+1]);
 const out=resolve(args.get('--out')),repo=resolve(args.get('--repo')),origin=args.get('--url'),profile=args.get('--profile')==='yes',width=Number(args.get('--width')??1440),height=Number(args.get('--height')??1000);
@@ -13,7 +13,7 @@ const write=()=>writeFileSync(resolve(out,'report.json'),JSON.stringify(report,n
 const hash=buffer=>createHash('sha256').update(buffer).digest('hex');
 try{
  report.server=await verifyAuthoringServer({origin,repoRoot:repo});report.hashes={};
- for(const path of ['index.html','volume-core.js','ash/atmosphere-plan.mjs','ash/atmosphere-gpu.mjs','experiments/ash-scene-cloud.experiment.mjs','tools/ash-cloud-witness.mjs','tools/ash-cloud-contracts.mjs']){const response=await fetch(new URL(path,origin));assert.ok(response.ok,path);assert.equal(hash(Buffer.from(await response.arrayBuffer())),hash(readFileSync(resolve(repo,path))));report.hashes[path]=hash(readFileSync(resolve(repo,path)));}
+ for(const path of ['index.html','src/volume-core.js','ash/atmosphere-plan.mjs','ash/atmosphere-gpu.mjs','experiments/ash-scene-cloud.experiment.mjs','tools/ash-cloud-witness.mjs','tools/ash-cloud-contracts.mjs']){const response=await fetch(new URL(path,origin));assert.ok(response.ok,path);assert.equal(hash(Buffer.from(await response.arrayBuffer())),hash(readFileSync(resolve(repo,path))));report.hashes[path]=hash(readFileSync(resolve(repo,path)));}
  report.launch=fluidBrowserLaunch({executable:args.get('--browser'),debugPort:0,userDataDir:resolve(out,'profile'),width,height});
  const {chromium}=await import(args.get('--playwright'));browser=await chromium.launchPersistentContext(resolve(out,'profile'),{executablePath:report.launch.executable,headless:true,viewport:{width,height},deviceScaleFactor:report.requested.dpr,args:['--use-mock-keychain','--password-store=basic','--enable-unsafe-webgpu','--disable-gpu-sandbox','--use-angle=metal','--disable-background-timer-throttling','--disable-renderer-backgrounding']});
  if(args.get('--negative-hidden')==='yes'){

@@ -1,10 +1,10 @@
 // kaminos-test: node
 import assert from 'node:assert/strict';
 import * as THREE from '../lib/three.core.js';
-import * as drops from '../authored-water-drop.mjs';
-import {createLocalLiquidEmitterObject} from '../local-liquid-scene-object.mjs';
-import {normalizeLocalLiquidSetup,defaultLocalLiquidSetup} from '../local-liquid-setup.mjs';
-import {authoredDropSetup} from '../authored-water-host.mjs';
+import * as drops from '../src/authored-water-drop.mjs';
+import {createLocalLiquidEmitterObject} from '../src/local-liquid-scene-object.mjs';
+import {normalizeLocalLiquidSetup,defaultLocalLiquidSetup} from '../src/local-liquid-setup.mjs';
+import {authoredDropSetup} from '../src/authored-water-host.mjs';
 assert.equal(typeof drops.resolveAuthoredWaterSampling,'function','Shared water spacing must be resolved independently from a drop count');
 const sampling={spacing:.05,container:{min:[-2,-1,-2],max:[2,3,2]}};
 const pose={position:[.2,1,0],rotation:[.1,.2,.3],scale:[1.2,1.2,1.2]},drop={width:.63,samplesPerUnit:20};

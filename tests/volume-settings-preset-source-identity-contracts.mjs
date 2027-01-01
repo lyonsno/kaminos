@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import assert from 'node:assert/strict';
 import { resolve } from 'node:path';
-import { validateVolumeSettingsPresetSourceIdentity } from '../volume-settings-preset-contract.mjs';
+import { validateVolumeSettingsPresetSourceIdentity } from '../src/volume-settings-preset-contract.mjs';
 
 const requested = {
   repoRoot: resolve('/private/tmp/kaminos-reviewed-source'),

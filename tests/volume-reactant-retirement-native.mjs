@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {evalWgslBatch,extractWgslFunction,withKaminosGpu} from '../tools/shader-herder.mjs';
 
-const source=readFileSync(new URL('../volume-core.js',import.meta.url),'utf8');
+const source=readFileSync(new URL('../src/volume-core.js',import.meta.url),'utf8');
 const predictor=extractWgslFunction(source,'csTransportPredict').replace('@builtin(global_invocation_id) ','');
 await withKaminosGpu(async ctx=>{
  for(const materialOnly of [false,true]){

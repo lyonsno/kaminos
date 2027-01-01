@@ -1,9 +1,9 @@
 // kaminos-test: node
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { displayEmissiveRGB, EMISSIVE_TRANSPORT_WGSL } from '../volume-emissive-transport.mjs';
-import { displayAgXRGB, agxLinearRGB } from '../volume-agx.mjs';
-import { VOLUME_COCKPIT_LAYOUT_IDENTITY, reconcileVolumeCockpitLayoutDocument } from '../volume-cockpit-layout.mjs';
+import { displayEmissiveRGB, EMISSIVE_TRANSPORT_WGSL } from '../src/volume-emissive-transport.mjs';
+import { displayAgXRGB, agxLinearRGB } from '../src/volume-agx.mjs';
+import { VOLUME_COCKPIT_LAYOUT_IDENTITY, reconcileVolumeCockpitLayoutDocument } from '../src/volume-cockpit-layout.mjs';
 
 const layout={identity:VOLUME_COCKPIT_LAYOUT_IDENTITY,layoutId:'camera-test',label:'Camera',groups:[
   {id:'source',label:'Source',surface:'primary',collapsed:false,controlIds:['volume-flow-rate']},
@@ -23,7 +23,7 @@ assert.deepEqual(displayEmissiveRGB([4, .2, .01], 0, .2),
   'default AgX display must not depend on the old highlight knee');
 const camera = EMISSIVE_TRANSPORT_WGSL.split('fn emissiveCamera(')[1].split('const LIGHT_GRID')[0];
 assert.match(camera, /agxDisplay/, 'the actual volume camera must consume AgX');
-const schema = JSON.parse(readFileSync(new URL('../volume-settings-preset-schema-v2.json', import.meta.url)));
+const schema = JSON.parse(readFileSync(new URL('../schemas/volume-settings-preset-schema-v2.json', import.meta.url)));
 const control = schema.rendererControls.find(c => c.key === 'volume-tone-mapping');
 assert.equal(control?.additiveDefault, 'agx', 'missing saved display choice defaults to AgX');
 assert.deepEqual(control.allowedValues, ['agx', 'custom']);

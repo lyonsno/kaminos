@@ -7,7 +7,7 @@ import {spawn,execFileSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {parseArgs} from 'node:util';
 import {startProcessMemory} from './process-memory.mjs';
-import {fluidBrowserLaunch} from '../../finger-fluid-browser-launch.mjs';
+import {fluidBrowserLaunch} from '../../tools/finger-fluid-browser-launch.mjs';
 import {gitSourceIdentity} from './source-attestation.mjs';
 import {validateMetalFinishing} from './metal-remesh-finishing.mjs';
 const sha=bytes=>createHash('sha256').update(bytes).digest('hex');

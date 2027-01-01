@@ -65,3 +65,15 @@ const historical=structuredClone(m),historicalResult=structuredClone(result);
 delete historical.image.highResolution;delete historicalResult.outputs.highResolutionConditioning;
 delete historicalResult.composition.conditioningShapes;delete historicalResult.composition.highResolutionDinoBlocksExecuted;
 assert.equal(validateGenerationResult(historicalResult,historical),true,'Historical single-conditioning evidence retains its original identity.');
+test('experimental result admission requires the caller policy and preserves its evidence class',()=>{
+  const observed=structuredClone(result);
+  observed.backend={vendor:'nvidia',description:'Synthetic hardware policy fixture',isFallbackAdapter:false};
+  observed.hardware={policy:'experimental-native-webgpu',supportStatus:'experimental'};
+  assert.throws(()=>validateGenerationResult(observed,m),/native Apple/);
+  assert.equal(validateGenerationResult(observed,m,{hardwarePolicy:'experimental-native-webgpu'}),true);
+  observed.backend=structuredClone(result.backend);
+  assert.throws(()=>validateGenerationResult(observed,m),/hardware policy/,
+    'An experimental invocation on Apple hardware retains its selected evidence class');
+  delete observed.hardware;
+  assert.throws(()=>validateGenerationResult(observed,m,{hardwarePolicy:'experimental-native-webgpu'}),/hardware policy/);
+});

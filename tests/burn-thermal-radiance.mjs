@@ -1,10 +1,10 @@
 // kaminos-test: node
 import {test} from 'node:test';import assert from 'node:assert/strict';
-import {surfaceThermalRadiance,createSurfaceThermalRadiance} from '../burn-thermal-radiance.mjs';
+import {surfaceThermalRadiance,createSurfaceThermalRadiance} from '../src/burn-thermal-radiance.mjs';
 import {TSL,NearestFilter} from '../lib/three.webgpu.js';
-import {thermalRadianceRGB} from '../volume-emissive-transport.mjs';
-import {LIVE_LOG_HEAT_TO_FLUID_HEAT,stepLiveLogThermal} from '../live-log-heat-core.mjs';
-import {linearLuminance} from '../volume-physical-color.mjs';
+import {thermalRadianceRGB} from '../src/volume-emissive-transport.mjs';
+import {LIVE_LOG_HEAT_TO_FLUID_HEAT,stepLiveLogThermal} from '../src/live-log-heat-core.mjs';
+import {linearLuminance} from '../src/volume-physical-color.mjs';
 test('resident thermal lookup leaves sampler slots for the composed surface',()=>{
  const thermal=createSurfaceThermalRadiance(TSL.float(.7),TSL.float(1600)),maps=new Set();
  thermal.node.traverse(node=>{if(node.isTextureNode)maps.add(node.value);});

@@ -2,9 +2,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import definition from '../experiments/optical-particles.experiment.mjs';
-import {bindParticleNumber} from "../particle-number-control.mjs";
-import {opticalParticleSettings,showingSeedNeighbors} from '../volume-optical-particles.mjs';
-import {createSceneEdits} from '../scene-edit-session.mjs';
+import {bindParticleNumber} from "../src/particle-number-control.mjs";
+import {opticalParticleSettings,showingSeedNeighbors} from '../src/volume-optical-particles.mjs';
+import {createSceneEdits} from '../src/scene-edit-session.mjs';
 
 test('spent-smoke tuning leads the cockpit and does not veto small carriers by default',async()=>{
  assert.equal(opticalParticleSettings().smokeHandoffSupport,0);
@@ -387,8 +387,8 @@ test('typed reference steps remain visible even when the live viewport caps the 
 });
 
 test('Escape cancels a typed particle number before the drag helper blurs the input',async()=>{
- const {bindParticleNumber}=await import('../particle-number-control.mjs');
- const {installRelativeNumberDrag}=await import('../scene-control-history.mjs');
+ const {bindParticleNumber}=await import('../src/particle-number-control.mjs');
+ const {installRelativeNumberDrag}=await import('../src/scene-control-history.mjs');
  const document=new EventTarget(),input=new EventTarget(),accepted=[];
  document.defaultView=new EventTarget();document.activeElement=input;
  Object.assign(input,{ownerDocument:document,value:'1',style:{},classList:{contains:()=>false,add(){},remove(){}},

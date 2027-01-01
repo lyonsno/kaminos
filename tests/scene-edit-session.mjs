@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
 import test from 'node:test';
 
-assert.ok(existsSync(new URL('../scene-edit-session.mjs', import.meta.url)), 'scene authoring needs one reversible edit lifecycle shared by transforms and parameter controls');
-const { createSceneEdits, transformPose } = await import('../scene-edit-session.mjs');
+assert.ok(existsSync(new URL('../src/scene-edit-session.mjs', import.meta.url)), 'scene authoring needs one reversible edit lifecycle shared by transforms and parameter controls');
+const { createSceneEdits, transformPose } = await import('../src/scene-edit-session.mjs');
 const original = { position: [.4, .2, -.1], rotation: [0, .4, 0], scale: [2, 1, 3] };
 const clone = value => structuredClone(value);
 

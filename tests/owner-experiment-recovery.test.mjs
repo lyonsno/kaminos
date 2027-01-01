@@ -4,18 +4,20 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
-import {compositionRestoreUrl,forwardCompositionHash} from '../scene-authoring.mjs';
-import {buildSceneDocument,planSceneRestore} from '../scene-persistence-core.js';
-import * as ownerAddress from '../owner-experiment-entry.mjs';
-import {fireAtBoot} from '../fire-boot.mjs';
-import {createSceneOwnerControls} from '../scene-owner-controls.mjs';
-import {resolveStartupSceneDefaults} from '../user-preferences.mjs';
+import {compositionRestoreUrl,forwardCompositionHash} from '../src/scene-authoring.mjs';
+import {buildSceneDocument,planSceneRestore} from '../src/scene-persistence-core.js';
+import * as ownerAddress from '../src/owner-experiment-entry.mjs';
+import {fireAtBoot} from '../src/fire-boot.mjs';
+import {createSceneOwnerControls} from '../src/scene-owner-controls.mjs';
+import {composeWorkbenchWiring} from '../src/workbench-wiring/compose.mjs';
+import {resolveStartupSceneDefaults} from '../src/user-preferences.mjs';
 const html=fs.readFileSync(process.env.KAMINOS_RECOVERY_TEST_INDEX||new URL('../index.html',import.meta.url),'utf8');
 const start=html.indexOf('// --- Init ---'),end=html.indexOf('</script>',start);assert.ok(start>=0&&end>start);
 const tail=html.slice(start,end);
 const entryStart=html.indexOf('async function installOwnerWorkbenchEntry()'),entryEnd=html.indexOf('\n}',entryStart);assert.ok(entryStart>=0&&entryEnd>entryStart);
 const entry=html.slice(entryStart,entryEnd+2);
-const wrapper=fs.readFileSync(new URL('../volume-settings-preset.html',import.meta.url),'utf8');
+const selectionStart=html.indexOf('let workbenchWiring=null;'),selection=html.slice(selectionStart,html.indexOf('\n',selectionStart));assert.ok(selectionStart>=0&&selectionStart<entryStart);
+const wrapper=fs.readFileSync(new URL('../pages/volume-settings-preset.html',import.meta.url),'utf8');
 const forwardedExpression=wrapper.match(/location.replace\((forwardCompositionHash\(target, location.hash[^;]+)\);/)[1];
 const preset='vsp-'+'a'.repeat(64),wrong='vsp-'+'b'.repeat(64);
 const composition={schema:'kaminos.stationary-flame-composition.v1',flame:{presetId:preset,stationary:true},route:{volume_light_field:'1'},lightGainStops:0};
@@ -34,13 +36,19 @@ async function startup(url,{matching=false,restoreError=null,documentData=null}=
  sceneContext(c);vm.runInContext(tail,c);for(let i=0;i<5;i++)await flush();return {redirects,loads,admissions,owners,rejection,info,location,experimentError:c.window.kaminosWorkbenchExperimentError,sceneError:c.window.kaminosSceneRestoreError,blocked:c.sceneDocument.state().blocked};
 }
 function destination(recovery){const url=new URL(recovery),target='http://localhost/index.html?settings_preset='+preset;return new URL(vm.runInNewContext(forwardedExpression,{forwardCompositionHash,target,location:{hash:url.hash,search:url.search}}));}
-async function openActualEntry(url){
- let opened=null,onChange;
+// Runs the page's own entry function and the line above it that answers the owner controls. The wiring is the real
+// composer over the given files, so the address and the first open are the code the page runs.
+async function openActualEntry(url,{contributions=[],placement=()=>null}={}){
+ let opened=null,options,asked;const host={};
  const location={href:url.href,search:url.search,hash:url.hash};
- const c={scenePlacementTools:{edits:{}},controls:{},installPaintBench:()=>({changed(){},panel:()=>undefined}),
- readFineCoverageState:()=>({}),setFineCoverageSettings(){},readAdaptiveMaterialSettings:()=>({enabled:false,options:{}}),setAdaptiveMaterialSettings(){},adoptAdaptiveMaterialExperiment(){},URL,URLSearchParams,JSON,...ownerAddress,createSceneOwnerControls,sceneOwnerControls:null,selectedPlacementEntry:()=>null,ownerExperimentEntry:null,document:{getElementById:()=>({})},installRelativeNumberDrag(){},workbenchViewerReady:Promise.resolve(),workbenchSceneHost:{open(){}},setActiveTab(){},refreshWorkbenchAssetPresentation(){},location,history:{state:null,replaceState(_state,_title,value){const u=new URL(String(value));Object.assign(location,{href:u.href,search:u.search,hash:u.hash});}},window:{},
- setActiveSceneObject(){},async installOwnerExperimentEntry(options){onChange=options.onChange;return {async open(id,inputs){opened={id,inputs};}};}};
- vm.createContext(c);vm.runInContext(entry,c);await c.installOwnerWorkbenchEntry();return {opened,close:()=>onChange({id:null,inputs:null}),location};
+ const c={loadWorkbench:async request=>{asked=request;return {host,wiring:composeWorkbenchWiring({contributions,bind:request.bind,entry:{...request.entry,host}})};},workbenchHostBinding:name=>({get value(){return c[name];},set value(next){c[name]=next;}}),URL,URLSearchParams,JSON,...ownerAddress,createSceneOwnerControls,sceneOwnerControls:null,selectedPlacementEntry:placement,ownerExperimentEntry:null,document:{getElementById:id=>({id})},location,history:{state:null,replaceState(state,_title,value){this.state=state;const u=new URL(String(value));Object.assign(location,{href:u.href,search:u.search,hash:u.hash});}},window:{},
+ setActiveSceneObject(){},async installOwnerExperimentEntry(given){options=given;return {state:()=>({id:opened?.id??null}),async open(id,inputs){opened={id,inputs};}};}};
+ vm.createContext(c);vm.runInContext(selection,c);vm.runInContext(entry,c);
+ const selected=()=>vm.runInContext('ownerControlsSelection()',c),before=selected();
+ const result=await c.installOwnerWorkbenchEntry();
+ assert.equal(asked.bind,c.workbenchHostBinding,'the entry composes its host and its wiring through the page’s binder');
+ assert.equal(options.host,host);assert.equal(options.root,asked.entry.root);assert.equal(options.root.id,'experiment-owner-slot');
+ return {opened,result,before,selected,options,asked,context:c,close:()=>options.onChange({id:null,inputs:null}),location};
 }
 test('mismatched and absent presets retain full owner setup through actual wrapper and destination installer',async()=>{
  for(const missing of [false,true]){const url=new URL(incoming);if(missing)url.searchParams.delete('settings_preset');const result=await startup(url);assert.equal(result.redirects.length,1);
@@ -58,6 +66,28 @@ test('closing an owner opened from recovery clears both address channels',async(
  const target=destination((await startup(incoming)).redirects[0]),installed=await openActualEntry(target);installed.close();const closed=new URL(installed.location.href);
  for(const params of [closed.searchParams,new URLSearchParams(closed.hash.slice(1))])for(const key of ['experiment','experiment_inputs'])assert.equal(params.has(key),false);
  assert.equal(new URLSearchParams(closed.hash.slice(1)).get('scene'),'tuned.kaminos.json');assert.equal((await openActualEntry(closed)).opened,null);
+});
+test('the page’s entry hands its experiments to the wiring files, hears them, and answers with the first open',async()=>{
+ const heard=[];
+ const file={source:'/src/workbench-wiring/fixture.wiring.mjs',module:{needs:['sceneOwnerControls'],hooks:['selectedBefore','firstOpened','changed','mounted','beforeClose'],install:(page,given)=>({
+  selectedBefore:()=>heard.length?'fixture context':null,
+  firstOpened({id}){heard.push(['firstOpened',id,given.experiments(),typeof page.sceneOwnerControls.mount]);},
+  changed(change,{rewritten}){heard.push(['changed',change.id,rewritten]);},
+  mounted(study,context){heard.push(['mounted',study.id,context]);},
+  beforeClose(study){heard.push(['beforeClose',study.id]);},
+ })}};
+ const installed=await openActualEntry(new URL(incoming.href.replace('&settings_preset='+wrong,'')),{contributions:[file],placement:()=>'placement'});
+ assert.equal(installed.before,'placement','before the wiring is loaded the selected context is the placement selection');
+ assert.equal(installed.result,'fixture/owner','the entry resolves to the experiment it first opened');assert.deepEqual(installed.opened,{id:'fixture/owner',inputs});
+ assert.equal(installed.context.window.kaminosWorkbenchExperiments,installed.asked.entry.experiments(),'the wiring reaches the experiments the page published');
+ assert.equal(installed.asked.entry.location,installed.context.location);assert.equal(installed.asked.entry.history,installed.context.history);
+ assert.deepEqual(heard.map(([hook,id,,mount])=>[hook,id,mount]),[['firstOpened','fixture/owner','function']]);assert.equal(heard[0][2],installed.context.window.kaminosWorkbenchExperiments,'a wiring file reaches the experiments the page published');
+ assert.equal(installed.selected(),'fixture context','once loaded, a file may answer before the placement selection');
+ installed.options.onMounted({id:'study'},'context');await installed.options.beforeClose({id:'study'});installed.options.onChange({id:'study',inputs:{}});
+ assert.deepEqual(heard.slice(1),[['mounted','study','context'],['beforeClose','study'],['changed','study',true]]);
+ assert.equal(ownerAddress.readOwnerExperimentAddress(installed.location).id,'study');
+ assert.equal('discover' in installed.options,false,'the page names no catalogue of its own; the entry module’s default is used');
+ const bare=await openActualEntry(new URL('http://localhost/index.html?workspace=workbench'));assert.equal(bare.result,null);assert.equal(bare.opened,null);
 });
 test('ordinary query inputs override stale recovered inputs as one coherent pair',async()=>{
  const url=new URL(incoming);url.hash='experiment=stale&experiment_inputs='+encodeURIComponent('{"stale":true}');assert.deepEqual((await openActualEntry(url)).opened,{id:'fixture/owner',inputs});

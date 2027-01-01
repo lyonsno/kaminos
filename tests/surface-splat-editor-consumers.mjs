@@ -1,21 +1,22 @@
 // kaminos-test: node
+import {duplicateSceneRecord,placeSceneDuplicate} from '../src/scene-duplicate.mjs';
 import vm from 'node:vm';import {readFileSync} from 'node:fs';
-import {createRepetitionView} from '../scene-repetition.mjs';
-import {exportCloneInWorld} from '../scene-export.mjs';
-import {surfaceSplatsGLTFPlugin} from '../surface-splat-object.mjs';
-import {installSurfaceFieldMaterials} from '../surface-field-material.mjs';
-import {resolveBurnableHeroMesh} from '../burnable-target.mjs';
-import {createSceneColliderCollection} from '../scene-collider.mjs';
-import {createResidentSolidMeshes} from '../scene-solid-gpu.mjs';
+import {createRepetitionView} from '../src/scene-repetition.mjs';
+import {exportCloneInWorld} from '../src/scene-export.mjs';
+import {surfaceSplatsGLTFPlugin} from '../src/surface-splat-object.mjs';
+import {installSurfaceFieldMaterials} from '../src/surface-field-material.mjs';
+import {resolveBurnableHeroMesh} from '../src/burnable-target.mjs';
+import {createSceneColliderCollection} from '../src/scene-collider.mjs';
+import {createResidentSolidMeshes} from '../src/scene-solid-gpu.mjs';
 import {createAshCollisionRecords} from '../ash/scene-object.mjs';
-import {trianglesFromSceneObject} from '../volume-scene-solid.mjs';
+import {trianglesFromSceneObject} from '../src/volume-scene-solid.mjs';
 import test from 'node:test';import assert from 'node:assert/strict';
 import * as T from '../lib/three.webgpu.js';
-import {createSurfaceSplatObject} from '../surface-splat-object.mjs';
-import {createSelectionFeedback} from '../scene-selection-feedback.mjs';
-import {materialSlots,createSceneMaterials} from '../scene-material-recipes.mjs';
-import {sceneMaterialPrograms} from '../scene-material-programs.mjs';
-import {snapshotAssetGeometry,restoreAssetGeometry,assetWorldGeometry,prepareAssetGeometryArrival} from '../asset-geometry-preparation.mjs';
+import {createSurfaceSplatObject} from '../src/surface-splat-object.mjs';
+import {createSelectionFeedback} from '../src/scene-selection-feedback.mjs';
+import {materialSlots,createSceneMaterials} from '../src/scene-material-recipes.mjs';
+import {sceneMaterialPrograms} from '../src/scene-material-programs.mjs';
+import {snapshotAssetGeometry,restoreAssetGeometry,assetWorldGeometry,prepareAssetGeometryArrival} from '../src/asset-geometry-preparation.mjs';
 const fixture=()=>createSurfaceSplatObject(new T.Mesh(new T.BoxGeometry(.2,.5,.3),new T.MeshStandardMaterial()),{
  data:new Float32Array([0,0,0,0,0,1,1,.5,0,0,.3,1,.1,0,0,0,0,1,1,.5,0,0,.3,.2]),
  footprints:new Float32Array([1,0,0,10,0,1,0,10,1,0,0,10,0,1,0,10]),meta:{count:2,stride:12,radius:.01}});
@@ -52,7 +53,7 @@ test('arrival worker payload excludes resolved screen quads and preserves physic
 // Execute the page's actual Duplicate entry point with only editor bookkeeping stubbed.
 function duplicate(object){
  const html=readFileSync(new URL('../index.html',import.meta.url),'utf8'),block=name=>{const start=html.indexOf('function '+name+'(');return html.slice(start,html.indexOf('\n}',start)+2);};
- const rows=[{id:'original',type:'glb',object}],context={THREE:T,originalBurnMaterial:m=>m,assertSceneConstructionAvailable(){},workingScene:{objects:rows},canDuplicateObject:()=>true,makeSceneObjectId:()=> 'copy',serializeSceneObject:()=>({type:'glb'}),sceneObjectDisplayLabel:()=> 'Object',ensureSceneObjectMembershipTarget:()=> 'copy',scenePlacementTools:{edits:{assertCanRecordApplied(){}}},FLAME_EMITTER_TYPE:'flame',LOCAL_LIQUID_EMITTER_TYPE:'water',ASH_SOURCE_TYPE:'ash',PROCEDURAL_MESH_TYPE:'procedural',CAMERA_TYPE:'camera',sceneMaterials:{withSource:(_o,fn)=>fn(),read:()=>({bindings:[]})},withoutRepetitionCopies:(_o,fn)=>fn(),cloneSceneObjectHierarchy:o=>o.clone(),scene:new T.Scene(),registerSceneObject:(o,r)=>rows.push({...r,object:o}),setActiveSceneObject(){},renderSceneObjectList(){},recordSceneObjectInsertion(){}};
+ const rows=[{id:'original',type:'glb',object}],context={duplicateSceneRecord,placeSceneDuplicate,THREE:T,originalBurnMaterial:m=>m,assertSceneConstructionAvailable(){},workingScene:{objects:rows},canDuplicateObject:()=>true,makeSceneObjectId:()=> 'copy',serializeSceneObject:()=>({type:'glb'}),sceneObjectDisplayLabel:()=> 'Object',ensureSceneObjectMembershipTarget:()=> 'copy',scenePlacementTools:{edits:{assertCanRecordApplied(){}}},FLAME_EMITTER_TYPE:'flame',LOCAL_LIQUID_EMITTER_TYPE:'water',ASH_SOURCE_TYPE:'ash',PROCEDURAL_MESH_TYPE:'procedural',CAMERA_TYPE:'camera',sceneMaterials:{withSource:(_o,fn)=>fn(),read:()=>({bindings:[]})},withoutRepetitionCopies:(_o,fn)=>fn(),cloneSceneObjectHierarchy:o=>o.clone(),scene:new T.Scene(),registerSceneObject:(o,r)=>rows.push({...r,object:o}),setActiveSceneObject(){},renderSceneObjectList(){},recordSceneObjectInsertion(){}};
  vm.createContext(context);const start=html.indexOf('function cloneSceneMaterial(');vm.runInContext(html.slice(start,html.indexOf('\nasync function',start))+block('duplicateSceneObject'),context);context.duplicateSceneObject('original');return rows[1].object;
 }
 test('native Duplicate keeps drawn splat resources under their runtime owner and preserves PBR fields',()=>{

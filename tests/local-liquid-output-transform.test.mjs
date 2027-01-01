@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
-const source=readFileSync(new URL('../local-liquid-host.mjs',import.meta.url),'utf8');
+const source=readFileSync(new URL('../src/local-liquid-host.mjs',import.meta.url),'utf8');
 const acquire=source.slice(source.indexOf('  const releaseOutputTransform='),source.indexOf('  const environmentRotation='));
 const release=source.slice(source.indexOf('      releaseOutputTransform();'),source.indexOf('\n    }};',source.indexOf('      releaseOutputTransform();')));
 const ctx=vm.createContext({pipeline:{outputColorTransform:true}});

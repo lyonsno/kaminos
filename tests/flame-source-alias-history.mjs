@@ -4,13 +4,13 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
-import {FLAME_PROPERTY_GROUPS,flameEmissionControlApplies} from '../flame-authoring.mjs';
-import {fireControlOwner} from '../scene-fire-domain.mjs';
-import {createSceneEdits} from '../scene-edit-session.mjs';
-import {installSceneControlHistory} from '../scene-control-history.mjs';
+import {FLAME_PROPERTY_GROUPS,flameEmissionControlApplies} from '../src/flame-authoring.mjs';
+import {fireControlOwner} from '../src/scene-fire-domain.mjs';
+import {createSceneEdits} from '../src/scene-edit-session.mjs';
+import {installSceneControlHistory} from '../src/scene-control-history.mjs';
 
 const html=readFileSync(new URL('../index.html',import.meta.url),'utf8');
-const authoring=readFileSync(new URL('../flame-authoring.mjs',import.meta.url),'utf8');
+const authoring=readFileSync(new URL('../src/flame-authoring.mjs',import.meta.url),'utf8');
 const handler=authoring.slice(authoring.indexOf('      field.addEventListener(eventName,()=>{'),authoring.indexOf('      source.addEventListener(\'input\',syncField);'));
 const start=html.indexOf("  for(const alias of document.querySelectorAll('#selected-flame-fields [data-authoring-alias]'))");
 assert.ok(start>=0);

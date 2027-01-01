@@ -1,7 +1,7 @@
 // kaminos-test: node
 import assert from 'node:assert/strict';
 import * as THREE from '../lib/three.core.js';
-import {createSceneSolidGeometryCache} from '../volume-scene-solid.mjs';
+import {createSceneSolidGeometryCache} from '../src/volume-scene-solid.mjs';
 let gpuUpdates=0;
 const result={backend:'gpu',revision:'pose-1'};
 const cache=createSceneSolidGeometryCache({
@@ -11,7 +11,7 @@ const cache=createSceneSolidGeometryCache({
 assert.equal(cache.update([{id:'mesh',object:new THREE.Mesh(new THREE.BoxGeometry(.5,.5,.5))}],{translate:[0,0,0],scale:1},{grid:32,gridHeight:32}),result);
 assert.equal(gpuUpdates,1);
 
-const {createResidentSolidMeshes}=await import('../scene-solid-gpu.mjs');
+const {createResidentSolidMeshes}=await import('../src/scene-solid-gpu.mjs');
 let uploads=0,releases=0;
 const resident=createResidentSolidMeshes({upload(data){uploads++;assert.ok(data.every(Number.isFinite));return {data};},release(){releases++;}});
 const mesh=new THREE.Mesh(new THREE.BoxGeometry(.5,.5,.5));
@@ -32,7 +32,7 @@ resident.destroy();
   globalThis.GPUBufferUsage ??= {STORAGE: 1, COPY_DST: 2, COPY_SRC: 4, UNIFORM: 8};
   globalThis.GPUTextureUsage ??= {TEXTURE_BINDING: 1, STORAGE_BINDING: 2, COPY_SRC: 4, COPY_DST: 8};
   globalThis.GPUShaderStage ??= {COMPUTE: 1};
-  const {createGpuSceneSolidProducer} = await import('../scene-solid-gpu.mjs');
+  const {createGpuSceneSolidProducer} = await import('../src/scene-solid-gpu.mjs');
   const writes = [];
   const dispatches = [];
   const fakeDevice = {
@@ -124,7 +124,7 @@ resident.destroy();
   assert.equal(producer.encode(fakeEncoder), true);
   assert.ok(dispatches.some(d => d.label === 'scene solid init'), 'clearing boundaryCap must re-run init/connect/fill');
   // The live thermal producer changes worldToMaterial with pose while its
-  // generation:steps revision stays fixed (live-log-heat-gpu.mjs).
+  // generation:steps revision stays fixed (src/live-log-heat-gpu.mjs).
   const material={objectId:'kiln',device:fakeDevice,texture:matTex,matrix:new THREE.Matrix4().elements.slice(),revision:'0:10'};
   const beforeMove=producer.update([{id:'kiln',object:boxMesh}],domain,{grid:16,gridHeight:16},{materialMasks:[material]});
   producer.encode(fakeEncoder);
@@ -143,7 +143,7 @@ resident.destroy();
 }
 // Regional motion is an explicit material route; static meshes retain their
 // triangle cache, and unbinding must rebuild that mask instead of retaining it.
-const {createGpuSceneSolidProducer}=await import('../scene-solid-gpu.mjs');
+const {createGpuSceneSolidProducer}=await import('../src/scene-solid-gpu.mjs');
 globalThis.GPUBufferUsage={STORAGE:128,COPY_DST:8,COPY_SRC:4,UNIFORM:64};
 globalThis.GPUTextureUsage={TEXTURE_BINDING:4,STORAGE_BINDING:8,COPY_SRC:1};
 globalThis.GPUShaderStage={COMPUTE:4};
