@@ -48,8 +48,8 @@ export function makeLamp(){
     light.updateMatrixWorld(true);light.target.updateMatrixWorld(true);
   });}};
 }
-export function makeCoupon(surface,lighting,history){
-  const {support,normal}=history?makeSupport(history):original;
+export function makeCoupon(surface,lighting,history,carrier){
+  const {support,normal}=carrier??(history?makeSupport(history):original);
   function put(attr,i,k,um){
     const p=support[k],n=normal[k],h=um*.001*unit;
     attr.setXYZ(i,p.x+n.x*h,p.y+n.y*h,p.z+n.z*h);

@@ -105,7 +105,7 @@ export function surfaceTeacherExperiment({id,title,createSource,label,sourceURL,
    screenMaterial=new THREE.MeshBasicNodeMaterial({depthTest:false,depthWrite:false});screenMaterial.lights=false;screenMaterial.vertexNode=THREE.TSL.vec4(THREE.TSL.positionGeometry.xy,0,1);
    screen=new THREE.Mesh(new THREE.PlaneGeometry(2,2),screenMaterial);screen.name='Surface teacher presentation';screen.frustumCulled=false;screen.renderOrder=900;screen.raycast=()=>{};screen.userData.kaminosSurfaceTeacherPresentation=true;screen.userData.kaminosAODepthUnsupported=true;
    await session.attach(screen,{owned:true,presentation:true,metadata:{source:'surface-teacher-presentation'}});
-   comparisonDisplay=liveAppearance?.mountComparisonDisplay?.({renderer,root,screen});
+   comparisonDisplay=await liveAppearance?.mountComparisonDisplay?.({renderer,root,screen,session,asset});
    presentationMode();
    session.setView(inputs.view??initialView);
    if(inputs.viewPair)comparisonResult=pair.restore(inputs.viewPair,{resumeView:inputs.resumeInspection?inputs.view:undefined});
@@ -114,7 +114,7 @@ export function surfaceTeacherExperiment({id,title,createSource,label,sourceURL,
     if(!visible){screen.visible=false;onTeacherFrame?.(null);return;}
     screen.visible=showTeacherImage();
     if(!screen.visible||failure){onTeacherFrame?.(null,{preview:!configuration.tracing&&context.viewportShading?.()!=='wireframe'&&!failure});return;}
-    if(configuration.paused||capturing||document.hidden||pending)return;
+    if(configuration.paused||capturing||document.hidden||pending||comparisonDisplay?.deferTrace?.())return;
     try{render();onTeacherFrame?.({engine,camera,root,canvas:renderer.domElement,presentation:renderer.backend.get(texture).texture});pending=engine.device.queue.onSubmittedWorkDone().catch(error=>{failure=error.message;showStatus();}).finally(()=>{pending=null;});}catch(error){failure=error.message;showStatus();}
    });
    const operations={

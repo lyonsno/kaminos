@@ -11,7 +11,7 @@ function disposeCoupon(coupon){
   for(const m of mats)m.dispose();
 }
 
-export function blueLive(panel,pair,blue){
+export function blueLive(panel,pair,blue,carrier){
   const fits=[pair.local,pair.deformation,pair.directional];
   if(fits.some(f=>!Array.isArray(f?.grids)||f.grids.length!==2))throw Error('Mismatched blue Paint grids');
   for(const [i,[width,height]] of [[16,13],[48,39]].entries()){
@@ -68,7 +68,7 @@ export function blueLive(panel,pair,blue){
     const shape=load+'/'+peak,changed=shape!==pose;
     if(changed){
       history=panel.history();
-      const next=makeCoupon(panel.sheet,{lights:null},history);
+      const next=makeCoupon(panel.sheet,{lights:null},history,carrier);
       if(coupon)disposeCoupon(coupon);
       coupon=next;pose=shape;
     }else coupon.refresh();
@@ -113,7 +113,7 @@ export function blueLive(panel,pair,blue){
     get top(){return coupon.top;},
     get occluders(){return [...coupon.sides,coupon.bottom];},
     source:{schema:'kaminos.spray-reference.v1',materials:finishes,config:{long:true},
-      get triangles(){return referenceSource(panel.sheet,{long:true},finishes,history).triangles;}},
+      get triangles(){return referenceSource(panel.sheet,{long:true},finishes,history,carrier).triangles;}},
     dispose(){disposeCoupon(coupon);geometry.dispose();material.dispose();for(const texture of textures)texture.dispose();}
   };
 }

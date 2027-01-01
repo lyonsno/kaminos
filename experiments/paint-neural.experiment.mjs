@@ -29,7 +29,7 @@ async function json(name){
   return r.json();
 }
 
-export default {id,title,async create({host,inputs={},record,updateInputs}){
+export async function loadBlueEnamel(){
   const [fit,{blue},pair,next,pass]=await Promise.all([json('held-spray-fit.json'),json('spray-study-fits.json'),
     json('paint-networks.json'),json('directional-network.json'),form(34,'cure')]);
   if(!await registered(fit)||blue.colors.join()!=='bcc5c9,d7ad71,173a81'||pair.seed!==34||
@@ -45,8 +45,13 @@ export default {id,title,async create({host,inputs={},record,updateInputs}){
     directional:{training:next.trainingScope,weights:next.dataset,rows:next.trainCount,fitSHA:directionalSHA,
       lipRows:next.training.reduce((n,c)=>n+c.transitionRows,0)}
   };
+  return {fit,blue,pass,pair:{...pair,directional:next.directional},source};
+}
+
+export default {id,title,async create({host,inputs={},record,updateInputs}){
+  const {fit,blue,pass,pair,source}=await loadBlueEnamel();
   const panel=bluePanel(pass.specimens[1],{strokes:fit.strokes,...inputs});
-  const display=blueLive(panel,{...pair,directional:next.directional},blue);
+  const display=blueLive(panel,pair,blue);
   // A submitted sample belongs to the exposure and shape that produced it.
   // Avoid rebuilding the tracing scene on every pointer event between frames.
   let traced=null;
