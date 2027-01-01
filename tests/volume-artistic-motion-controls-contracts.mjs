@@ -3,7 +3,7 @@ import {mapVolumeControlValues} from './helpers/volume-control-values.mjs';
 import {assertCalibratedFireNumerics} from './helpers/calibrated-fire-native.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { volumeDomControlParamFromElement } from '../src/page/volume.mjs';
+import { VOLUME_BASIN_ROUTE_FIELDS, volumeDomControlParamFromElement } from '../src/page/volume.mjs';
 
 const index = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
 const core = readFileSync(new URL('../src/volume-core.js', import.meta.url), 'utf8');
@@ -37,7 +37,7 @@ for (const [id, param, controlKey] of [
   );
   assert.equal(mapVolumeControlValues({[id]:false})[controlKey],false);
   assert.ok(index.includes(`params.has('${param}')`), `${id} restores from an exact route`);
-  assert.match(index, new RegExp(`'${controlKey}', '${param}'`), `${id} participates in snapshot routes`);
+  assert.equal(new Map(VOLUME_BASIN_ROUTE_FIELDS).get(controlKey), param, `${id} participates in snapshot routes`);
 }
 
 console.log('volume artistic motion controls: independent live, route, preset, and simulation gates pass');

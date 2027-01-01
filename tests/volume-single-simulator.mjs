@@ -54,8 +54,6 @@ setVolumeControlValue('volume-scene', 'bonfire_plume');
 assert.equal(select.value, 'flame', 'legacy programmatic assignment retains the effective simulator');
 assert.equal(select.dataset.volumeSceneRequest, 'bonfire_plume', 'legacy assignment preserves its requested identity');
 const core = await readFile(new URL('../src/volume-core.js', import.meta.url), 'utf8');
-const controlsStart = html.indexOf('function readVolumeControls(');
-assert.ok(controlsStart > 0, 'production controls reader must exist');
 const definitions=JSON.parse((await import('node:child_process')).execFileSync('python3',[new URL('../tools/scene-worker-control-definitions.py',import.meta.url).pathname,'--page',new URL('../index.html',import.meta.url).pathname])).controls;
 const mappingFixture=JSON.parse(await readFile(new URL('./fixtures/volume-runtime-controls/page-b99.json',import.meta.url),'utf8'))[0];
 const receiptExpression = core.match(/state.volumeSceneAuthority = ([^;]+);/)[1];

@@ -6,15 +6,22 @@
 import * as THREE from '../../lib/three.webgpu.js';
 import { PHYSICS_APPEARANCE_UNCOUPLED_CONTROLS } from '../volume-physics-appearance.mjs';
 import { resolveVolumeEmitterInletVelocity } from '../volume-emitter-basis.mjs';
-import { REACTION_FRONT_EXTRACTOR_CONTROL_FIELDS, normalizeReactionFrontLiveView, normalizeBoundarySidecarSource, normalizeBoundarySidecarView, volumeAperturePatternValue as sharedVolumeAperturePatternValue } from '../volume-runtime-control-values.mjs';
-import { camera, scene, volumePrototype, controls, vantageCaptureHeld } from '../workbench-state/stage.mjs';
+import { REACTION_FRONT_EXTRACTOR_CONTROL_FIELDS, normalizeReactionFrontLiveView, normalizeBoundarySidecarSource, normalizeBoundarySidecarView, volumeAperturePatternValue as sharedVolumeAperturePatternValue, createInitialVolumeRuntimeRoute, readVolumeRuntimeControlValues } from '../volume-runtime-control-values.mjs';
+import { camera, scene, volumePrototype, controls, vantageCaptureHeld, viewportDisplay } from '../workbench-state/stage.mjs';
 import { opticalSteppingConfig } from '../volume-optical-native.mjs';
-import { normalizeVolumeScene } from '../volume-scene-ontology.mjs';
+import { normalizeVolumeScene, DEFAULT_VOLUME_SCENE } from '../volume-scene-ontology.mjs';
 import { GRID_TUNING_FIELDS } from '../volume-grid-tuning.mjs';
-import { collectVolumeCockpitControlElements } from '../volume-cockpit-layout.mjs';
+import { collectVolumeCockpitControlElements, syncVolumeCockpitControlVisibility, syncVolumeCockpitModeAvailability } from '../volume-cockpit-layout.mjs';
 import { FINE_COVERAGE_FIELDS, readFineCoverageControls } from '../volume-fine-coverage-controls.mjs';
 import { ADAPTIVE_MATERIAL_FIELDS, readAdaptiveMaterialControls } from '../volume-adaptive-material-controls.mjs';
-import { createVolumePrimitiveFixture, setInfo } from './shared.mjs';
+import { createVolumePrimitiveFixture, setInfo, fireLightFieldRouteParams } from './shared.mjs';
+import { CANONICAL_VOLUME_MACRO_PRESETS, TALL_PLUME_OPERATOR_PRESETS, VOLUME_SCENE_PRESETS } from '../volume-builtin-presets.mjs';
+import { REGION_CONTROL_FIELDS } from '../volume-region-controls.mjs';
+import { resolveConfinementConfig, resolvePressureSolverConfig, resolveTimeStepConfig, resolveTransportConfig } from '../volume-core.js';
+import { fineGridPlan } from '../volume-fine-grid.mjs';
+import { resolveGridHeight } from '../volume-grid-shape.mjs';
+import { pressureResolutionPlan } from '../volume-pressure-resolution.mjs';
+import { syncReconstructionFilterAvailability } from '../volume-reconstruction-pause.mjs';
 
 export const publishVolumeCockpitLayoutPhase = phase => {
   window.__kaminosVolumeCockpitLayoutReceipt = {
@@ -1043,4 +1050,419 @@ export function frameVolumeCamera() {
   camera.up.set(0, 1, 0);
   controls.update();
   window._kaminosDirty?.();
+}
+
+// The page creates the lock once, while its module loads, and hands it over on the next line.
+let reconstructionControlLock;
+export function receiveReconstructionControlLock(lock) { reconstructionControlLock = lock; }
+
+export let {
+  activeVolumeRayBudgetPreset,
+  routedVolumeRayBudgetPreset,
+  activeCanonicalVolumeMacroPreset,
+  routedCanonicalSourceMode,
+  routedCanonicalRenderMode,
+  routedCanonicalMotionMode,
+  routedCanonicalContentMode,
+  routedCanonicalSourceY,
+  routedCanonicalInjection,
+  routedCanonicalBuoyancy,
+  routedVolumeReactionFuelScale,
+  routedVolumePressureIterations,
+  routedVolumePressureStrategy,
+  routedVolumePressureMode,
+  routedVolumeSimProfile,
+  routedVolumeLifecycleEffect,
+  routedVolumeLifecycleT,
+  routedVolumeQuenchVapor,
+  routedVolumeRuntimeQuality,
+  routedVolumeGpuPressure,
+  routedVolumeQualityReason,
+  routedBonfireAblationControls
+}=createInitialVolumeRuntimeRoute();
+export function setActiveVolumeRayBudgetPreset(value) { activeVolumeRayBudgetPreset = value; }
+export function setRoutedVolumeRayBudgetPreset(value) { routedVolumeRayBudgetPreset = value; }
+export function setActiveCanonicalVolumeMacroPreset(value) { activeCanonicalVolumeMacroPreset = value; }
+export function setRoutedCanonicalSourceMode(value) { routedCanonicalSourceMode = value; }
+export function setRoutedCanonicalRenderMode(value) { routedCanonicalRenderMode = value; }
+export function setRoutedCanonicalMotionMode(value) { routedCanonicalMotionMode = value; }
+export function setRoutedCanonicalContentMode(value) { routedCanonicalContentMode = value; }
+export function setRoutedCanonicalSourceY(value) { routedCanonicalSourceY = value; }
+export function setRoutedCanonicalInjection(value) { routedCanonicalInjection = value; }
+export function setRoutedCanonicalBuoyancy(value) { routedCanonicalBuoyancy = value; }
+export function setRoutedVolumeReactionFuelScale(value) { routedVolumeReactionFuelScale = value; }
+export function setRoutedVolumePressureIterations(value) { routedVolumePressureIterations = value; }
+export function setRoutedVolumePressureStrategy(value) { routedVolumePressureStrategy = value; }
+export function setRoutedVolumePressureMode(value) { routedVolumePressureMode = value; }
+export function setRoutedVolumeSimProfile(value) { routedVolumeSimProfile = value; }
+export function setRoutedVolumeLifecycleEffect(value) { routedVolumeLifecycleEffect = value; }
+export function setRoutedVolumeLifecycleT(value) { routedVolumeLifecycleT = value; }
+export function setRoutedVolumeQuenchVapor(value) { routedVolumeQuenchVapor = value; }
+export function setRoutedVolumeRuntimeQuality(value) { routedVolumeRuntimeQuality = value; }
+export function setRoutedVolumeGpuPressure(value) { routedVolumeGpuPressure = value; }
+export function setRoutedVolumeQualityReason(value) { routedVolumeQualityReason = value; }
+export function setRoutedBonfireAblationControls(value) { routedBonfireAblationControls = value; }
+
+export const DEFAULT_BONFIRE_ABLATION_CONTROLS={...routedBonfireAblationControls};
+
+export function normalizeBonfireAblationControls(partial = {}) {
+  const normalized = {};
+  for (const [key, defaultValue] of Object.entries(DEFAULT_BONFIRE_ABLATION_CONTROLS)) {
+    const max = key === 'bonfireInstabilityProbe' ? 1 : 1.5;
+    const value = Number(partial[key]);
+    normalized[key] = Number.isFinite(value) ? clampVolumeValue(value, 0, max) : defaultValue;
+  }
+  return normalized;
+}
+
+export function routeBonfireAblationControl(params, routeName, controlName) {
+  const value = Number(params.get(routeName));
+  return params.has(routeName) && Number.isFinite(value)
+    ? value
+    : DEFAULT_BONFIRE_ABLATION_CONTROLS[controlName];
+}
+
+export function volumePressureConfigForMode(mode, scene) {
+  const defaultIterations = defaultVolumePressureIterationsForScene(scene);
+  switch (normalizeVolumePressureMode(mode)) {
+    case 'spatial-tiers':
+      return { pressureMode: 'spatial-tiers', pressureStrategy: 'spatial_tiers', pressureIterations: 3, effectivePressureIterations: 3, pressureEffectiveLabel: 'Tiered P3' };
+    case 'global-p3':
+      return { pressureMode: 'global-p3', pressureStrategy: 'global', pressureIterations: 3, effectivePressureIterations: 3, pressureEffectiveLabel: 'Full P3' };
+    case 'global-p2':
+      return { pressureMode: 'global-p2', pressureStrategy: 'global', pressureIterations: 2, effectivePressureIterations: 2, pressureEffectiveLabel: 'Full P2' };
+    case 'global-p1':
+      return { pressureMode: 'global-p1', pressureStrategy: 'global', pressureIterations: 1, effectivePressureIterations: 1, pressureEffectiveLabel: 'Full P1' };
+    case 'routed-global':
+      {
+        const effectiveIterations = routedVolumePressureIterations ?? defaultIterations;
+        return {
+          pressureMode: 'routed-global',
+          pressureStrategy: 'global',
+          pressureIterations: effectiveIterations,
+          effectivePressureIterations: effectiveIterations,
+          pressureEffectiveLabel: effectivePressureModeLabel('routed-global', effectiveIterations),
+        };
+      }
+    default:
+      {
+        const effectiveIterations = routedVolumePressureIterations ?? defaultIterations;
+        const effectiveStrategy = routedVolumePressureStrategy || 'global';
+        return {
+          pressureMode: 'auto',
+          pressureStrategy: effectiveStrategy,
+          pressureIterations: routedVolumePressureIterations,
+          effectivePressureIterations: effectiveStrategy === 'spatial_tiers' ? 3 : effectiveIterations,
+          pressureEffectiveLabel: effectivePressureModeLabel('auto', effectiveStrategy === 'spatial_tiers' ? 3 : effectiveIterations),
+        };
+      }
+  }
+}
+
+export function applyVolumeScenePreset(scene, options = {}) {
+  supersedeVolumeRebuildHolds();
+  const normalizedScene = DEFAULT_VOLUME_SCENE;
+  const preset = VOLUME_SCENE_PRESETS[normalizedScene];
+  setVolumeControlValue('volume-scene', scene);
+  for (const [key, value] of Object.entries(preset)) {
+    if (key === 'label') continue;
+    setVolumeControlValue(volumeSceneControlId(key), typeof value === 'number' ? value.toFixed(2) : value);
+  }
+  if (!options.keepBudgetPreset) {
+    activeVolumeRayBudgetPreset = '';
+    routedVolumeRayBudgetPreset = '';
+  }
+  activeCanonicalVolumeMacroPreset = '';
+  return normalizedScene;
+}
+
+export function applyTallPlumeOperatorPreset(name, options = {}) {
+  const preset = TALL_PLUME_OPERATOR_PRESETS[name];
+  if (!preset) return false;
+  applyVolumeScenePreset(preset.volumeScene || 'tall_plume', { keepBudgetPreset: true });
+  for (const [key, value] of Object.entries(preset)) {
+    if (key === 'label' || key === 'volumeScene') continue;
+    setVolumeControlValue(volumeSceneControlId(key), formatVolumePresetControlValue(key, value));
+  }
+  if (!options.keepBudgetPreset) {
+    activeVolumeRayBudgetPreset = '';
+    routedVolumeRayBudgetPreset = '';
+  }
+  activeCanonicalVolumeMacroPreset = '';
+  return true;
+}
+
+export const VOLUME_BASIN_ROUTE_FIELDS = [
+  ['volumeScene', 'volume_scene'],
+  ['artisticSwirl', 'volume_artistic_swirl'],
+  ['phasedSway', 'volume_phased_sway'],
+  ['swirlJostle', 'volume_swirl_jostle'],
+  ['fineBreakupLocalization', 'volume_fine_breakup_localization'],
+  ['commonGasTransport', 'volume_common_gas_transport'],
+  ['density', 'volume_density'],
+  ['curl', 'volume_curl'],
+  ['microdetail', 'volume_microdetail'],
+  ['interfaceShred', 'volume_interface_shred'],
+  ['fireLicks', 'volume_fire_licks'],
+  ['projection', 'volume_projection'],
+  ['speed', 'volume_speed'],
+  ['fireScale', 'volume_fire_scale'],
+  ['plumeHeight', 'volume_plume_height'],
+  ['windStrength', 'volume_wind_strength'],
+  ['windAngle', 'volume_wind_angle'],
+  ['windHeight', 'volume_wind_height'],
+  ['inputRadius', 'volume_input_radius'],
+  ['flowRate', 'volume_flow_rate'],
+  ['shellInspectMode', 'volume_shell_inspect'],
+  ['raySteps', 'volume_steps'],
+  ['adaptiveRays', 'volume_adaptive_rays'],
+  ['occupancySkip', 'volume_occupancy_skip'],
+  ['occupancyThreshold', 'volume_occupancy_threshold'],
+  ['renderScale', 'volume_render_scale'],
+  ['resolution', 'volume_resolution'],
+  ['flowDebug', 'volume_flow_debug'],
+  ['toneMapping', 'volume_tone_mapping'],
+  ['oracleActivityCue', 'volume_oracle_activity_cue'],
+  ['oracleActivityDisplay', 'volume_oracle_activity_display'],
+  ['oracleActivityCurlNoise', 'volume_oracle_activity_curl_noise'],
+  ['oracleActivityVorticity', 'volume_oracle_activity_vorticity'],
+  ['oracleActivityMaterial', 'volume_oracle_activity_material'],
+  ['lookFreeze', 'volume_look_freeze'],
+  ['pressureMode', 'volume_pressure_mode'],
+  ['pressureSolver', 'volume_pressure_solver'],
+  ['pressureResolution', 'volume_pressure_resolution'],
+  ['worldSmoke', 'volume_world_smoke'], ['worldSmokeFlow', 'volume_world_smoke_flow'], ['worldSmokeMaterial', 'volume_world_smoke_material'], ['worldSmokeExtent', 'volume_world_smoke_extent'], ['worldSmokeTransition', 'volume_world_smoke_transition'], ['worldSmokeJoin', 'volume_world_smoke_join'],
+  ['worldSmokeIntermediate', 'volume_world_smoke_intermediate'],
+  ...REGION_CONTROL_FIELDS.map(field=>[field.key,field.param]),
+  ['pressureSolverIterations', 'volume_pressure_solver_iterations'],
+  ['advectionScheme', 'volume_advection_scheme'],
+  ['confinement', 'volume_confinement'],
+  ['timeStep', 'volume_time_step'],
+  ['pressureTierOverlay', 'volume_pressure_tier_overlay'],
+  ['pressureTierLowerMax', 'volume_pressure_tier_lower_max'],
+  ['pressureTierHeroMin', 'volume_pressure_tier_hero_min'],
+  ['pressureTierHeroMax', 'volume_pressure_tier_hero_max'],
+  ['reactionLiveView', 'volume_reaction_live_view'],
+  ['boundarySidecarSource', 'volume_boundary_sidecar_source'],
+  ['boundarySidecarView', 'volume_boundary_sidecar_view'],
+  ...REACTION_FRONT_EXTRACTOR_CONTROL_FIELDS.map(field => [field.key, field.param]),
+];
+
+export function applyVolumeControlsSnapshot(controlsSnapshot = {}) {
+  for (const [key] of VOLUME_BASIN_ROUTE_FIELDS) {
+    if (controlsSnapshot[key] === undefined || controlsSnapshot[key] === null) continue;
+    setVolumeControlValue(volumeSceneControlId(key), formatVolumePresetControlValue(key, controlsSnapshot[key]));
+  }
+  if (controlsSnapshot.pressureMode) setVolumeControlValue('volume-pressure-mode', controlsSnapshot.pressureMode);
+  activeCanonicalVolumeMacroPreset = '';
+  activeVolumeRayBudgetPreset = '';
+  routedVolumeRayBudgetPreset = '';
+}
+
+export function applyCanonicalVolumeMacroPreset(name) {
+  const preset = CANONICAL_VOLUME_MACRO_PRESETS[name];
+  if (!preset) return false;
+  applyVolumeScenePreset(preset.volumeScene || 'canonical_plume', { keepBudgetPreset: true });
+  for (const [key, value] of Object.entries(preset)) {
+    if (key === 'label' || key === 'volumeScene' || key === 'sourceMode' || key === 'renderMode' || key === 'motionMode' || key === 'contentMode') continue;
+    setVolumeControlValue(volumeSceneControlId(key), formatVolumePresetControlValue(key, value));
+  }
+  routedCanonicalSourceMode = normalizeCanonicalVolumeSourceMode(preset.sourceMode || routedCanonicalSourceMode);
+  routedCanonicalRenderMode = normalizeCanonicalRenderMode(preset.renderMode || routedCanonicalRenderMode);
+  routedCanonicalMotionMode = normalizeCanonicalMotionMode(preset.motionMode || routedCanonicalMotionMode);
+  routedCanonicalContentMode = normalizeCanonicalContentMode(preset.contentMode || routedCanonicalContentMode);
+  activeCanonicalVolumeMacroPreset = name;
+  return true;
+}
+
+export function syncRayBudgetPresetButtons(){document.querySelectorAll('[data-volume-budget-preset]').forEach(btn=>btn.classList.toggle('active',btn.dataset.volumeBudgetPreset===activeVolumeRayBudgetPreset));}
+
+export function syncRayBudgetGamutFromControls(){syncRayBudgetPresetButtons();}
+
+export function applyRayBudgetPreset(name, options = {}) {
+  const preset = VOLUME_RAY_BUDGET_PRESETS[name];
+  if (!preset) return false;
+  setVolumeControlValue('volume-steps', preset.raySteps);
+  activeVolumeRayBudgetPreset = name;
+  routedVolumeRayBudgetPreset = options.route ? name : '';
+  return true;
+}
+
+export function readVolumeControls({quality=viewportDisplay.quality,document=globalThis.document,routeParams=null}={}) {
+  return readVolumeRuntimeControlValues({quality,params:routeParams??new URLSearchParams(window.location.search),
+    lightFieldParams:routeParams??fireLightFieldRouteParams(),adaptiveMaterial:adaptiveMaterialRuntimeControls(),
+    readControl:id=>{const control=document.getElementById(id);if(!control)return undefined;
+      return {value:id==='volume-emitter-aperture-pattern'?volumeAperturePatternValue(control):id==='volume-grid-height-ratio'&&document===globalThis.document?volumeRebuildControlValue(id):control.value,
+        checked:control.checked,requestedValue:id==='volume-scene'?control.dataset.volumeSceneRequest:undefined};},
+    route:{activeVolumeRayBudgetPreset,routedVolumeRayBudgetPreset,activeCanonicalVolumeMacroPreset,routedCanonicalSourceMode,routedCanonicalRenderMode,routedCanonicalMotionMode,routedCanonicalContentMode,routedCanonicalSourceY,routedCanonicalInjection,routedCanonicalBuoyancy,routedVolumeReactionFuelScale,routedVolumePressureIterations,routedVolumePressureStrategy,routedVolumePressureMode,routedVolumeSimProfile,routedVolumeLifecycleEffect,routedVolumeLifecycleT,routedVolumeQuenchVapor,routedVolumeRuntimeQuality,routedVolumeGpuPressure,routedVolumeQualityReason,routedBonfireAblationControls},
+  });
+}
+
+export function updateVolumeControlLabels() {
+  const c = readVolumeControls();
+  document.getElementById('volume-optical-tolerance').disabled=c.raymarchMode!=='numerical';
+  for(const id of ['volume-reconstruction-spatial', 'volume-reconstruction-radius', 'volume-reconstruction-window', 'volume-reconstruction-response', 'volume-reconstruction-edge'])document.getElementById(id).disabled=c.integralReconstruction==='off';
+  for(const id of ['volume-history-influence','volume-history-window'])document.getElementById(id).disabled=c.raymarchMode!=='history';
+  for(const id of ['volume-occupancy-skip','volume-occupancy-threshold'])document.getElementById(id).disabled=false;
+  document.getElementById('volume-flame-priority').disabled=c.raymarchMode!=='numerical';
+  document.getElementById('volume-ray-noise-animated').disabled=!c.rayStartNoise;
+  document.getElementById('volume-quadrature-jitter').disabled=!c.rayStartNoise;
+  document.getElementById('volume-ray-step-stats').hidden=!c.rayStepTelemetry;
+  for(const id of ['volume-display-grid-scale','volume-display-alignment','volume-emission-interpolation','volume-smoke-interpolation','volume-emission-smoothing','volume-smoke-smoothing'])
+    document.getElementById(id).disabled=c.displayReconstruction==='off';
+  const kneeRow = document.getElementById('volume-physical-knee').closest('.slider-row');
+  kneeRow.style.display = c.toneMapping === 'custom' ? '' : 'none';
+  document.getElementById('volume-scene-val').textContent = 'Flame';
+  document.getElementById('volume-artistic-swirl-val').textContent = c.artisticSwirl ? 'on' : 'off';
+  document.getElementById('volume-phased-sway-val').textContent = c.phasedSway ? 'on' : 'off';
+  {
+    const transportConfig = resolveTransportConfig(c);
+    document.getElementById('volume-common-gas-transport-val').textContent = transportConfig.effective.commonCharacteristic
+      ? (c.commonGasTransport ? 'common gas' : 'common gas (MacCormack)')
+      : 'legacy split';
+  }
+  document.getElementById('volume-density-val').textContent = c.density.toFixed(2);
+  document.getElementById('volume-curl-val').textContent = c.curl.toFixed(2);
+  document.getElementById('volume-interface-shred-val').textContent = c.interfaceShred.toFixed(2);
+  document.getElementById('volume-projection-val').textContent = c.projection.toFixed(2);
+  document.getElementById('volume-speed-val').textContent = c.speed.toFixed(2);
+  document.getElementById('volume-steps-val').textContent = String(c.raySteps | 0);
+  document.getElementById('volume-ray-start-noise-val').textContent = c.rayStartNoise ? 'on' : 'off';
+  document.getElementById('volume-flame-priority-val').textContent = c.flamePriority.toFixed(2);
+  document.getElementById('volume-occupancy-skip-val').textContent = c.occupancySkip.toFixed(2);
+  document.getElementById('volume-plume-height-val').textContent = c.plumeHeight.toFixed(2);
+  document.getElementById('volume-wind-strength-val').textContent = c.windStrength.toFixed(2);
+  document.getElementById('volume-wind-angle-val').textContent = formatVolumeWindDirection(c.windAngle);
+  document.getElementById('volume-wind-height-val').textContent = c.windHeight.toFixed(2);
+  document.getElementById('volume-wind-model-val').textContent = c.windModel;
+  document.getElementById('volume-wind-gust-val').textContent = c.windGust.toFixed(2);
+  document.getElementById('volume-wind-gust-period-val').textContent = c.windGustPeriod.toFixed(1);
+  document.getElementById('volume-wind-gust-veer-val').textContent = String(Math.round(c.windGustVeer));
+  document.getElementById('volume-render-scale-val').textContent = `${(c.renderScale * 100).toFixed(1)}%`;
+
+  document.getElementById('volume-input-radius-val').textContent = c.inputRadius.toFixed(2);
+  document.getElementById('volume-flow-rate-val').textContent = c.flowRate.toFixed(2);
+  document.getElementById('volume-emitter-family-val').textContent = document.getElementById('emitter-assay-family').value;
+  document.getElementById('volume-emitter-source-law-val').textContent = c.emitterSourceLaw;
+  document.getElementById('volume-emitter-source-depth-val').textContent = c.emitterSourceDepth.toFixed(3);
+  document.getElementById('volume-emitter-inlet-profile-val').textContent = c.emitterInletProfile;
+  document.getElementById('volume-emitter-momentum-linked-val').textContent = c.emitterMomentumLinked ? 'on' : 'off';
+  document.getElementById('volume-emitter-inlet-velocity-val').textContent = c.emitterInletVelocity.toFixed(4);
+  document.getElementById('volume-emitter-shear-width-val').textContent = c.emitterShearWidthCells.toFixed(1);
+  document.getElementById('volume-emitter-edge-entrainment-val').textContent = c.emitterEdgeEntrainment.toFixed(2);
+  document.getElementById('volume-emitter-fuel-fraction-val').textContent = c.emitterFuelFraction.toFixed(2);
+  document.getElementById('volume-emitter-inlet-temperature-val').textContent = c.emitterInletTemperature.toFixed(2);
+  document.getElementById('volume-emitter-aperture-pattern-val').textContent = VOLUME_RETIRED_APERTURE_PATTERNS.includes(c.emitterAperturePattern) ? `shape (${c.emitterAperturePattern} retired)` : c.emitterAperturePattern;
+  document.getElementById('volume-emitter-aperture-count-val').textContent = String(Math.round(c.emitterApertureCount));
+  document.getElementById('volume-emitter-aperture-ratio-val').textContent = c.emitterApertureRatio.toFixed(2);
+  document.getElementById('volume-emitter-aperture-seed-val').textContent = String(Math.round(c.emitterApertureSeed));
+  document.getElementById('volume-emitter-swirl-val').textContent = c.emitterSwirl.toFixed(2);
+  document.getElementById('volume-heat-release-expansion-val').textContent = c.heatReleaseExpansion.toFixed(2);
+  document.getElementById('volume-reaction-law-val').textContent = c.reactionLaw;
+  document.getElementById('volume-reactant-mixing-time-val').textContent = c.reactantMixingTime.toFixed(1);
+  document.getElementById('volume-reactant-cooling-time-val').textContent = c.reactantCoolingTime.toFixed(0);
+  document.getElementById('volume-reactant-soot-yield-val').textContent = c.reactantSootYield.toFixed(2);
+  document.getElementById('volume-appearance-model-val').textContent = c.appearanceModel;
+  document.getElementById('volume-grid-height-ratio-val').textContent = volumeGridHeightRatioLabel(c.gridHeightRatio);
+  document.getElementById('volume-velocity-staggering-val').textContent = c.velocityStaggering;
+  document.getElementById('volume-immersed-centre-x-val').textContent = Number(c.immersedCentreX).toFixed(2);
+  document.getElementById('volume-immersed-centre-y-val').textContent = Number(c.immersedCentreY).toFixed(2);
+  document.getElementById('volume-immersed-centre-z-val').textContent = Number(c.immersedCentreZ).toFixed(2);
+  document.getElementById('volume-immersed-yaw-val').textContent = Number(c.immersedYaw).toFixed(2);
+  document.getElementById('volume-immersed-pitch-val').textContent = Number(c.immersedPitch).toFixed(2);
+  document.getElementById('volume-immersed-radius-val').textContent = Number(c.immersedRadius).toFixed(3);
+  document.getElementById('volume-immersed-thickness-val').textContent = Number(c.immersedThickness).toFixed(2);
+  document.getElementById('volume-immersed-speed-val').textContent = Number(c.immersedSpeed).toFixed(3);
+  document.getElementById('volume-immersed-fuel-val').textContent = Number(c.immersedFuel).toFixed(2);
+  document.getElementById('volume-immersed-temperature-val').textContent = Number(c.immersedTemperature).toFixed(2);
+  document.getElementById('volume-immersed-momentum-gain-val').textContent = Number(c.immersedMomentumGain).toFixed(2);
+  document.getElementById('volume-immersed-cap-fraction-val').textContent = Number(c.immersedCapFraction).toFixed(2);
+  document.getElementById('volume-immersed-back-wall-val').textContent = c.immersedBackWall >= 0.5 ? 'on' : 'off';
+  document.getElementById('volume-emitter-line-weight-val').textContent = c.emitterLineWeight.toFixed(2);
+  document.getElementById('volume-emitter-jet-jitter-val').textContent = c.emitterJetJitter.toFixed(2);
+  document.getElementById('volume-emitter-inlet-turbulence-val').textContent = c.emitterInletTurbulence.toFixed(2);
+  document.getElementById('volume-emitter-inlet-turbulence-scale-val').textContent = String(Math.round(c.emitterInletTurbulenceScale));
+  document.getElementById('volume-emitter-puff-val').textContent = c.emitterPuff.toFixed(2);
+  document.getElementById('volume-emitter-puff-period-val').textContent = c.emitterPuffPeriod.toFixed(1);
+  document.getElementById('volume-fixed-source-dephase-val').textContent = c.fixedSourceDephase ? 'on' : 'off';
+  document.getElementById('volume-physical-thermal-label').textContent = 'Glow gain';
+  syncVolumeCockpitModeAvailability(document, c, volumePrototype?.debugState?.()?.physicalColor);
+  document.getElementById('volume-resolution-val').textContent = `${c.resolution}×${c.resolution * 2}×${c.resolution}`;
+  document.getElementById('volume-grid-overlay-val').textContent = c.gridOverlay.toFixed(2);
+  document.getElementById('volume-flow-debug-val').textContent = c.flowDebug.toFixed(2);
+  document.getElementById('volume-oracle-activity-cue-val').textContent = c.oracleActivityCue >= 0.5 ? 'on' : 'off';
+  document.getElementById('volume-oracle-activity-display-val').textContent = c.oracleActivityDisplay.toFixed(2);
+  document.getElementById('volume-oracle-activity-curl-noise-val').textContent = c.oracleActivityCurlNoise.toFixed(2);
+  document.getElementById('volume-oracle-activity-vorticity-val').textContent = c.oracleActivityVorticity.toFixed(2);
+  document.getElementById('volume-oracle-activity-material-val').textContent = c.oracleActivityMaterial.toFixed(2);
+  document.getElementById('volume-look-freeze-val').textContent = c.lookFreeze >= 0.5 ? 'frozen' : 'live';
+  syncReactionFrontExtractorLabels(c);
+  const pressureMode = normalizeVolumePressureMode(c.pressureMode);
+  if (pressureMode !== document.getElementById('volume-pressure-mode').value) setVolumeControlValue('volume-pressure-mode', pressureMode);
+  document.getElementById('volume-pressure-mode-val').textContent = c.pressureEffectiveLabel || effectivePressureModeLabel(pressureMode, c.pressureIterations ?? defaultVolumePressureIterationsForScene(c.volumeScene));
+  {
+    const solverConfig = resolvePressureSolverConfig(c);
+    try {
+      const fine = fineGridPlan({materialDims:[c.resolution,resolveGridHeight(c,c.resolution).heightCells,c.resolution],velocity:c.fineVelocity,pressure:c.finePressure});
+      const pressureResolution = pressureResolutionPlan({dims:fine.velocityDims,mode:c.pressureResolution,
+        width:c.finePressure || (fine.materialPerVelocity>1?fine.velocityDims[0]:0),
+        solver:solverConfig.effective.solver,inflow:c.emitterSourceLaw==='inflow-boundary'});
+      document.getElementById('volume-pressure-resolution-val').textContent = pressureResolution.reason
+        ? `unavailable (${pressureResolution.reason})` : pressureResolution.effective==='off' ? 'original'
+        : `requested ${pressureResolution.pressureDims.join('×')} pressure · ${fine.velocityDims.join('×')} velocity · ${fine.materialDims.join('×')} material`;
+    } catch (error) {
+      document.getElementById('volume-pressure-resolution-val').textContent = `invalid dimensions: ${error.message}`;
+    }
+    const solver = String(c.pressureSolver || 'legacy');
+    const sweeps = Math.round(Number(c.pressureSolverIterations) || 60);
+    const gain = solverConfig.effective.projectionGain;
+    const offReason = solverConfig.effective.disabledReason === 'pressure-iterations-zero' ? 'pressure iterations 0' : 'gain 0';
+    const convergedName = solverConfig.effective.openTop ? 'converged, open top' : 'converged';
+    document.getElementById('volume-pressure-solver-val').textContent = solverConfig.effective.solver === 'legacy'
+      ? (solver === 'legacy'
+        ? (solverConfig.effective.dispatch === 'disabled' ? `legacy · off (${offReason})` : 'legacy')
+        : `legacy (${solverConfig.effective.reason || 'unknown solver'})`)
+      : (solverConfig.effective.dispatch === 'disabled'
+        ? `${convergedName} · off (${offReason})`
+        : `${convergedName} · ${sweeps} sweeps · ${solverConfig.effective.projection === 'full' ? 'full projection' : `partial projection, gain ${gain.toFixed(2)}`}`);
+    document.getElementById('volume-pressure-solver-iterations-val').textContent = solverConfig.effective.solver === 'legacy' ? `${sweeps} (converged only)` : String(sweeps);
+    const transportConfig = resolveTransportConfig(c);
+    const schemeName = { legacy: 'legacy', undamped: 'undamped', 'maccormack-velocity': 'MacCormack velocity', maccormack: 'MacCormack' }[transportConfig.effective.scheme] || transportConfig.effective.scheme;
+    document.getElementById('volume-advection-scheme-val').textContent = transportConfig.effective.reason
+      ? `legacy (${transportConfig.effective.reason})`
+      : `${schemeName}${transportConfig.effective.scheme === 'legacy' ? '' : ` · bound ${transportConfig.effective.velocityBound.maxCells} cells`}`;
+    const confinementConfig = resolveConfinementConfig(c);
+    const confinementEffective = confinementConfig.effective;
+    const confinementModeName = { 'curl-slider': 'Curl slider', calibrated: 'calibrated', off: 'off' }[confinementEffective.mode] || confinementEffective.mode;
+    document.getElementById('volume-confinement-val').textContent = confinementEffective.mode === 'curl-slider'
+      ? `Curl slider · ε ${confinementEffective.confinementAmount.toFixed(3)} · smoke/heat weighted${confinementEffective.reason ? ` (${confinementEffective.reason})` : ''}`
+      : confinementEffective.mode === 'calibrated'
+        ? `calibrated · ε ${confinementEffective.confinementAmount.toFixed(3)} for ${confinementEffective.calibration.scheme}${confinementEffective.calibration.source === 'override' ? ' (override)' : confinementEffective.calibration.measured ? '' : ' (inherited, unmeasured)'} · ${confinementEffective.calibration.status} · expansion ${confinementEffective.thermalExpansionAmount.toFixed(3)}`
+        : `off · expansion ${confinementEffective.thermalExpansionAmount.toFixed(3)}`;
+    document.getElementById('volume-curl-val').textContent = confinementConfig.effective.curlDrives
+      ? c.curl.toFixed(2)
+      : `${c.curl.toFixed(2)} · not driving confinement/expansion (${confinementModeName})`;
+    const timeStepConfig = resolveTimeStepConfig(c);
+    const timeStepEffective = timeStepConfig.effective;
+    document.getElementById('volume-time-step-val').textContent = timeStepEffective.mode === 'uniform'
+      ? `uniform · dt ×${timeStepEffective.dtScale.toFixed(2)} of Speed ${timeStepEffective.referenceSpeed} · backtrace ${timeStepEffective.backtraceScale.toFixed(2)} cells per unit velocity · emitter increments ×${timeStepEffective.incrementScale.toFixed(2)}`
+      : `legacy · buoyancy and backtrace follow Speed ${timeStepEffective.dynamicsSpeed.toFixed(2)}; inlet, entrainment, expansion and confinement do not${timeStepEffective.reason ? ` (${timeStepEffective.reason})` : ''}`;
+  }
+  const pressureTierControls = normalizeVolumePressureTierControls(c);
+  if (pressureTierControls.lowerMax !== c.pressureTierLowerMax) setVolumeControlValue('volume-pressure-tier-lower-max', pressureTierControls.lowerMax.toFixed(2));
+  if (pressureTierControls.heroMin !== c.pressureTierHeroMin) setVolumeControlValue('volume-pressure-tier-hero-min', pressureTierControls.heroMin.toFixed(2));
+  if (pressureTierControls.heroMax !== c.pressureTierHeroMax) setVolumeControlValue('volume-pressure-tier-hero-max', pressureTierControls.heroMax.toFixed(2));
+  if (pressureTierControls.overlay !== c.pressureTierOverlay) setVolumeControlValue('volume-pressure-tier-overlay', pressureTierControls.overlay.toFixed(2));
+  document.getElementById('volume-pressure-tier-overlay-val').textContent = pressureTierControls.overlay.toFixed(2);
+  document.getElementById('volume-pressure-tier-lower-max-val').textContent = pressureTierControls.lowerMax.toFixed(2);
+  document.getElementById('volume-pressure-tier-hero-min-val').textContent = pressureTierControls.heroMin.toFixed(2);
+  document.getElementById('volume-pressure-tier-hero-max-val').textContent = pressureTierControls.heroMax.toFixed(2);
+  document.getElementById('volume-canonical-spread-val').textContent = c.canonicalSpread.toFixed(2);
+  document.getElementById('volume-canonical-centerline-val').textContent = c.canonicalCenterline.toFixed(2);
+  document.getElementById('volume-canonical-body-balance-val').textContent = c.canonicalBodyBalance.toFixed(2);
+  syncVolumeCockpitControlVisibility(document);
+  syncRayBudgetGamutFromControls();
+  const heldState=volumePrototype?.debugState?.();
+  syncReconstructionFilterAvailability(document,heldState?.integralEvaluation?.active?heldState.integralEvaluation.view??c.integralReconstruction:c.integralReconstruction,c);
+  reconstructionControlLock.sync(!!heldState?.integralEvaluation?.active);
 }

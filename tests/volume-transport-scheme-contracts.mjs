@@ -5,6 +5,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import * as core from '../src/volume-core.js';
+import { volumeControlLabels } from './fixtures/volume-runtime-controls/cockpit.mjs';
+import { VOLUME_BASIN_ROUTE_FIELDS } from '../src/page/volume.mjs';
 
 // Low-dissipation transport: an opt-in advection scheme (legacy | undamped |
 // maccormack) plus the common-gas-transport switch. These contracts bind the
@@ -121,15 +123,18 @@ test('cockpit plumbing carries the scheme and common-gas switch through DOM, rou
   assert.match(index, /<option value="maccormack-velocity">/, 'velocity-only MacCormack is selectable');
   assert.match(index, /<option value="maccormack">/, 'all-fields MacCormack is selectable');
   assert.match(index, /id="volume-common-gas-transport"[^>]*data-volume-settings-param="volume_common_gas_transport"/, 'common gas transport checkbox is a settings control');
-  assert.match(index, /\['advectionScheme', 'volume_advection_scheme'\]/, 'route field carries the scheme');
-  assert.match(index, /\['commonGasTransport', 'volume_common_gas_transport'\]/, 'route field carries common gas transport');
+  const routeFields = new Map(VOLUME_BASIN_ROUTE_FIELDS);
+  assert.equal(routeFields.get('advectionScheme'), 'volume_advection_scheme', 'route field carries the scheme');
+  assert.equal(routeFields.get('commonGasTransport'), 'volume_common_gas_transport', 'route field carries common gas transport');
   assert.equal(mapVolumeControlValues({'volume-advection-scheme': 'maccormack'}).advectionScheme, 'maccormack', 'controls read the scheme');
   assert.equal(mapVolumeControlValues({'volume-common-gas-transport': false}).commonGasTransport, false, 'controls read common gas transport');
-  assert.match(index, /volume-advection-scheme-val'\)\.textContent/, 'scheme label renders the effective scheme');
+  for (const scheme of ['legacy', 'maccormack']) {
+    const effective = core.resolveTransportConfig({ advectionScheme: scheme }).effective, label = volumeControlLabels({ 'volume-advection-scheme': scheme })('volume-advection-scheme');
+    assert.equal(label, scheme === 'legacy' ? 'legacy' : `MacCormack · bound ${effective.velocityBound.maxCells} cells`, 'scheme label renders the effective scheme');
+  }
   assert.match(index, /^\s*'volume-advection-scheme',$/m, 'the scheme registers a live listener');
   assert.match(index, /^\s*'volume-common-gas-transport',$/m, 'the common-gas switch registers a live listener');
   assert.match(index, /\['volume-advection-scheme', 'volume_advection_scheme'\]/, 'route params apply the scheme');
-  assert.match(index, /resolveTransportConfig/, 'cockpit label uses the shared resolver');
   assert.match(layout, /\|advection-scheme\|/, 'the scheme belongs to the Simulation dynamics layout group');
   assert.match(layout, /\|common-gas-transport\)\$/, 'the common-gas switch belongs to the Simulation dynamics layout group');
 });

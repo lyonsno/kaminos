@@ -4,6 +4,8 @@ import {assertCalibratedFireNumerics} from './helpers/calibrated-fire-native.mjs
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
+import { volumeControlLabels } from './fixtures/volume-runtime-controls/cockpit.mjs';
+import { VOLUME_BASIN_ROUTE_FIELDS } from '../src/page/volume.mjs';
 
 // Time step (flame-doctor slice 4). Speed has never been a time step: it scales
 // buoyancy and the advection backtrace but not the inlet velocity, entrainment,
@@ -146,9 +148,11 @@ test('the momentum-linked inlet is sized at the dynamics Speed, so under uniform
 
 test('cockpit, schema and layout carry the time-step mode', () => {
   assert.match(index, /<select id="volume-time-step"[^>]*data-volume-settings-param="volume_time_step"[^>]*>[^]*?<option value="legacy" selected>[^]*?<option value="uniform">/, 'Time step select, default legacy');
-  assert.match(index, /\['timeStep', 'volume_time_step'\]/, 'route field');
+  assert.equal(new Map(VOLUME_BASIN_ROUTE_FIELDS).get('timeStep'), 'volume_time_step', 'route field');
   assert.equal(mapVolumeControlValues({'volume-time-step': 'uniform'}).timeStep, 'uniform', 'controls read the mode');
-  assert.match(index, /document\.getElementById\('volume-time-step-val'\)\.textContent = /, 'label renders the effective mode');
+  const label = (mode, scheme) => volumeControlLabels({ 'volume-time-step': mode, 'volume-advection-scheme': scheme })('volume-time-step');
+  assert.match(label('uniform', 'maccormack'), /^uniform · dt ×/, 'label renders the effective mode');
+  assert.match(label('uniform', 'legacy'), /^legacy · .*requires a non-legacy Advection scheme/, 'a refused mode shows the mode in effect and why');
   assert.match(index, /\['volume-time-step', 'volume_time_step'\],/, 'route param applies the mode');
   assert.match(index, /'volume-confinement',\s*\n\s*'volume-time-step',/, 'live listener registered next to confinement');
   assert.match(layout, /\|time-step\|/, 'Simulation dynamics layout group owns the control');

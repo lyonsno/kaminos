@@ -6,6 +6,7 @@ import { readFileSync } from 'node:fs';
 import * as core from '../src/volume-core.js';
 import { effectiveMismatches } from '../tools/volume-arm-capture-checks.mjs';
 import { balancedWgslBlock } from './helpers/wgsl-guard-ownership.mjs';
+import { volumeControlLabels } from './fixtures/volume-runtime-controls/cockpit.mjs';
 
 const source = readFileSync(new URL('../src/volume-core.js', import.meta.url), 'utf8');
 const index = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
@@ -87,7 +88,7 @@ test('cockpit: the source law option, eleven bench rows with help, snapshot, lis
   for (const id of ids) {
     assert.match(index, new RegExp(`<input type="range" id="${id}" data-volume-settings-param="${id.replace(/-/g, '_')}"`), `${id} row`);
     assert.equal(mapVolumeControlValues({[id]:0.375})[keys[id]],0.375);
-    assert.match(index, new RegExp(`getElementById\\('${id}-val'\\)\\.textContent = `), `${id} value`);
+    assert.equal(Number(volumeControlLabels({ [id]: 0.5 })(id)), 0.5, `${id} value`);
     assert.ok(listenerList.includes(`'${id}',`), `${id} listener`);
     assert.match(init, new RegExp(`VOLUME_ROUTE_RESTORED_CONTROL_IDS = \\[[^\\]]*'${id}'`), `${id} restored`);
   }

@@ -1,7 +1,8 @@
 import {runInNewContext} from 'node:vm';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { holdVolumeRebuildControl, publishVolumeGridPreview, releaseVolumeRebuildControl, supersedeVolumeRebuildHolds, VOLUME_REBUILD_CONTROL_IDS, volumeRebuildControlValue, volumeRebuildPending } from '../src/page/volume.mjs';
+import { applyVolumeScenePreset, holdVolumeRebuildControl, publishVolumeGridPreview, readVolumeControls, releaseVolumeRebuildControl, supersedeVolumeRebuildHolds, volumeGridHeightRatioLabel, VOLUME_REBUILD_CONTROL_IDS, volumeRebuildControlValue, volumeRebuildPending } from '../src/page/volume.mjs';
+import { volumeControlLabels, withVolumeCockpit } from './fixtures/volume-runtime-controls/cockpit.mjs';
 import { flameDomainTopY } from '../src/page/flame.mjs';
 import { readFileSync } from 'node:fs';
 import * as core from '../src/volume-core.js';
@@ -192,7 +193,7 @@ test('cockpit: a width-multiplier height row with help, snapshot, debounced list
   assert.match(index, /<input type="number" id="volume-grid-height-ratio" data-volume-settings-param="volume_grid_height_ratio" data-volume-commit="confirm" min="1" max="4" step="0\.125" value="2">/);
   assert.match(index, /slider-help">Grid height as a multiple of the width\. 2 is what every saved basin was authored at\./);
   assert.match(index, /snapped to the nearest height that keeps the light lattices aligned \(steps of 4 cells at 32 and 64, 12 at 48 and 96\)/);
-  assert.match(index, /getElementById\('volume-grid-height-ratio-val'\)\.textContent = /);
+  assert.equal(volumeControlLabels({ 'volume-grid-height-ratio': 3 })('volume-grid-height-ratio'), volumeGridHeightRatioLabel(3));
   assert.ok(!index.includes('volume-grid-height-cells'), 'the cells control is gone');
   const listenerList = index.slice(index.indexOf("'volume-emitter-source-law',"), index.indexOf("'volume-wind-gust-veer',") + 1200);
   assert.ok(!listenerList.includes("'volume-grid-height-ratio',"), 'not on the immediate listener list');
@@ -266,7 +267,8 @@ test('cockpit: the height previews while edited and applies on confirm (the page
   fire('keydown', { key: 'Enter' });
   assert.equal(applied.at(-1), '3.25', 'and leaves nothing to confirm');
   assert.match(index, /function writeFlameSettingsState\(state\) \{[^]*?supersedeVolumeRebuildHolds\(\);/);
-  assert.match(index, /function applyVolumeScenePreset\(scene, options = \{\}\) \{\n  supersedeVolumeRebuildHolds\(\);/);
+  type('2'); assert.equal(volumeRebuildPending.size, 1);
+  applyVolumeScenePreset('flame'); assert.equal(volumeRebuildPending.size, 0, 'a scene preset supersedes the pending edit');
   // Review GH-R5-01: the authored-parameter writer (kaminosAuthoringParameters.set,
   // parameter history replay) writes an authoritative value, so it confirms too.
   const writer = index.slice(index.indexOf('    const write=state=>{\n      setVolumeControlValue(control.id,state.value);'), index.indexOf('    const check=state=>{', index.indexOf('    const write=state=>{\n      setVolumeControlValue(control.id,state.value);')));
@@ -338,9 +340,13 @@ test('the admission receipt stays with the shape it describes until the request 
 
 
 test('cockpit uses confirmed live height while detached consumers use their own saved height',()=>{
- const start=index.indexOf('readControl:id=>', index.indexOf('function readVolumeControls('));
- const adapter=index.slice(start+'readControl:'.length,index.indexOf(',\n    route:',start)).trim();
- const live={getElementById:()=>({value:'4'})},detached={getElementById:()=>({value:'1.5'})};
- const read=document=>runInNewContext('('+adapter+')("volume-grid-height-ratio").value',{document,globalThis:{document:live},volumeRebuildControlValue:()=>2.5});
- assert.equal(Number(read(live)),2.5);assert.equal(Number(read(detached)),1.5);
+ const height='volume-grid-height-ratio';
+ withVolumeCockpit({[height]:'2.5'},live=>{
+  supersedeVolumeRebuildHolds();assert.equal(readVolumeControls().gridHeightRatio,2.5);
+  holdVolumeRebuildControl(height);live(height).value='4';
+  assert.equal(readVolumeControls().gridHeightRatio,2.5,'an edit waiting for its confirm is not read');
+  const detached={getElementById:id=>id===height?{...live(id),value:'1.5'}:live(id)};
+  assert.equal(readVolumeControls({document:detached}).gridHeightRatio,1.5);
+  supersedeVolumeRebuildHolds();assert.equal(readVolumeControls().gridHeightRatio,4);
+ });
 });
