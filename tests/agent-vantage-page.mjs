@@ -2,6 +2,7 @@
 import {sceneContext} from './helpers/scene-context.mjs';
 import {frameForgeHostCamera} from '../src/page/forge.mjs';
 import {publishStage, setVantageCaptureHeld} from '../src/workbench-state/stage.mjs';
+import {standInGlobals} from './fixtures/stand-in-globals.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
@@ -650,8 +651,7 @@ test('tool framing buttons wait while a picture holds the viewport', () => {
   }
   // The forge's button lives in its module, which reads the camera and the hold from the stage.
   const camera = new PerspectiveCamera(), controls = {target: new Vector3(), update() {}};
-  const info = {}, before = {window: globalThis.window, document: globalThis.document};
-  Object.assign(globalThis, {window: {}, document: {getElementById: () => info}});
+  const info = {}, restore = standInGlobals({window: {}, document: {getElementById: () => info}});
   try {
     publishStage({camera, controls});
     setVantageCaptureHeld(true);
@@ -663,7 +663,7 @@ test('tool framing buttons wait while a picture holds the viewport', () => {
     assert.notDeepEqual(camera.position.toArray(), [0, 0, 0], 'frameForgeHostCamera frames once the picture is done');
   } finally {
     setVantageCaptureHeld(false);
-    Object.assign(globalThis, before);
+    restore();
   }
 });
 

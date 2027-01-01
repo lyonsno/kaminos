@@ -484,6 +484,8 @@ assert.match(indexSource, /window\.kaminosFingerFluidBenchDebugState/, 'fluid be
   );
   restore();
   assert.equal(globalThis.window, undefined, 'the checks that follow run without the stand-in page');
+  await assert.rejects(startBench('', { solver: { step() { throw new Error('the solver broke'); } } }), /the solver broke/, 'a bench that fails while it starts says why');
+  assert.deepEqual(['window', 'document', 'requestAnimationFrame', 'cancelAnimationFrame'].filter(name => Object.hasOwn(globalThis, name)), [], 'and takes its stand-in page away as well');
 }
 assert.match(indexSource, /window\.kaminosFingerFluidBenchRequestDiagnostics = requestFingerFluidBenchDiagnostics/, 'the explicit full-diagnostics hook is addressable from the witness surface');
 for (const benchSource of [indexSource, benchModuleSource]) assert.doesNotMatch(benchSource, /now - fingerFluidBenchDiagnosticsRequestedAt > 1800/, 'ordinary operator frames must not schedule periodic full-population readback');
