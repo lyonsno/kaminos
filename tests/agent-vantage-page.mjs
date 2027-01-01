@@ -1,5 +1,7 @@
 // kaminos-test: node
 import {sceneContext} from './helpers/scene-context.mjs';
+import {frameForgeHostCamera} from '../src/page/forge.mjs';
+import {publishStage, setVantageCaptureHeld} from '../src/workbench-state/stage.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
@@ -635,7 +637,7 @@ test('a picture waits for a touch gesture already moving the view', () => {
 
 test('tool framing buttons wait while a picture holds the viewport', () => {
   // The Motion tab's frameMotionAgencyCamera left the page: tests/motion-witness-contracts.mjs checks it.
-  for (const name of ['frameForgeHostCamera', 'frameVolumeCamera']) {
+  for (const name of ['frameVolumeCamera']) {
     const writes = [];
     const vector = label => ({set: (...value) => writes.push([label, value]), copy: () => writes.push([label]), fromArray: () => writes.push([label])});
     const scope = {vantageCaptureHeld: true, camera: {position: vector('position'), up: vector('up'), lookAt: () => writes.push(['lookAt'])},
@@ -645,6 +647,23 @@ test('tool framing buttons wait while a picture holds the viewport', () => {
     scope.vantageCaptureHeld = false;
     fromIndexLive(name, scope)();
     assert.ok(writes.length > 0, `${name} frames once the picture is done`);
+  }
+  // The forge's button lives in its module, which reads the camera and the hold from the stage.
+  const camera = new PerspectiveCamera(), controls = {target: new Vector3(), update() {}};
+  const info = {}, before = {window: globalThis.window, document: globalThis.document};
+  Object.assign(globalThis, {window: {}, document: {getElementById: () => info}});
+  try {
+    publishStage({camera, controls});
+    setVantageCaptureHeld(true);
+    frameForgeHostCamera();
+    assert.deepEqual(camera.position.toArray(), [0, 0, 0], 'frameForgeHostCamera leaves the borrowed camera alone');
+    assert.match(info.textContent, /taking a picture/);
+    setVantageCaptureHeld(false);
+    frameForgeHostCamera();
+    assert.notDeepEqual(camera.position.toArray(), [0, 0, 0], 'frameForgeHostCamera frames once the picture is done');
+  } finally {
+    setVantageCaptureHeld(false);
+    Object.assign(globalThis, before);
   }
 });
 
