@@ -42,7 +42,12 @@ const firstLine = text => String(text ?? '').split(/\r?\n|\r/).find(line => line
 // the census by path, so an edit to either cannot turn it into a counted pin.
 export const PAGE_SOURCE_HELPER = 'tests/helpers/page-source.mjs';
 const HELPER_CALL = 'readPageSource(';
-const NOT_COUNTED = new Set([PAGE_SOURCE_HELPER, 'tests/page-source.mjs']);
+// Also left out: the test of the tools that moved the module out of the page.
+// It writes small pages of its own and reads them back through the helper,
+// with a root of its own. The census takes the helper's call for a read of
+// the repository's page, and this test reads no page of this checkout.
+const NOT_COUNTED = new Set([PAGE_SOURCE_HELPER, 'tests/page-source.mjs', 'tests/page-module-move.mjs']);
+
 
 // Whether a test file reads the repository's page: it calls the helper, or
 // reads the root index.html itself. Naming the page is not reading it. A test
