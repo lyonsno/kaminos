@@ -274,6 +274,7 @@ export function install(page,entry){
 | `allowFirstOpen()` | Return `false` to refuse the first open. Any file may. |
 | `firstOpen({id, inputsText, open})` | Decides what the first open is. `id` and `inputsText` are what the address names (`id` is `null` when it names nothing) and `open()` opens that. One file only. |
 | `firstOpened({id})` | After a first open that was allowed and did not fail. `id` is the experiment that is open, or `null`. |
+| `firstOpenSettled({id, refused, error})` | When the first open is over, however it ended: made, refused by a file (`refused` is true) or failed (`error` is what was thrown, and is still thrown). |
 | `address(change, {url, state})` | Before the address is rewritten for a change. Return `false` to refuse the rewrite. A file may edit `url` and put its own keys into `state`, which are added to `history.state`. |
 | `changed(change, {rewritten})` | After it, whether or not the address was rewritten. |
 | `mounted(experiment, context)` | An experiment was mounted and shown. `context` is the third argument `open` was given. |

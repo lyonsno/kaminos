@@ -38,6 +38,10 @@
 //                     experiment is opened.
 //   firstOpened({id}) once, after a first open that was allowed and did not
 //                     fail; id is the experiment that is open, or null.
+//   firstOpenSettled({id, refused, error})   once, when the first open is
+//                     over however it ended: made, refused by a file
+//                     (refused is true) or failed (error is what was thrown,
+//                     and is still thrown to whoever asked).
 //   address(change, {url, state})   before the address is rewritten for a
 //                     change ({id, inputs, moduleUrl}; id is null on close).
 //                     Return false to refuse the rewrite. Any file may, and
@@ -56,7 +60,7 @@ import {loadWorkbenchHost,pageView} from '../workbench-host/compose.mjs';
 import {readOwnerExperimentAddress,writeOwnerExperimentAddress} from '../owner-experiment-entry.mjs';
 
 const LABEL='Workbench wiring';
-export const WIRING_HOOKS=new Set(['selectedBefore','selectedAfter','installed','allowFirstOpen','firstOpen','firstOpened','address','changed','mounted','beforeClose']);
+export const WIRING_HOOKS=new Set(['selectedBefore','selectedAfter','installed','allowFirstOpen','firstOpen','firstOpened','firstOpenSettled','address','changed','mounted','beforeClose']);
 const bySource=(a,b)=>a.source<b.source?-1:a.source>b.source?1:0;
 
 /**
@@ -138,8 +142,8 @@ export function composeWorkbenchWiring({contributions=[],bind,entry}){
 
   const installed=async()=>{const api=experiments();for(const {run} of taking.installed)await run(api);};
 
-  const firstOpen=async()=>{
-    for(const {run} of taking.allowFirstOpen)if(await run()===false)return undefined;
+  const makeFirstOpen=async outcome=>{
+    for(const {run} of taking.allowFirstOpen)if(await run()===false){outcome.refused=true;return undefined;}
     const api=experiments(),{id,inputsText}=readOwnerExperimentAddress(entry.location);
     const open=()=>api.open(id,JSON.parse(inputsText));
     const [claim]=taking.firstOpen;
@@ -148,6 +152,15 @@ export function composeWorkbenchWiring({contributions=[],bind,entry}){
     const opened=api.state().id;
     for(const {run} of taking.firstOpened)await run({id:opened});
     return opened;
+  };
+  const firstOpen=async()=>{
+    const outcome={id:null,refused:false};
+    try{return await makeFirstOpen(outcome);}
+    catch(error){outcome.error=error;throw error;}
+    finally{
+      if(!outcome.refused)outcome.id=experiments()?.state().id??null;
+      for(const {run} of taking.firstOpenSettled)await run(outcome);
+    }
   };
 
   return {selected,listeners:{onChange,onMounted,beforeClose},installed,firstOpen};
