@@ -166,15 +166,18 @@ export function assignedWindowNames(body) {
 // module was not found has null for the module's two counts, never zero, and
 // `moduleNotFound` with the reason.
 export function measurePageDebt({ page, tests }) {
-  const extractAndRun = [], assertOnText = [];
+  const extractAndRun = [], assertOnText = [], readsPageItself = [];
   for (const file of tests) {
     if (!TEST_SOURCE.test(file.path) || NOT_COUNTED.has(file.path)) continue;
     const kind = classifyPageTextTest(file.text);
     if (kind === 'extract-and-run') extractAndRun.push(file.path);
     else if (kind === 'assert-on-text') assertOnText.push(file.path);
+    // A counted test that never calls the helper gets the page's text, as far
+    // as its own text shows, by opening the page's file itself.
+    if (kind && !file.text.includes(HELPER_CALL)) readsPageItself.push(file.path);
   }
   const module = page === null ? { notFound: `${PAGE} is not in the tree` } : inlineModule(page);
-  const debt = { extractAndRun: extractAndRun.sort(), assertOnText: assertOnText.sort() };
+  const debt = { extractAndRun: extractAndRun.sort(), assertOnText: assertOnText.sort(), readsPageItself: readsPageItself.sort() };
   return module.notFound ? { ...debt, moduleLines: null, windowNames: null, moduleNotFound: module.notFound }
     : { ...debt, moduleLines: module.lines, windowNames: assignedWindowNames(module.body) };
 }
@@ -203,7 +206,12 @@ function findings({ current, base }) {
     const dExtract = current.extractAndRun.length - was.extractAndRun.length, dAssert = current.assertOnText.length - was.assertOnText.length;
     if (!added.length && !dropped.length && !dExtract && !dAssert) say(`${head}; ${branch(0)}`);
     else {
+      // An added test that opens the page's file itself breaks when the page's
+      // layout on disk changes; the helper is JavaScript, so only those tests
+      // are sent to it.
+      const itself = added.filter(file => /\.(mjs|js|cjs)$/.test(file) && (current.readsPageItself ?? []).includes(file));
       const detail = [added.length ? `now counted ${added.join(', ')}` : '', dropped.length ? `no longer counted ${dropped.join(', ')}` : '',
+        itself.length ? `${itself.join(', ')} ${itself.length === 1 ? `reads ${PAGE} itself` : `read ${PAGE} themselves`}: get the page's text from readPageSource() in ${PAGE_SOURCE_HELPER}` : '',
         added.length || dExtract > 0 || dAssert > 0 ? 'prefer a test that imports a module and exercises it (docs/testing.md)' : ''].filter(Boolean);
       say(`${head}; ${branch(dExtract + dAssert)} (extract and run ${signed(dExtract)}, assert on text ${signed(dAssert)}) ${since}${detail.length ? `: ${detail.join('; ')}` : ''}`, dExtract + dAssert > 0);
     }

@@ -55,6 +55,11 @@ const MODULE = ['import { a } from "./src/a.mjs";', 'window.kaminosThing = a;', 
 const TESTS = [{ path: 'tests/extract.mjs', text: EXTRACT }, { path: 'tests/pin.mjs', text: PIN }, { path: 'tests/helpers/pin.py', text: PY_PIN },
   { path: 'tests/browser.mjs', text: BROWSER }, { path: 'tests/mention.mjs', text: MENTION }, { path: 'tests/notes.md', text: PIN }];
 const BASE = 'abc1234d00000000000000000000000000000000';
+// What the warning says about an added test that opens the page's file
+// itself. The helper's call is spelled in two pieces: written out here, it
+// would make the census count this file as one more reader of the page.
+const HELPER_CALL = `${'readPage'}${'Source'}()`;
+const itself = (...files) => `${files.join(', ')} ${files.length === 1 ? 'reads index.html itself' : 'read index.html themselves'}: get the page's text from ${HELPER_CALL} in tests/helpers/page-source.mjs`;
 const baseline = () => measurePageDebt({ page: page(MODULE), tests: TESTS });
 
 test('the census sorts a test file by what it does with the page text, as the plan\'s instrument does', () => {
@@ -154,19 +159,20 @@ test('a page without the module template, or with no module script in it, has no
 });
 
 test('the three counts come from the page and every test source file under tests/', () => {
-  assert.deepEqual(baseline(), { extractAndRun: ['tests/extract.mjs'], assertOnText: ['tests/helpers/pin.py', 'tests/pin.mjs'], moduleLines: 6, windowNames: ['kaminosOther', 'kaminosThing'] });
+  const ITSELF = ['tests/extract.mjs', 'tests/helpers/pin.py', 'tests/pin.mjs'];
+  assert.deepEqual(baseline(), { extractAndRun: ['tests/extract.mjs'], assertOnText: ['tests/helpers/pin.py', 'tests/pin.mjs'], readsPageItself: ITSELF, moduleLines: 6, windowNames: ['kaminosOther', 'kaminosThing'] });
   // A tree with no page, or a page with no module, has no module counts: null,
   // never zero, with the reason.
-  assert.deepEqual(measurePageDebt({ page: null, tests: [] }), { extractAndRun: [], assertOnText: [], moduleLines: null, windowNames: null, moduleNotFound: 'index.html is not in the tree' });
+  assert.deepEqual(measurePageDebt({ page: null, tests: [] }), { extractAndRun: [], assertOnText: [], readsPageItself: [], moduleLines: null, windowNames: null, moduleNotFound: 'index.html is not in the tree' });
   assert.deepEqual(measurePageDebt({ page: page([], { template: [], after: CLASSIC }), tests: TESTS }),
-    { extractAndRun: ['tests/extract.mjs'], assertOnText: ['tests/helpers/pin.py', 'tests/pin.mjs'], moduleLines: null, windowNames: null, moduleNotFound: NO_TEMPLATE });
+    { extractAndRun: ['tests/extract.mjs'], assertOnText: ['tests/helpers/pin.py', 'tests/pin.mjs'], readsPageItself: ITSELF, moduleLines: null, windowNames: null, moduleNotFound: NO_TEMPLATE });
 });
 
 test('a branch that adds a text pin reads "this branch adds 1" and names the file', () => {
   const current = measurePageDebt({ page: page(MODULE), tests: [...TESTS, { path: 'tests/new-pin.mjs', text: PIN }] });
   assert.equal(current.assertOnText.length, baseline().assertOnText.length + 1);
   assert.deepEqual(pageDebtLines({ current, base: { sha: BASE, debt: baseline() } }), [
-    'page debt: 4 test files read index.html text (1 extract and run code, 3 assert on text); this branch adds 1 (extract and run +0, assert on text +1) since its merge-base with main abc1234d: now counted tests/new-pin.mjs; prefer a test that imports a module and exercises it (docs/testing.md)',
+    'page debt: 4 test files read index.html text (1 extract and run code, 3 assert on text); this branch adds 1 (extract and run +0, assert on text +1) since its merge-base with main abc1234d: now counted tests/new-pin.mjs; ' + itself('tests/new-pin.mjs') + '; prefer a test that imports a module and exercises it (docs/testing.md)',
     "page debt: index.html's inline module is 6 lines; this branch adds 0",
     'page debt: the inline module assigns 2 distinct window names; this branch adds 0',
   ]);
@@ -194,7 +200,25 @@ test('growth in the module and its window names is counted and named; a retired 
 test('a test that moves between the two kinds, and one pin swapped for another, show in the detail though the total is unchanged', () => {
   const tests = [{ path: 'tests/extract.mjs', text: PIN }, { path: 'tests/pin-renamed.mjs', text: PIN }, { path: 'tests/helpers/pin.py', text: PY_PIN }];
   const [line] = pageDebtLines({ current: measurePageDebt({ page: page(MODULE), tests }), base: { sha: BASE, debt: baseline() } });
-  assert.equal(line, 'page debt: 3 test files read index.html text (0 extract and run code, 3 assert on text); this branch adds 0 (extract and run -1, assert on text +1) since its merge-base with main abc1234d: now counted tests/pin-renamed.mjs; no longer counted tests/pin.mjs; prefer a test that imports a module and exercises it (docs/testing.md)');
+  assert.equal(line, 'page debt: 3 test files read index.html text (0 extract and run code, 3 assert on text); this branch adds 0 (extract and run -1, assert on text +1) since its merge-base with main abc1234d: now counted tests/pin-renamed.mjs; no longer counted tests/pin.mjs; ' + itself('tests/pin-renamed.mjs') + '; prefer a test that imports a module and exercises it (docs/testing.md)');
+});
+
+test('an added test that opens the page\'s file itself is told to use the helper; one that already does, and a Python test, are not', () => {
+  const line = added => pageDebtLines({ current: measurePageDebt({ page: page(MODULE), tests: [...TESTS, ...added] }), base: { sha: BASE, debt: baseline() } })[0];
+  const ADVICE = 'prefer a test that imports a module and exercises it (docs/testing.md)';
+  // Through the helper: still one more pin, and the warning says so, but the
+  // helper is not the remedy for a test that already uses it.
+  assert.equal(line([{ path: 'tests/helper-pin.mjs', text: HELPER_PIN }]),
+    `page debt: 4 test files read index.html text (1 extract and run code, 3 assert on text); this branch adds 1 (extract and run +0, assert on text +1) since its merge-base with main abc1234d: now counted tests/helper-pin.mjs; ${ADVICE}`);
+  // The helper is JavaScript: a Python test is not sent to it.
+  assert.equal(line([{ path: 'tests/new_pin.py', text: PY_PIN }]),
+    `page debt: 4 test files read index.html text (1 extract and run code, 3 assert on text); this branch adds 1 (extract and run +0, assert on text +1) since its merge-base with main abc1234d: now counted tests/new_pin.py; ${ADVICE}`);
+  // Only the added files that open the page themselves are named.
+  assert.equal(line([{ path: 'tests/helper-pin.mjs', text: HELPER_PIN }, { path: 'tests/new-extract.mjs', text: EXTRACT }, { path: 'tests/new-pin.mjs', text: PIN }, { path: 'tests/new_pin.py', text: PY_PIN }]),
+    `page debt: 7 test files read index.html text (2 extract and run code, 5 assert on text); this branch adds 4 (extract and run +1, assert on text +3) since its merge-base with main abc1234d: now counted tests/helper-pin.mjs, tests/new-extract.mjs, tests/new-pin.mjs, tests/new_pin.py; ${itself('tests/new-extract.mjs', 'tests/new-pin.mjs')}; ${ADVICE}`);
+  // A test already counted at the merge-base is not named, however it reads.
+  assert.equal(line([]).includes('itself'), false);
+  assert.deepEqual(measurePageDebt({ page: page(MODULE), tests: [{ path: 'tests/helper-pin.mjs', text: HELPER_PIN }, { path: 'tests/new-pin.mjs', text: PIN }] }).readsPageItself, ['tests/new-pin.mjs']);
 });
 
 test('without a merge-base the lines give the counts and call the comparison unknown, and one more line says why; none gives a number added', () => {
@@ -271,11 +295,11 @@ test('in a checkout the working tree, committed or not, is compared with the mer
   await writeFile(path.join(repo, 'tests', 'helpers', 'extract.mjs'), EXTRACT);
   await writeFile(path.join(repo, 'index.html'), page([...MODULE, 'window.kaminosNew = 1;']));
   const report = pageDebtReport({ repoRoot: repo });
-  assert.deepEqual(report.base, { ref: 'main', sha: main, debt: { extractAndRun: [], assertOnText: ['tests/pin.mjs'], moduleLines: 6, windowNames: ['kaminosOther', 'kaminosThing'] } });
-  assert.deepEqual(report.current, { extractAndRun: ['tests/helpers/extract.mjs'], assertOnText: ['tests/pin.mjs', 'tests/second-pin.mjs'], moduleLines: 7, windowNames: ['kaminosNew', 'kaminosOther', 'kaminosThing'] });
+  assert.deepEqual(report.base, { ref: 'main', sha: main, debt: { extractAndRun: [], assertOnText: ['tests/pin.mjs'], readsPageItself: ['tests/pin.mjs'], moduleLines: 6, windowNames: ['kaminosOther', 'kaminosThing'] } });
+  assert.deepEqual(report.current, { extractAndRun: ['tests/helpers/extract.mjs'], assertOnText: ['tests/pin.mjs', 'tests/second-pin.mjs'], readsPageItself: ['tests/helpers/extract.mjs', 'tests/pin.mjs', 'tests/second-pin.mjs'], moduleLines: 7, windowNames: ['kaminosNew', 'kaminosOther', 'kaminosThing'] });
   const at = main.slice(0, 8);
   assert.deepEqual(report.lines, [
-    `page debt: 3 test files read index.html text (1 extract and run code, 2 assert on text); this branch adds 2 (extract and run +1, assert on text +1) since its merge-base with main ${at}: now counted tests/helpers/extract.mjs, tests/second-pin.mjs; prefer a test that imports a module and exercises it (docs/testing.md)`,
+    `page debt: 3 test files read index.html text (1 extract and run code, 2 assert on text); this branch adds 2 (extract and run +1, assert on text +1) since its merge-base with main ${at}: now counted tests/helpers/extract.mjs, tests/second-pin.mjs; ${itself('tests/helpers/extract.mjs', 'tests/second-pin.mjs')}; prefer a test that imports a module and exercises it (docs/testing.md)`,
     `page debt: index.html's inline module is 7 lines; this branch adds 1 since its merge-base with main ${at}; put new code in a module under src/ and import it`,
     `page debt: the inline module assigns 3 distinct window names; this branch adds 1 since its merge-base with main ${at}: new window.kaminosNew; prefer a module export to a new window name`,
   ]);
@@ -297,7 +321,7 @@ test('a branch that lowers the counts, or swaps one pin for another, has its lin
 
   await writeFile(path.join(repo, 'tests', 'pin-renamed.mjs'), PIN);
   const swapped = pageDebtReport({ repoRoot: repo });
-  assert.match(swapped.lines[0], /; this branch adds 0 \(extract and run \+0, assert on text \+0\) since its merge-base with main [0-9a-f]{8}: now counted tests\/pin-renamed\.mjs; no longer counted tests\/pin\.mjs;/);
+  assert.match(swapped.lines[0], /; this branch adds 0 \(extract and run \+0, assert on text \+0\) since its merge-base with main [0-9a-f]{8}: now counted tests\/pin-renamed\.mjs; no longer counted tests\/pin\.mjs; tests\/pin-renamed\.mjs reads index\.html itself: get the page's text from readPageSource\(\) in tests\/helpers\/page-source\.mjs;/);
   assert.deepEqual(swapped.warnings, []);
 
   await writeFile(path.join(repo, 'tests', 'second-pin.mjs'), PIN);
@@ -320,7 +344,7 @@ test('origin/main is the main compared with when the checkout has one; a lane\'s
   assert.equal(report.base.ref, 'origin/main');
   assert.equal(report.base.sha, landed);
   assert.notEqual(report.base.sha, stale);
-  assert.match(report.lines[0], /; this branch adds 1 \(extract and run \+0, assert on text \+1\) since its merge-base with main [0-9a-f]{8}: now counted tests\/lane-pin\.mjs;/);
+  assert.match(report.lines[0], /; this branch adds 1 \(extract and run \+0, assert on text \+1\) since its merge-base with main [0-9a-f]{8}: now counted tests\/lane-pin\.mjs; tests\/lane-pin\.mjs reads index\.html itself: get the page's text from readPageSource\(\) in tests\/helpers\/page-source\.mjs;/);
   assert.deepEqual(report.warnings, [report.lines[0]]);
 });
 
@@ -351,7 +375,7 @@ test('a checkout whose page has lost the module warns that the module was not me
   const repo = await checkout(t);
   await writeFile(path.join(repo, 'index.html'), page([], { template: [], after: CLASSIC }));
   const moved = pageDebtReport({ repoRoot: repo });
-  assert.deepEqual(moved.current, { extractAndRun: [], assertOnText: ['tests/pin.mjs'], moduleLines: null, windowNames: null, moduleNotFound: NO_TEMPLATE });
+  assert.deepEqual(moved.current, { extractAndRun: [], assertOnText: ['tests/pin.mjs'], readsPageItself: ['tests/pin.mjs'], moduleLines: null, windowNames: null, moduleNotFound: NO_TEMPLATE });
   assert.deepEqual(moved.lines, [
     'page debt: 1 test file reads index.html text (0 extract and run code, 1 assert on text); this branch adds 0',
     `page debt: module not measured: ${NO_TEMPLATE}; tools/page-debt.mjs looks for the page's module there and nowhere else, so its lines and window names are not counted; if the module has moved, the tool must be taught where it went`,
@@ -423,6 +447,6 @@ test('this checkout: the three counts go to the log, and what needs attention is
   // The helper and its test are in this checkout and are not among the counted.
   if (report.current) {
     const counted = [...report.current.extractAndRun, ...report.current.assertOnText];
-    for (const file of ['tests/helpers/page-source.mjs', 'tests/page-source.mjs']) assert.equal(counted.includes(file), false, `${file} is counted`);
+    for (const file of ['tests/helpers/page-source.mjs', 'tests/page-source.mjs', 'tests/page-debt-contracts.mjs']) assert.equal(counted.includes(file), false, `${file} is counted`);
   }
 });
