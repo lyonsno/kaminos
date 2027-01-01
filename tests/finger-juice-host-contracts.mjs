@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { fingerJuiceHostRouteFromParams, fingerJuiceHostState } from '../src/page/finger-fluid-bench.mjs';
+import { fingerJuiceHostRouteFromParams, fingerJuiceHostState, loadFingerJuiceHostPacket } from '../src/page/finger-fluid-bench.mjs';
+import * as shared from '../src/page/shared.mjs';
 
 const root = new URL('..', import.meta.url).pathname;
 const hostCorePath = join(root, 'src/finger-juice-host-core.js');
@@ -165,3 +166,39 @@ const defaultsOnlyState = mod.createFingerJuiceHostState(defaultsOnlyPacket, {
 assert.ok(defaultsOnlyState.downgrades.includes('host_packet_preview_payload_not_native_render_buffer'), 'display defaults can still show the adapter downgrade for downgraded preview payloads');
 assert.deepEqual(defaultsOnlyState.sourceDowngrades, [], 'source downgrade evidence must not be fabricated from adapter/render defaults');
 assert.deepEqual(defaultsOnlyState.sourceCustody, {}, 'source custody evidence must not be fabricated from display defaults');
+
+// Loading a packet, run in node. The server, the readouts and the canvas are stand-ins.
+{
+  const before = { window: globalThis.window, document: globalThis.document, fetch: globalThis.fetch };
+  const elements = new Map();
+  const dots = [];
+  const gradient = { addColorStop() {} };
+  const canvas2d = new Proxy({ arc: (...circle) => dots.push(circle), createRadialGradient: () => gradient }, { get: (drawing, name) => drawing[name] ?? (() => {}), set: () => true });
+  const element = () => ({ textContent: '', classList: { toggle() {} }, appendChild() {}, getBoundingClientRect: () => ({ width: 320, height: 180 }), getContext: () => canvas2d });
+  const text = id => elements.get(id)?.textContent;
+  Object.assign(globalThis, {
+    window: { devicePixelRatio: 1 },
+    document: { createElement: element, getElementById(id) { if (!elements.has(id)) elements.set(id, element()); return elements.get(id); } },
+  });
+  try {
+    const route = { url: '/fixtures/host-packet.json', mode: 'external_url' };
+    let whileFetching;
+    globalThis.fetch = async url => { whileFetching = { url, status: fingerJuiceHostState.status, effectiveUrl: fingerJuiceHostState.effectiveUrl }; return { ok: true, json: async () => packet }; };
+    assert.equal(await loadFingerJuiceHostPacket(route), fingerJuiceHostState, 'loading returns the state the host now shows');
+    assert.deepEqual(whileFetching, { url: route.url, status: 'loading', effectiveUrl: route.url }, 'the host says it is loading, and what, before the packet arrives');
+    assert.deepEqual([fingerJuiceHostState.status, fingerJuiceHostState.routeMode, fingerJuiceHostState.error], ['loaded', 'external_url', null], 'the host says the packet is loaded and how it was reached');
+    assert.equal(fingerJuiceHostState.sourceAuthority, 'synthetic_fixture', 'the host shows the authority the packet claims');
+    assert.equal(text('finger-juice-host-particles'), '3', 'the readout counts the packet\'s particles');
+    assert.equal(dots.length, 6, 'each of the three particles is drawn as a glow and a core');
+    const published = shared.kaminosHostSurfaceState;
+    assert.deepEqual([published.status, published.packetSchema, published.effectiveUrl], ['loaded', packet.schema, route.url], 'the loaded packet becomes the page\'s host surface');
+
+    globalThis.fetch = async () => ({ ok: false, status: 404 });
+    await assert.rejects(loadFingerJuiceHostPacket({ url: '/missing.json', mode: 'external_url' }), /fetch failed 404: \/missing\.json/, 'a packet that cannot be fetched is refused');
+    assert.equal(fingerJuiceHostState.status, 'error', 'the host says the load failed');
+    assert.match(fingerJuiceHostState.error, /404/, 'and why');
+    assert.equal(shared.kaminosHostSurfaceState, published, 'a failed load publishes no host surface');
+  } finally {
+    Object.assign(globalThis, before);
+  }
+}

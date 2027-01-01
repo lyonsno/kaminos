@@ -1,11 +1,11 @@
 // The finger-fluid bench and the Finger Juice host tabs: their state, readouts, witness hooks, camera and frame
 // loop. The functions that start the three routes are still in the page, because they switch its tabs.
 import { VOLUME_SCENE_PRESETS } from '../volume-builtin-presets.mjs';
-import { BIG_PAPA_FINGER_JUICE_HOST_PACKET_SCHEMA, BIG_PAPA_FINGER_JUICE_HOST_PACKET_ROUTE, KAMINOS_FINGER_JUICE_HOST_ROUTE, KAMINOS_FINGER_JUICE_HOST_STATE_SCHEMA } from '../finger-juice-host-core.js';
+import { BIG_PAPA_FINGER_JUICE_HOST_PACKET_SCHEMA, BIG_PAPA_FINGER_JUICE_HOST_PACKET_ROUTE, KAMINOS_FINGER_JUICE_HOST_ROUTE, KAMINOS_FINGER_JUICE_HOST_STATE_SCHEMA, createFingerJuiceHostState } from '../finger-juice-host-core.js';
 import { BIG_PAPA_FLUID_SOURCE_SCHEMA, KAMINOS_FINGER_FLUID_BENCH_ROUTE, createFingerFluidBenchState } from '../finger-fluid-bench-core.js';
 import { FINGER_FLUID_ORACLE_COCKPIT_ADAPTER, clearFingerFluidOracleRestartRequired, createFingerFluidOracleABReplayUrls, createFingerFluidOracleCockpitState, fingerFluidOracleRequestedConfigFromParams, isFingerFluidOracleCockpitRoute, updateFingerFluidOracleCockpitUrl } from '../finger-fluid-oracle-cockpit.js';
 import { camera, controls, flameFeature, volumePrototype } from '../workbench-state/stage.mjs';
-import { createVolumePrimitiveFixture, setInfo, fingerFluidPyroCompositionRequested } from './shared.mjs';
+import { createVolumePrimitiveFixture, setInfo, fingerFluidPyroCompositionRequested, publishKaminosHostSurfaceState } from './shared.mjs';
 
 // The page loads the bench feature only when the route asks for the bench, and hands its exports over here.
 // On every other route these stay undefined.
@@ -61,7 +61,6 @@ export const FINGER_JUICE_HOST_DEFAULT_URL = `/api/read?${new URLSearchParams({
   path: FINGER_JUICE_HOST_DEFAULT_PATH,
 })}`;
 export let fingerJuiceHostPacket = null;
-export function setFingerJuiceHostPacket(value) { fingerJuiceHostPacket = value; }
 export let fingerJuiceHostState = {
   schema: KAMINOS_FINGER_JUICE_HOST_STATE_SCHEMA,
   route: KAMINOS_FINGER_JUICE_HOST_ROUTE,
@@ -79,7 +78,6 @@ export let fingerJuiceHostState = {
   rejectedDebugSurfaces: [],
   error: null,
 };
-export function setFingerJuiceHostState(value) { fingerJuiceHostState = value; }
 export let fingerJuiceHostRouteInitialized = false;
 export function setFingerJuiceHostRouteInitialized(value) { fingerJuiceHostRouteInitialized = value; }
 export let fingerFluidBenchRouteInitialized = false;
@@ -533,6 +531,41 @@ export function drawFingerJuiceHostPreview() {
 
 export function kaminosFingerJuiceHostDebugState() {
   return fingerJuiceHostState;
+}
+
+export async function loadFingerJuiceHostPacket(route = fingerJuiceHostRouteFromParams()) {
+  fingerJuiceHostState = {
+    ...fingerJuiceHostState,
+    status: 'loading',
+    effectiveUrl: route.url,
+    error: null,
+  };
+  updateFingerJuiceHostReadout();
+  try {
+    const packet = await loadFingerJuiceHostPacketFromUrl(route.url);
+    fingerJuiceHostPacket = packet;
+    fingerJuiceHostState = {
+      ...createFingerJuiceHostState(packet, { effectiveUrl: route.url }),
+      status: 'loaded',
+      routeMode: route.mode,
+      error: null,
+    };
+    publishKaminosHostSurfaceState(fingerJuiceHostState, 'loaded');
+    updateFingerJuiceHostReadout();
+    drawFingerJuiceHostPreview();
+    setInfo(`Finger Juice host packet loaded: ${fingerJuiceHostState.sourceAuthority} · ${fingerJuiceHostState.previewParticleCount} preview particles`);
+    return fingerJuiceHostState;
+  } catch (error) {
+    fingerJuiceHostState = {
+      ...fingerJuiceHostState,
+      status: 'error',
+      error: String(error?.message || error),
+    };
+    updateFingerJuiceHostReadout();
+    drawFingerJuiceHostPreview();
+    setInfo(`Finger Juice host packet failed: ${error.message || error}`);
+    throw error;
+  }
 }
 
 export function fingerJuiceChildDebugState() {
