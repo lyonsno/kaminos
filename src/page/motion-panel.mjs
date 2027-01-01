@@ -1930,7 +1930,7 @@ export async function exportMotionPanelCurrentViewFilmstrip() {
       ctx.fillStyle = 'rgba(0, 0, 0, 0.78)';
       ctx.fillRect(x, y, tileWidth, labelHeight);
       ctx.fillStyle = 'rgba(240, 210, 138, 0.96)';
-      const sourceFrame = Number.isFinite(Number(frame.sourceFrame)) ? Number(frame.sourceFrame).toFixed(1) : 'live';
+      const sourceFrame = Number.isFinite(frame.sourceFrame) ? frame.sourceFrame.toFixed(1) : 'live';
       ctx.fillText(`frame ${String(frame.index).padStart(2, '0')}  source ${sourceFrame}`, x + 10, y + 7);
       ctx.fillStyle = 'rgba(255, 239, 196, 0.86)';
       const state = [frame.behaviorState, frame.behaviorPhase].filter(Boolean).join(' / ') || 'current view';
