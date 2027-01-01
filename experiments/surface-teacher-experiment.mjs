@@ -126,7 +126,11 @@ export function surfaceTeacherExperiment({id,title,createSource,label,sourceURL,
     async source(values){const next=createSource({...source.config,...values});await pending;source=next;replaceGeometry();pair.clear();comparisonResult=null;comparisonUI?.sync(null);if(configuration.tracing)syncScene();failure=null;syncControls();updateInputs(pairInputs());session.redraw();record({kind:'surface-teacher.source',phase:'applied',effective:source.config});return read();},
     async configure(values){
      const next=checkedConfiguration({...configuration,...values}),size=renderer.getDrawingBufferSize(new THREE.Vector2());if(Math.round(size.x*next.scale)>renderer.backend.device.limits.maxTextureDimension2D||Math.round(size.y*next.scale)>renderer.backend.device.limits.maxTextureDimension2D)throw Error('Image scale exceeds active device capacity');
-     await pending;configuration=next;presentationMode();if(configuration.tracing)syncScene();failure=null;syncControls();updateInputs(pairInputs());session.redraw();record({kind:'surface-teacher.configuration',phase:'applied',effective:{...configuration}});showStatus();return read();
+     await pending;configuration=next;presentationMode();
+     // A comparison may transiently have no traceable geometry. Keep its
+     // requested light and mode, then synchronize on the next visible frame.
+     if(configuration.tracing&&!comparisonDisplay?.deferTrace?.())syncScene();
+     failure=null;syncControls();updateInputs(pairInputs());session.redraw();record({kind:'surface-teacher.configuration',phase:'applied',effective:{...configuration}});showStatus();return read();
     },
     async capture({width,height,samples}={}){
      if(capturing)throw Error('A teacher capture is already active');if(![width,height,samples].every(v=>Number.isSafeInteger(v)&&v>0))throw Error('Explicit positive capture width, height and samples required');

@@ -110,13 +110,13 @@ export default {id,title,async create({host,inputs={},record,updateInputs}){
         if(!scene||disposed)return;
         const moving=motion.defer(signature());
         if(moving){
-          if(!placing){placing=true;submitted=null;sync();}
+          if(!placing){placing=true;submitted=null;sync();ui?.sync();}
           frame.session.redraw();
         }else if(placing){
           placing=false;save('placement');frame.session.redraw();
         }
       });
-      return {sync,deferTrace:()=>placing,dispose(){unwatch?.();}};
+      return {sync,deferTrace:()=>placing||!visible('table'),dispose(){unwatch?.();}};
     }
   };
   const study=surfaceTeacherExperiment({id,title,label:'Still life · tabletop',sourceURL:'experiment:'+id,
@@ -150,13 +150,15 @@ export default {id,title,async create({host,inputs={},record,updateInputs}){
   }catch(e){release();throw e;}
   const snapshotInputs=()=>({...state,view:scene.read().view,poses:poses()});
   function save(change){
+    if(disposed)return;
     const values=snapshotInputs();
     updateInputs?.(values);record({kind:'paint.still-life',change,inputs:values});ui?.sync();
   }
   const identity=new T.Matrix4();
   function read(){
     const s=scene.read();
-    const aligned=painted.every(({mesh})=>mesh.matrixWorld.clone().setPosition(0,0,0).equals(identity));
+    const aligned=painted.every(({mesh})=>mesh.matrixWorld.elements.every((v,i)=>
+      (i>=12&&i<=14)||Math.abs(v-identity.elements[i])<=1e-12));
     const current=s.displaySourceVisible&&!s.failure&&screen.visible===s.configuration.tracing&&(state.mode==='live'?!s.configuration.tracing:
       s.configuration.tracing&&submitted===JSON.stringify([signature(),state.azimuth,state.elevation,s.cameraFrame]));
     const response=current?(state.mode==='teacher'?'teacher':'directional'):null;
@@ -181,6 +183,7 @@ export default {id,title,async create({host,inputs={},record,updateInputs}){
       lamp.move(next.azimuth,next.elevation);
       for(const item of painted)item.film.refresh();
       if(toggle||changed)await scene.operations.configure({keyAngle:state.azimuth,tracing:state.mode!=='live'});
+      if(disposed)return;
       sync();scene.operations.redraw();save('response');return read();
     });
     chain=run.catch(()=>{});return run;
@@ -216,7 +219,10 @@ function controls(root,document,read,{configure,frame,select}){
   const box=add('section',root,'','enamel-return still-life');
   const buttons=[],sliders=[];
   let error;
-  function action(fn){Promise.resolve().then(fn).catch(e=>{error=e.message;sync();});}
+  function action(fn){
+    error=undefined;
+    Promise.resolve().then(fn).catch(e=>{error=e.message;sync();});
+  }
   function row(choices,fn){
     const group=add('div',box,'','er-row');
     for(const [key,label] of Object.entries(choices)){
@@ -240,7 +246,8 @@ function controls(root,document,read,{configure,frame,select}){
   row({bottle:'Select bottle',clear:'Deselect'},key=>select({name:key==='clear'?null:key}));
   add('small',box,'Select the bottle, then G and X to move. Click to place. Compare 1 and 5 with the set traced. Press 0 for the fast preview.');
   function key(e){
-    if(e.ctrlKey||e.metaKey||e.altKey||e.shiftKey||e.target.closest?.('input,textarea,[contenteditable=true]'))return;
+    if(e.ctrlKey||e.metaKey||e.altKey||e.shiftKey)return;
+    if(e.target.closest?.('input,select,textarea,[contenteditable=true]')&&!sliders.some(s=>s.input===e.target))return;
     const mode={'1':'teacher','5':'matched','0':'live'}[e.key];
     if(!mode||e.defaultPrevented)return;
     e.preventDefault();e.stopImmediatePropagation();

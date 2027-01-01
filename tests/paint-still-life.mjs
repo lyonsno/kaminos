@@ -73,3 +73,32 @@ test('table-local conversion preserves world points, layer identity and normal d
  assert.ok(new Vector3(...t.finish[0].normal).distanceTo(new Vector3(-1,0,0))<1e-6);
  assert.deepEqual(face.b,[1,0,0]);
 });
+
+test('a deferred comparison can change lights and enable tracing without building a hidden or moving scene',async()=>{
+ const {surfaceTeacherExperiment}=await import('../experiments/surface-teacher-experiment.mjs');
+ const {Scene,PerspectiveCamera,BufferGeometry}=await import('../lib/three.webgpu.js');
+ const space=new Scene(),camera=new PerspectiveCamera(),device=new EventTarget();
+ device.limits={maxTextureDimension2D:4096};
+ const renderer={backend:{device},getDrawingBufferSize:v=>v.set(320,240)};
+ let visible=false,deferred=true,inputs;
+ const session={readView:()=>({}),setView(){},onFrame(){},redraw(){},dispose(){},
+   attach(o){space.add(o);return {id:o.id};}};
+ const study=surfaceTeacherExperiment({createSource:()=>({materials:[],config:{},
+   get triangles(){assert.fail('no trace geometry while the comparison is deferred');}}),
+   defaultTracing:false,sweepLight:()=>[],liveAppearance:{geometry:new BufferGeometry(),
+     mountComparisonDisplay:()=>({sync(){},dispose(){},deferTrace:()=>deferred})}});
+ const scene=await study.create({host:{scene:{open:()=>session,rendering:()=>({renderer,scene:space,camera}),
+   isVisible:()=>visible}},record(){},updateInputs:value=>{inputs=value;}});
+ try{
+   const hidden=await scene.operations.configure({tracing:true,keyAngle:92});
+   assert.equal(hidden.displaySourceVisible,false);
+   assert.equal(hidden.effective,null);
+   assert.equal(inputs.keyAngle,92);
+   visible=true;
+   const moving=await scene.operations.configure({keyAngle:-104});
+   assert.equal(moving.effective,null);
+   assert.equal(inputs.keyAngle,-104);
+   deferred=false;
+   await assert.rejects(scene.operations.configure({keyAngle:18}),/no trace geometry/);
+ }finally{await scene.dispose();}
+});
