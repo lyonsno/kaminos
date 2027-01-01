@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { readPageSource } from './helpers/page-source.mjs';
 
 const PAGE = 'index.html';
@@ -48,6 +48,37 @@ test('a stand-in document a test names is read instead of the page', () => {
     assert.equal(readPageSource({ file }), standIn);
     assert.equal(readPageSource({ root, file }), standIn, 'a named document wins over the checkout\'s page');
     assert.equal(readPageSource({ root, file: undefined }), 'the page beside it\n', 'no document named means the page');
+  });
+});
+
+test('a checkout named by a file URL is read, with or without a trailing slash', () => {
+  const other = '<!DOCTYPE html>\n<title>a checkout named by URL</title>\n';
+  withCheckout({ [PAGE]: other }, root => {
+    assert.equal(readPageSource({ root: pathToFileURL(root) }), other);
+    assert.equal(readPageSource({ root: pathToFileURL(root + path.sep) }), other);
+    assert.throws(() => readPageSource({ root: pathToFileURL(path.join(root, 'absent')) }), error => error.code === 'ENOENT' && error.path === path.join(root, 'absent', PAGE));
+  });
+  // The way a test names its own checkout.
+  assert.equal(readPageSource({ root: new URL('../', import.meta.url) }), readPageSource());
+  // A URL that is not a file's is refused; it is not turned into some path.
+  assert.throws(() => readPageSource({ root: new URL('https://example.invalid/checkout/') }), TypeError);
+});
+
+test('an empty root, or one that is neither a path nor a URL, is refused: it is never read as the working directory', () => {
+  // With a page in the working directory, an empty root joined to the page's
+  // name would find that page and hand it back as if it had been asked for.
+  const cwd = process.cwd();
+  withCheckout({ [PAGE]: 'the page in the working directory\n' }, directory => {
+    process.chdir(directory);
+    try {
+      for (const root of ['', null, 0, {}]) {
+        assert.throws(() => readPageSource({ root }), error => error instanceof TypeError && /\broot\b/.test(error.message), `root ${JSON.stringify(root)}`);
+      }
+      // Refused when a stand-in is named as well: the root was still wrong.
+      assert.throws(() => readPageSource({ root: '', file: path.join(directory, PAGE) }), error => error instanceof TypeError && /\broot\b/.test(error.message));
+    } finally {
+      process.chdir(cwd);
+    }
   });
 });
 
