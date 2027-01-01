@@ -3310,7 +3310,7 @@ const {
   resolveFingerFluidParticleCount,
   resolveFingerFluidWaterfallOraclePreset,
 } = await loadFingerFluidBenchFeature(new URLSearchParams(window.location.search));
-import {publishStage,volumePrototype,setVolumePrototype,vantageCaptureHeld,setVantageCaptureHeld} from './src/workbench-state/stage.mjs';
+import {publishStage,volumePrototype,setVolumePrototype,vantageCaptureHeld,setVantageCaptureHeld,viewportDisplay,setViewportDisplay} from './src/workbench-state/stage.mjs';
 
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import {createSceneGltfLoaderClass} from './src/scene-gltf-loader.mjs';
@@ -3477,7 +3477,7 @@ let assemblyEditing=null;
 const assemblyOutletChoices=new Map(),assemblyGuides=new Map();
 let sceneExposureControls=null;
 let viewportGizmosVisible=true;
-let viewportDisplay=checkedViewportDisplay();
+setViewportDisplay(checkedViewportDisplay());
 let selectionFeedback=null,selectionCaptureSuspended=false,viewportBoundsVisible=false,authoringAssets=null,authoringAssetsUI=null,authoringGenerator=null,authoringImageGenerator=null,authoringImageUI=null,authoringPromptExpansion=null,authoringPromptUI=null,authoringForegroundHandoff=null,authoringTrellisGenerator=null,authoringMeshModel=null,authoringGenerateLayout=null,authoringBrowseLayout=null,authoringImageHistory=null,authoringImageHistoryUI=null;
 function attachViewportGizmo(target) {
   if(window.kaminosSceneVisibility&&readSceneSelection().ids.some(id=>!isSceneItemEditable(id))){transformControls.detach();return;}
@@ -3648,7 +3648,7 @@ window.kaminosViewportSettings={
   if(volumePrototype?.isIntegralEvaluationHeld?.()&&JSON.stringify(next)!==JSON.stringify(viewportDisplay))throw Error('Resume history comparison before changing viewport presentation');
   const visibilityChanged=JSON.stringify(next.hiddenIds)!==JSON.stringify(viewportDisplay.hiddenIds);
   if(next.gizmos!==viewportGizmosVisible)scenePlacementTools?.finish(false);
-  viewportDisplay=next;viewportGizmosVisible=next.gizmos;viewportBoundsVisible=next.overlays&&next.bounds;viewportHelpersVisible=next.overlays&&next.helpers;
+  setViewportDisplay(next);viewportGizmosVisible=next.gizmos;viewportBoundsVisible=next.overlays&&next.bounds;viewportHelpersVisible=next.overlays&&next.helpers;
   if(transformControls){transformControls.enabled=viewportGizmosVisible;transformControls.getHelper().visible=viewportGizmosVisible&&!!transformControls.object;}
   document.getElementById('navigation-hint').hidden=!(next.overlays&&next.hints);
   if(aoIntensity)aoIntensity.value=effectiveAOIntensity();
@@ -8212,7 +8212,7 @@ async function initScene() {
       return null;
   };
   window.kaminosSceneVisibility=installSceneVisibility({document,viewport:viewportEl,outliner:document.getElementById('authoring-hierarchy'),edits:scenePlacementTools.edits,scene:sceneVisibilityContext,
-    readHidden:()=>viewportDisplay.hiddenIds,writeHidden:hiddenIds=>{viewportDisplay=checkedViewportDisplay({...viewportDisplay,hiddenIds});syncSceneSimulationVisibility();syncEditorHelperVisibility();},
+    readHidden:()=>viewportDisplay.hiddenIds,writeHidden:hiddenIds=>{setViewportDisplay(checkedViewportDisplay({...viewportDisplay,hiddenIds}));syncSceneSimulationVisibility();syncEditorHelperVisibility();},
     selection:()=>{const value=readSceneSelection();return {ids:value.ids,activeId:value.activeId};},setSelection:restoreVisibilitySelection,
     assertTarget:()=>sceneSelectionHistory.assertTarget(),
     blocked:()=>polyEdit?.active()?'Leave Edit Mode to hide objects':sceneCommandBlocked(),changed:()=>{syncEditorHelperVisibility();renderSceneObjectList();updateSelectionFeedback();markDirty();},onError:error=>setInfo(error.message)});

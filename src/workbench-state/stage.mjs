@@ -51,6 +51,12 @@ export function setVolumePrototype(value) { volumePrototype = value; }
 export let vantageCaptureHeld = false;
 export function setVantageCaptureHeld(value) { vantageCaptureHeld = value; }
 
+// How the viewport shows the scene: shading, quality, guides, overlays and the ids the viewer has hidden. A plain
+// object that is never changed in place: each change is a new one from checkedViewportDisplay. The page sets the
+// first one while its module loads.
+export let viewportDisplay = null;
+export function setViewportDisplay(value) { viewportDisplay = value; }
+
 // Created once: what publishStage accepts, and how it writes each binding.
 const assign = {
   flameFeature(value) { flameFeature = value; },
