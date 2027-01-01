@@ -3238,16 +3238,13 @@ import {
   KAMINOS_LERMS_MOVING_TIMELINE_HOST_STATE_SCHEMA,
   createLermsMovingTimelineHostState,
 } from './src/lerms-timeline-host-core.js';
-import {
-  createFingerJuiceHostState,
-} from './src/finger-juice-host-core.js';
 
 import {
   isFingerFluidOracleCockpitRoute,
 } from './src/finger-fluid-oracle-cockpit.js';
 import {loadFingerFluidBenchFeature,loadFingerFluidRuntime} from './src/finger-fluid-feature.mjs';
 import {fingerFluidAnalyticalSupportGeometry} from './src/finger-fluid-support-geometry.mjs';
-import { FINGER_JUICE_STANDALONE_ROUTE, fingerJuiceHostPacket, fingerJuiceHostState, fingerJuiceHostRouteInitialized, fingerFluidBenchRouteInitialized, fingerFluidBenchSolver, fingerFluidBenchSimulationPaused, fingerFluidBenchCamera, fingerFluidBenchAnalyticCarrierState, fingerFluidBenchConfig, fingerFluidOracleCockpitState, fingerFluidPyroCompositionState, fingerFluidBenchState, ensureFingerJuiceTabFrameLoaded, fingerJuiceHostRouteFromParams, loadFingerJuiceHostPacketFromUrl, updateFingerJuiceHostReadout, drawFingerJuiceHostPreview, kaminosFingerJuiceHostDebugState, kaminosFingerJuiceTabDebugState, updateFingerJuiceTabReadout, reloadFingerJuiceTabFrame, updateFingerFluidBenchReadout, updateFingerFluidOracleCockpitState, restartFingerFluidBenchForOracleCockpit, installFingerFluidOracleCockpitControls, fingerFluidCompositionCameraState, setFingerFluidBenchCameraForWitness, setFingerFluidPyroCompositionPilotEnabled, setFingerFluidPyroCompositionSourcePosition, activateFingerFluidPyroComposition, sampleFingerFluidPyroComposition, requestFingerFluidBenchDiagnostics, setFingerFluidBenchLiveInletPacket, setFingerFluidBenchAnalyticCarrierModeForWitness, renderFingerFluidBenchCurrentStateForWitness, setFingerFluidBenchReflectionMeshPhaseForWitness, resumeFingerFluidBenchAfterWitness, advanceFingerFluidBenchToStepForWitness, startFingerFluidBench, stopFingerFluidBench, kaminosFingerFluidBenchDebugState, setFingerJuiceHostPacket, setFingerJuiceHostState, setFingerJuiceHostRouteInitialized, setFingerFluidBenchRouteInitialized, setFingerFluidBenchSimulationPaused, setFingerFluidPyroCompositionState, installFingerFluidBenchStateHook, receiveFingerFluidBenchFeature } from './src/page/finger-fluid-bench.mjs';
+import { FINGER_JUICE_STANDALONE_ROUTE, fingerJuiceHostRouteInitialized, fingerFluidBenchRouteInitialized, fingerFluidBenchSolver, fingerFluidBenchSimulationPaused, fingerFluidBenchCamera, fingerFluidBenchAnalyticCarrierState, fingerFluidBenchConfig, fingerFluidOracleCockpitState, fingerFluidPyroCompositionState, fingerFluidBenchState, ensureFingerJuiceTabFrameLoaded, fingerJuiceHostRouteFromParams, updateFingerJuiceHostReadout, drawFingerJuiceHostPreview, kaminosFingerJuiceHostDebugState, loadFingerJuiceHostPacket, kaminosFingerJuiceTabDebugState, updateFingerJuiceTabReadout, reloadFingerJuiceTabFrame, updateFingerFluidBenchReadout, updateFingerFluidOracleCockpitState, restartFingerFluidBenchForOracleCockpit, installFingerFluidOracleCockpitControls, fingerFluidCompositionCameraState, setFingerFluidBenchCameraForWitness, setFingerFluidPyroCompositionPilotEnabled, setFingerFluidPyroCompositionSourcePosition, activateFingerFluidPyroComposition, sampleFingerFluidPyroComposition, requestFingerFluidBenchDiagnostics, setFingerFluidBenchLiveInletPacket, setFingerFluidBenchAnalyticCarrierModeForWitness, renderFingerFluidBenchCurrentStateForWitness, setFingerFluidBenchReflectionMeshPhaseForWitness, resumeFingerFluidBenchAfterWitness, advanceFingerFluidBenchToStepForWitness, startFingerFluidBench, stopFingerFluidBench, kaminosFingerFluidBenchDebugState, setFingerJuiceHostRouteInitialized, setFingerFluidBenchRouteInitialized, setFingerFluidBenchSimulationPaused, setFingerFluidPyroCompositionState, installFingerFluidBenchStateHook, receiveFingerFluidBenchFeature } from './src/page/finger-fluid-bench.mjs';
 const {
   createFingerFluidAnalyticJetDescriptor,
   measureFingerFluidAnalyticJetFirstImpact,
@@ -9219,41 +9216,6 @@ function updateLermsPreviewTimelinePlaybackFrame(nowMs = performance.now()) {
   renderLermsPreviewActorVisuals(lermsPreviewBenchState, playbackFrame.visualPrimitives);
   window.__kaminosLermsPreviewTimelinePlaybackFrame = playbackFrame;
   return true;
-}
-
-async function loadFingerJuiceHostPacket(route = fingerJuiceHostRouteFromParams()) {
-  setFingerJuiceHostState({
-    ...fingerJuiceHostState,
-    status: 'loading',
-    effectiveUrl: route.url,
-    error: null,
-  });
-  updateFingerJuiceHostReadout();
-  try {
-    const packet = await loadFingerJuiceHostPacketFromUrl(route.url);
-    setFingerJuiceHostPacket(packet);
-    setFingerJuiceHostState({
-      ...createFingerJuiceHostState(packet, { effectiveUrl: route.url }),
-      status: 'loaded',
-      routeMode: route.mode,
-      error: null,
-    });
-    publishKaminosHostSurfaceState(fingerJuiceHostState, 'loaded');
-    updateFingerJuiceHostReadout();
-    drawFingerJuiceHostPreview();
-    setInfo(`Finger Juice host packet loaded: ${fingerJuiceHostState.sourceAuthority} · ${fingerJuiceHostState.previewParticleCount} preview particles`);
-    return fingerJuiceHostState;
-  } catch (error) {
-    setFingerJuiceHostState({
-      ...fingerJuiceHostState,
-      status: 'error',
-      error: String(error?.message || error),
-    });
-    updateFingerJuiceHostReadout();
-    drawFingerJuiceHostPreview();
-    setInfo(`Finger Juice host packet failed: ${error.message || error}`);
-    throw error;
-  }
 }
 
 function initKaminosFingerFluidBenchRoute() {
