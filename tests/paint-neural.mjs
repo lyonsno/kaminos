@@ -314,3 +314,13 @@ test('directional shader agrees with training on the scored bend including edge 
   output.unmap();
  });
 });
+
+test('Paint rejects an incomplete or extra directional feature plane before creating textures',async()=>{
+ const {blueLive}=await import('../experiments/coating-peel/blue-live.mjs');
+ const {readFileSync}=await import('node:fs');
+ const load=name=>JSON.parse(readFileSync(new URL('../experiments/coating-peel/'+name+'.json',import.meta.url)));
+ const pair=load('paint-networks'),{directional}=load('directional-network'),{blue}=load('spray-study-fits');
+ for(const grids of [undefined,[],directional.grids.slice(1),[...directional.grids,directional.grids[0]],[null,directional.grids[1]]]){
+   assert.throws(()=>blueLive(null,{...pair,directional:{...directional,grids}},blue),/Mismatched blue Paint grids/);
+ }
+});

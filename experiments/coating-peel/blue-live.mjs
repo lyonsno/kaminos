@@ -12,6 +12,15 @@ function disposeCoupon(coupon){
 }
 
 export function blueLive(panel,pair,blue){
+  const fits=[pair.local,pair.deformation,pair.directional];
+  if(fits.some(f=>!Array.isArray(f?.grids)||f.grids.length!==2))throw Error('Mismatched blue Paint grids');
+  for(const [i,[width,height]] of [[16,13],[48,39]].entries()){
+    for(const fit of fits){
+      const g=fit.grids[i];
+      if(g?.width!==width||g.height!==height||!Array.isArray(g.data)||g.data.length!==width*height*4||!g.data.every(Number.isFinite))
+        throw Error('Mismatched blue Paint grids');
+    }
+  }
   const finishes=materials.map((m,i)=>({...m,color:new T.Color('#'+blue.colors[i]).toArray()}));
   const {TSL}=T;
   const settings=TSL.uniform(new T.Vector4());
@@ -38,10 +47,7 @@ export function blueLive(panel,pair,blue){
     }};
   }
   const features=pair.local.grids.map(({width,height},i)=>{
-    const others=[pair.deformation.grids[i],pair.directional.grids[i]];
-    const grids=[pair.local.grids[i],...others];
-    if(grids.some(g=>width!==g.width||height!==g.height||g.data.length!==width*height*4||!g.data.every(Number.isFinite)))
-      throw Error('Mismatched blue Paint grids');
+    const grids=fits.map(f=>f.grids[i]);
     const t=atlas(width,height,grids.length);
     t.update(grids.flatMap(g=>g.data));
     return t.sample(settings.z.sub(1).clamp(0,2));

@@ -4,7 +4,7 @@ import {invalidateNavigationGeometry} from '../scene-navigation.mjs';
 import {form} from './coating-peel/form-spray.mjs';
 import {recipe,width,length,sample} from './coating-peel/spray-cure.mjs';
 import {stripLights} from './coating-peel/spray-display.mjs';
-import {registered,originalView,detailView} from './coating-peel/strip-return.mjs';
+import {registered,digest,originalView,detailView} from './coating-peel/strip-return.mjs';
 import {bluePanel,responses,stations,spacing} from './coating-peel/blue-panel.mjs';
 import {blueLive} from './coating-peel/blue-live.mjs';
 
@@ -15,9 +15,17 @@ const views={
   work:{position:[-.54,1.86,1.38],target:[0,0,0],fov:52}
 };
 const clamp=(v,min,max)=>Math.max(min,Math.min(max,v));
+// Pin the exact trained response to this probe encoding and the open-scuff run.
+// The previous straight-cut fit has the same input width, seed and geometry.
+const directionalSHA='24255b7d1eb080ee1c6f39e815bfa573f8156de8db55ce6490d19e403b4e50f1';
 async function json(name){
   const r=await fetch(new URL('./coating-peel/'+name,import.meta.url));
   if(!r.ok)throw Error('Missing Paint data · '+name+' ('+r.status+')');
+  if(name==='directional-network.json'){
+    const bytes=await r.arrayBuffer();
+    if(await digest(bytes)!==directionalSHA)throw Error('Directional fit and blue panel differ');
+    return JSON.parse(new TextDecoder().decode(bytes));
+  }
   return r.json();
 }
 
@@ -29,6 +37,14 @@ export default {id,title,async create({host,inputs={},record,updateInputs}){
   if(next.trainingScope!=='directional-peels'||next.schema!==pair.schema||next.seed!==pair.seed||next.loop!==pair.loop||
      next.stations!==stations||next.spacing!==spacing||!next.directional||!next.dataset||next.dataset===pair.dataset||
      !(next.trainCount>0))throw Error('Directional fit and blue panel differ');
+  const source={
+    teacher:{training:null,weights:null,rows:0},
+    hybrid:{training:'spray-residual',weights:blue.weightsSHA,rows:blue.rows},
+    local:{training:pair.trainingScope,weights:pair.dataset,rows:pair.trainCount},
+    deformation:{training:pair.trainingScope,weights:pair.dataset,rows:pair.trainCount},
+    directional:{training:next.trainingScope,weights:next.dataset,rows:next.trainCount,fitSHA:directionalSHA,
+      lipRows:next.training.reduce((n,c)=>n+c.transitionRows,0)}
+  };
   const panel=bluePanel(pass.specimens[1],{strokes:fit.strokes,...inputs});
   const display=blueLive(panel,{...pair,directional:next.directional},blue);
   // A submitted sample belongs to the exposure and shape that produced it.
@@ -54,14 +70,13 @@ export default {id,title,async create({host,inputs={},record,updateInputs}){
   function read(){
     const {view,configuration,effective,objectId,failure}=scene.read();
     const {mode,whole}=panel.state;
-    const training=mode==='directional'?next:pair;
     const tracing=configuration.tracing;
     const current=tracing&&mode==='teacher'&&configuration.keyAngle===panel.state.azimuth&&traced===exposure(view);
     const shown=failure?'failed':tracing!==(mode==='teacher')?'switching':
       tracing?(current&&effective?.samples?'teacher':'accumulating'):mode;
     return {schema:'kaminos.paint-neural.v1',objectId,view,...panel.state,shown,configuration,
       output:['local','deformation','directional'].includes(mode)?(whole?'whole':'corrected'):mode,
-      weights:training.dataset,rows:training.trainCount,training:training.trainingScope,geometryRevision:panel.revision,grip:panel.grip,
+      ...source[mode],geometryRevision:panel.revision,grip:panel.grip,
       contact,strokes:panel.strokeCount,effective:current?effective:null,failure};
   }
   function persist(){
@@ -285,7 +300,7 @@ function controls(root,document,read,{configure,frame,cuts}){
       s.mode==='hybrid'?'Direct light + linear correction':
       s.training==='saved-spray-at-0.78'?
       'Trained at 0.78 peak and load · '+(s.load===.78&&s.peak===.78?'training pose':'unseen pose'):
-      s.training==='directional-peels'?'Nine poses · 8 patches · loop held out':
+      s.training==='directional-peels'?'9 poses · 8 patches · loop held out · '+Math.round(100*s.lipRows/s.rows)+'% of samples on the lip':
       'Six poses · loop held out';
     const neural=['local','deformation','directional'].includes(s.mode);
     for(const b of heads.children)b.disabled=!neural;
