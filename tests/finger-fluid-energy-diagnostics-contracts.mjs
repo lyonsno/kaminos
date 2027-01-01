@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
-import * as fluid from '../src/finger-fluid-webgpu-core.js';
 import { loadFingerFluidBenchFeature } from '../src/finger-fluid-feature.mjs';
 import { fingerFluidBenchConfigFromRoute, receiveFingerFluidBenchFeature } from '../src/page/finger-fluid-bench.mjs';
 import { createWebGPUFingerFluidSolver } from '../src/finger-fluid-webgpu-core.js';
