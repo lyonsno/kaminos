@@ -9,8 +9,9 @@ import {
   normalizeGeneratedPoseTemporalRegistry,
   sampleGeneratedPoseTemporalMotion,
 } from '../src/motion-core.js';
-import { makeMotionDecisionVisual, motionTemporalState, setMotionTemporalState, updateGeneratedPoseTemporalFrame } from '../src/page/motion-panel.mjs';
-import { Mesh, MeshBasicMaterial, TorusGeometry } from '../lib/three.webgpu.js';
+import { createGeneratedPoseTemporalScene, updateGeneratedPoseTemporalFrame } from '../src/page/motion-panel.mjs';
+import { publishStage } from '../src/workbench-state/stage.mjs';
+import { Scene } from '../lib/three.webgpu.js';
 
 const root = new URL('..', import.meta.url).pathname;
 const registryPath = join(root, 'fixtures/generated-pose-temporal/kimodo-matrix.v0.json');
@@ -44,15 +45,19 @@ assert.ok(state.evidence?.effort >= 0, 'behavior state exposes effort evidence')
 assert.equal(state.visibility, 'inspectable-not-canvas-label', 'state labels are inspection/debug scaffolding, not mandatory canvas text');
 
 const index = readFileSync(indexPath, 'utf8');
-// One frame of the temporal route, on a state like the one the page builds.
+// The Motion tab's module builds the temporal route and draws one frame of it. The stage holds a real scene; the info
+// bar and the ground label's canvas are stood in for. With its clock started at zero, frame times are clip times.
+const infoBar = {}, labelContext = { clearRect() {}, fillRect() {}, strokeRect() {}, fillText() {} };
 globalThis.window = globalThis;
-globalThis.document = { getElementById: () => null };
-const visual = makeMotionDecisionVisual({ id: 'sneak', label: 'Sneak', color: '#f0b184', origin: [0, 0, 0], plan: null });
-visual.compressionRing = new Mesh(new TorusGeometry(0.28, 0.01, 8, 72), new MeshBasicMaterial());
-setMotionTemporalState({ active: true, track: harness.track, visual, duration: harness.duration, startedAt: 0, frameCount: 0, maxEffort: 0, horizontalDisplayScale: 2, verticalDisplayScale: 5,
-  targetContext: { id: 'stage-attention-target', kind: 'attention-anchor' }, anchorContext: { id: 'stage-home-anchor', kind: 'spawn-anchor' } });
+globalThis.location = { search: '' };
+globalThis.document = { getElementById: id => id === 'info-bar' ? infoBar : null, createElement: () => ({ getContext: () => labelContext }) };
+publishStage({ scene: new Scene() });
+const route = await createGeneratedPoseTemporalScene({ generatedInput: sneak });
+route.startedAt = 0;
 updateGeneratedPoseTemporalFrame(2.4);
-assert.deepEqual(motionTemporalState.lastBehaviorState, state, 'the browser route takes its behavior state from the generated temporal builder');
+assert.deepEqual(route.lastBehaviorState,
+  buildGeneratedPoseTemporalBehaviorState({ track: harness.track, sample, temporalSample: sample.temporalSample, target: route.targetContext, anchor: route.anchorContext }),
+  'the browser route takes its behavior state from the generated temporal builder');
 assert.match(index, /behaviorState/, 'browser temporal actor debug exposes behavior state');
 assert.match(index, /inspectable-not-canvas-label/, 'browser preserves the no-main-canvas-label visibility contract');
 

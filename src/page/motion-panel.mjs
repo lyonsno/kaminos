@@ -1,22 +1,35 @@
 // The Motion tab: its harness scenes, the generated-pose preview with its source skeleton, and the current-view export.
 import * as THREE from '../../lib/three.webgpu.js';
-import { DEFAULT_DECISION_MOTION_PLAN, DEFAULT_MOTION_PHRASE_CONTROLS, DEFAULT_GENERATED_POSE_TEMPORAL_REGISTRY_URL, applyMotionPhraseControls, buildMotionPhraseControlHarness, buildGeneratedPoseTemporalBehaviorState, interpolateGeneratedPoseTemporalSample, motionPhraseBodyScale, normalizeMotionPhraseControls, sampleGeneratedPoseTemporalMotion, sampleMotionClip, sampleMotionPlan, sampleMotionTrack } from '../motion-core.js';
-import { scene, camera, controls } from '../workbench-state/stage.mjs';
+import { DEFAULT_DECISION_MOTION_PLAN, DEFAULT_MOTION_PHRASE_CONTROLS, DEFAULT_MOTION_PHRASE_CONTROL_PRESETS, DEFAULT_MOTION_CLIPS, DEFAULT_MOTION_TRACK_FIXTURE, DEFAULT_DIP_WAVE_GENERATED_MOTION_FIXTURE, DEFAULT_GENERATED_POSE_OUTPUT_MAP_FIXTURE, DEFAULT_KIMODO_BOW_TEMPORAL_POSE_FIXTURE, DEFAULT_MOTION_SERVER_RESULT_FIXTURE, DEFAULT_GENERATED_POSE_TEMPORAL_REGISTRY_URL, MOTION_ROUTE_IDENTITY, applyMotionPhraseControls, buildMotionActorFixture, buildMotionDecisionComparison, buildMotionPhraseControlHarness, buildMotionTrackHarness, buildGeneratedMotionTrackHarness, buildGeneratedPoseOutputMapHarness, buildGeneratedPoseTemporalBehaviorState, buildGeneratedPoseTemporalHarness, generatedPoseTemporalClipById, interpolateGeneratedPoseTemporalSample, motionClipById, motionPhraseBodyScale, normalizeMotionPhraseControls, sampleGeneratedPoseTemporalMotion, sampleMotionClip, sampleMotionPlan, sampleMotionTrack } from '../motion-core.js';
+import { escapeHtml, setInfo } from './shared.mjs';
+import { scene, camera, controls, vantageCaptureHeld } from '../workbench-state/stage.mjs';
 
 export let motionAgencyState = null;
-export function setMotionAgencyState(value) { motionAgencyState = value; }
 export let motionDecisionState = null;
-export function setMotionDecisionState(value) { motionDecisionState = value; }
 export let motionPhraseControlState = null;
-export function setMotionPhraseControlState(value) { motionPhraseControlState = value; }
 export let motionTrackState = null;
-export function setMotionTrackState(value) { motionTrackState = value; }
 export let motionOutputMapState = null;
-export function setMotionOutputMapState(value) { motionOutputMapState = value; }
 export let motionTemporalState = null;
-export function setMotionTemporalState(value) { motionTemporalState = value; }
 
 let generatedPoseTemporalRegistryPromise = null;
+
+export function renderMotionClipList() {
+  const list = document.getElementById('motion-clip-list');
+  if (!list) return;
+  list.innerHTML = '';
+  for (const clip of DEFAULT_MOTION_CLIPS) {
+    const row = document.createElement('div');
+    row.className = 'motion-clip-row';
+    row.innerHTML = `
+      <div>
+        <div class="motion-clip-title">${escapeHtml(clip.label || clip.id)}</div>
+        <div class="motion-clip-meta">${escapeHtml(clip.id)} · ${Number(clip.duration).toFixed(1)}s · ${clip.source || 'procedural'}</div>
+      </div>
+      <div class="motion-clip-intent">${escapeHtml(clip.intent || 'unspecified')}</div>
+    `;
+    list.appendChild(row);
+  }
+}
 
 export function disposeMotionAgencyScene() {
   if (!motionAgencyState?.root) return;
@@ -98,6 +111,16 @@ export function disposeMotionTemporalScene() {
   motionTemporalState.active = false;
 }
 
+export function frameMotionAgencyCamera() {
+  if (vantageCaptureHeld) { setInfo('The agent sub is taking a picture'); return; }
+  if (!camera || !controls) return;
+  camera.position.set(0.25, 2.1, 5.3);
+  controls.target.set(0.05, 0.15, 0.15);
+  camera.up.set(0, 1, 0);
+  controls.update();
+  window._kaminosDirty?.();
+}
+
 export function updateMotionAgencyReadout() {
   const temporalDebug = window.kaminosGeneratedPoseTemporalDebugState?.();
   const outputMapDebug = window.kaminosGeneratedPoseOutputMapDebugState?.();
@@ -121,6 +144,90 @@ export function updateMotionAgencyReadout() {
   setText('motion-fallback-count', debug?.fallbackCount ?? 0);
   setText('motion-frame-count', debug?.frameCount ?? 0);
   setText('motion-max-effort', Number(debug?.maxEffort ?? debug?.maxOutputValue ?? 0).toFixed(2));
+}
+
+export function createMotionAgencyFixtureScene({ force = false } = {}) {
+  if (motionAgencyState?.active && !force) return motionAgencyState;
+  disposeMotionTemporalScene();
+  disposeMotionOutputMapScene();
+  disposeMotionPhraseControlScene();
+  disposeMotionDecisionScene();
+  disposeMotionTrackScene();
+  disposeMotionAgencyScene();
+  const fixture = buildMotionActorFixture();
+  const root = new THREE.Group();
+  root.name = 'motion-agency-root';
+  root.userData.kaminosMotionAgency = {
+    route: MOTION_ROUTE_IDENTITY,
+    fixtureSource: fixture.fixtureSource,
+  };
+
+  const targetMaterial = new THREE.MeshStandardMaterial({
+    color: 0xf0d28a,
+    emissive: 0x2d1f08,
+    roughness: 0.35,
+    metalness: 0.2,
+  });
+  const target = new THREE.Mesh(new THREE.IcosahedronGeometry(0.12, 1), targetMaterial);
+  target.name = 'motion-agency-attention-target';
+  target.position.set(0, 0.2, 0.6);
+  root.add(target);
+
+  const orbitRing = new THREE.Mesh(
+    new THREE.TorusGeometry(1.05, 0.006, 8, 96),
+    new THREE.MeshBasicMaterial({ color: 0x5a4d2b, transparent: true, opacity: 0.55 })
+  );
+  orbitRing.name = 'motion-agency-orbit-ring';
+  orbitRing.rotation.x = Math.PI / 2;
+  root.add(orbitRing);
+
+  const actorVisuals = fixture.actors.map(actor => {
+    const color = new THREE.Color(actor.color || '#d8c38e');
+    const group = new THREE.Group();
+    group.name = actor.id;
+    const bodyMaterial = new THREE.MeshStandardMaterial({
+      color,
+      emissive: color.clone().multiplyScalar(0.18),
+      roughness: 0.32,
+      metalness: 0.18,
+    });
+    const eyeMaterial = new THREE.MeshBasicMaterial({ color: 0xffffff });
+    const body = new THREE.Mesh(new THREE.SphereGeometry(0.16, 32, 18), bodyMaterial);
+    body.name = `${actor.id}-body`;
+    const eye = new THREE.Mesh(new THREE.SphereGeometry(0.035, 16, 8), eyeMaterial);
+    eye.name = `${actor.id}-attention-dot`;
+    group.add(body);
+    group.add(eye);
+    root.add(group);
+    return {
+      actor,
+      clip: motionClipById(actor.effectiveClipId),
+      group,
+      body,
+      eye,
+      baseColor: color,
+    };
+  });
+
+  scene.add(root);
+  motionAgencyState = {
+    schema: 'kaminos.motion-agency-route.v0',
+    active: true,
+    route: MOTION_ROUTE_IDENTITY,
+    fixture,
+    root,
+    actorVisuals,
+    startedAt: performance.now() / 1000,
+    frameCount: 0,
+    maxEffort: 0,
+    lastActors: [],
+  };
+  renderMotionClipList();
+  updateMotionAgencyFrame(performance.now() / 1000);
+  updateMotionAgencyReadout();
+  frameMotionAgencyCamera();
+  setInfo('Motion agency fixture spawned');
+  return motionAgencyState;
 }
 
 export function makeMotionDecisionVisual({ id, label, color, origin, plan }) {
@@ -160,6 +267,74 @@ export function makeMotionDecisionVisual({ id, label, color, origin, plan }) {
   return { id, label, color, origin, plan, group, body, eye, target, trail, baseColor };
 }
 
+export function createMotionDecisionComparisonScene({ force = false } = {}) {
+  if (motionDecisionState?.active && !force) return motionDecisionState;
+  disposeMotionTemporalScene();
+  disposeMotionOutputMapScene();
+  disposeMotionAgencyScene();
+  disposeMotionPhraseControlScene();
+  disposeMotionTrackScene();
+  disposeMotionDecisionScene();
+  const comparison = buildMotionDecisionComparison({ duration: DEFAULT_DECISION_MOTION_PLAN.duration, fps: 12 });
+  const root = new THREE.Group();
+  root.name = 'motion-decision-comparison-root';
+  root.userData.kaminosMotionDecision = {
+    route: MOTION_ROUTE_IDENTITY,
+    planId: DEFAULT_DECISION_MOTION_PLAN.id,
+    comparisonSchema: comparison.schema,
+  };
+
+  const floor = new THREE.Mesh(
+    new THREE.PlaneGeometry(4.8, 3.2, 1, 1),
+    new THREE.MeshBasicMaterial({ color: 0x18140d, transparent: true, opacity: 0.26, side: THREE.DoubleSide })
+  );
+  floor.name = 'motion-decision-floor';
+  floor.rotation.x = -Math.PI / 2;
+  floor.position.set(0, -0.012, 0.25);
+  root.add(floor);
+
+  const visuals = [
+    makeMotionDecisionVisual({
+      id: comparison.naive.actor.id,
+      label: comparison.naive.actor.label,
+      color: comparison.naive.actor.color,
+      origin: [-1.05, 0, 0],
+      plan: comparison.naive.plan,
+    }),
+    makeMotionDecisionVisual({
+      id: comparison.phrased.actor.id,
+      label: comparison.phrased.actor.label,
+      color: comparison.phrased.actor.color,
+      origin: [1.05, 0, 0],
+      plan: comparison.phrased.plan,
+    }),
+  ];
+  for (const visual of visuals) {
+    root.add(visual.group);
+    root.add(visual.target);
+  }
+
+  scene.add(root);
+  motionDecisionState = {
+    schema: 'kaminos.motion-decision-route.v0',
+    active: true,
+    route: MOTION_ROUTE_IDENTITY,
+    comparison,
+    root,
+    actorVisuals: visuals,
+    startedAt: performance.now() / 1000,
+    frameCount: 0,
+    maxEffort: 0,
+    lastActors: [],
+  };
+  renderMotionClipList();
+  updateMotionDecisionFrame(performance.now() / 1000);
+  updateMotionAgencyReadout();
+  frameMotionAgencyCamera();
+  setInfo('Motion phrase decision comparison spawned');
+  return motionDecisionState;
+}
+
 export const MOTION_PHRASE_CONTROL_KEYS = ['mass', 'commitment', 'anticipation', 'hold', 'effort', 'overshoot', 'recovery', 'tempo'];
 
 export function motionPhraseControlsFromInputs(source = 'ui') {
@@ -190,6 +365,23 @@ export function updateMotionPhraseControlLabels() {
   }
 }
 
+export function renderMotionPhraseControlPresets() {
+  const host = document.getElementById('motion-control-presets');
+  if (!host) return;
+  host.innerHTML = '';
+  for (const preset of DEFAULT_MOTION_PHRASE_CONTROL_PRESETS) {
+    const button = document.createElement('button');
+    button.className = 'btn';
+    button.textContent = preset.label;
+    button.addEventListener('click', () => {
+      setMotionPhraseControlInputs(preset.controls);
+      refreshMotionPhraseControlledPlan(preset.controls);
+      createMotionPhraseControlHarnessScene({ force: true });
+    });
+    host.appendChild(button);
+  }
+}
+
 export function currentMotionPhraseControlledPlan(controls = motionPhraseControlsFromInputs()) {
   return applyMotionPhraseControls(DEFAULT_DECISION_MOTION_PLAN, controls);
 }
@@ -214,6 +406,204 @@ export function refreshMotionPhraseControlledPlan(controls = motionPhraseControl
   motionPhraseControlState.harness = buildMotionPhraseControlHarness({ duration: 7.2, fps: 12 });
   updateMotionAgencyReadout();
   return controlled;
+}
+
+export function createMotionPhraseControlHarnessScene({ force = false } = {}) {
+  if (motionPhraseControlState?.active && !force) return motionPhraseControlState;
+  disposeMotionTemporalScene();
+  disposeMotionOutputMapScene();
+  disposeMotionAgencyScene();
+  disposeMotionDecisionScene();
+  disposeMotionTrackScene();
+  disposeMotionPhraseControlScene();
+  const effectiveControls = setMotionPhraseControlInputs(motionPhraseControlsFromInputs());
+  const controlled = currentMotionPhraseControlledPlan(effectiveControls);
+  const harness = buildMotionPhraseControlHarness({ duration: 7.2, fps: 12 });
+  const root = new THREE.Group();
+  root.name = 'motion-phrase-control-harness-root';
+  root.userData.kaminosMotionPhraseControl = {
+    route: MOTION_ROUTE_IDENTITY,
+    planId: DEFAULT_DECISION_MOTION_PLAN.id,
+    controlsSchema: effectiveControls.schema,
+  };
+
+  const floor = new THREE.Mesh(
+    new THREE.PlaneGeometry(3.6, 3.0, 1, 1),
+    new THREE.MeshBasicMaterial({ color: 0x18140d, transparent: true, opacity: 0.26, side: THREE.DoubleSide })
+  );
+  floor.name = 'motion-phrase-control-floor';
+  floor.rotation.x = -Math.PI / 2;
+  floor.position.set(0, -0.012, 0.25);
+  root.add(floor);
+
+  const visual = makeMotionDecisionVisual({
+    id: 'live-phrase-control',
+    label: 'Live Phrase Control',
+    color: '#ff7a66',
+    origin: [0, 0, 0],
+    plan: controlled.plan,
+  });
+  root.add(visual.group);
+  root.add(visual.target);
+
+  scene.add(root);
+  motionPhraseControlState = {
+    schema: 'kaminos.motion-phrase-control-route.v0',
+    active: true,
+    route: MOTION_ROUTE_IDENTITY,
+    root,
+    visual,
+    controlled,
+    harness,
+    metrics: harness.variants.find(variant => variant.id === 'sharp_aggressive')?.metrics || null,
+    duration: controlled.plan.duration,
+    startedAt: performance.now() / 1000,
+    frameCount: 0,
+    maxEffort: 0,
+    lastActors: [],
+  };
+  refreshMotionPhraseControlledPlan(effectiveControls);
+  updateMotionPhraseControlFrame(performance.now() / 1000);
+  updateMotionAgencyReadout();
+  frameMotionAgencyCamera();
+  setInfo('Motion phrase control harness spawned');
+  return motionPhraseControlState;
+}
+
+export function createMotionTrackHarnessScene({ force = false } = {}) {
+  if (motionTrackState?.active && !force) return motionTrackState;
+  disposeMotionTemporalScene();
+  disposeMotionOutputMapScene();
+  disposeMotionAgencyScene();
+  disposeMotionDecisionScene();
+  disposeMotionPhraseControlScene();
+  disposeMotionTrackScene();
+  const harness = buildMotionTrackHarness({ duration: DEFAULT_MOTION_TRACK_FIXTURE.duration, fps: 12 });
+  const root = new THREE.Group();
+  root.name = 'motion-track-harness-root';
+  root.userData.kaminosMotionTrack = {
+    route: MOTION_ROUTE_IDENTITY,
+    trackId: harness.track.id,
+    trackSchema: harness.track.schema,
+    sourceKind: harness.track.sourceKind,
+    sourceRoute: harness.track.sourceRoute,
+  };
+
+  const floor = new THREE.Mesh(
+    new THREE.PlaneGeometry(5.2, 3.2, 1, 1),
+    new THREE.MeshBasicMaterial({ color: 0x10151b, transparent: true, opacity: 0.28, side: THREE.DoubleSide })
+  );
+  floor.name = 'motion-track-floor';
+  floor.rotation.x = -Math.PI / 2;
+  floor.position.set(0, -0.012, 0.24);
+  root.add(floor);
+
+  const variants = harness.variants.map((variant, index) => {
+    const origin = [(index - 1) * 1.55, 0, 0];
+    const visual = makeMotionDecisionVisual({
+      id: variant.id,
+      label: variant.label,
+      color: variant.color,
+      origin,
+      plan: variant.id === 'phrase_baseline' ? variant.simulation.plan : null,
+    });
+    visual.variant = variant;
+    visual.mode = variant.attentionMode || (variant.id === 'track_mass_only' ? 'mass-only' : 'mass-attention');
+    root.add(visual.group);
+    root.add(visual.target);
+    return visual;
+  });
+
+  scene.add(root);
+  motionTrackState = {
+    schema: 'kaminos.motion-track-route.v0',
+    active: true,
+    route: MOTION_ROUTE_IDENTITY,
+    root,
+    harness,
+    track: harness.track,
+    actorVisuals: variants,
+    duration: harness.duration,
+    startedAt: performance.now() / 1000,
+    frameCount: 0,
+    maxEffort: 0,
+    lastActors: [],
+  };
+  renderMotionClipList();
+  updateMotionTrackFrame(performance.now() / 1000);
+  updateMotionAgencyReadout();
+  frameMotionAgencyCamera();
+  setInfo('Motion track harness spawned');
+  return motionTrackState;
+}
+
+export function createGeneratedMotionTrackHarnessScene({ force = false } = {}) {
+  if (motionTrackState?.active && motionTrackState.generated && !force) return motionTrackState;
+  disposeMotionTemporalScene();
+  disposeMotionOutputMapScene();
+  disposeMotionAgencyScene();
+  disposeMotionDecisionScene();
+  disposeMotionPhraseControlScene();
+  disposeMotionTrackScene();
+  const harness = buildGeneratedMotionTrackHarness({ generatedInput: DEFAULT_DIP_WAVE_GENERATED_MOTION_FIXTURE, fps: 12 });
+  const root = new THREE.Group();
+  root.name = 'generated-motion-track-harness-root';
+  root.userData.kaminosGeneratedMotionTrack = {
+    route: MOTION_ROUTE_IDENTITY,
+    trackId: harness.track.id,
+    trackSchema: harness.track.schema,
+    sourceKind: harness.track.sourceKind,
+    sourceStatus: harness.track.sourceStatus,
+    sourceRoute: harness.track.sourceRoute,
+  };
+
+  const floor = new THREE.Mesh(
+    new THREE.PlaneGeometry(6.8, 3.2, 1, 1),
+    new THREE.MeshBasicMaterial({ color: 0x10151b, transparent: true, opacity: 0.3, side: THREE.DoubleSide })
+  );
+  floor.name = 'generated-motion-track-floor';
+  floor.rotation.x = -Math.PI / 2;
+  floor.position.set(0, -0.012, 1.0);
+  root.add(floor);
+
+  const variants = harness.variants.map((variant, index) => {
+    const origin = index === 0 ? [-1.45, 0, 0.2] : [0.65, 0, -1.4];
+    const visual = makeMotionDecisionVisual({
+      id: variant.id,
+      label: variant.label,
+      color: variant.color,
+      origin,
+      plan: null,
+    });
+    visual.variant = variant;
+    visual.mode = variant.attentionMode || 'mass-attention';
+    root.add(visual.group);
+    root.add(visual.target);
+    return visual;
+  });
+
+  scene.add(root);
+  motionTrackState = {
+    schema: 'kaminos.generated-motion-track-route.v0',
+    active: true,
+    generated: true,
+    route: MOTION_ROUTE_IDENTITY,
+    root,
+    harness,
+    track: harness.track,
+    actorVisuals: variants,
+    duration: harness.duration,
+    startedAt: performance.now() / 1000,
+    frameCount: 0,
+    maxEffort: 0,
+    lastActors: [],
+  };
+  renderMotionClipList();
+  updateMotionTrackFrame(performance.now() / 1000);
+  updateMotionAgencyReadout();
+  frameMotionAgencyCamera();
+  setInfo('Generated motion track harness spawned');
+  return motionTrackState;
 }
 
 export function makeGeneratedPoseOutputMapVisual(harness) {
@@ -295,6 +685,49 @@ export function makeGeneratedPoseOutputMapVisual(harness) {
     baseColor: new THREE.Color(0xf0b184),
     harness,
   };
+}
+
+export function createGeneratedPoseOutputMapScene({ force = false } = {}) {
+  if (motionOutputMapState?.active && !force) return motionOutputMapState;
+  disposeMotionTemporalScene();
+  disposeMotionAgencyScene();
+  disposeMotionDecisionScene();
+  disposeMotionPhraseControlScene();
+  disposeMotionTrackScene();
+  disposeMotionOutputMapScene();
+  const harness = buildGeneratedPoseOutputMapHarness({
+    outputMap: DEFAULT_GENERATED_POSE_OUTPUT_MAP_FIXTURE,
+    fps: 12,
+    filmstripFrames: 7,
+  });
+  const visual = makeGeneratedPoseOutputMapVisual(harness);
+  visual.root.userData.kaminosGeneratedPoseOutputMap = {
+    route: MOTION_ROUTE_IDENTITY,
+    harnessSchema: harness.schema,
+    outputMapSchema: harness.outputMap.schema,
+    sourceStatus: harness.sourceStatus,
+    sourceRoute: harness.sourceRoute,
+    strongestOutput: harness.strongestOutput,
+  };
+  scene.add(visual.root);
+  motionOutputMapState = {
+    schema: 'kaminos.generated-pose-output-map-route.v0',
+    active: true,
+    route: MOTION_ROUTE_IDENTITY,
+    root: visual.root,
+    visual,
+    harness,
+    duration: harness.duration,
+    startedAt: performance.now() / 1000,
+    frameCount: 0,
+    maxOutputValue: harness.maxOutputValue,
+    lastActors: [],
+  };
+  updateGeneratedPoseOutputMapFrame(performance.now() / 1000);
+  updateMotionAgencyReadout();
+  frameMotionAgencyCamera();
+  setInfo('Generated pose output map harness spawned');
+  return motionOutputMapState;
 }
 
 export async function loadGeneratedPoseTemporalRegistry(url = DEFAULT_GENERATED_POSE_TEMPORAL_REGISTRY_URL) {
@@ -743,6 +1176,116 @@ export function updateMotionSourceGhostFrame(sourceGhost, result, sourceFrame = 
   };
   sourceGhost.lastDebug = debug;
   return debug;
+}
+
+export async function createGeneratedPoseTemporalScene({ force = false, clipId = null, registryUrl = null, generatedInput = null, sourceResult = null } = {}) {
+  if (motionTemporalState?.active && !force) return motionTemporalState;
+  disposeMotionAgencyScene();
+  disposeMotionDecisionScene();
+  disposeMotionPhraseControlScene();
+  disposeMotionTrackScene();
+  disposeMotionOutputMapScene();
+  disposeMotionTemporalScene();
+  const params = new URLSearchParams(window.location.search);
+  const requestedRegistryUrl = generatedInput
+    ? (generatedInput.registrySource || 'motion-panel-memory')
+    : registryUrl || params.get('kaminos_generated_pose_temporal_registry') || DEFAULT_GENERATED_POSE_TEMPORAL_REGISTRY_URL;
+  const requestedClipId = generatedInput?.id || clipId || params.get('kaminos_generated_pose_temporal_clip') || DEFAULT_KIMODO_BOW_TEMPORAL_POSE_FIXTURE.id;
+  const selectedGeneratedInput = generatedInput || generatedPoseTemporalClipById(
+    requestedClipId,
+    await loadGeneratedPoseTemporalRegistry(requestedRegistryUrl),
+  );
+  const harness = buildGeneratedPoseTemporalHarness({
+    generatedInput: selectedGeneratedInput,
+    fps: 12,
+    filmstripFrames: 7,
+  });
+  const root = new THREE.Group();
+  root.name = 'generated-pose-temporal-harness-root';
+  root.userData.kaminosGeneratedPoseTemporal = {
+    route: MOTION_ROUTE_IDENTITY,
+    harnessSchema: harness.schema,
+    requestedClipId,
+    registryClipId: harness.registryClipId,
+    registrySource: harness.registrySource,
+    sourceRoute: harness.sourceRoute,
+    sourceFormat: harness.sourceFormat,
+    sampleCount: harness.sampleCount,
+  };
+
+  const floor = new THREE.Mesh(
+    new THREE.PlaneGeometry(4.4, 3.2, 1, 1),
+    new THREE.MeshBasicMaterial({ color: 0x11161c, transparent: true, opacity: 0.36, side: THREE.DoubleSide })
+  );
+  floor.name = 'generated-pose-temporal-floor';
+  floor.rotation.x = -Math.PI / 2;
+  floor.position.set(0, -0.012, 0.1);
+  root.add(floor);
+
+  const visual = makeMotionDecisionVisual({
+    id: `generated-pose-temporal-${harness.registryClipId || harness.track.id}`,
+    label: harness.track.label || 'Kimodo Temporal Clip',
+    color: '#f0b184',
+    origin: [0, 0, 0],
+    plan: null,
+  });
+  const compressionRing = new THREE.Mesh(
+    new THREE.TorusGeometry(0.28, 0.01, 8, 72),
+    new THREE.MeshBasicMaterial({ color: 0xf0d28a, transparent: true, opacity: 0.46 })
+  );
+  compressionRing.name = 'generated-pose-temporal-compression-ring';
+  compressionRing.rotation.x = -Math.PI / 2;
+  visual.group.add(compressionRing);
+  visual.compressionRing = compressionRing;
+  visual.track = harness.track;
+  visual.behaviorReadout = createWorldSpaceBehaviorReadout({ color: '#f0d28a' });
+  root.add(visual.group);
+  root.add(visual.target);
+  root.add(visual.behaviorReadout.group);
+  const sourceGhost = sourceResult
+    ? createMotionSourceGhostVisual(sourceResult, {
+      mode: motionPanelSourceGhostModeFromInputs(),
+      opacity: motionPanelSourceGhostOpacityFromInputs(),
+    })
+    : null;
+  if (sourceGhost) root.add(sourceGhost.group);
+
+  scene.add(root);
+  motionTemporalState = {
+    schema: 'kaminos.generated-pose-temporal-route.v0',
+    active: true,
+    route: MOTION_ROUTE_IDENTITY,
+    root,
+    harness,
+    track: harness.track,
+    requestedClipId,
+    registryClipId: harness.registryClipId,
+    registrySource: harness.registrySource,
+    visual,
+    sourceResult,
+    sourceGhost,
+    duration: harness.duration,
+    startedAt: performance.now() / 1000,
+    timeScale: motionPanelSpeedFromInputs(),
+    frameCount: 0,
+    maxEffort: 0,
+    maxBowCompression: harness.metrics.maxBowCompression,
+    horizontalDisplayScale: Math.min(2.2, Math.max(0.28, 1.65 / Math.max(0.75, harness.metrics.rootTravel || 1))),
+    verticalDisplayScale: 5.0,
+    targetContext: { id: 'generated-pose-temporal-attention-target', kind: 'attention-anchor' },
+    anchorContext: { id: 'generated-pose-temporal-stage-anchor', kind: 'spawn-anchor' },
+    behaviorVisibility: 'inspectable-not-canvas-label',
+    lastActors: [],
+    lastTemporalSample: null,
+    lastBehaviorState: null,
+    lastBehaviorReadout: null,
+    lastSourceGhost: null,
+  };
+  updateGeneratedPoseTemporalFrame(performance.now() / 1000);
+  updateMotionAgencyReadout();
+  frameMotionAgencyCamera();
+  setInfo(`Generated pose temporal harness spawned: ${harness.track.label}`);
+  return motionTemporalState;
 }
 
 export function updateMotionAgencyFrame(nowSeconds = performance.now() / 1000) {
@@ -1197,6 +1740,56 @@ export function motionPreviewNumberFromInputs(panelId, legacyId, fallback) {
     ?? fallback
   );
   return Number.isFinite(value) ? value : fallback;
+}
+
+export async function previewMotionPanelTemporalFixture() {
+  const result = await window.kaminosPreviewMotionServerResult(DEFAULT_MOTION_SERVER_RESULT_FIXTURE, {
+    id: 'panel_lerm_creep_temporal_v0',
+    label: 'Panel Lerm Creep',
+    sourceRoute: 'motion-server:fixture/kaminos_motion_panel_temporal_fixture',
+  });
+  setInfo('Motion panel fixture previewed on temporal orb');
+  return result;
+}
+
+export async function generateMotionPanelTemporalPreview() {
+  const serverUrl = String(document.getElementById('motion-panel-server-url')?.value || 'http://localhost:8098').replace(/\/+$/, '');
+  const prompt = motionPromptValueForPreview();
+  if (!prompt) {
+    setMotionPanelTemporalStatus('Prompt required', '#ef5350');
+    return null;
+  }
+  const duration = motionPreviewNumberFromInputs('motion-panel-duration', 'motion-duration', 6);
+  const steps = motionPreviewNumberFromInputs('motion-panel-steps', 'motion-steps', 100);
+  const buttons = [
+    document.getElementById('motion-panel-generate-preview'),
+    document.getElementById('motion-gen-btn'),
+  ].filter(Boolean);
+  for (const button of buttons) button.disabled = true;
+  setMotionPanelTemporalStatus('Generating motion...', '#42a5f5');
+  try {
+    const response = await fetch(`${serverUrl}/generate`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ prompt, duration, steps }),
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok || data.error) throw new Error(data.error || `motion server returned ${response.status}`);
+    const id = `panel_${prompt.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '').slice(0, 42) || 'generated'}_temporal_v0`;
+    const result = await window.kaminosPreviewMotionServerResult(data, {
+      id,
+      label: prompt,
+      sourceRoute: `motion-server:${serverUrl}/generate`,
+      sourceModel: data.model || 'kimodo',
+    });
+    setInfo(`Motion panel generated clip previewed: ${prompt.slice(0, 48)}`);
+    return result;
+  } catch (error) {
+    setMotionPanelTemporalStatus(`Motion bridge failed: ${error.message}`, '#ef5350');
+    throw error;
+  } finally {
+    for (const button of buttons) button.disabled = false;
+  }
 }
 
 export function motionPanelExportSettingsFromInputs() {

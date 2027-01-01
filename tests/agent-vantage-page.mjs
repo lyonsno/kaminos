@@ -626,7 +626,7 @@ test('a picture waits for a touch gesture already moving the view', () => {
 });
 
 test('tool framing buttons wait while a picture holds the viewport', () => {
-  for (const name of ['frameForgeHostCamera', 'frameMotionAgencyCamera', 'frameVolumeCamera']) {
+  for (const name of ['frameForgeHostCamera', 'frameVolumeCamera']) {
     const writes = [];
     const vector = label => ({set: (...value) => writes.push([label, value]), copy: () => writes.push([label]), fromArray: () => writes.push([label])});
     const scope = {vantageCaptureHeld: true, camera: {position: vector('position'), up: vector('up'), lookAt: () => writes.push(['lookAt'])},

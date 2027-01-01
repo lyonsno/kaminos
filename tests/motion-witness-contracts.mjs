@@ -2,6 +2,10 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
+import { frameMotionAgencyCamera } from '../src/page/motion-panel.mjs';
+import { publishStage, setVantageCaptureHeld } from '../src/workbench-state/stage.mjs';
+import { PerspectiveCamera, Vector3 } from '../lib/three.webgpu.js';
+
 const root = new URL('..', import.meta.url).pathname;
 const indexPath = join(root, 'index.html');
 const witnessPath = join(root, 'tools/motion-witness.mjs');
@@ -28,3 +32,17 @@ assert.match(index, /createMotionAgencyFixtureScene/, 'browser route creates a p
 assert.match(index, /updateMotionAgencyFrame/, 'render loop advances motion actors');
 assert.match(index, /window\.kaminosMotionAgencyDebugState/, 'browser witnesses can inspect motion-agency state');
 assert.match(index, /motionAgencyActive/, 'render loop keeps rendering while the motion-agency route is active');
+
+// The Frame button waits while the agent sub has borrowed the viewport camera for a picture.
+const infoBar = {};
+globalThis.window = globalThis;
+globalThis.document = { getElementById: id => id === 'info-bar' ? infoBar : null };
+const camera = new PerspectiveCamera(), controls = { target: new Vector3(), update() {} };
+const view = () => [camera.position.toArray(), controls.target.toArray()];
+publishStage({ camera, controls });
+setVantageCaptureHeld(true);
+frameMotionAgencyCamera();
+assert.deepEqual(view(), [[0, 0, 0], [0, 0, 0]], 'framing leaves the borrowed camera alone');
+setVantageCaptureHeld(false);
+frameMotionAgencyCamera();
+assert.deepEqual(view(), [[0.25, 2.1, 5.3], [0.05, 0.15, 0.15]], 'and frames the Motion tab once the picture is done');

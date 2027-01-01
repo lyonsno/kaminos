@@ -6,6 +6,9 @@ import {
   DEFAULT_GENERATED_POSE_OUTPUT_MAP_FIXTURE,
   buildGeneratedPoseOutputMapHarness,
 } from '../src/motion-core.js';
+import { createGeneratedPoseOutputMapScene } from '../src/page/motion-panel.mjs';
+import { publishStage } from '../src/workbench-state/stage.mjs';
+import { Scene } from '../lib/three.webgpu.js';
 
 const root = new URL('..', import.meta.url).pathname;
 const indexPath = join(root, 'index.html');
@@ -49,8 +52,14 @@ assert.ok(harness.metrics.maxTrailAccent > 0.65, 'harness turns event accent soc
 assert.equal(harness.filmstrip.length, 7);
 assert.ok(harness.filmstrip.every(frame => frame.actors.length === 1), 'filmstrip records one mapped orb actor');
 
-assert.match(index, /DEFAULT_GENERATED_POSE_OUTPUT_MAP_FIXTURE/, 'browser imports default output-map fixture');
-assert.match(index, /buildGeneratedPoseOutputMapHarness/, 'browser imports output-map runtime harness');
+// The route is built by the Motion tab's module on a real scene. Only the info bar is stood in for.
+const infoBar = {}, scene = new Scene();
+globalThis.window = globalThis;
+globalThis.document = { getElementById: id => id === 'info-bar' ? infoBar : null };
+publishStage({ scene });
+const route = createGeneratedPoseOutputMapScene();
+assert.deepEqual(route.harness, harness, 'browser builds the output-map route with the runtime harness from the default fixture');
+assert.deepEqual(scene.children.map(child => child.name), [route.root.name], 'and puts it in the scene');
 assert.match(index, /motion-output-map-enable/, 'motion tab exposes output-map route button');
 assert.match(index, /kaminos_motion_output_map=1/, 'browser declares the output-map route param');
 assert.match(index, /createGeneratedPoseOutputMapScene/, 'browser creates the output-map route scene');

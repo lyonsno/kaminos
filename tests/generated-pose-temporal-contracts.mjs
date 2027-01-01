@@ -11,7 +11,8 @@ import {
   sampleMotionTrack,
 } from '../src/motion-core.js';
 import * as motionPanel from '../src/page/motion-panel.mjs';
-import { Mesh, MeshBasicMaterial, TorusGeometry } from '../lib/three.webgpu.js';
+import { publishStage } from '../src/workbench-state/stage.mjs';
+import { Scene } from '../lib/three.webgpu.js';
 
 const root = new URL('..', import.meta.url).pathname;
 const extractorPath = join(root, 'tools/generated-pose-features.mjs');
@@ -121,31 +122,35 @@ assert.match(index, /motion-temporal-enable/, 'motion tab exposes temporal route
 assert.match(index, /createGeneratedPoseTemporalScene/, 'browser creates temporal route scene');
 assert.match(index, /updateGeneratedPoseTemporalFrame/, 'render loop advances temporal route');
 assert.match(index, /window\.kaminosGeneratedPoseTemporalDebugState/, 'browser exposes temporal route debug state');
-// The route's frame function is run from the Motion tab's module, on a state like the one the page builds, at a time
-// halfway between two source samples. With no panel inputs on the page the speed is 1.
-globalThis.document = { getElementById: () => null };
+// The Motion tab's module builds the route and draws it at a time halfway between two source samples. The stage holds a
+// real scene; the info bar and the ground label's canvas are stood in for. With no panel inputs on the page the speed is
+// 1, and with the route's clock started at zero, frame times are clip times.
+const infoBar = {}, scene = new Scene(), labelContext = { clearRect() {}, fillRect() {}, strokeRect() {}, fillText() {} };
+globalThis.document = { getElementById: id => id === 'info-bar' ? infoBar : null, createElement: () => ({ getContext: () => labelContext }) };
 globalThis.window = globalThis;
-const visual = motionPanel.makeMotionDecisionVisual({ id: 'bow', label: 'Bow', color: '#f0b184', origin: [0, 0, 0], plan: null });
-visual.compressionRing = new Mesh(new TorusGeometry(0.28, 0.01, 8, 72), new MeshBasicMaterial());
-visual.group.add(visual.compressionRing);
-motionPanel.setMotionTemporalState({ active: true, track, visual, duration: track.duration, startedAt: 100, frameCount: 0, maxEffort: 0, horizontalDisplayScale: 2, verticalDisplayScale: 5 });
-assert.equal(motionPanel.updateGeneratedPoseTemporalFrame(100 + midpointTime), true, 'the active temporal route draws a frame');
-const frame = motionPanel.motionTemporalState;
+globalThis.location = { search: '' };
+publishStage({ scene });
+const route = await motionPanel.createGeneratedPoseTemporalScene({ generatedInput: DEFAULT_KIMODO_BOW_TEMPORAL_POSE_FIXTURE });
+assert.deepEqual(route.harness, harness, 'the route is built by the temporal harness builder from the clip it is given');
+assert.deepEqual(scene.children.map(child => child.name), [route.root.name], 'browser creates temporal route scene');
+route.startedAt = 0;
+assert.equal(motionPanel.updateGeneratedPoseTemporalFrame(midpointTime), true, 'the active temporal route draws a frame');
 const close = (actual, expected, what) => assert.ok(Math.abs(actual - expected) < 1e-5, `${what}: ${actual}, expected ${expected}`);
-close(frame.lastTemporalSample.bowCompression, midpointTemporal.bowCompression, 'browser temporal route must not nearest-sample runtime compression evidence');
-close(frame.lastActors[0].sourceFrame, midpointTemporal.sourceFrame, 'browser temporal route samples temporal evidence continuously');
-assert.equal(frame.lastActors[0].sampler, 'catmull-rom-continuous-velocity', 'and says which sampler it used');
+close(route.lastTemporalSample.bowCompression, midpointTemporal.bowCompression, 'browser temporal route must not nearest-sample runtime compression evidence');
+close(route.lastActors[0].sourceFrame, midpointTemporal.sourceFrame, 'browser temporal route samples temporal evidence continuously');
+assert.equal(route.lastActors[0].sampler, 'catmull-rom-continuous-velocity', 'and says which sampler it used');
 // Just after an interior source sample the continuous and the smoothstep sampler differ.
 const visibleTime = interiorTemporal.time + dt;
 const smoothstepMotion = sampleMotionTrack(track, visibleTime);
-assert.ok(distance(visibleTemporalMotion.root, smoothstepMotion.root) * 2 > 1e-4, 'the continuous and the smoothstep sampler can be told apart at this time');
-motionPanel.updateGeneratedPoseTemporalFrame(100 + visibleTime);
-const drawnRoot = visual.group.position.toArray();
-[2, 5, 2].forEach((scale, axis) => close(drawnRoot[axis], visibleTemporalMotion.root[axis] * scale + (axis === 1 ? 0.24 : 0), 'browser temporal route drives root/head motion from the continuous temporal sampler'));
-assert.ok(distance(drawnRoot, [smoothstepMotion.root[0] * 2, smoothstepMotion.root[1] * 5 + 0.24, smoothstepMotion.root[2] * 2]) > 1e-4, 'browser temporal route must not drive visible temporal motion through smoothstep track sampling');
-assert.equal(frame.frameCount, 2, 'each frame is counted');
-motionPanel.setMotionTemporalState(null);
-assert.equal(motionPanel.updateGeneratedPoseTemporalFrame(103), false, 'with no temporal route there is nothing to draw');
+assert.ok(distance(visibleTemporalMotion.root, smoothstepMotion.root) * route.horizontalDisplayScale > 1e-4, 'the continuous and the smoothstep sampler can be told apart at this time');
+motionPanel.updateGeneratedPoseTemporalFrame(visibleTime);
+const drawnRoot = route.visual.group.position.toArray();
+[route.horizontalDisplayScale, route.verticalDisplayScale, route.horizontalDisplayScale].forEach((scale, axis) => close(drawnRoot[axis], visibleTemporalMotion.root[axis] * scale + (axis === 1 ? 0.24 : 0), 'browser temporal route drives root/head motion from the continuous temporal sampler'));
+assert.ok(distance(drawnRoot, [smoothstepMotion.root[0] * route.horizontalDisplayScale, smoothstepMotion.root[1] * route.verticalDisplayScale + 0.24, smoothstepMotion.root[2] * route.horizontalDisplayScale]) > 1e-4, 'browser temporal route must not drive visible temporal motion through smoothstep track sampling');
+assert.equal(route.frameCount, 3, 'each frame is counted, the one drawn while building included');
+motionPanel.disposeMotionTemporalScene();
+assert.equal(scene.children.length, 0, 'disposing of the route takes it out of the scene');
+assert.equal(motionPanel.updateGeneratedPoseTemporalFrame(3), false, 'with no temporal route there is nothing to draw');
 
 assert.match(witness, /isGeneratedPoseTemporalRoute/, 'motion witness detects generated pose temporal route');
 assert.match(witness, /buildGeneratedPoseTemporalHarness/, 'motion witness builds temporal filmstrip');

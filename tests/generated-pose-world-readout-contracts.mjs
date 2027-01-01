@@ -9,8 +9,9 @@ import {
   normalizeGeneratedPoseTemporalRegistry,
   sampleGeneratedPoseTemporalMotion,
 } from '../src/motion-core.js';
-import { createWorldSpaceBehaviorReadout, makeMotionDecisionVisual, motionTemporalState, setMotionTemporalState, updateGeneratedPoseTemporalFrame, updateWorldSpaceBehaviorReadout } from '../src/page/motion-panel.mjs';
-import { Mesh, MeshBasicMaterial, TorusGeometry } from '../lib/three.webgpu.js';
+import { createGeneratedPoseTemporalScene, createWorldSpaceBehaviorReadout, updateGeneratedPoseTemporalFrame, updateWorldSpaceBehaviorReadout } from '../src/page/motion-panel.mjs';
+import { publishStage } from '../src/workbench-state/stage.mjs';
+import { Scene } from '../lib/three.webgpu.js';
 
 const root = new URL('..', import.meta.url).pathname;
 const registryPath = join(root, 'fixtures/generated-pose-temporal/kimodo-matrix.v0.json');
@@ -34,7 +35,6 @@ for (const t of [0.1, 1.2, 2.4, 4.8]) {
 }
 
 const index = readFileSync(indexPath, 'utf8');
-assert.match(index, /createWorldSpaceBehaviorReadout/, 'browser creates a world-space behavior readout visual');
 // The readout is built and driven from the Motion tab's module. The label's canvas is stood in for by an object
 // that writes down the text drawn on it.
 const labelText = [];
@@ -51,18 +51,23 @@ assert.deepEqual(labelText, ['CAUTIOUS APPROACH', 'COMMIT'], 'and draws the stat
 assert.deepEqual(readoutDebug.worldPosition, [0.4, 0.012, -0.2], 'the readout lies on the floor under the actor');
 assert.equal(readoutDebug.yaw, Number((Math.PI * 0.75).toFixed(5)), 'and turns with the displayed facing');
 assert.equal(updateWorldSpaceBehaviorReadout(readout, null, { x: 0, y: 0, z: 0 }), null, 'without a behavior state there is nothing to read out');
-// One frame of the temporal route, on a state like the one the page builds, moves and relabels the readout.
-globalThis.document.getElementById = () => null;
+// The temporal route builds its own readout, and one frame of the route moves and relabels it. The stage holds a real
+// scene, and with the route's clock started at zero, frame times are clip times.
+const infoBar = {}, scene = new Scene();
+globalThis.document.getElementById = id => id === 'info-bar' ? infoBar : null;
 globalThis.window = globalThis;
-const visual = makeMotionDecisionVisual({ id: 'sneak', label: 'Sneak', color: '#f0b184', origin: [0, 0, 0], plan: null });
-visual.compressionRing = new Mesh(new TorusGeometry(0.28, 0.01, 8, 72), new MeshBasicMaterial());
-visual.behaviorReadout = readout;
-setMotionTemporalState({ active: true, track: harness.track, visual, duration: harness.duration, startedAt: 0, frameCount: 0, maxEffort: 0, horizontalDisplayScale: 2, verticalDisplayScale: 5,
-  targetContext: { id: 'target', kind: 'attention-anchor' }, anchorContext: { id: 'anchor', kind: 'spawn-anchor' } });
+globalThis.location = { search: '' };
+publishStage({ scene });
+const route = await createGeneratedPoseTemporalScene({ generatedInput: sneak });
+const routeReadout = route.visual.behaviorReadout;
+assert.equal(scene.getObjectByName('generated-pose-temporal-behavior-ground-ring'), routeReadout.ring, 'browser creates a world-space behavior readout visual');
+route.startedAt = 0;
+labelText.length = 0;
 updateGeneratedPoseTemporalFrame(2.4);
-assert.equal(motionTemporalState.lastBehaviorReadout.label, motionTemporalState.lastBehaviorState.state, 'temporal route updates readout from behavior state');
-assert.deepEqual([readout.group.position.x, readout.group.position.z], [visual.group.position.x, visual.group.position.z], 'and keeps it on the floor under the actor');
-assert.equal(motionTemporalState.lastActors[0].behaviorReadout, motionTemporalState.lastBehaviorReadout, 'and reports it with the actor');
+assert.equal(route.lastBehaviorReadout.label, route.lastBehaviorState.state, 'temporal route updates readout from behavior state');
+assert.equal(labelText[0], route.lastBehaviorState.state.replace(/-/g, ' ').toUpperCase(), 'and draws that state on the ground label');
+assert.deepEqual([routeReadout.group.position.x, routeReadout.group.position.z], [route.visual.group.position.x, route.visual.group.position.z], 'and keeps it on the floor under the actor');
+assert.equal(route.lastActors[0].behaviorReadout, route.lastBehaviorReadout, 'and reports it with the actor');
 assert.match(index, /behaviorReadout/, 'browser debug reports the behavior readout payload');
 
 const witness = readFileSync(witnessPath, 'utf8');
