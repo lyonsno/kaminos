@@ -409,41 +409,39 @@ test('overdraw thinning calibrates brightness guard by camera exposureEV (thins 
 
    // 3. Dense cloud conservation across depthMode = 0, 1, 2 (including depthMode=2 unbiased own-slab attenuation) + visiblePercent independence + Pause+Orbit
    await overdrawFixture(device,async({owner,seed,draw,setCamera})=>{
-    const rows=[];
+    const births=[];
     for(let i=0;i<2048;i++){
      const x=(hash01(i*3)-.5)*.65;
      const y=(hash01(i*3+1)-.5)*.65;
      const z=(hash01(i*3+2)-.5)*.45;
-     rows.push(...makeBirthRow({pos:[x,y,z],emission:[.02,.008,.002],pitch:.5,interval:.08}));
+     births.push(makeBirthRow({pos:[x,y,z],emission:[.02,.008,.002],pitch:.5,interval:.08}));
     }
-    seed(rows);
-    // acquisitionMode 0 puts birth i in slot i. In mode 1 births race for slots, and the slot decides which carriers
-    // thinning keeps, so each run compared another pick. tests/volume-optical-particles-gpu.mjs covers the racing path.
+    // The slot decides which carriers thinning keeps. In acquisitionMode 1 births race for slots, so each run would compare
+    // another pick. Mode 0 puts birth i in slot i, so a fixed shuffle of the births is a fixed pick. At depthMode 2 one pick
+    // can be 10 points off the average, so sixteen are averaged. tests/volume-optical-particles-gpu.mjs covers the race.
+    const orders=Array.from({length:16},(_,k)=>births.map((row,i)=>({row,key:hash01(10000*(k+1)+i)})).sort((a,b)=>a.key-b.key).flatMap(b=>b.row));
+    seed(orders[0]);await draw(0,{acquisitionMode:0});
+    const {records}=await owner.sample(),places=new Set(births.map((_,slot)=>records.slice(24*slot,24*slot+3).join()));
+    assert.equal(places.size,births.length,'every birth must have a slot of its own: mode 0 repeats or drops births when the capacity does not fit the source grid');
     for(const cfg of [
      {depthMode:0},
      {depthMode:1,depthSlices:8,depthScale:.25},
      {depthMode:1,depthSlices:8,depthScale:1},
      {depthMode:2,depthSlices:8,depthScale:.5},
-    ].map(cfg=>({...cfg,acquisitionMode:0}))){
-     const base=await draw(0,{...cfg,radius:.75,maxFootprint:0,gain:.35,opacity:.4,overdrawTargetPx:0});
-     const thinned=await draw(0,{...cfg,radius:.75,maxFootprint:0,gain:.35,opacity:.4,overdrawTargetPx:20,overdrawThinStrength:1,overdrawMinKeep:.05,overdrawMaxTau:.25});
-     const thinnedRepeat=await draw(0,{...cfg,radius:.75,maxFootprint:0,gain:.35,opacity:.4,overdrawTargetPx:20,overdrawThinStrength:1,overdrawMinKeep:.05,overdrawMaxTau:.25});
+    ]){
+     const full={...cfg,acquisitionMode:0,radius:.75,maxFootprint:0,gain:.35,opacity:.4,overdrawTargetPx:0};
+     const thin={...full,overdrawTargetPx:20,overdrawThinStrength:1,overdrawMinKeep:.05,overdrawMaxTau:.25};
+     let thinned,lThin=0;const lumas=[],began=performance.now();
+     for(const rows of orders){seed(rows);thinned=await draw(0,thin);lThin+=meanLuma(thinned)/orders.length;lumas.push(meanLuma(thinned));}
+     const perOrder=(performance.now()-began)/orders.length;
+     const base=await draw(0,full),thinnedRepeat=await draw(0,thin);
      assert.equal(owner.read().overdraw.thinning,'active');
      assert.deepEqual(thinned,thinnedRepeat,`held frame must be byte-for-byte deterministic in depthMode ${cfg.depthMode}`);
-     const lBase=meanLuma(base),lThin=meanLuma(thinned);
+     const lBase=meanLuma(base);
      assert.ok(lBase>.03,`baseline cloud must be clearly visible (lBase=${lBase.toFixed(4)})`);
      const relErr=Math.abs(lThin-lBase)/lBase;
-     console.log('MEASURED test '+JSON.stringify({cfg,base:lBase,thin:lThin,percent:100*(lThin/lBase-1)}));
-     assert.ok(relErr<.14,`overdraw thinning must keep the picture's brightness within 14% for this one fixed slot order, in ${JSON.stringify(cfg)} (base=${lBase.toFixed(4)}, thin=${lThin.toFixed(4)}, relErr=${(relErr*100).toFixed(1)}%)`);
-    }
-
-    // Measurement only: the fixed order seeded three times, the racing order forty times, both at depthMode 2.
-    for(const [acquisitionMode,times] of [[0,3],[1,40]])for(let k=0;k<times;k++){
-     seed(rows);
-     const look={depthMode:2,depthSlices:8,depthScale:.5,radius:.75,maxFootprint:0,gain:.35,opacity:.4,acquisitionMode};
-     const full=meanLuma(await draw(0,{...look,overdrawTargetPx:0}));
-     const some=meanLuma(await draw(0,{...look,overdrawTargetPx:20,overdrawThinStrength:1,overdrawMinKeep:.05,overdrawMaxTau:.25}));
-     console.log('MEASURED '+(acquisitionMode?'racing':'fixed')+' '+JSON.stringify({base:full,thin:some,percent:100*(some/full-1)}));
+     console.log('MEASURED sixteen '+JSON.stringify({cfg,base:lBase,thin:lumas,percent:100*(lThin/lBase-1),msPerOrder:perOrder}));
+     assert.ok(relErr<.14,`overdraw thinning must conserve expected brightness/extinction in ${JSON.stringify(cfg)} (base=${lBase.toFixed(4)}, thin=${lThin.toFixed(4)}, relErr=${(relErr*100).toFixed(1)}%)`);
     }
 
     // Unbiased composition with visiblePercent=40% (independent hash salt; correlated hash would inflate by ~2.5x!)
@@ -478,6 +476,12 @@ test('overdraw thinning calibrates brightness guard by camera exposureEV (thins 
     const smokeBase=await draw(0,{depthMode:1,depthSlices:8,depthScale:.5,radius:.75,maxFootprint:0,gain:.4,opacity:.26,overdrawTargetPx:0});
     const smokeThin=await draw(0,{depthMode:1,depthSlices:8,depthScale:.5,radius:.75,maxFootprint:0,gain:.4,opacity:.26,overdrawTargetPx:22,overdrawThinStrength:1,overdrawMinKeep:.05,overdrawMaxTau:.25});
     const lBase=meanLuma(smokeBase),lThin=meanLuma(smokeThin);
+    // Measurement only: the racing order forty times.
+    for(let k=0;k<40;k++){
+     seed(rows);
+     const full=meanLuma(await draw(0,{depthMode:1,depthSlices:8,depthScale:.5,radius:.75,maxFootprint:0,gain:.4,opacity:.26,overdrawTargetPx:0})),some=meanLuma(await draw(0,{depthMode:1,depthSlices:8,depthScale:.5,radius:.75,maxFootprint:0,gain:.4,opacity:.26,overdrawTargetPx:22,overdrawThinStrength:1,overdrawMinKeep:.05,overdrawMaxTau:.25}));
+     console.log('MEASURED smoke '+JSON.stringify({base:full,thin:some,percent:100*(some/full-1)}));
+    }
     assert.ok(lBase<lClear*.75,`foreground smoke must measurably attenuate backlit flame (clear=${lClear.toFixed(4)}, occluded=${lBase.toFixed(4)})`);
     assert.ok(Math.abs(lThin-lBase)/lBase<.14,`thinned foreground smoke must conserve Pass-2 backlit attenuation (base=${lBase.toFixed(4)}, thin=${lThin.toFixed(4)})`);
    },{width:64,height:64,capacity:1024,state:[1,1,.6,3],exposureEV:0});
