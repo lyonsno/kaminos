@@ -1,7 +1,6 @@
-import {volumeAperturePatternValue as sharedVolumeAperturePatternValue} from '../src/volume-runtime-control-values.mjs';
+import { applyVolumeRangeSavedValue, setVolumeControlValue, volumeAperturePatternValue } from '../src/page/volume.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import vm from 'node:vm';
 import { volumeSettingsPresetAppliedDifferences, volumeSettingsPresetControlValuesEqual } from '../src/volume-settings-preset-contract.mjs';
 
 // A saved basin loads with the values it was saved with, as far as the
@@ -11,12 +10,11 @@ import { volumeSettingsPresetAppliedDifferences, volumeSettingsPresetControlValu
 // grid; a select takes any option it offers.
 const index = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
 const grab = head => index.match(new RegExp(`${head.replace(/[()]/g, '\\$&')}[^]*?\\n\\}`))?.[0];
-const setterSource = grab('function applyVolumeRangeSavedValue(');
-assert.ok(setterSource, 'a saved-value range setter exists');
+assert.equal(typeof applyVolumeRangeSavedValue, 'function', 'a saved-value range setter exists');
 
 const continuous = [];
-const context = vm.createContext({ window: { __kaminosVolumeControlStepsMadeContinuous: continuous }, Number, String, Math });
-vm.runInContext(`${setterSource}; this.applyVolumeRangeSavedValue = applyVolumeRangeSavedValue;`, context);
+globalThis.window = { __kaminosVolumeControlStepsMadeContinuous: continuous };
+const context = { applyVolumeRangeSavedValue };
 const range = (min, max, step, value) => ({ id: 'slider', type: 'range', min, max, step, value });
 
 const yellow = range('0', '0.4', 'any', '0.28');
@@ -47,24 +45,21 @@ assert.match(fieldLoop.slice(0, 600), /if \(el\?\.type === 'range'\) applyVolume
 // writing it back (undo) restores the request instead of blanking the select.
 const check = grab('function flameSettingsStateProblems('); // the edit check's rules (checkFlameSettingsState throws its first problem)
 assert.match(check, /VOLUME_RETIRED_APERTURE_PATTERNS\.includes\(String\(value\)\)/, 'the flame check accepts a kept retired aperture pattern');
-const setSource = grab('function setVolumeControlValue(');
 const pattern = { id: 'volume-emitter-aperture-pattern', tagName: 'SELECT', type: 'select-one', value: 'shape', dataset: {} };
-const fakeDocument = { getElementById: id => (id === pattern.id ? pattern : null) };
-const setter = vm.runInNewContext(`const VOLUME_RETIRED_APERTURE_PATTERNS = ['concentric', 'spiral']; function setVolumeRenderScaleControlValue() {}; ${setSource}; setVolumeControlValue`, { document: fakeDocument, String });
-setter(pattern.id, 'spiral');
+globalThis.document = { getElementById: id => (id === pattern.id ? pattern : null) };
+setVolumeControlValue(pattern.id, 'spiral');
 assert.deepEqual([pattern.value, pattern.dataset.volumeRetiredPatternRequest], ['shape', 'spiral'], 'writing a retired pattern keeps it as the request');
-setter(pattern.id, 'ring');
+setVolumeControlValue(pattern.id, 'ring');
 assert.deepEqual([pattern.value, pattern.dataset.volumeRetiredPatternRequest], ['ring', undefined], 'writing an offered pattern clears the request');
 // The kept request holds only while the select still shows its shape
 // fallback: choosing a pattern reads as that pattern at once, so the edit
 // session records the change (and undo restores the request).
-const requestSource = grab('function volumeAperturePatternValue(');
-assert.ok(requestSource, 'one reader decides the aperture pattern value');
-const patternValue = vm.runInNewContext(`${requestSource}; volumeAperturePatternValue`, {sharedVolumeAperturePatternValue});
-assert.equal(patternValue({ value: 'shape', dataset: { volumeRetiredPatternRequest: 'spiral' } }), 'spiral');
-assert.equal(patternValue({ value: 'jets', dataset: { volumeRetiredPatternRequest: 'spiral' } }), 'jets', 'a chosen pattern wins over a stale request');
-assert.equal(patternValue({ value: 'ring', dataset: {} }), 'ring');
-assert.doesNotMatch(index.replace(requestSource, ''), /\.dataset\.volumeRetiredPatternRequest(?! =)(?!;)(?! \?)/,
+assert.equal(volumeAperturePatternValue({ value: 'shape', dataset: { volumeRetiredPatternRequest: 'spiral' } }), 'spiral');
+assert.equal(volumeAperturePatternValue({ value: 'jets', dataset: { volumeRetiredPatternRequest: 'spiral' } }), 'jets', 'a chosen pattern wins over a stale request');
+assert.equal(volumeAperturePatternValue({ value: 'ring', dataset: {} }), 'ring');
+const volumeModule = readFileSync(new URL('../src/page/volume.mjs', import.meta.url), 'utf8');
+assert.ok(volumeModule.includes(String(volumeAperturePatternValue)), 'one reader decides the aperture pattern value');
+assert.doesNotMatch(index + volumeModule.replace(String(volumeAperturePatternValue), ''), /\.dataset\.volumeRetiredPatternRequest(?! =)(?!;)(?! \?)/,
   'no reader outside volumeAperturePatternValue consults the request directly');
 // Observed Chrome for Testing 154 range readback (native004): the accepted
 // temperature reference is serialized to 15 significant digits by the DOM.

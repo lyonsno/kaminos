@@ -4,6 +4,8 @@ import vm from 'node:vm';
 import { volumeSceneReceipt } from '../src/volume-scene-ontology.mjs';
 import { flamePresetForLocalControls } from '../src/flame-authoring.mjs';
 import { flamePoseToDomain } from '../src/scene-flame-emitter.mjs';
+import { describeFlameSettingsProblems } from '../src/page/flame.mjs';
+import { selectedVolumeSettingsPresetEntry, selectedVolumeSettingsPresetUrl, setVolumeSettingsPresetIndex, volumeSettingsPresetIndex } from '../src/page/volume.mjs';
 import * as contract from '../src/volume-settings-preset-contract.mjs';
 import { describeVolumeSettingsPresetProjection, validateVolumeSettingsPresetIndex } from '../src/volume-settings-preset-contract.mjs';
 
@@ -30,8 +32,9 @@ async function render(index, selected = '', active = null) {
     add(option) { this.options.push(option); },
   };
   const statuses = [];
+  setVolumeSettingsPresetIndex(null);
   const context = vm.createContext({
-    volumeSettingsPresetIndex: null,
+    get volumeSettingsPresetIndex() { return volumeSettingsPresetIndex; }, setVolumeSettingsPresetIndex,
     document: { getElementById: () => select },
     Option: class { constructor(text, value) { this.text = text; this.value = value; this.disabled = false; } },
     fetch: async () => ({ ok: true, json: async () => index }),
@@ -44,7 +47,7 @@ async function render(index, selected = '', active = null) {
     volumeSettingsPresetIndexSummary: null,
   });
   await vm.runInContext(`${showStatus}\n${refresh}\nrefreshVolumeSettingsPresetList()`, context);
-  return { select, statuses, context };
+  return { select, statuses, context, index: volumeSettingsPresetIndex };
 }
 
 const mixedView = await render(mixed, available.presetId);
@@ -89,11 +92,14 @@ assert.match(heldView.select.options.find(option => option.value === earlier.pre
 assert.equal((await render({ ...mixed, unavailableEntries: [] })).select.options.length, 1, 'indexes without versions are unchanged');
 
 // A listed earlier version opens through the picker's own commands.
-const pickerSource = ['function selectedVolumeSettingsPresetEntry(', 'function selectedVolumeSettingsPresetUrl(', 'function navigateToSelectedVolumeSettingsPreset(']
+const pickerSource = ['function navigateToSelectedVolumeSettingsPreset(']
   .map(head => source.match(new RegExp(`${head.replace(/[()]/g, '\\$&')}[^]*?\\n\\}`))?.[0]);
 assert.ok(pickerSource.every(Boolean), 'picker commands are present');
 const assigned = [];
+setVolumeSettingsPresetIndex(versionsView.index);
+globalThis.document = versionsView.context.document;
 Object.assign(versionsView.context, {
+  selectedVolumeSettingsPresetEntry, selectedVolumeSettingsPresetUrl,
   isCompositionAuthoring: () => false, authoringBusy: false, setInfo: () => {},
   location: { assign: target => assigned.push(target) }, window: { open: () => null },
 });
@@ -120,7 +126,7 @@ assert.equal(reasonsView.statuses.at(-1)[1], true);
 // lands last, the status keeps both the loaded basin's report and the index summary.
 {
   const grab = head => source.match(new RegExp(`${head.replace(/[()]/g, '\\$&')}[^]*?\\n\\}`))?.[0];
-  const pageFns = [grab('function describeFlameSettingsProblems()'), grab('function activeVolumeSettingsPresetStatus()'), grab('function recordVolumeSettingsPresetApplied()'), showStatus, refresh]
+  const pageFns = [grab('function activeVolumeSettingsPresetStatus()'), grab('function recordVolumeSettingsPresetApplied()'), showStatus, refresh]
     .filter(Boolean).join('\n');
   const receipt = { presetId: available.presetId, label: 'Live kiln', requestedPresetRef: 'live-kiln', schemaIdentity: 's', storePath: '/store',
     serverProjection: { defaultsApplied: [], retiredControlIds: [], carriedControls: [], unsupportedValuesDefaulted: [] },
@@ -129,14 +135,16 @@ assert.equal(reasonsView.statuses.at(-1)[1], true);
     for (const applied of [0.44, 0.4]) {
       let status = null;
       const select = { options: [], value: '', dataset: {}, replaceChildren(...o) { this.options = o; }, add(o) { this.options.push(o); } };
-      const context = vm.createContext({ ...contract, volumeSceneReceipt, window: {}, console, flamePresetForLocalControls, flamePoseToDomain,
+      setVolumeSettingsPresetIndex(null);
+      const context = vm.createContext({ ...contract, describeFlameSettingsProblems, volumeSceneReceipt, window: {}, console, flamePresetForLocalControls, flamePoseToDomain,
         flameEmitterPose: {position:[0,0,0],rotation:[0,0,0],scale:[1,1,1]}, flameDomainTranslation:[0,0,0], flameDomainScale:1,
-        volumeSettingsPresetIndex: null, volumeSettingsPresetIndexSummary: null,
+        get volumeSettingsPresetIndex() { return volumeSettingsPresetIndex; }, setVolumeSettingsPresetIndex, volumeSettingsPresetIndexSummary: null,
         activeVolumeSettingsPresetReceipt: receipt, activeVolumeSettingsPresetApplied: Object.freeze([]),
         document: { getElementById: () => select }, Option: class { constructor(text, value) { this.text = text; this.value = value; } },
         fetch: async () => ({ ok: true, json: async () => mixed }),
         buildVolumeSettingsPreset: () => ({ domControls: { 'volume-detail': { value: applied } } }),
         volumeSettingsPresetStatus: (text, warning) => { status = { text, warning }; } });
+      globalThis.window = context.window; globalThis.document = context.document;
       vm.runInContext(pageFns, context);
       for (const step of order) await vm.runInContext(step === 'index' ? 'refreshVolumeSettingsPresetList()' : 'recordVolumeSettingsPresetApplied()', context);
       const label = `${order.join(' then ')}, ${applied === 0.44 ? 'exact' : 'clamped'} load`;
@@ -164,6 +172,7 @@ for (const broken of [null, {}, [null], [{ ...unavailable, error: '' }], [{ ...u
 // Concurrent refreshVolumeSettingsPresetList calls share a single in-flight
 // /api/volume-settings-presets request while honoring the requested selection.
 {
+  setVolumeSettingsPresetIndex(null);
   let indexFetches = 0;
   const pendingResolvers = [];
   const select = {
@@ -172,7 +181,7 @@ for (const broken of [null, {}, [null], [{ ...unavailable, error: '' }], [{ ...u
     add(option) { this.options.push(option); },
   };
   const context = vm.createContext({
-    volumeSettingsPresetIndex: null,
+    get volumeSettingsPresetIndex() { return volumeSettingsPresetIndex; }, setVolumeSettingsPresetIndex,
     volumeSettingsPresetIndexInFlight: null,
     volumeSettingsPresetIndexSummary: null,
     document: { getElementById: () => select },
@@ -269,6 +278,7 @@ for (const broken of [null, {}, [null], [{ ...unavailable, error: '' }], [{ ...u
     entries,
     unavailableEntries: [],
   });
+  setVolumeSettingsPresetIndex(null);
   let getCalls = 0;
   let resolvePreSaveGet;
   const context = vm.createContext({
@@ -326,7 +336,7 @@ for (const broken of [null, {}, [null], [{ ...unavailable, error: '' }], [{ ...u
     volumeCockpitLayoutReady: Promise.resolve(),
     activeVolumeSettingsPresetReceipt: null,
     activeVolumeSettingsPresetApplied: null,
-    volumeSettingsPresetIndex: null,
+    get volumeSettingsPresetIndex() { return volumeSettingsPresetIndex; }, setVolumeSettingsPresetIndex,
     volumeSettingsPresetIndexSummary: null,
     showVolumeSettingsPresetStatus: () => {},
     volumeSettingsPresetStatus: () => {},

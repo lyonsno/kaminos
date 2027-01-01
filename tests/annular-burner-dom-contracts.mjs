@@ -1,4 +1,5 @@
 // kaminos-test: manual — needs an installed Playwright module path argument
+import { burnerFields } from '../src/page/flame.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
@@ -60,11 +61,11 @@ try {
     assert.equal(await page.locator(`#burner-${id}`).inputValue(), value);
     assert.equal(await page.locator(id === 'radius' ? '#volume-input-radius' : '#volume-flow-rate').inputValue(), value);
   }
-  const fieldsStart = source.indexOf('const burnerFields = [');
+  const fieldsStart = source.indexOf('for (const [key, label, type, step, min, max] of burnerFields) {');
   const fieldsEnd = source.indexOf('function setAnnularBurner(', fieldsStart);
   await page.setContent('<div id="burner-fields"></div><input id="burner-enabled" type="checkbox"><div id="burner-controls"></div><div id="burner-status"></div><script>' +
     `const BURNER_SCHEMA=${JSON.stringify(BURNER_SCHEMA)}, BURNER_DEFAULTS=${JSON.stringify(BURNER_DEFAULTS)}; ${normalizeBurner.toString()}\nlet burnerRecipe=BURNER_DEFAULTS, burnerError=null; function setAnnularBurner(value){burnerRecipe=normalizeBurner(value);syncBurnerControls();}\n` +
-    source.slice(fieldsStart, fieldsEnd) + '\nsyncBurnerControls();</script>');
+    `const burnerFields=${JSON.stringify(burnerFields)};\n` + source.slice(fieldsStart, fieldsEnd) + '\nsyncBurnerControls();</script>');
   for (const recipe of [BURNER_DEFAULTS, { ...BURNER_DEFAULTS, innerRadius: 0.0241, outerRadius: 0.8703, grooveDepth: 0.0002, thickness: 0.0008 }]) {
     const rows = await page.evaluate(recipe => {
       setAnnularBurner(recipe);

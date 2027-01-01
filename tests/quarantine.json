@@ -42,8 +42,8 @@
       "class": "regression",
       "owner": "modal",
       "since": "2026-10-12",
-      "reason": "passed at its last change and first fails at 2026-10-04 c08d9e30 Author burner beds and flame assemblies through scene history; same failure then as now; the owner decides whether the source or the test is wrong; owner is the lane prefix of the first-bad commit's branch",
-      "signature": "FAIL burner visibility preserves the authored recipe and its disabled scene roundtrip: selectedBedRecipe is not defined",
+      "reason": "passed at its last change and first fails at 2026-10-04 c08d9e30 Author burner beds and flame assemblies through scene history, which made the checkbox switch only an authored bed while the test expects it to hide a burner set directly; until the test imported the burner functions it stopped earlier, at one it did not define; the owner decides whether the source or the test is wrong; owner is the lane prefix of the first-bad commit's branch",
+      "signature": "FAIL burner visibility preserves the authored recipe and its disabled scene roundtrip: Expected values to be strictly equal: | + actual - expected | + { | +   dispose: [Function: dispose], | +   group: {},",
       "testLastChanged": "2026-09-18 9ec0b9a3"
     },
     "tests/scene-authoring-review-regressions.mjs": {

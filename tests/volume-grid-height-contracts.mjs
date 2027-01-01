@@ -1,6 +1,8 @@
 import {runInNewContext} from 'node:vm';
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { holdVolumeRebuildControl, publishVolumeGridPreview, releaseVolumeRebuildControl, supersedeVolumeRebuildHolds, VOLUME_REBUILD_CONTROL_IDS, volumeRebuildControlValue, volumeRebuildPending } from '../src/page/volume.mjs';
+import { flameDomainTopY } from '../src/page/flame.mjs';
 import { readFileSync } from 'node:fs';
 import * as core from '../src/volume-core.js';
 import * as shape from '../src/volume-grid-shape.mjs';
@@ -99,7 +101,11 @@ test('GH-01: the camera samples the whole box: the raymarch box follows GRID_Y/G
   // The cockpit's flame-domain guide follows the effective top instead of y = 3.
   assert.ok(!index.includes('new THREE.Vector3(1, 3, 1).add(new THREE.Vector3(...flameDomainTranslation))'));
   assert.ok(index.includes('new THREE.Vector3(scale,flameDomainTopY()*scale,scale)')); 
-  assert.match(index, /function flameDomainTopY\(\) \{\n\s+const dims = window\.__kaminosVolumeGridPreview\?\.dimensions \?\? window\.__kaminosVolumeGridDimensions;\n\s+return Array\.isArray\(dims\) && dims\.length === 3 && dims\[0\] > 0 \? -1 \+ 2 \* dims\[1\] \/ dims\[0\] : 3;/);
+  const pageWindow = globalThis.window;
+  const topWith = value => { globalThis.window = value; try { return flameDomainTopY(); } finally { if (pageWindow === undefined) delete globalThis.window; else globalThis.window = pageWindow; } };
+  assert.equal(topWith({ __kaminosVolumeGridDimensions: [64, 192, 64] }), 5);
+  assert.equal(topWith({ __kaminosVolumeGridDimensions: [64, 192, 64], __kaminosVolumeGridPreview: { dimensions: [64, 96, 64] } }), 2, 'the guide box follows the preview while one is pending');
+  assert.equal(topWith({}), 3, 'and keeps the default height until a grid reports one');
   assert.match(index, /window\.__kaminosVolumeGridDimensions = \[\.\.\.s\.simGridDimensions\];\n\s+refreshFlameDomainGuideBox\(\);/, 'the status writer refreshes the guide when the dimensions change');
 });
 
@@ -206,17 +212,12 @@ test('cockpit: a width-multiplier height row with help, snapshot, debounced list
 // hit enter" was the idle-timer debounce. While an edit is pending every sync
 // reads the value the sim already uses (review GH-R3-02); a complete restore
 // supersedes the pending edit (review GH-R4-01).
-test('cockpit: the height previews while edited and applies on confirm (the page code, fake DOM)', () => {
-  const start = index.indexOf('// Controls that rebuild the fluid state apply on confirm');
-  const end = index.indexOf('\n}\n', index.indexOf('function supersedeVolumeRebuildHolds(')) + 3;
-  assert.ok(start > 0 && end > start, 'the shared rebuild helpers exist');
-  const helpers = index.slice(start, end);
+test('cockpit: the height previews while edited and applies on confirm (the page code, fake DOM)', t => {
   const wiringStart = index.indexOf('  for (const id of VOLUME_REBUILD_CONTROL_IDS) {');
   const wiringEnd = index.indexOf('\n  }\n', wiringStart) + 4;
   assert.ok(wiringStart > 0, 'the wiring exists');
   const wiring = index.slice(wiringStart, wiringEnd);
-  assert.match(helpers, /const VOLUME_REBUILD_CONTROL_IDS = \['volume-grid-height-ratio'\];/);
-  assert.ok(!helpers.includes('setTimeout'), 'no idle timer');
+  assert.deepEqual(VOLUME_REBUILD_CONTROL_IDS, ['volume-grid-height-ratio']);
   assert.match(index, /<input type="number" id="volume-grid-height-ratio" data-volume-settings-param="volume_grid_height_ratio" data-volume-commit="confirm" min="1" max="4" step="0\.125" value="2">/);
 
   const elements = {};
@@ -225,18 +226,19 @@ test('cockpit: the height previews while edited and applies on confirm (the page
   const document = { getElementById: id => elements[id] };
   const previews = [];
   const window = { dispatchEvent: event => {if(event.type==='kaminos-volume-grid-preview')previews.push(event.detail);} };
-  class CustomEvent { constructor(type, init) { this.type = type; this.detail = init?.detail ?? null; } }
+  // The imported hold and preview read the page's own document and window; a timer would be an idle apply.
+  const own = { document, window, setTimeout: () => assert.fail('no idle timer') };
+  const before = Object.entries(own).map(([name]) => [name, Object.getOwnPropertyDescriptor(globalThis, name)]);
+  for (const [name, value] of Object.entries(own)) Object.defineProperty(globalThis, name, { value, configurable: true, writable: true });
+  t.after(() => { for (const [name, was] of before) if (was) Object.defineProperty(globalThis, name, was); else delete globalThis[name]; });
   const volumePrototype = { previewGridShape: request => ({ request: { ...request }, heightCells: Math.round(Number(request.gridHeightRatio) * 48) }) };
   const applied = [];
-  const run = new Function('document', 'window', 'CustomEvent', 'volumePrototypeRef', 'record', `
-    const volumePrototype = volumePrototypeRef;
-    ${helpers}
-    const syncControls = () => record(volumeRebuildControlValue('volume-grid-height-ratio'));
+  const syncControls = () => applied.push(volumeRebuildControlValue('volume-grid-height-ratio'));
+  const shared = { VOLUME_REBUILD_CONTROL_IDS, volumeRebuildPending, publishVolumeGridPreview, holdVolumeRebuildControl, releaseVolumeRebuildControl, volumePrototype, syncControls };
+  new Function('document', ...Object.keys(shared), `
     const updateVolumeRebuildControlLabel = () => {};
     const refreshFlameDomainGuideBox = () => {};
-    ${wiring}
-    return [syncControls, supersedeVolumeRebuildHolds];`);
-  const [syncControls, supersede] = run(document, window, CustomEvent, volumePrototype, value => applied.push(value));
+    ${wiring}`)(document, ...Object.values(shared));
   const control = elements['volume-grid-height-ratio'];
   const fire = (type, extra = {}) => { for (const fn of control.listeners[type] || []) fn({ target: control, ...extra }); };
   const type = value => { control.value = value; fire('input'); };
@@ -258,15 +260,13 @@ test('cockpit: the height previews while edited and applies on confirm (the page
   assert.equal(control.value, '1.5', 'Escape restores the applied value');
   assert.equal(previews.at(-1), null);
   syncControls(); assert.equal(applied.at(-1), '1.5');
-  type('2.5'); supersede(); control.value = '3.25'; syncControls();
+  type('2.5'); supersedeVolumeRebuildHolds(); control.value = '3.25'; syncControls();
   assert.equal(applied.at(-1), '3.25', 'a complete restore supersedes the pending edit');
   assert.equal(previews.at(-1), null);
   fire('keydown', { key: 'Enter' });
   assert.equal(applied.at(-1), '3.25', 'and leaves nothing to confirm');
   assert.match(index, /function writeFlameSettingsState\(state\) \{[^]*?supersedeVolumeRebuildHolds\(\);/);
   assert.match(index, /function applyVolumeScenePreset\(scene, options = \{\}\) \{\n  supersedeVolumeRebuildHolds\(\);/);
-  // The guide box follows the preview while one is pending.
-  assert.match(index, /const dims = window\.__kaminosVolumeGridPreview\?\.dimensions \?\? window\.__kaminosVolumeGridDimensions;/);
   // Review GH-R5-01: the authored-parameter writer (kaminosAuthoringParameters.set,
   // parameter history replay) writes an authoritative value, so it confirms too.
   const writer = index.slice(index.indexOf('    const write=state=>{\n      setVolumeControlValue(control.id,state.value);'), index.indexOf('    const check=state=>{', index.indexOf('    const write=state=>{\n      setVolumeControlValue(control.id,state.value);')));
