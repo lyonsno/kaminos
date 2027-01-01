@@ -70,16 +70,22 @@ function checkCapture({summary: s, frames, hidden, error, callbacks}, arm) {
   const {before, after} = s.flameProgress;
   const counters = ['frameCount', 'simStepCount'];
   assert.ok(counters.every(k => after[k] === before[k] + frames.length), 'incorrect final counters');
+  const serviceDuties = new Map();
   for (const [i, f] of frames.entries()) {
     const a = log.services[i], b = log.receipts[i], submit = f.submissions[0];
     const keys = ['requestId', 'requestSequence', 'requestedAtMs', 'startedAtMs', 'settledAtMs', 'status'];
+    const {invocationId, dutyId} = f.boundary;
+    const seen = serviceDuties.get(invocationId) ?? new Set();
     assert.ok(f.requestId && f.requestSequence === i + 1 && keys.every(k => b[k] === f[k]) &&
+      typeof dutyId === 'string' && dutyId.trim() && !seen.has(dutyId) &&
       [a, b, f].every(x => x.runId === id.runId && x.routeId === id.routeId &&
         x.boundary.boundaryId === f.boundary.boundaryId && x.boundary.phase === f.boundary.phase &&
-        x.boundary.invocationId === f.boundary.invocationId && x.boundary.position === 'before-encode') &&
+        x.boundary.invocationId === invocationId && x.boundary.dutyId === dutyId && x.boundary.position === 'before-encode') &&
       a.serviceSequence === i + 1 && a.status === 'serviced' && !a.failures.length &&
       a.servicedRequestCount === 1 && a.capturedRequestCount === 1 && a.receiptIds.length === 1 &&
       a.receiptIds[0] === f.requestId, 'mismatched foreground service ' + (i + 1));
+    seen.add(dutyId);
+    serviceDuties.set(invocationId, seen);
     assert.ok([b, f].every(x => x.result.sceneDrawn === true && x.result.renderer === 'ordinary-volume' &&
       x.result.status === 'submitted' && x.result.sceneFrameCount === x.result.sceneFrameCountAfter &&
       x.result.sceneFrameCount === f.result.sceneFrameCount &&
@@ -173,6 +179,27 @@ function backboneTiming(raw, {probe, warm}) {
   return {clockBinding: clock ? binding.source : 'unbound', coop};
 }
 
+// The producer appends one complete, zero-based tile or linear range sequence
+// per owner. All three copies of a duty can agree on the same repeated tile.
+function checkDutySequence(duties) {
+  const seen = new Set();
+  for (const [i, d] of duties.entries()) {
+    const error = 'inconsistent duty sequence at duty ' + i;
+    assert.ok(typeof d.dutyId === 'string' && d.dutyId.trim() && !seen.has(d.dutyId), error);
+    seen.add(d.dutyId);
+    if (d.ownerId == null) continue;
+    const previous = duties[i - 1];
+    const first = previous?.ownerId !== d.ownerId, last = duties[i + 1]?.ownerId !== d.ownerId;
+    const tile = d.kind === 'attention-tile';
+    const index = tile ? 'tileIndex' : 'rangeIndex', count = tile ? 'tileCount' : 'rangeCount';
+    assert.ok(first ? d[index] === 0 : d.kind === previous.kind && d[count] === previous[count] &&
+      d[index] === previous[index] + 1, error);
+    if (last) assert.equal(d[index] + 1, d[count], error);
+    if (!tile) assert.ok(d.rowStart === (first ? 0 : previous.rowEnd) && Number.isSafeInteger(d.rowCount) &&
+      d.rowCount > 0 && d.rowEnd === d.rowStart + d.rowCount, error);
+  }
+}
+
 function checkDutyTimings(coop, identity, full) {
   const {stageDuties: duties, queueFences, browserYields} = coop.adapterTelemetry;
   const boundary = coop.boundaries?.[0], last = coop.lastTrustworthyBoundary;
@@ -259,6 +286,7 @@ function checkDutyTimings(coop, identity, full) {
       if (row.metadata) checkSource(row.metadata);
     }
   }
+  if (full) checkDutySequence(duties);
 }
 
 // Sweep the two ordered streams. Service IDs advance on demand only, so their
@@ -282,8 +310,7 @@ function joinBackbone(coop, rows) {
       parts.dutiesCompleted++;
       i++;
     }
-    assert.ok(i < n && row.frame.boundary.invocationId === coop.invocationId &&
-      ordered([duties[i].dutyStartedAtMs, end, settledAtMs, duties[i].encodeStartedAtMs]),
+    assert.ok(i < n && ordered([duties[i].dutyStartedAtMs, end, settledAtMs, duties[i].encodeStartedAtMs]),
       'service outside the recorded pre-encode window');
     parts.unclassifiedMs = end - start - parts.encodeMs - parts.fenceMs - parts.yieldMs;
     row.waitOverlap = parts;
@@ -295,6 +322,18 @@ function joinBackbone(coop, rows) {
 export function replaySf3dSchedule(raw, arm) {
   const arrivals = checkCapture(raw, arm);
   const {summary: s, frames} = raw;
+  const {clockBinding, coop} = backboneTiming(raw, arm);
+  // Verify both sides of the phase filter. Demand can predate the backbone,
+  // but its service must agree with the invocation and any bound clock.
+  if (coop) for (const [i, service] of s.foregroundOpportunityReport.services.entries()) {
+    const {boundary, startedAtMs, settledAtMs} = service;
+    const inside = boundary.phase === backbone;
+    assert.equal(inside, boundary.invocationId === coop.invocationId, 'conflicting backbone service ' + (i + 1));
+    if (clockBinding === 'producer.run') {
+      assert.ok(inside ? startedAtMs >= coop.startedAtMs && settledAtMs <= coop.endedAtMs
+        : settledAtMs <= coop.startedAtMs || startedAtMs >= coop.endedAtMs, 'invalid backbone service interval ' + (i + 1));
+    }
+  }
   const rows = frames.map(frame => ({frame, returned: frame.submissions[0].returnedAtMs, waitOverlap: null}));
   const model = rows.filter(r => r.frame.boundary.phase === backbone);
   const duties = s.duties[backbone];
@@ -305,7 +344,6 @@ export function replaySf3dSchedule(raw, arm) {
   if (schedule) assert.ok(schedule.queueCompletionAuthority === 'per-gpu-duty-prefix-fence' &&
     schedule.fences === duties && schedule.yields === duties &&
     Number.isSafeInteger(schedule.linearRowsPerDuty) && schedule.linearRowsPerDuty > 0, 'inconsistent strict-prefix schedule');
-  const {clockBinding, coop} = backboneTiming(raw, arm);
   const waits = frames.map(f => f.startedAtMs - f.requestedAtMs);
   const services = frames.map(f => f.settledAtMs - f.startedAtMs);
   const between = frames.slice(1).map((f, i) => f.requestedAtMs - frames[i].settledAtMs);

@@ -181,8 +181,8 @@ function addDutyEvidence(raw) {
     // Match the producer's activeStage shared by all three rows, including
     // the explicit nulls recorded for a duty without a linear row range.
     for (const row of [duty, fence, pause]) Object.assign(row, {
-      kind: 'attention-tile', ownerId: 'block-3-fuse-out', tileIndex: i + 6, tileCount: 216,
-      dutyId: 'block-3-fuse-out-tile-' + (i + 6), rangeIndex: null, rangeCount: null,
+      kind: 'attention-tile', ownerId: 'block-3-fuse-out', tileIndex: i, tileCount: stageDuties.length,
+      dutyId: 'block-3-fuse-out-tile-' + i, rangeIndex: null, rangeCount: null,
       rowStart: null, rowCount: null, rowEnd: null,
     });
     duty.encodeMs = duty.encodeCompletedAtMs - duty.encodeStartedAtMs;
@@ -248,19 +248,110 @@ test('an unbound full recording cannot silently discard a fence duration', async
   assert.throws(() => replaySf3dSchedule(raw, arm), /queueWaitMs/);
 });
 
+function withLinearRanges(raw) {
+  const {stageDuties, queueFences, browserYields} = raw.coop.adapterTelemetry;
+  for (const rows of [stageDuties, queueFences, browserYields]) {
+    rows[0].tileCount = 1;
+    for (const i of [0, 1]) Object.assign(rows[i + 1], {
+      kind: 'fuse-attention-linear-range', ownerId: 'block-0-fuse-out-attention-projection',
+      dutyId: 'block-0-fuse-out-attention-projection-range-' + i, tileIndex: null, tileCount: null,
+      rangeIndex: i, rangeCount: 2, rowStart: i * 256, rowCount: 256, rowEnd: (i + 1) * 256,
+    });
+  }
+}
+
 test('a linear duty keeps its local range identity independently of its position in the Kit history', async () => {
   const {raw, arm} = await example();
   withBinding(raw);
-  const {stageDuties, queueFences, browserYields} = raw.coop.adapterTelemetry;
-  const rows = [stageDuties[1], queueFences[1], browserYields[1]];
-  for (const row of rows) Object.assign(row, {
-    kind: 'fuse-attention-linear-range', ownerId: 'block-0-fuse-out-attention-projection',
-    dutyId: 'block-0-fuse-out-attention-projection-range-0', tileIndex: null, tileCount: null,
-    rangeIndex: 0, rangeCount: 108, rowStart: 0, rowCount: 256, rowEnd: 256,
-  });
+  withLinearRanges(raw);
   assert.equal(replaySf3dSchedule(raw, arm).backbone.clockBinding, 'producer.run');
-  for (const row of rows) row.rangeIndex = 1;
+  const {stageDuties, queueFences, browserYields} = raw.coop.adapterTelemetry;
+  for (const rows of [stageDuties, queueFences, browserYields]) rows[1].rangeIndex = 1;
   assert.throws(() => replaySf3dSchedule(raw, arm), /dutyId/);
+});
+
+test('agreeing stage, fence and yield rows must still describe consecutive duties', async t => {
+  const {raw, arm} = await example();
+  withBinding(raw);
+  const valid = replaySf3dSchedule(raw, arm);
+  for (const [name, linear, change] of [
+    ['repeat setup on the following preparation duty', false, rows => {
+      const standalone = {ownerId: null, tileIndex: null, tileCount: null, dutyId: 'setup'};
+      Object.assign(rows[0], standalone, {kind: 'setup'});
+      Object.assign(rows[1], standalone, {kind: 'fuse-prepare'});
+      Object.assign(rows[2], {tileIndex: 0, tileCount: 1, dutyId: rows[2].ownerId + '-tile-0'});
+    }],
+    ['repeat the preceding tile', false, rows => {
+      rows[1].tileIndex = rows[0].tileIndex;
+      rows[1].dutyId = rows[0].dutyId;
+    }],
+    ['swap two tiles with unique IDs', false, rows => {
+      for (const key of ['tileIndex', 'dutyId']) [rows[1][key], rows[2][key]] = [rows[2][key], rows[1][key]];
+    }],
+    ['change tile count mid-group', false, rows => { rows[1].tileCount++; }],
+    ['leave a group unfinished', false, rows => { for (const d of rows) d.tileCount++; }],
+    ['repeat the preceding linear range', true, rows => {
+      for (const key of ['rangeIndex', 'dutyId', 'rowStart', 'rowEnd']) rows[2][key] = rows[1][key];
+    }],
+    ['repeat only the linear rows', true, rows => { rows[2].rowStart = 0; rows[2].rowEnd = 256; }],
+  ]) await t.test(name, () => {
+    const bad = structuredClone(raw);
+    if (linear) withLinearRanges(bad);
+    const a = bad.coop.adapterTelemetry;
+    for (const rows of [a.stageDuties, a.queueFences, a.browserYields]) change(rows);
+    assert.throws(() => replaySf3dSchedule(bad, arm), error => {
+      assert.match(error.message, /duty sequence/);
+      assert.equal(error.serviceOnly.backbone.clockBinding, 'rejected');
+      assert.equal(error.serviceOnly.backbone.waitOverlap, null);
+      assert.equal(error.serviceOnly.worstGap.waitOverlap, null);
+      assert.equal(error.serviceOnly.worstGap.requestToStartMs, valid.worstGap.requestToStartMs);
+      return true;
+    });
+  });
+});
+
+function serviceCopies(raw, i) {
+  const {services, receipts} = raw.summary.foregroundOpportunityReport;
+  return [raw.frames[i], raw.all[i + 1], receipts[i], services[i]];
+}
+
+test('the worst wait cannot leave the backbone population through a relabeled service', async t => {
+  const {raw, arm} = await example();
+  withBinding(raw);
+  const valid = replaySf3dSchedule(raw, arm);
+  assert.equal(valid.backbone.submissions, 2);
+  assert.equal(valid.worstGap.to, 'flame-2');
+  assert.ok(Math.abs(valid.worstGap.waitOverlap.fenceMs - 3352.3) < 1e-6);
+  for (const [name, change] of [
+    ['service duty alone', copies => { copies[3].boundary.dutyId = 'request-1'; }],
+    ['receipt duty alone', copies => { copies[2].boundary.dutyId = 'request-1'; }],
+    ['missing duty', copies => { for (const row of copies) delete row.boundary.dutyId; }],
+    ['repeated service duty', copies => { for (const row of copies) row.boundary.dutyId = 'request-1'; }],
+    ['phase alone', copies => { for (const row of copies) row.boundary.phase = 'image-preprocess-worker'; }],
+    ['invocation alone', copies => { for (const row of copies) row.boundary.invocationId = runId; }],
+    ['foreign phase and invocation inside the backbone', copies => {
+      for (const row of copies) Object.assign(row.boundary, {phase: 'image-preprocess-worker', invocationId: runId});
+    }],
+  ]) await t.test(name, () => {
+    const bad = JSON.parse(JSON.stringify(raw)); // Detach shared Kit objects like the recorded JSON.
+    change(serviceCopies(bad, 1));
+    assert.throws(() => replaySf3dSchedule(bad, arm), error => {
+      assert.match(error.message, /foreground service|backbone service/);
+      assert.equal(error.serviceOnly, undefined);
+      return true;
+    });
+  });
+});
+
+test('membership follows service time, including a request made before the backbone and a later outside gap', async () => {
+  const {raw, arm} = await example([[172187, 174375, 174376.3, 174377.5], [175397.7, 180570, 180575, 180580]]);
+  withBinding(raw);
+  for (const row of serviceCopies(raw, 1)) Object.assign(row.boundary, {phase: 'glb-export', invocationId: runId});
+  const result = replaySf3dSchedule(raw, arm);
+  assert.equal(result.backbone.clockBinding, 'producer.run');
+  assert.equal(result.backbone.submissions, 1);
+  assert.equal(result.worstGap.phase, 'glb-export');
+  assert.equal(result.worstGap.waitOverlap, null);
 });
 
 test('ordinary scene draws must advance continuously even if all receipt copies agree', async t => {
