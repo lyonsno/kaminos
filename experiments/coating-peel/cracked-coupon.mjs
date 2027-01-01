@@ -411,11 +411,13 @@ export function crackReliefProfile(surface, crazeSnap) {
       const Pa = nodeVerts[va], Pb = nodeVerts[vb], Pc = nodeVerts[vc];
       const ab = splitBrokenEdge(va, vb);
       const bc = splitBrokenEdge(vb, vc);
-      const mx = (Pa.px + Pb.px + Pc.px) / 3;
-      const mz = (Pa.pz + Pb.pz + Pc.pz) / 3;
-      const rmx = (Pa.rx + Pb.rx + Pc.rx) / 3;
-      const rmz = (Pa.rz + Pb.rz + Pc.rz) / 3;
-      const mt = (Pa.temp + Pb.temp + Pc.temp) / 3;
+      // Chord midpoint between the two broken-edge midpoints: barycentric (0.25, 0.50, 0.25)
+      // stays strictly inside every triangle while eliminating the alternating triangular centroid zigzag.
+      const mx = 0.25 * Pa.px + 0.50 * Pb.px + 0.25 * Pc.px;
+      const mz = 0.25 * Pa.pz + 0.50 * Pb.pz + 0.25 * Pc.pz;
+      const rmx = 0.25 * Pa.rx + 0.50 * Pb.rx + 0.25 * Pc.rx;
+      const rmz = 0.25 * Pa.rz + 0.50 * Pb.rz + 0.25 * Pc.rz;
+      const mt = 0.25 * Pa.temp + 0.50 * Pb.temp + 0.25 * Pc.temp;
       const avgGap = 0.5 * (ab.halfGap + bc.halfGap);
       const opUm = 0.5 * (ab.opUm + bc.opUm);
 

@@ -337,6 +337,37 @@ export default {
       if (!isPlainObject(patch)) {
         return Promise.reject(Error('Craquelure configuration patch must be an object'));
       }
+      const solverKeys = ['protocol', 'cureHistory', 'steps', 'contraction', 'toughness', 'adhesion', 'variation', 'quenchSpots', 'strokes'];
+      const mayAffectSolver = solverKeys.some(k => patch[k] !== undefined);
+      if (mayAffectSolver && !debounceThermal) {
+        clearDebounce();
+        running = false;
+        // Serialize solver-affecting configuration inside the FIFO queue so an in-flight
+        // quench/step cannot overwrite panel.state after this patch is submitted.
+        return enqueue(async () => {
+          const prev = panel.state;
+          const next = panel.configure(patch);
+          const solverChanged = ['protocol', 'cureHistory', 'steps', 'contraction', 'toughness', 'adhesion', 'variation']
+            .some(k => next[k] !== prev[k])
+            || (patch.quenchSpots !== undefined && JSON.stringify(next.quenchSpots) !== JSON.stringify(prev.quenchSpots))
+            || (patch.strokes !== undefined && JSON.stringify(next.strokes) !== JSON.stringify(prev.strokes));
+          const poseChanged = next.load !== prev.load || next.peak !== prev.peak;
+          if (patch.mode !== undefined || patch.compare !== undefined) tracedKey = null;
+          display.updateUniforms();
+          if (solverChanged) {
+            await rebuildSolverAndRun(panel.state.steps);
+          } else if (poseChanged && latestProfile) {
+            display.refresh(latestProfile);
+            tracedKey = null;
+            refreshNavigationAndPresentation();
+          }
+          await syncTeacherRoute();
+          if (save) persist();
+          ui?.sync();
+          return read();
+        });
+      }
+
       const prev = panel.state;
       const next = panel.configure(patch);
       const solverChanged = ['protocol', 'cureHistory', 'steps', 'contraction', 'toughness', 'adhesion', 'variation']
@@ -494,9 +525,11 @@ export default {
         }
         const recorded = { ...validSpot, atStep: currentSteps };
         await solver.addQuenchSpot({ x: recorded.x, z: recorded.z, radius: recorded.radius, strength: recorded.strength });
-        panel.addQuenchSpot(recorded);
         if (advanceSteps > 0) {
           await solver.advance(advanceSteps);
+        }
+        panel.addQuenchSpot(recorded);
+        if (advanceSteps > 0) {
           panel.configure({ steps: solver.read().steps });
         }
         await pullSnapshot();
