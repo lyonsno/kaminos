@@ -69,7 +69,7 @@ const BASE = 'abc1234d00000000000000000000000000000000';
 // itself. The helper's call is spelled in two pieces: written out here, it
 // would make the census count this file as one more reader of the page.
 const HELPER_CALL = `${'readPage'}${'Source'}()`;
-const itself = (...files) => `${files.join(', ')} ${files.length === 1 ? 'reads index.html itself' : 'read index.html themselves'}: get the page's text from ${HELPER_CALL} in tests/helpers/page-source.mjs`;
+const itself = (...files) => `${files.join(', ')} ${files.length === 1 ? 'reads index.html or legacy-page-remainder.mjs itself' : 'read index.html or legacy-page-remainder.mjs themselves'}: get the page's text from ${HELPER_CALL} in tests/helpers/page-source.mjs`;
 const measure = (moduleLines, tests = TESTS) => measurePageDebt({ page: moved(), module: moduleFile(moduleLines), tests });
 const baseline = () => measure(MODULE);
 
@@ -126,6 +126,33 @@ test('a test is counted only when it reads the repository\'s page: one that writ
   const more = measure(MODULE, [...TESTS, ...readers]);
   assert.deepEqual(more.extractAndRun, ['tests/child.mjs', 'tests/extract.mjs']);
   assert.deepEqual(more.assertOnText, ['tests/helpers/pin.py', 'tests/name.mjs', 'tests/pin.mjs', 'tests/reader.mjs', 'tests/rooted.mjs']);
+});
+
+// The same sample with the page's module file where it has the page: after the
+// move that file is where the module's text is.
+const ofModule = text => { assert.ok(text.includes('index.html')); return text.replaceAll('index.html', MODULE_FILE); };
+
+test('a test that reads the page\'s module file itself is counted as one that reads the page, in JavaScript and in Python', () => {
+  assert.equal(classifyPageTextTest(ofModule(EXTRACT)), 'extract-and-run');
+  assert.equal(classifyPageTextTest(ofModule(PIN)), 'assert-on-text');
+  assert.equal(classifyPageTextTest(ofModule(PY_PIN)), 'assert-on-text');
+  // However the file's path reaches the read, as for the page.
+  assert.equal(classifyPageTextTest(ofModule(FROM_ROOT)), 'assert-on-text');
+  assert.equal(classifyPageTextTest(ofModule(THROUGH_NAME)), 'assert-on-text');
+  assert.equal(classifyPageTextTest(ofModule(THROUGH_READER)), 'assert-on-text');
+  assert.equal(classifyPageTextTest(ofModule(CHILD_SCRIPT)), 'extract-and-run');
+  // And naming the file is not reading it, as for the page: an address, a copy
+  // with no assertion on it, a file of its own, another directory's, a tool's argument.
+  for (const [name, text] of Object.entries({ MENTION, COPY, OWN_PAGE, OTHER_PAGE, FOR_A_TOOL })) assert.equal(classifyPageTextTest(ofModule(text)), null, name);
+});
+
+test('a counted test that turns from the helper, or from the page, to the module file is still counted: no debt is reported as removed', () => {
+  const switched = (from, to) => measure(MODULE, TESTS.map(file => (from.has(file.text) ? { ...file, text: to(file.text) } : file)));
+  const line = (current, debt) => pageDebtLines({ current, base: { sha: BASE, debt } })[0];
+  const same = 'page debt: 3 test files read index.html text (1 extract and run code, 2 assert on text); this branch adds 0';
+  assert.equal(line(switched(new Set([EXTRACT, PIN, PY_PIN]), ofModule), baseline()), same);
+  const throughHelper = switched(new Set([EXTRACT, PIN]), text => (text === PIN ? HELPER_PIN : HELPER_EXTRACT));
+  assert.equal(line(switched(new Set([EXTRACT, PIN]), ofModule), throughHelper), same);
 });
 
 test('the helper and its own test are not counted, whatever their text; the same text at any other path is', () => {
@@ -256,6 +283,10 @@ test('an added test that opens the page\'s file itself is told to use the helper
   // Only the added files that open the page themselves are named.
   assert.equal(line([{ path: 'tests/helper-pin.mjs', text: HELPER_PIN }, { path: 'tests/new-extract.mjs', text: EXTRACT }, { path: 'tests/new-pin.mjs', text: PIN }, { path: 'tests/new_pin.py', text: PY_PIN }]),
     `page debt: 7 test files read index.html text (2 extract and run code, 5 assert on text); this branch adds 4 (extract and run +1, assert on text +3) since its merge-base with main abc1234d: now counted tests/helper-pin.mjs, tests/new-extract.mjs, tests/new-pin.mjs, tests/new_pin.py; ${itself('tests/new-extract.mjs', 'tests/new-pin.mjs')}; ${ADVICE}`);
+  // One that opens the module file is sent to the helper the same way, and a
+  // Python one is counted and not sent.
+  assert.equal(line([{ path: 'tests/new-extract.mjs', text: ofModule(EXTRACT) }, { path: 'tests/new-pin.mjs', text: ofModule(PIN) }, { path: 'tests/new_pin.py', text: ofModule(PY_PIN) }]),
+    `page debt: 6 test files read index.html text (2 extract and run code, 4 assert on text); this branch adds 3 (extract and run +1, assert on text +2) since its merge-base with main abc1234d: now counted tests/new-extract.mjs, tests/new-pin.mjs, tests/new_pin.py; ${itself('tests/new-extract.mjs', 'tests/new-pin.mjs')}; ${ADVICE}`);
   // A test already counted at the merge-base is not named, however it reads.
   assert.equal(line([]).includes('itself'), false);
   assert.deepEqual(measure(MODULE, [{ path: 'tests/helper-pin.mjs', text: HELPER_PIN }, { path: 'tests/new-pin.mjs', text: PIN }]).readsPageItself, ['tests/new-pin.mjs']);
@@ -390,7 +421,7 @@ test('a branch that lowers the counts, or swaps one pin for another, has its lin
 
   await writeFile(path.join(repo, 'tests', 'pin-renamed.mjs'), PIN);
   const swapped = pageDebtReport({ repoRoot: repo });
-  assert.match(swapped.lines[0], /; this branch adds 0 \(extract and run \+0, assert on text \+0\) since its merge-base with main [0-9a-f]{8}: now counted tests\/pin-renamed\.mjs; no longer counted tests\/pin\.mjs; tests\/pin-renamed\.mjs reads index\.html itself: get the page's text from readPageSource\(\) in tests\/helpers\/page-source\.mjs;/);
+  assert.match(swapped.lines[0], /; this branch adds 0 \(extract and run \+0, assert on text \+0\) since its merge-base with main [0-9a-f]{8}: now counted tests\/pin-renamed\.mjs; no longer counted tests\/pin\.mjs; tests\/pin-renamed\.mjs reads index\.html or legacy-page-remainder\.mjs itself: get the page's text from readPageSource\(\) in tests\/helpers\/page-source\.mjs;/);
   assert.deepEqual(swapped.warnings, []);
 
   await writeFile(path.join(repo, 'tests', 'second-pin.mjs'), PIN);
@@ -413,7 +444,7 @@ test('origin/main is the main compared with when the checkout has one; a lane\'s
   assert.equal(report.base.ref, 'origin/main');
   assert.equal(report.base.sha, landed);
   assert.notEqual(report.base.sha, stale);
-  assert.match(report.lines[0], /; this branch adds 1 \(extract and run \+0, assert on text \+1\) since its merge-base with main [0-9a-f]{8}: now counted tests\/lane-pin\.mjs; tests\/lane-pin\.mjs reads index\.html itself: get the page's text from readPageSource\(\) in tests\/helpers\/page-source\.mjs;/);
+  assert.match(report.lines[0], /; this branch adds 1 \(extract and run \+0, assert on text \+1\) since its merge-base with main [0-9a-f]{8}: now counted tests\/lane-pin\.mjs; tests\/lane-pin\.mjs reads index\.html or legacy-page-remainder\.mjs itself: get the page's text from readPageSource\(\) in tests\/helpers\/page-source\.mjs;/);
   assert.deepEqual(report.warnings, [report.lines[0]]);
 });
 

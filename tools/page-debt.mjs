@@ -31,6 +31,9 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 export const PAGE = 'index.html';
+// The page's application module: a file at the repository root, beside the
+// page, which src/scene-page-entry.mjs starts.
+export const MODULE_FILE = 'legacy-page-remainder.mjs';
 const TEST_SOURCE = /\.(mjs|js|py|cjs)$/;
 const RERUN = 'node tools/page-debt.mjs --repo-root . reruns the count';
 
@@ -50,12 +53,14 @@ const NOT_COUNTED = new Set([PAGE_SOURCE_HELPER, 'tests/page-source.mjs', 'tests
 
 
 // Whether a test file reads the repository's page: it calls the helper, or
-// reads the root index.html itself. Naming the page is not reading it. A test
-// that writes a page of its own into a scratch directory, reads another
-// directory's index.html (docs/flame-atlas/index.html), puts the page in an
-// address, or hands its path to a tool reads nothing from the page and is not
-// counted, whatever else it reads or runs.
+// reads one of the page's two files itself, the root index.html or the module
+// file beside it. Naming the page is not reading it. A test that writes a page
+// of its own into a scratch directory, reads another directory's index.html
+// (docs/flame-atlas/index.html), puts the page in an address, or hands its
+// path to a tool reads nothing from the page and is not counted, whatever else
+// it reads or runs.
 //
+// What follows is said of index.html and holds for the module file's name too.
 // The root page is index.html with nothing in front of it but steps up to the
 // checkout ('index.html', '../index.html'), or joined to a name for the
 // checkout root (join(root, 'index.html'), `${root}/index.html`), or to any
@@ -69,10 +74,11 @@ const NOT_COUNTED = new Set([PAGE_SOURCE_HELPER, 'tests/page-source.mjs', 'tests
 // tests; a form not listed here is not counted, and the helper's call always
 // is.
 const Q = '[\'"`]';
-const BARE = `${Q}(?:\\.\\./)*index\\.html${Q}`;
+const PAGE_FILE = `(?:${[PAGE, MODULE_FILE].map(name => name.replaceAll('.', '\\.')).join('|')})`;
+const BARE = `${Q}(?:\\.\\./)*${PAGE_FILE}${Q}`;
 const UP = `${Q}\\.\\.${Q}\\s*,\\s*`;
 const ROOT_NAME = '[\\w.$]*root[\\w.$]*';
-const ROOT_PAGE = `(?:${BARE}|(?:[\\w$]+\\.)?(?:join|resolve)\\(\\s*(?:${ROOT_NAME}\\s*,\\s*(?:${UP})*|[\\w.$]+\\s*,\\s*(?:${UP})+)${BARE}|\`\\$\\{${ROOT_NAME}\\}/index\\.html\`)`;
+const ROOT_PAGE = `(?:${BARE}|(?:[\\w$]+\\.)?(?:join|resolve)\\(\\s*(?:${ROOT_NAME}\\s*,\\s*(?:${UP})*|[\\w.$]+\\s*,\\s*(?:${UP})+)${BARE}|\`\\$\\{${ROOT_NAME}\\}/${PAGE_FILE}\`)`;
 const THROUGH = '(?:(?:new\\s+)?[\\w.$]+\\(\\s*|[\\w.$]+\\s*(?:\\|\\||\\?\\?)\\s*)*';
 const READ_CALL = 'readFile(?:Sync)?';
 const NAME = '[\\w$]+';
@@ -105,7 +111,7 @@ function pagePathNames(text) {
 
 function readsRepositoryPage(text) {
   if (text.includes(HELPER_CALL)) return true;
-  if (!text.includes(PAGE)) return false;
+  if (!text.includes(PAGE) && !text.includes(MODULE_FILE)) return false;
   if (PYTHON_READ.test(text)) return true;
   const calls = `(?<![\\w$])(?:${[READ_CALL, ...definedReaders(text).map(escaped)].join('|')})\\(\\s*${THROUGH}`;
   if (new RegExp(`${calls}${ROOT_PAGE}`, 'i').test(text)) return true;
@@ -129,12 +135,10 @@ export function classifyPageTextTest(text) {
   return matches ? 'assert-on-text' : null;
 }
 
-// The page's application module: a file at the repository root, beside the
-// page, which src/scene-page-entry.mjs starts.
-export const MODULE_FILE = 'legacy-page-remainder.mjs';
-// Before it was a file it was text in the page: the module script inside the
-// template with this id. A branch's merge-base with main can still be a tree
-// from then, and the branch that moved the module is compared with one.
+// Before the page's module was a file it was text in the page: the module
+// script inside the template with this id. A branch's merge-base with main can
+// still be a tree from then, and the branch that moved the module is compared
+// with one.
 export const MODULE_TEMPLATE_ID = 'kaminos-legacy-page-module';
 
 const moduleTemplate = html => new RegExp(`<template\\b[^>]*\\sid\\s*=\\s*(["']?)${MODULE_TEMPLATE_ID}\\1[\\s>]`, 'i').exec(html);
@@ -206,7 +210,7 @@ export function measurePageDebt({ page, module = null, tests }) {
     if (kind === 'extract-and-run') extractAndRun.push(file.path);
     else if (kind === 'assert-on-text') assertOnText.push(file.path);
     // A counted test that never calls the helper gets the page's text, as far
-    // as its own text shows, by opening the page's file itself.
+    // as its own text shows, by opening one of the page's files itself.
     if (kind && !file.text.includes(HELPER_CALL)) readsPageItself.push(file.path);
   }
   const found = pageModule({ page, module });
@@ -239,12 +243,12 @@ function findings({ current, base }) {
     const dExtract = current.extractAndRun.length - was.extractAndRun.length, dAssert = current.assertOnText.length - was.assertOnText.length;
     if (!added.length && !dropped.length && !dExtract && !dAssert) say(`${head}; ${branch(0)}`);
     else {
-      // An added test that opens the page's file itself breaks when the page's
-      // layout on disk changes; the helper is JavaScript, so only those tests
-      // are sent to it.
+      // An added test that opens either of the page's files itself breaks when
+      // the page's layout on disk changes; the helper is JavaScript, so only
+      // those tests are sent to it.
       const itself = added.filter(file => /\.(mjs|js|cjs)$/.test(file) && (current.readsPageItself ?? []).includes(file));
       const detail = [added.length ? `now counted ${added.join(', ')}` : '', dropped.length ? `no longer counted ${dropped.join(', ')}` : '',
-        itself.length ? `${itself.join(', ')} ${itself.length === 1 ? `reads ${PAGE} itself` : `read ${PAGE} themselves`}: get the page's text from readPageSource() in ${PAGE_SOURCE_HELPER}` : '',
+        itself.length ? `${itself.join(', ')} ${itself.length === 1 ? 'reads' : 'read'} ${PAGE} or ${MODULE_FILE} ${itself.length === 1 ? 'itself' : 'themselves'}: get the page's text from readPageSource() in ${PAGE_SOURCE_HELPER}` : '',
         added.length || dExtract > 0 || dAssert > 0 ? 'prefer a test that imports a module and exercises it (docs/testing.md)' : ''].filter(Boolean);
       say(`${head}; ${branch(dExtract + dAssert)} (extract and run ${signed(dExtract)}, assert on text ${signed(dAssert)}) ${since}${detail.length ? `: ${detail.join('; ')}` : ''}`, dExtract + dAssert > 0);
     }
