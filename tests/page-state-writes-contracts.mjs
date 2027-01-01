@@ -131,25 +131,19 @@ test('a local of the same name is not the page\'s state', needsParser, async () 
 });
 
 test('a local in an inner block does not hide a write to the page\'s state beside it', needsParser, async () => {
-  assert.deepEqual(await found(`${IMPORT}\nfunction f(){ volume = null; { let volume = 1; use(volume); } }`), [{ kind: 'direct-assignment', name: 'volume', lines: [4] }]);
-});
-
-test('a direct assignment to an imported name is reported and names the setter', needsParser, async () => {
-  const { findings: [finding, ...rest] } = await check({ repoRoot: pages, page: page(`${IMPORT}\nfunction f(){ volume = null; }\nfunction g(){ setVolume(null); }`) });
-  assert.deepEqual(rest, []);
-  assert.equal(finding.kind, 'direct-assignment');
-  assert.deepEqual(finding.lines, [4]);
-  assert.equal(finding.message.includes('setVolume('), true, finding.message);
-});
-
-test('an imported name is followed through the local name the page gives it', needsParser, async () => {
-  assert.deepEqual(await found(`import {volume as smoke} from './${STAGE}';\nfunction f(){ smoke = null; }`), [{ kind: 'direct-assignment', name: 'volume', lines: [4] }]);
+  assert.deepEqual(await found('let camera;\nfunction f(){ camera = make(); { let camera = 1; use(camera); } }\nfunction g(){ camera = make(); }'), [{ kind: 'second-assignment', name: 'camera', lines: [4, 5] }]);
 });
 
 test('the stage is known by its path: with a query, from the root, and not by the end of another path', needsParser, async () => {
-  const wrong = source => `import {volume} from '${source}';\nfunction f(){ volume = null; }`;
-  for (const source of [`./${STAGE}?v=1`, `/${STAGE}`]) assert.deepEqual(await found(wrong(source)), [{ kind: 'direct-assignment', name: 'volume', lines: [4] }], source);
-  assert.deepEqual(await found(wrong(`./vendor/${STAGE}`)), []);
+  const imports = async text => (await check({ repoRoot: pages, page: page(text) })).summary.match(/imports (\d) of 1 replaced/)[1];
+  for (const source of [`./${STAGE}`, `./${STAGE}?v=1`, `/${STAGE}`]) assert.equal(await imports(`import {volume as smoke} from '${source}';`), '1', source);
+  assert.equal(await imports(`import {volume} from './vendor/${STAGE}';`), '0');
+});
+
+test('only a name imported from the stage counts as one, not a whole module or a default import called the same', needsParser, async () => {
+  for (const text of [`import * as volume from './${STAGE}';`, `import volume from './${STAGE}';`]) {
+    assert.match((await check({ repoRoot: pages, page: page(text) })).summary, /imports 0 of 1 replaced/, text);
+  }
 });
 
 test('a name declared as undefined is as empty as one declared with no value', needsParser, async () => {
@@ -340,11 +334,11 @@ test('a folder that is no Git checkout is reported as not checked for importers 
 });
 
 test('findings never change the exit code, and a page on stdin is checked without the files around it', needsParser, () => {
-  const wrong = page(`${IMPORT}\nfunction f(){ volume = null; }`);
+  const wrong = page(`${IMPORT}\nlet burning = null;\nfunction f(){ burning = 1; }\nfunction g(){ burning = 2; }\npublishStage({burning});`);
   const repoRoot = checkout({ 'index.html': wrong, 'experiments/plain.mjs': `import {volume} from '../${STAGE}';\nuse(volume);\n` });
   const whole = command({ repoRoot }), alone = command({ repoRoot, page: wrong });
-  assert.deepEqual(whole.findings.map(finding => finding.kind), ['direct-assignment', 'outside-import']);
-  assert.deepEqual(alone.findings.map(finding => finding.kind), ['direct-assignment']);
+  assert.deepEqual(whole.findings.map(finding => finding.kind), ['second-assignment', 'outside-import']);
+  assert.deepEqual(alone.findings.map(finding => finding.kind), ['second-assignment']);
   assert.deepEqual([whole.status, alone.status], [0, 0]);
 });
 

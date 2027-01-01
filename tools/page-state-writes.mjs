@@ -1,10 +1,11 @@
 #!/usr/bin/env node
 // How the page and the modules beside it use the state that src/workbench-state/stage.mjs holds.
 //
-// The stage holds two kinds of name, and the page can assign each wrongly in a way that only shows when the line runs:
+// The stage holds two kinds of name:
 // - created once: the page declares and assigns it, and hands it over with publishStage. A second assignment in the
-//   page leaves every module that imported the name with the first object.
-// - replaced: the page imports it and writes it through its setter. Assigning an import throws.
+//   page leaves every module that imported the name with the first object, and that only shows when the line runs.
+// - replaced: the page imports it and writes it through its setter. An assignment to any import, from here or from
+//   another module, throws, and tools/index-html-unresolved-names.mjs reports it.
 // It also compares what a created-once name starts at in the page with what it starts at in the stage, and reports one
 // that the page declares and never hands over: every module that imports it reads the starting value for good.
 //
@@ -32,7 +33,7 @@ import path from 'node:path';
 import process from 'node:process';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { Analyzer, EXIT_PARSER_UNAVAILABLE, loadAcorn, scanHtml } from './index-html-unresolved-names.mjs';
+import { Analyzer, EXIT_PARSER_UNAVAILABLE, importedPath, loadAcorn, scanHtml, setterOf } from './index-html-unresolved-names.mjs';
 import { mergeBaseWithMain } from './page-debt.mjs';
 
 export const STAGE = 'src/workbench-state/stage.mjs';
@@ -48,18 +49,11 @@ const PLACES = [PAGE_MODULES, 'src/workbench-host/', 'src/workbench-wiring/'];
 const mayImport = file => file === PAGE || file === STAGE || PLACES.some(place => file.startsWith(place));
 const isTest = file => /(^|\/)tests\//.test(file) || /\.test\.\w+$/.test(file);
 
-// The shared analysis reads `x++` as a read; here it is an assignment.
-class WriteAnalyzer extends Analyzer {
-  visit(node, scope) {
-    if (node?.type === 'UpdateExpression') this.visitAssignmentTarget(node.argument, scope); else super.visit(node, scope);
-  }
-}
-
 /** What the stage holds: created-once names with their starting values, and replaced names with their setters. */
 export function describeStage(stage) {
   const replaced = new Map();
   for (const name of Object.keys(stage)) {
-    const setter = `set${name[0].toUpperCase()}${name.slice(1)}`;
+    const setter = setterOf(name);
     if (typeof stage[setter] === 'function') replaced.set(name, setter);
   }
   return { createdOnce: new Map(stage.stageNames.map(name => [name, stage[name]])), replaced };
@@ -72,7 +66,7 @@ const list = names => names.length < 2 ? names.join('') : `${names.slice(0, -1).
 
 /** The module-level names a program uses: name -> offsets, those that assign it and those that read it. */
 function usesOfModuleNames(program) {
-  const analyzer = new WriteAnalyzer(), module = analyzer.scope('module', null), writes = new Map(), reads = new Map();
+  const analyzer = new Analyzer(), module = analyzer.scope('module', null), writes = new Map(), reads = new Map();
   for (const statement of program.body) analyzer.visit(statement, module);
   for (const scope of analyzer.scopes) for (const ref of scope.refs) {
     let owner = scope; while (owner && !owner.names.has(ref.name)) owner = owner.parent;
@@ -113,13 +107,7 @@ export function findStateWrites(html, { createdOnce, replaced }, { acorn = loadA
 
     for (const statement of program.body) {
       if (statement.type === 'ImportDeclaration' && importedPath(PAGE, statement.source) === STAGE) {
-        for (const specifier of statement.specifiers) {
-          const name = specifier.imported?.name, at = writes.get(specifier.local.name);
-          if (replaced.has(name)) imported.add(name);
-          if (!at) continue;
-          add('direct-assignment', name ?? specifier.local.name, at.map(line), where => `${where} assigns ${specifier.local.name}, which the page imports from ${STAGE}, so the line throws when it runs; `
-            + (replaced.has(name) ? `call ${replaced.get(name)}(value) instead` : 'the stage has no setter for it: export one there and call it'));
-        }
+        for (const specifier of statement.specifiers) if (replaced.has(specifier.imported?.name)) imported.add(specifier.imported.name);
       }
       if (statement.type !== 'VariableDeclaration') continue;
       for (const { id, init } of statement.declarations) {
@@ -140,14 +128,6 @@ export function findStateWrites(html, { createdOnce, replaced }, { acorn = loadA
       + `code that imported it always reads ${show(createdOnce.get(name))}; call publishStage({${name}}) after the line that creates it`);
   }
   return { findings: findings.sort((a, b) => a.lines[0] - b.lines[0]), declared: declared.size, imported: imported.size };
-}
-
-// The repository path that an import written in `file` names, or null for a package or a path computed from parts.
-function importedPath(file, source) {
-  const written = source?.type === 'Literal' ? source.value : source?.type === 'TemplateLiteral' ? source.quasis[0].value.cooked : null;
-  const plain = typeof written === 'string' ? written.replace(/[?#].*$/s, '') : '';
-  if (plain.startsWith('/')) return path.posix.normalize(plain).slice(1);
-  return plain.startsWith('.') ? path.posix.join(path.posix.dirname(file), plain) : null;
 }
 
 function* nodes(node) {

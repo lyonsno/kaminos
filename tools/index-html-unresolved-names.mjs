@@ -5,6 +5,12 @@
 // it stays behind is a ReferenceError the page only raises when that code runs;
 // this finds it from the source.
 //
+// It also finds each assignment to a name that the page imports. An import is
+// read-only, so the line throws a TypeError, and again only when it runs. That
+// happens when a variable moves into a module and a branch still assigns it in
+// the page: the two merge without a conflict. The report names the module, and
+// the setter to call when the module exports one (set<Name>).
+//
 // Resolution follows the browser's scoping: classic scripts share one
 // top-level scope, module scripts have their own (imports included), handler
 // attributes see the global scope plus `event`, and the global scope holds the
@@ -15,8 +21,9 @@
 // a name that resolves only that way is reported separately as named access.
 //
 // Not modelled: `with`, direct `eval`, the `with(element)` part of handler
-// scope (an element property read bare inside an onclick is reported), and
-// external scripts (`src=`), which are listed but not read.
+// scope (an element property read bare inside an onclick is reported),
+// external scripts (`src=`), which are listed but not read, and a write through
+// an import of a whole module (`flame.pose = 1`).
 //
 // Parsing uses the acorn that ships inside Node (process.versions.acorn), which
 // is reachable only with --expose-internals; the command line re-executes
@@ -26,8 +33,8 @@
 //
 //   node tools/index-html-unresolved-names.mjs [--json] [--allow a,b] [index.html]
 //
-// Exit 0 when nothing is unresolved, 1 when something is (or a script does not
-// parse), 2 for a usage error, 3 when the parser is unavailable (the reason is
+// Exit 0 when there is nothing to report, 1 when a name is unresolved, an
+// import is assigned or a script does not parse, 2 for a usage error, 3 when the parser is unavailable (the reason is
 // on stderr).
 
 import { spawnSync } from 'node:child_process';
@@ -397,7 +404,12 @@ export class Analyzer {
       case 'Property': if (node.computed) this.visit(node.key, scope); this.visit(node.value, scope); return;
       case 'MethodDefinition': case 'PropertyDefinition': case 'AccessorProperty':
         if (node.computed) this.visit(node.key, scope); if (node.value) this.visit(node.value, scope); return;
-      case 'ImportDeclaration': for (const sp of node.specifiers) scope.declare(sp.local.name, 'import'); return;
+      case 'ImportDeclaration':
+        for (const specifier of node.specifiers) {
+          scope.declare(specifier.local.name, 'import');
+          (scope.imports ??= new Map()).set(specifier.local.name, { specifier, source: node.source });
+        }
+        return;
       case 'ImportExpression': this.visit(node.source, scope); if (node.options) this.visit(node.options, scope); return;
       case 'ExportNamedDeclaration':
         if (node.declaration) this.visit(node.declaration, scope);
@@ -408,6 +420,7 @@ export class Analyzer {
         this.recordWindowAssignment(node);
         this.visitAssignmentTarget(node.left, scope); this.visit(node.right, scope);
         return;
+      case 'UpdateExpression': this.visitAssignmentTarget(node.argument, scope); return;
       case 'CallExpression':
         this.recordWindowCall(node);
         this.visit(node.callee, scope); for (const a of node.arguments) this.visit(a, scope);
@@ -429,6 +442,63 @@ export class Analyzer {
 }
 
 // ---------------------------------------------------------------------------
+// Modules: where an import leads, and what the module offers for changing it
+
+/** The path that an import written in `file` names, from the folder `file` is given from, or null for a package or a
+ * path computed from parts. */
+export function importedPath(file, source) {
+  const written = source?.type === 'Literal' ? source.value : source?.type === 'TemplateLiteral' ? source.quasis[0].value.cooked : null;
+  const plain = typeof written === 'string' ? written.replace(/[?#].*$/s, '') : '';
+  if (plain.startsWith('/')) return path.posix.normalize(plain).slice(1);
+  return plain.startsWith('.') ? path.posix.join(path.posix.dirname(file), plain) : null;
+}
+
+export const setterOf = name => `set${name[0].toUpperCase()}${name.slice(1)}`;
+
+// The names that the module `file` in `root` exports, those it passes on with `export *` included.
+function exportedNames(root, file, acorn, seen = new Set()) {
+  const names = new Set();
+  if (seen.has(file)) return names;
+  seen.add(file);
+  const bind = pattern => {
+    if (pattern?.type === 'Identifier') names.add(pattern.name);
+    else if (pattern) for (const part of pattern.properties ?? pattern.elements ?? [pattern.value ?? pattern.argument ?? pattern.left]) bind(part);
+  };
+  let text, program;
+  try { text = fs.readFileSync(path.join(root, file), 'utf8'); } catch (error) { throw Error(`${file} could not be read: ${error.code ?? error.message}`); }
+  try { program = acorn.parse(text, { ecmaVersion: 'latest', sourceType: 'module' }); } catch (error) { throw Error(`${file} does not parse: ${error.message}`); }
+  for (const node of program.body) {
+    if (node.type === 'ExportAllDeclaration' && !node.exported) {
+      const from = importedPath(file, node.source);
+      if (from) for (const name of exportedNames(root, from, acorn, seen)) names.add(name);
+    }
+    if (node.type !== 'ExportNamedDeclaration') continue;
+    for (const { exported } of node.specifiers) names.add(exported.name ?? exported.value);
+    for (const { id } of node.declaration?.declarations ?? (node.declaration ? [node.declaration] : [])) bind(id);
+  }
+  return names;
+}
+
+// One import that the page assigns: the module, the setter that changes the name there, and both in words.
+function aboutImport({ specifier, source }, root, acorn) {
+  const name = specifier.local.name, imported = specifier.type === 'ImportSpecifier' ? specifier.imported.name ?? specifier.imported.value : null;
+  const file = importedPath('', source), from = file ?? source.value;
+  let setter = null, remedy = "give the value to a variable of the page's own";
+  if (file && imported && imported !== 'default') {
+    const wanted = setterOf(imported);
+    if (!root) remedy = `call ${wanted}(value) instead if ${file} exports it`;
+    else {
+      try {
+        if (exportedNames(root, file, acorn).has(wanted)) { setter = wanted; remedy = `call ${wanted}(value) instead, imported from the same module`; }
+        else remedy = `it exports no ${wanted}: export one there and call it`;
+      } catch (error) { remedy = `whether it exports ${wanted} is not known, because ${error.message}`; }
+    }
+  }
+  const how = imported && imported !== name ? `${imported} as ${name}` : 'it';
+  return { name, imported, from, setter, why: `the page imports ${how} from ${from}, so the line throws when it runs; ${remedy}` };
+}
+
+// ---------------------------------------------------------------------------
 
 function lineTable(text) {
   const starts = [0];
@@ -440,7 +510,9 @@ function lineTable(text) {
   };
 }
 
-export function analyzeHtml(html, { acorn = loadAcorn(), file = 'index.html', allow = [] } = {}) {
+/** What the page's scripts get wrong about their names. `root` is the folder the page is in, where the modules it imports
+ * are read to find a setter; without it they are not read, and the report says what to look for. */
+export function analyzeHtml(html, { acorn = loadAcorn(), file = 'index.html', allow = [], root = null } = {}) {
   const started = performance.now();
   const { scripts, handlers, elementIds } = scanHtml(html);
   const at = lineTable(html);
@@ -503,28 +575,37 @@ export function analyzeHtml(html, { acorn = loadAcorn(), file = 'index.html', al
 
   const unresolved = [];
   const namedAccess = [];
+  const assignedImports = new Map();   // the import -> the places that assign it
   for (const scope of analyzer.scopes) {
     for (const ref of scope.refs) {
-      let s = scope, found = false;
-      while (s) { if (s.names.has(ref.name)) { found = true; break; } s = s.parent; }
-      if (found) continue;
+      let s = scope;
+      while (s && !s.names.has(ref.name)) s = s.parent;
+      const imported = ref.write ? s?.imports?.get(ref.name) : undefined;
+      if (s && !imported) continue;
       const offset = (scope.base ?? 0) + ref.node.start;
+      if (imported) {
+        if (!assignedImports.has(imported)) assignedImports.set(imported, []);
+        assignedImports.get(imported).push({ ...at(offset), offset, context: scope.context || 'unknown' });
+        continue;
+      }
       const entry = { name: ref.name, ...at(offset), offset, context: scope.context || 'unknown', write: ref.write, ...(scope.approximate ? { approximate: true } : {}) };
       if (elementIds.has(ref.name)) namedAccess.push(entry); else unresolved.push(entry);
     }
   }
   unresolved.sort((a, b) => a.offset - b.offset);
   namedAccess.sort((a, b) => a.offset - b.offset);
+  const importAssignments = [...assignedImports].map(([imported, places]) => ({ ...aboutImport(imported, root, acorn), places: places.sort((a, b) => a.offset - b.offset) }))
+    .sort((a, b) => a.places[0].offset - b.places[0].offset);
   const counts = {};
   for (const u of unresolved) counts[u.name] = (counts[u.name] || 0) + 1;
 
   return {
-    schema: SCHEMA, file, ok: unresolved.length === 0 && parseErrors.length === 0,
+    schema: SCHEMA, file, ok: unresolved.length === 0 && importAssignments.length === 0 && parseErrors.length === 0,
     acorn: acorn.version, durationMs: Math.round(performance.now() - started),
     scripts: chunks, handlers: handlerSummary,
     windowAssignments: [...analyzer.windowAssignments.keys()].sort(),
     elementIds: elementIds.size, allowed: [...allow],
-    unresolvedNames: counts, unresolved, namedAccess, parseErrors,
+    unresolvedNames: counts, unresolved, importAssignments, namedAccess, parseErrors,
   };
 }
 
@@ -538,9 +619,13 @@ export function formatReport(report) {
     lines.push(`${name}: ${uses.length} unresolved use${uses.length === 1 ? '' : 's'}`);
     for (const u of uses) lines.push(`  ${where(u)}  ${u.write ? 'write' : 'read'} in ${u.context}`);
   }
+  for (const { name, why, places } of report.importAssignments) {
+    lines.push(`${name}: ${places.length} assignment${places.length === 1 ? '' : 's'} to an import; ${why}`);
+    for (const place of places) lines.push(`  ${where(place)}  in ${place.context}`);
+  }
   for (const n of report.namedAccess) lines.push(`named access: ${n.name} at ${where(n)} resolves only through an element id (${n.context})`);
   const scripts = report.scripts.map(s => `${s.kind}${s.src ? ` src=${s.src}` : ''} (lines ${s.startLine}-${s.endLine}${s.declarations !== undefined ? `, ${s.declarations} top-level names` : ''})`);
-  lines.push(`${report.ok ? 'OK' : 'FAILED'}  ${report.unresolved.length} unresolved, ${report.parseErrors.length} parse errors, ${report.namedAccess.length} named-access; scripts: ${scripts.join('; ')}; handlers: ${report.handlers.count}; window assignments: ${report.windowAssignments.length}; acorn ${report.acorn}; ${report.durationMs} ms`);
+  lines.push(`${report.ok ? 'OK' : 'FAILED'}  ${report.unresolved.length} unresolved, ${report.importAssignments.length} assigned imports, ${report.parseErrors.length} parse errors, ${report.namedAccess.length} named-access; scripts: ${scripts.join('; ')}; handlers: ${report.handlers.count}; window assignments: ${report.windowAssignments.length}; acorn ${report.acorn}; ${report.durationMs} ms`);
   return lines.join('\n');
 }
 
@@ -576,7 +661,7 @@ if (invokedAsMain) {
   const file = path.resolve(args.file || path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'index.html'));
   let html;
   try { html = fs.readFileSync(file, 'utf8'); } catch (error) { console.error(error.message); process.exit(2); }
-  const report = analyzeHtml(html, { acorn, file: path.relative(process.cwd(), file) || file, allow: args.allow });
+  const report = analyzeHtml(html, { acorn, file: path.relative(process.cwd(), file) || file, allow: args.allow, root: path.dirname(file) });
   console.log(args.json ? JSON.stringify(report, null, 2) : formatReport(report));
   process.exit(report.ok ? 0 : 1);
 }
