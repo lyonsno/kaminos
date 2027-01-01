@@ -1,0 +1,193 @@
+.craquelure-panel {
+  display: grid;
+  gap: 8px;
+  color: #edece9;
+  line-height: 1.3;
+  padding-block: 2px 12px;
+  font-family: system-ui, -apple-system, sans-serif;
+}
+
+.craquelure-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.craquelure-header strong {
+  font-size: 13px;
+  letter-spacing: 0.01em;
+  color: #f4f6fa;
+  white-space: nowrap;
+}
+
+.craquelure-badge {
+  font-size: 9.5px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  padding: 2px 6px;
+  border-radius: 999px;
+  background: rgba(135, 186, 242, 0.14);
+  border: 1px solid rgba(135, 186, 242, 0.35);
+  color: #b7d7fb;
+  white-space: nowrap;
+}
+
+.craquelure-group {
+  display: grid;
+  gap: 5px;
+  padding-top: 7px;
+  border-top: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.craquelure-group-title {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: #9ba5b3;
+}
+
+.craquelure-row {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
+  gap: 4px;
+}
+
+.craquelure-modes {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 4px;
+}
+
+.craquelure-modes button:last-child:nth-child(odd) {
+  grid-column: 1 / -1;
+}
+
+.craquelure-panel button {
+  color: #e4e7ec;
+  background: rgba(255, 255, 255, 0.055);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 5px;
+  padding: 4.5px 4px;
+  font: 500 11px/1.15 system-ui, -apple-system, sans-serif;
+  min-width: 0;
+  cursor: pointer;
+  transition: background 120ms ease, border-color 120ms ease;
+}
+
+.craquelure-panel button:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.13);
+}
+
+.craquelure-panel button[aria-pressed="true"] {
+  background: rgba(55, 86, 124, 0.85);
+  color: #ffffff;
+  border-color: #87baf2;
+}
+
+.craquelure-panel button[data-accent="thermal"][aria-pressed="true"] {
+  background: rgba(138, 68, 28, 0.85);
+  border-color: #f4a460;
+}
+
+.craquelure-panel button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.craquelure-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px 8px;
+}
+
+.craquelure-field {
+  display: grid;
+  gap: 3px;
+  font-size: 11px;
+  color: #bfc7d2;
+}
+
+.craquelure-field span {
+  display: flex;
+  justify-content: space-between;
+  cursor: ew-resize;
+  user-select: none;
+}
+
+.craquelure-field input {
+  width: 100%;
+  box-sizing: border-box;
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
+  padding: 4px 6px;
+  border-radius: 5px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(12, 16, 22, 0.72);
+  color: #d6e6fb;
+}
+
+.craquelure-field input:focus {
+  outline: none;
+  border-color: #87baf2;
+}
+
+.craquelure-tip {
+  margin: 0;
+  font-size: 11px;
+  color: #b9c2cf;
+  min-height: 2.2em;
+}
+
+.craquelure-exposure {
+  display: grid;
+  gap: 4px;
+  padding: 6px 7px;
+  border-radius: 6px;
+  background: rgba(12, 16, 24, 0.55);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.craquelure-bar {
+  display: flex;
+  height: 6px;
+  border-radius: 999px;
+  overflow: hidden;
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.craquelure-bar-enamel { background: #1d51b5; }
+.craquelure-bar-primer { background: #d7ad71; }
+.craquelure-bar-steel { background: #bcc5c9; }
+
+.craquelure-metrics {
+  display: grid;
+  gap: 2px;
+  font-size: 11px;
+  color: #aeb8c6;
+  font-variant-numeric: tabular-nums;
+}
+
+.craquelure-split-labels {
+  position: fixed;
+  top: 102px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  gap: 18px;
+  padding: 4px 12px;
+  border-radius: 999px;
+  background: rgba(11, 15, 22, 0.82);
+  border: 1px solid rgba(135, 186, 242, 0.42);
+  color: #e9eef7;
+  font: 500 11px/1.2 system-ui, -apple-system, sans-serif;
+  pointer-events: none;
+  z-index: 20;
+  backdrop-filter: blur(8px);
+}
+
+.craquelure-split-labels[hidden] {
+  display: none;
+}

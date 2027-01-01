@@ -285,3 +285,14 @@ test('one blue panel retains a scored peel, its light and material across a Pain
  assert.deepEqual(reload().last().inputs,next);
  assert.equal(reload().all().length,1);
 });
+
+test('thermal craquelure panel saves and restores quench state across a Paint return',async()=>{
+ const {history,reload}=await bench();
+ const id='enamel-craquelure';
+ const inputs={mode:'deformation',compare:true,protocol:'quench-spots',steps:14,contraction:.092,quenchSpots:[{x:2.1,z:2.5,radius:.72,strength:1.2}],view:{fov:38}};
+ const panel=history.save(id,inputs);
+ const next={...inputs,mode:'teacher',steps:20};
+ history.save(id,next,panel.key);
+ assert.deepEqual(reload().last().inputs,next);
+ assert.equal(reload().all().length,1);
+});
