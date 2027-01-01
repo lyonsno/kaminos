@@ -104,7 +104,7 @@ test('a branch that adds a text pin reads "this branch adds 1" and names the fil
   assert.deepEqual(pageDebtLines({ current, base: { sha: BASE, debt: baseline() } }), [
     'page debt: 4 test files read index.html text (1 extract and run code, 3 assert on text); this branch adds 1 (extract and run +0, assert on text +1) since its merge-base with main abc1234d: now counted tests/new-pin.mjs; prefer a test that imports a module and exercises it (docs/testing.md)',
     "page debt: index.html's inline module is 6 lines; this branch adds 0",
-    "page debt: the page's code assigns 2 distinct window names, 0 of them only in src/page/; this branch adds 0",
+    "page debt: the page's module and src/page/ assign 2 distinct window names, 0 of them only in src/page/; this branch adds 0",
   ]);
 });
 
@@ -113,7 +113,7 @@ test('a branch that changes nothing prints the same lines whatever its merge-bas
   assert.deepEqual(lines, [
     'page debt: 3 test files read index.html text (1 extract and run code, 2 assert on text); this branch adds 0',
     "page debt: index.html's inline module is 6 lines; this branch adds 0",
-    "page debt: the page's code assigns 2 distinct window names, 0 of them only in src/page/; this branch adds 0",
+    "page debt: the page's module and src/page/ assign 2 distinct window names, 0 of them only in src/page/; this branch adds 0",
   ]);
   assert.deepEqual(pageDebtLines({ current: baseline(), base: { sha: 'f'.repeat(40), debt: baseline() } }), lines);
 });
@@ -123,7 +123,7 @@ test('growth in the module and its window names is counted and named; a retired 
   assert.deepEqual(pageDebtLines({ current, base: { sha: BASE, debt: baseline() } }), [
     'page debt: 2 test files read index.html text (0 extract and run code, 2 assert on text); this branch removes 1 (extract and run -1, assert on text +0) since its merge-base with main abc1234d: no longer counted tests/extract.mjs',
     "page debt: index.html's inline module is 8 lines; this branch adds 2 since its merge-base with main abc1234d; put new code in a module under src/ and import it",
-    "page debt: the page's code assigns 3 distinct window names, 0 of them only in src/page/; this branch adds 1 since its merge-base with main abc1234d: new window.kaminosNew; prefer a module export to a new window name",
+    "page debt: the page's module and src/page/ assign 3 distinct window names, 0 of them only in src/page/; this branch adds 1 since its merge-base with main abc1234d: new window.kaminosNew; prefer a module export to a new window name",
   ]);
 });
 
@@ -135,10 +135,10 @@ test('a window name that moves from the page into a module under src/page/ is st
   const moved = measurePageDebt({ page: page(withoutOther), pageFiles: [FAMILY], tests: TESTS });
   assert.deepEqual([moved.windowNames, moved.windowNamesOutsidePage], [['kaminosOther', 'kaminosThing'], ['kaminosOther']]);
   assert.equal(pageDebtLines({ current: moved, base: { sha: BASE, debt: baseline() } })[2],
-    "page debt: the page's code assigns 2 distinct window names, 1 of them only in src/page/; this branch adds 0 since its merge-base with main abc1234d: moved to src/page/ window.kaminosOther");
+    "page debt: the page's module and src/page/ assign 2 distinct window names, 1 of them only in src/page/; this branch adds 0 since its merge-base with main abc1234d: moved to src/page/ window.kaminosOther");
   // Once the move is on main it is no longer this branch's doing.
   assert.equal(pageDebtLines({ current: moved, base: { sha: BASE, debt: moved } })[2],
-    "page debt: the page's code assigns 2 distinct window names, 1 of them only in src/page/; this branch adds 0");
+    "page debt: the page's module and src/page/ assign 2 distinct window names, 1 of them only in src/page/; this branch adds 0");
   // A name the page and a module both assign is one name, and it has not left the page.
   const both = measurePageDebt({ page: page(MODULE), pageFiles: [FAMILY], tests: TESTS });
   assert.deepEqual([both.windowNames, both.windowNamesOutsidePage], [['kaminosOther', 'kaminosThing'], []]);
@@ -148,10 +148,10 @@ test('a window name is gone when neither the page nor a module assigns it, and n
   const moved = measurePageDebt({ page: page(withoutOther), pageFiles: [FAMILY], tests: TESTS }), base = { sha: BASE, debt: moved };
   const retired = measurePageDebt({ page: page(withoutOther), pageFiles: [{ ...FAMILY, text: 'export function installFamily() {}\n' }], tests: TESTS });
   assert.equal(pageDebtLines({ current: retired, base })[2],
-    "page debt: the page's code assigns 1 distinct window names, 0 of them only in src/page/; this branch removes 1 since its merge-base with main abc1234d: gone window.kaminosOther");
+    "page debt: the page's module and src/page/ assign 1 distinct window names, 0 of them only in src/page/; this branch removes 1 since its merge-base with main abc1234d: gone window.kaminosOther");
   const added = measurePageDebt({ page: page(withoutOther), pageFiles: [FAMILY, { path: 'src/page/another.mjs', text: 'window.kaminosNew = 1;\n' }], tests: TESTS });
   assert.equal(pageDebtLines({ current: added, base })[2],
-    "page debt: the page's code assigns 3 distinct window names, 2 of them only in src/page/; this branch adds 1 since its merge-base with main abc1234d: new window.kaminosNew; prefer a module export to a new window name");
+    "page debt: the page's module and src/page/ assign 3 distinct window names, 2 of them only in src/page/; this branch adds 1 since its merge-base with main abc1234d: new window.kaminosNew; prefer a module export to a new window name");
 });
 
 test('a test that moves between the two kinds, and one pin swapped for another, show in the detail though the total is unchanged', () => {
@@ -166,7 +166,7 @@ test('without a merge-base the lines give the counts and call the comparison unk
   assert.deepEqual(lines, [
     'page debt: 3 test files read index.html text (1 extract and run code, 2 assert on text); what this branch adds is unknown',
     "page debt: index.html's inline module is 6 lines; what this branch adds is unknown",
-    "page debt: the page's code assigns 2 distinct window names, 0 of them only in src/page/; what this branch adds is unknown",
+    "page debt: the page's module and src/page/ assign 2 distinct window names, 0 of them only in src/page/; what this branch adds is unknown",
     `page debt not compared: ${why}; what this branch adds is unknown; git fetch origin main, with its history, makes the comparison possible`,
   ]);
   for (const line of lines) assert.doesNotMatch(line, /this branch (adds|removes) \d/);
@@ -185,7 +185,7 @@ test('a module the merge-base did not have is counted, and what the branch adds 
   assert.deepEqual(pageDebtLines({ current: baseline(), base: { sha: BASE, debt: before } }), [
     'page debt: 3 test files read index.html text (1 extract and run code, 2 assert on text); this branch adds 0',
     "page debt: index.html's inline module is 6 lines; what this branch adds is unknown",
-    "page debt: the page's code assigns 2 distinct window names, 0 of them only in src/page/; what this branch adds is unknown",
+    "page debt: the page's module and src/page/ assign 2 distinct window names, 0 of them only in src/page/; what this branch adds is unknown",
     `page debt: module not compared: at the merge-base with main abc1234d, ${NO_TEMPLATE}; what this branch adds to the module's lines and window names is unknown`,
   ]);
 });
@@ -221,7 +221,7 @@ test('in a checkout the working tree, committed or not, is compared with the mer
   assert.deepEqual(unchanged.lines, [
     'page debt: 1 test file reads index.html text (0 extract and run code, 1 assert on text); this branch adds 0',
     "page debt: index.html's inline module is 6 lines; this branch adds 0",
-    "page debt: the page's code assigns 2 distinct window names, 0 of them only in src/page/; this branch adds 0",
+    "page debt: the page's module and src/page/ assign 2 distinct window names, 0 of them only in src/page/; this branch adds 0",
   ]);
   // Nothing raised, nothing to warn about: the lines are for the log.
   assert.deepEqual(unchanged.warnings, []);
@@ -240,7 +240,7 @@ test('in a checkout the working tree, committed or not, is compared with the mer
   assert.deepEqual(report.lines, [
     `page debt: 3 test files read index.html text (1 extract and run code, 2 assert on text); this branch adds 2 (extract and run +1, assert on text +1) since its merge-base with main ${at}: now counted tests/helpers/extract.mjs, tests/second-pin.mjs; prefer a test that imports a module and exercises it (docs/testing.md)`,
     `page debt: index.html's inline module is 7 lines; this branch adds 1 since its merge-base with main ${at}; put new code in a module under src/ and import it`,
-    `page debt: the page's code assigns 3 distinct window names, 0 of them only in src/page/; this branch adds 1 since its merge-base with main ${at}: new window.kaminosNew; prefer a module export to a new window name`,
+    `page debt: the page's module and src/page/ assign 3 distinct window names, 0 of them only in src/page/; this branch adds 1 since its merge-base with main ${at}: new window.kaminosNew; prefer a module export to a new window name`,
   ]);
   // Each of the three counts rose, so each line is a warning.
   assert.deepEqual(report.warnings, report.lines);
@@ -279,7 +279,7 @@ test('in a checkout the modules under src/page/ are read on disk and at the merg
   await writeFile(path.join(repo, 'src', 'page', 'reader.mjs'), PIN);
   await writeFile(path.join(repo, 'index.html'), page(withoutOther));
   const moved = pageDebtReport({ repoRoot: repo });
-  assert.match(moved.lines[2], /assigns 2 distinct window names, 1 of them only in src\/page\/; this branch adds 0 since its merge-base with main [0-9a-f]{8}: moved to src\/page\/ window\.kaminosOther$/);
+  assert.match(moved.lines[2], /the page's module and src\/page\/ assign 2 distinct window names, 1 of them only in src\/page\/; this branch adds 0 since its merge-base with main [0-9a-f]{8}: moved to src\/page\/ window\.kaminosOther$/);
   assert.deepEqual(moved.warnings, []);
   git(repo, 'add', '-A');
   git(repo, 'commit', '-q', '-m', 'the move');
@@ -334,7 +334,7 @@ test('a checkout with no main, and a directory that is not a checkout, log their
     assert.deepEqual(report.lines.slice(0, 3), [
       'page debt: 1 test file reads index.html text (0 extract and run code, 1 assert on text); what this branch adds is unknown',
       "page debt: index.html's inline module is 6 lines; what this branch adds is unknown",
-      "page debt: the page's code assigns 2 distinct window names, 0 of them only in src/page/; what this branch adds is unknown",
+      "page debt: the page's module and src/page/ assign 2 distinct window names, 0 of them only in src/page/; what this branch adds is unknown",
     ]);
     assert.equal(report.lines.length, 4);
     assert.match(report.lines[3], /^page debt not compared: no merge-base with main \(origin\/main: .+; main: .+\); what this branch adds is unknown; git fetch origin main, with its history, makes the comparison possible$/);
