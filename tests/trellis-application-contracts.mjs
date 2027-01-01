@@ -228,3 +228,14 @@ test('one image is required, and a missing WebGPU says so',async()=>{
   assert.equal(app.snapshot().gpuRouteHeld,false);await app.destroy();await close(f);
   await assert.rejects(createTrellisApp({gpu:null}),/WebGPU is unavailable/);
 });
+
+test('clearWeights removes the background model as well as the TRELLIS weights',async()=>{
+  const f=fixture(),removed=[],before=Object.getOwnPropertyDescriptor(globalThis,'caches');
+  Object.defineProperty(globalThis,'caches',{configurable:true,value:{delete:async name=>{removed.push(name);return true;}}});
+  const {manifest,fetchTensor,...rest}=options(f);
+  try{
+    const app=await createTrellisApp({...rest,weights:{manifest,fetchTensor,clear:async()=>{removed.push('trellis');}}});
+    await app.clearWeights();await app.destroy();
+    assert.deepEqual(removed,['trellis','u2net-weights-v1']);
+  }finally{if(before)Object.defineProperty(globalThis,'caches',before);else delete globalThis.caches;}
+});

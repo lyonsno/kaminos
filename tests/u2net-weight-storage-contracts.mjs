@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import test from 'node:test';
-import {loadU2NetPackage} from '../models/u2net/u2net-webgpu.js';
+import {clearU2NetWeights,loadU2NetPackage} from '../models/u2net/u2net-webgpu.js';
 
 const weights=new Float32Array([1,2,3,4]),bytes=Buffer.from(weights.buffer);
 const graph={schema:'kaminos.u2net-package.v0',weights:{file:'weights.f32',floats:4,sha256:createHash('sha256').update(bytes).digest('hex')}};
@@ -36,4 +36,9 @@ test('a browser that will not store them still gets the weights',async()=>{
 test('a stopped load does not continue from the stored graph',async()=>{
   const s=setup();await s.load();s.offline();
   await assert.rejects(s.load({signal:AbortSignal.abort(new DOMException('Stopped','AbortError'))}),{name:'AbortError'});
+});
+test('clearing removes them, and is harmless without browser storage',async()=>{
+  const opened=[],removed=[];const cacheStorage={open:async name=>{opened.push(name);return {match:async()=>undefined,put:async()=>{}};},delete:async name=>{removed.push(name);return true;}};
+  await setup().load({cacheStorage});assert.equal(await clearU2NetWeights({cacheStorage}),true);
+  assert.deepEqual(removed,opened);assert.equal(await clearU2NetWeights({cacheStorage:undefined}),false);
 });

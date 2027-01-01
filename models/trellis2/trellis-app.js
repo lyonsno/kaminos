@@ -229,7 +229,7 @@ export async function createTrellisApp({appGpu,session:lentSession,foreground:le
   return Object.freeze({device,session,foreground,routeId,generate,load,
     // {totalBytes, cachedBytes, complete}: whether generating still means a download.
     weightStatus:async()=>await(await checkpoints()).status?.()??null,
-    clearWeights:async()=>(await checkpoints()).clear?.(),
+    clearWeights:async()=>{await (await checkpoints()).clear?.();await (await import('../u2net/u2net-webgpu.js')).clearU2NetWeights();},
     pause:runner.pause,resume:runner.resume,stop:runner.stop,destroy,
     snapshot:()=>{const own=owned?'owned':'borrowed';return {...runner.snapshot(),destroyed,error:fatal?.message??null,gpuRouteHeld:Boolean(fatal?.gpuRouteHeld),
       ownership:{device:own,session:own,foreground:own}};}});

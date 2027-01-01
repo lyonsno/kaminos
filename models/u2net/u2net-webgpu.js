@@ -91,7 +91,8 @@ const elements=shape=>shape.reduce((a,b)=>a*b,1);
 const SEGMENT=32;
 
 // The 176 MB of weights stay in the browser's Cache API, so they download once and then work offline.
-export const U2NET_WEIGHT_CACHE='u2net-weights-v1';
+const U2NET_WEIGHT_CACHE='u2net-weights-v1';
+export const clearU2NetWeights=async({cacheStorage=globalThis.caches}={})=>await cacheStorage?.delete?.(U2NET_WEIGHT_CACHE)??false;
 
 export async function loadU2NetPackage(baseUrl,{fetchImpl=globalThis.fetch,signal,cacheStorage=globalThis.caches}={}){
   const base=new URL(baseUrl.endsWith('/')?baseUrl:baseUrl+'/',globalThis.location?.href);

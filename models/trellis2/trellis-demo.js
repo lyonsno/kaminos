@@ -1,7 +1,7 @@
 import {createTrellisApp} from './trellis-app.js';
 import {createTrellisHostedCheckpoints,TRELLIS_HOSTED_WEIGHTS} from './hosted-checkpoints.js';
 import {createTrellisViewer} from './trellis-viewer.js';
-import {U2NET_WEIGHT_CACHE} from '../u2net/u2net-webgpu.js';
+import {clearU2NetWeights} from '../u2net/u2net-webgpu.js';
 
 const $=id=>document.getElementById(id),asset=name=>new URL(`./assets/${name}`,import.meta.url).href;
 const EXAMPLE={glb:'https://huggingface.co/BasinShapers/trellis2-webgpu/resolve/ec90d6ee8e93fd7073242dd86d64550bb37c429d/examples/diving-helmet.glb',caption:'Made with this page from the sample picture. Yours appears here.'};
@@ -24,7 +24,7 @@ const fail=message=>{$('error').textContent=message;$('error').hidden=!message;}
 
 async function choose(file,name=file.name){
   if(running)return;
-  if(!/^image\//.test(file.type)){fail('That file is not an image.');return;}
+  if(!/^image\//.test(file.type)){fail(refusal||'That file is not an image.');return;}
   image={file,name:name.replace(/\.[^.]+$/,'')||'model'};
   if($('input').src)URL.revokeObjectURL($('input').src);
   $('input').src=URL.createObjectURL(file);$('input').hidden=false;$('prompt').hidden=true;fail('');ready();
@@ -129,7 +129,7 @@ addEventListener('paste',e=>{const file=[...e.clipboardData.files][0];if(file)ch
 addEventListener('beforeunload',e=>{if(running)e.preventDefault();});
 document.addEventListener('visibilitychange',async()=>{if(running&&document.visibilityState==='visible')lock=await navigator.wakeLock?.request('screen').catch(()=>null);});
 $('go').addEventListener('click',generate);
-$('clear').addEventListener('click',async()=>{$('clear').hidden=$('go').disabled=true;try{await weights.clear();await caches.delete(U2NET_WEIGHT_CACHE);await describeWeights();}finally{ready();}});
+$('clear').addEventListener('click',async()=>{$('clear').hidden=$('go').disabled=true;try{await weights.clear();await clearU2NetWeights();await describeWeights();}finally{ready();}});
 $('stop').addEventListener('click',()=>{stopping?.abort(new DOMException('Stopped','AbortError'));});
 $('pause').addEventListener('click',async()=>{
   const paused=app.snapshot().control?.pauseRequested;$('pause').disabled=true;
