@@ -634,6 +634,7 @@ test('a picture waits for a touch gesture already moving the view', () => {
 });
 
 test('tool framing buttons wait while a picture holds the viewport', () => {
+  // The Motion tab's frameMotionAgencyCamera left the page: tests/motion-witness-contracts.mjs checks it.
   for (const name of ['frameForgeHostCamera', 'frameVolumeCamera']) {
     const writes = [];
     const vector = label => ({set: (...value) => writes.push([label, value]), copy: () => writes.push([label]), fromArray: () => writes.push([label])});
