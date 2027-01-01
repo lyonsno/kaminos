@@ -135,6 +135,25 @@ test('a stop whose conflict is put back as Git made it is carried again, not han
   assert.equal(git('diff', '--name-only', '--diff-filter=U'), MODULE);
 });
 
+test('a conflict in the page\'s own markup is left in index.html with the module carried, and is asked for until it is resolved', t => {
+  const repo = fixture(t), { git, tryGit, text, put, edit, commit, carry } = repo;
+  git('switch', '-q', 'lane');
+  edit(PAGE, '<p>three</p>', '<p>three, by the lane</p>'); edit(PAGE, 'const c4 = 4;', 'const c4 = "lane";'); commit('markup and module');
+  git('switch', '-q', 'main'); moveMain(repo); git('switch', '-q', 'lane');
+  assert.notEqual(tryGit('rebase', 'main'), 0);
+  for (const run of [carry(), carry()]) {
+    assert.equal(run.status, 1); assert.match(run.stderr, /Resolve and git add:\n {2}index\.html\n/);
+    assert.equal(git('diff', '--name-only', '--diff-filter=U'), PAGE);
+    assert.match(text(PAGE), /<<<<<<< [^\n]*\n<p>three, by main<\/p>\n[^]*=======\n<p>three, by the lane<\/p>\n>>>>>>> /);
+    assert.equal(text(PAGE).includes('const '), false); assert.ok(text(MODULE).includes('const c4 = "lane";'));
+  }
+  put(PAGE, text(PAGE).replace(/<<<<<<< [^]*?>>>>>>> [^\n]*\n/, '<p>three, by both</p>\n')); git('add', PAGE);
+  const run = carry();
+  assert.equal(run.status, 0, run.stderr + run.stdout);
+  assert.ok(text(PAGE).includes('<p>three, by both</p>') && text(MODULE).includes('const c4 = "lane";'));
+  assert.equal(git('status', '--porcelain'), '?? node_modules');
+});
+
 test('another file in conflict at the same commit stays with the author; the page change is already carried and is not carried twice', t => {
   const repo = fixture(t), { git, tryGit, text, put, edit, commit, carry } = repo;
   git('switch', '-q', 'lane');
@@ -194,13 +213,15 @@ test('a lane that has crossed takes in one that has not, and a merge with two me
   git('switch', '-qc', 'other', 'main'); edit(PAGE, 'const c5 = 5;', 'const c5 = "other";'); commit('other');
   // Each takes the other's first commit, then goes on: two merge-bases.
   git('branch', 'other-first'); git('switch', '-q', 'lane'); git('branch', 'lane-first'); git('merge', '-q', '--no-edit', 'other-first');
-  git('switch', '-q', 'other'); git('merge', '-q', '--no-edit', 'lane-first'); edit(PAGE, 'const c9 = 9;', 'const c9 = "other";'); commit('other goes on');
+  git('switch', '-q', 'other'); git('merge', '-q', '--no-edit', 'lane-first'); edit(PAGE, 'const c9 = 9;', 'const c9 = "other";');
+  // It also takes both first edits back. Merged from either merge-base alone, one of them would return.
+  edit(PAGE, 'const b5 = "lane";', 'const b5 = 5;'); edit(PAGE, 'const c5 = "other";', 'const c5 = 5;'); commit('other goes on');
   git('switch', '-q', 'lane'); repo.movePageHere(); edit(MODULE, 'const a3 = 3;', 'const a3 = "lane, moved";'); commit('lane goes on');
   assert.equal(git('merge-base', '--all', 'lane', 'other').split('\n').length, 2);
   assert.notEqual(tryGit('merge', 'other'), 0);
   const run = carry();
   assert.equal(run.status, 0, run.stderr + run.stdout);
-  for (const line of ['const b5 = "lane";', 'const c5 = "other";', 'const c9 = "other";', 'const a3 = "lane, moved";']) assert.ok(text(MODULE).includes(line), line);
+  for (const line of ['const b5 = 5;', 'const c5 = 5;', 'const c9 = "other";', 'const a3 = "lane, moved";']) assert.ok(text(MODULE).includes(line), line);
   assert.equal(text(PAGE).includes('const '), false);
 });
 
