@@ -47,8 +47,26 @@ assert.match(index, /id="forge-host-offer-list"/, 'Forge Host tab exposes select
 assert.match(index, /id="forge-host-smoke-chamber"/, 'Forge Host tab exposes a smoke chamber for opened offers');
 assert.match(index, /data-forge-host-smoke-chamber-schema="kaminos\.forge-host\.smoke-chamber\.v0"/, 'Forge Host smoke chamber preserves route schema identity in the DOM');
 assert.match(index, /function createForgeHostStationScene\(/, 'Forge Host stations render through an explicit scene creation path');
-assert.match(index, /\/api\/forge-host\/registry/, 'Forge Host can request the live Epistaxis registry snapshot through the Kaminos server');
-assert.match(index, /buildForgeHostManifestFromRegistrySnapshot/, 'Forge Host browser route can build station manifests from live registry snapshots');
+{
+  const { loadForgeHostRegistrySnapshot, buildForgeHostManifestForSource } = await import('../src/page/forge.mjs');
+  const { registrySnapshot } = await import('./forge-host-contracts.mjs');
+  const requested = [];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async url => { requested.push(String(url)); return { ok: true, status: 200, json: async () => registrySnapshot }; };
+  try {
+    assert.equal(await loadForgeHostRegistrySnapshot(), registrySnapshot, 'Forge Host loads the live registry snapshot through the Kaminos server');
+    assert.deepEqual(requested, ['/api/forge-host/registry'], 'Forge Host asks the Kaminos server for the registry snapshot');
+    const liveManifest = await buildForgeHostManifestForSource('live_registry');
+    assert.equal(liveManifest.sourceAuthority, 'live_registry', 'Forge Host browser route can build station manifests from live registry snapshots');
+    assert.equal(liveManifest.stations[0].actorId, 'forge-station:wake-and-bake-pit-boss', 'the live manifest carries the registry row, not the fixture rows');
+    assert.equal((await buildForgeHostManifestForSource('fixture')).sourceAuthority === 'live_registry', false, 'the fixture route does not claim the live registry');
+    assert.equal(requested.length, 2, 'only the live route asks the server');
+    globalThis.fetch = async () => ({ ok: true, status: 200, json: async () => ({ ...registrySnapshot, schema: 'something-else' }) });
+    await assert.rejects(loadForgeHostRegistrySnapshot(), /schema mismatch/, 'a registry snapshot with another schema is refused');
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+}
 assert.match(index, /routeForgeHostSmokeOfferToChamber/, 'Forge Host browser route materializes smoke offers into chamber state');
 assert.match(index, /kaminos\.forge-host\.smoke-offer\.v0/, 'Forge Host UI preserves smoke-offer schema identity');
 assert.match(index, /kaminos\.forge-host\.smoke-chamber\.v0/, 'Forge Host UI preserves smoke-chamber schema identity');
