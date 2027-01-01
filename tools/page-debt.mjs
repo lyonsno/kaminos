@@ -1,11 +1,11 @@
 #!/usr/bin/env node
-// Page debt: how much still depends on index.html being one file.
+// Page debt: how much still depends on the page being one script.
 //
 // Three counts, measured from source:
 //   - test files that read the page's text, split into those that extract
 //     code from it and run it and those that assert on its text;
-//   - lines in the page's inline module, the module script in its
-//     kaminos-legacy-page-module template;
+//   - lines in the page's module, the file legacy-page-remainder.mjs beside
+//     index.html;
 //   - distinct window names that module assigns.
 // Each is reported for the working tree with what the branch adds, which is
 // the difference from the branch's merge-base with main.
@@ -124,17 +124,24 @@ export function classifyPageTextTest(text) {
   return matches ? 'assert-on-text' : null;
 }
 
-// The page's application module: the module script inside the template with
-// this id, where it sits as text until src/scene-page-entry.mjs runs it.
+// The page's application module: a file at the repository root, beside the
+// page, which src/scene-page-entry.mjs starts.
+export const MODULE_FILE = 'legacy-page-remainder.mjs';
+// Before it was a file it was text in the page: the module script inside the
+// template with this id. A branch's merge-base with main can still be a tree
+// from then, and the branch that moved the module is compared with one.
 export const MODULE_TEMPLATE_ID = 'kaminos-legacy-page-module';
 
-// Finds that module. `lines` counts the lines strictly between the lines of
-// its opening and closing tags, and `body` is those lines. A page without the
-// template, or with no module script in it, gives { notFound: reason }: no
-// other script is taken for the module, however large. The reason is written
-// without angle brackets, since it is printed into a Markdown summary.
+const moduleTemplate = html => new RegExp(`<template\\b[^>]*\\sid\\s*=\\s*(["']?)${MODULE_TEMPLATE_ID}\\1[\\s>]`, 'i').exec(html);
+
+// Finds the module in a page that carries it. `lines` counts the lines
+// strictly between the lines of its opening and closing tags, and `body` is
+// those lines. A page without the template, or with no module script in it,
+// gives { notFound: reason }: no other script is taken for the module, however
+// large. The reason is written without angle brackets, since it is printed
+// into a Markdown summary.
 export function inlineModule(html) {
-  const template = new RegExp(`<template\\b[^>]*\\sid\\s*=\\s*(["']?)${MODULE_TEMPLATE_ID}\\1[\\s>]`, 'i').exec(html);
+  const template = moduleTemplate(html);
   if (!template) return { notFound: `${PAGE} has no template with id ${MODULE_TEMPLATE_ID}` };
   // Scripts in the template, in order, until its closing tag. A script's text
   // ends at its own closing tag, so a tag written inside it is skipped.
@@ -156,16 +163,37 @@ export function inlineModule(html) {
   return { notFound: `the template with id ${MODULE_TEMPLATE_ID} in ${PAGE} holds no module script` };
 }
 
+// Finds the page's module in one tree. `page` is the page's text and `module`
+// the module file's, each null when the tree does not have the file. Returns
+// { in, lines, body }: `in` is the file it was measured from, the module file,
+// or the page for a tree from before the module was a file. `lines` is the
+// file's lines, which is what the template held between its script tags, so
+// moving the text from one to the other changes no count. A tree with the
+// module in neither place, or in both, gives { notFound: reason }: the count
+// is never taken from somewhere else, and never from one of two.
+export function pageModule({ page, module = null }) {
+  if (page === null) return { notFound: `${PAGE} is not in the tree` };
+  if (module !== null) {
+    if (moduleTemplate(page)) return { notFound: `the tree has ${MODULE_FILE}, and ${PAGE} has a template with id ${MODULE_TEMPLATE_ID} as well: the page's module is in one or the other` };
+    const lines = module.split('\n');
+    if (lines.at(-1) === '') lines.pop();
+    return { in: MODULE_FILE, lines: lines.length, body: lines.join('\n') };
+  }
+  const inline = inlineModule(page);
+  return inline.notFound ? { notFound: `${MODULE_FILE} is not in the tree, and ${inline.notFound}` } : { in: PAGE, lines: inline.lines, body: inline.body };
+}
+
 // Names assigned as window.<name> = …, each once, sorted.
 export function assignedWindowNames(body) {
   return [...new Set([...body.matchAll(/\bwindow\.([A-Za-z_$][\w$]*)\s*=[^=]/g)].map(match => match[1]))].sort();
 }
 
-// The counts for one tree: `page` is the page's text (null when the tree has
-// none) and `tests` every file under tests/ as { path, text }. A tree whose
-// module was not found has null for the module's two counts, never zero, and
-// `moduleNotFound` with the reason.
-export function measurePageDebt({ page, tests }) {
+// The counts for one tree: `page` is the page's text and `module` the module
+// file's (each null when the tree has none), and `tests` every file under
+// tests/ as { path, text }. `moduleIn` is the file the module was measured
+// from. A tree whose module was not found has null for the module's two
+// counts, never zero, and `moduleNotFound` with the reason.
+export function measurePageDebt({ page, module = null, tests }) {
   const extractAndRun = [], assertOnText = [], readsPageItself = [];
   for (const file of tests) {
     if (!TEST_SOURCE.test(file.path) || NOT_COUNTED.has(file.path)) continue;
@@ -176,10 +204,10 @@ export function measurePageDebt({ page, tests }) {
     // as its own text shows, by opening the page's file itself.
     if (kind && !file.text.includes(HELPER_CALL)) readsPageItself.push(file.path);
   }
-  const module = page === null ? { notFound: `${PAGE} is not in the tree` } : inlineModule(page);
+  const found = pageModule({ page, module });
   const debt = { extractAndRun: extractAndRun.sort(), assertOnText: assertOnText.sort(), readsPageItself: readsPageItself.sort() };
-  return module.notFound ? { ...debt, moduleLines: null, windowNames: null, moduleNotFound: module.notFound }
-    : { ...debt, moduleLines: module.lines, windowNames: assignedWindowNames(module.body) };
+  return found.notFound ? { ...debt, moduleLines: null, windowNames: null, moduleNotFound: found.notFound }
+    : { ...debt, moduleIn: found.in, moduleLines: found.lines, windowNames: assignedWindowNames(found.body) };
 }
 
 const signed = n => (n < 0 ? `${n}` : `+${n}`);
@@ -218,9 +246,11 @@ function findings({ current, base }) {
   }
 
   if (current.moduleNotFound) {
-    say(`page debt: module not measured: ${current.moduleNotFound}; tools/page-debt.mjs looks for the page's module there and nowhere else, so its lines and window names are not counted; if the module has moved, the tool must be taught where it went`, true);
+    say(`page debt: module not measured: ${current.moduleNotFound}; tools/page-debt.mjs looks for the page's module in ${MODULE_FILE}, and in that template for a tree from before the module was a file, and nowhere else, so its lines and window names are not counted; if the module has moved, the tool must be taught where it went`, true);
   } else {
-    const lines = `page debt: ${PAGE}'s inline module is ${current.moduleLines} lines`, names = `page debt: the inline module assigns ${current.windowNames.length} distinct window names`;
+    // Each run says where it measured the module; the counts compare whichever place the merge-base had it.
+    const lines = `page debt: the page's module, ${current.moduleIn === PAGE ? `inline in ${PAGE}` : current.moduleIn}, is ${current.moduleLines} lines`;
+    const names = `page debt: the page's module assigns ${current.windowNames.length} distinct window names`;
     if (!was || was.moduleNotFound) { say(`${lines}; ${UNKNOWN}`); say(`${names}; ${UNKNOWN}`); }
     else {
       const dLines = current.moduleLines - was.moduleLines;
@@ -279,23 +309,26 @@ function walk(root, relative, out) {
   return out;
 }
 
-// The page and test sources as they are on disk, committed or not.
+// The page, its module and the test sources as they are on disk, committed or
+// not. A tree with no module file has null for it.
 function workingTree(root) {
   const page = fs.readFileSync(path.join(root, PAGE), 'utf8');
+  let module = null;
+  try { module = fs.readFileSync(path.join(root, MODULE_FILE), 'utf8'); } catch (error) { if (error.code !== 'ENOENT') throw error; }
   const names = walk(root, 'tests', []);
   const tests = [];
   for (const name of names) {
     // A name that cannot be read (a dangling link) is not a test source.
     try { tests.push({ path: name, text: fs.readFileSync(path.join(root, name), 'utf8') }); } catch {}
   }
-  return { page, tests };
+  return { page, module, tests };
 }
 
 // The same files as one commit has them, read in a single git process.
 function committedTree(root, sha) {
   const listed = git(root, ['ls-tree', '-r', '-z', '--name-only', sha, '--', 'tests']);
   if (!listed.ok) throw new Error(`the tests at ${sha.slice(0, 8)} could not be listed: ${listed.why}`);
-  const names = [PAGE, ...listed.stdout.toString('utf8').split('\0').filter(name => TEST_SOURCE.test(name))];
+  const names = [PAGE, MODULE_FILE, ...listed.stdout.toString('utf8').split('\0').filter(name => TEST_SOURCE.test(name))];
   const batch = git(root, ['cat-file', '--batch'], names.map(name => `${sha}:${name}\n`).join(''));
   if (!batch.ok) throw new Error(`the files at ${sha.slice(0, 8)} could not be read: ${batch.why}`);
   const texts = [];
@@ -306,15 +339,16 @@ function committedTree(root, sha) {
     at = end + 1;
     const blob = /^[0-9a-f]+ blob (\d+)$/.exec(header);
     if (!blob) {
-      // A tree without the page is measured as having none; any other file
-      // git listed and cannot return is a reason not to trust the count.
-      if (name === PAGE && / missing$/.test(header)) { texts.push(null); continue; }
+      // A tree without the page, or without the module file, is measured as
+      // having none; any other file git listed and cannot return is a reason
+      // not to trust the count.
+      if ((name === PAGE || name === MODULE_FILE) && / missing$/.test(header)) { texts.push(null); continue; }
       throw new Error(`${name} at ${sha.slice(0, 8)} could not be read: ${header}`);
     }
     texts.push(batch.stdout.subarray(at, at + Number(blob[1])).toString('utf8'));
     at += Number(blob[1]) + 1;
   }
-  return { page: texts[0], tests: names.slice(1).map((name, i) => ({ path: name, text: texts[i + 1] })) };
+  return { page: texts[0], module: texts[1], tests: names.slice(2).map((name, i) => ({ path: name, text: texts[i + 2] })) };
 }
 
 // Measures the checkout and its merge-base with main. Returns { current,

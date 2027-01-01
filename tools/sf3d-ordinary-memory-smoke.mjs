@@ -95,7 +95,7 @@ export async function runOrdinaryMemorySmoke(args) {
     r.sourceHead = {status: head.status, authority: head.headers.get('x-sf3d-memory-authority'), bodyBytes: (await head.arrayBuffer()).byteLength};
     if (r.sourceHead.status !== 503 || r.sourceHead.authority !== 'circuit-breaker-only' || r.sourceHead.bodyBytes !== 0) throw Error('actual static weight HEAD was not held');
     r.servedHashes = {};
-    for (const file of ['index.html', 'serve.py', 'src/volume-core.js', 'src/sf3d-live-flame-inject.mjs', 'src/sf3d-host-device.mjs', 'lib/sf3d/sf3d-producer.js']) {
+    for (const file of ['index.html', 'legacy-page-remainder.mjs', 'serve.py', 'src/volume-core.js', 'src/sf3d-live-flame-inject.mjs', 'src/sf3d-host-device.mjs', 'lib/sf3d/sf3d-producer.js']) {
       const response = await fetch(origin+'/'+file, {cache: 'no-store'});
       const bytes = Buffer.from(await response.arrayBuffer());
       r.servedHashes[file] = {sha256: hash(bytes), expected: hash(fs.readFileSync(path.join(repoRoot, file))), status: response.status};

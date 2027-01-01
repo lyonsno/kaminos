@@ -15,7 +15,7 @@ const root=process.cwd(),report={status:'failed',phase:'setup',root,errors:[],ar
 let server,browser,page;
 const save=()=>fs.writeFile(path.join(out,'report.json'),JSON.stringify(report,null,2));
 let sourceFiles;
-const discoverSources=()=>execFileSync('git',['ls-files','-co','--exclude-standard'],{encoding:'utf8'}).trim().split('\n').filter(f=>/^(volume-|experiments\/material-hierarchy|tools\/(witness-process|automatic-coverage|live-domain|domain-remap)|index.html|scene-edit-session)/.test(f));
+const discoverSources=()=>execFileSync('git',['ls-files','-co','--exclude-standard'],{encoding:'utf8'}).trim().split('\n').filter(f=>/^(volume-|experiments\/material-hierarchy|tools\/(witness-process|automatic-coverage|live-domain|domain-remap)|index.html|legacy-page-remainder\.mjs|scene-edit-session)/.test(f));
 const hashes=async()=>Object.fromEntries(await Promise.all(sourceFiles.map(async f=>[f,createHash('sha256').update(await fs.readFile(path.join(root,f))).digest('hex')])));
 try{
  assert.ok(Number.isInteger(materialWidth)&&materialWidth>=16&&materialWidth%16===0,'Material width must be a multiple of sixteen');

@@ -10,6 +10,7 @@ import * as esbuild from 'esbuild';
 import {
   DEFAULT_MODULE_PATH, HELPER_TEXT, LOADER_BEFORE, MoveRefusal, PortRefusal, joinLines, loaderAfter, movePage, parseZeroContextDiff, portPageChange, splitLines, verifyRewrite,
 } from '../tools/page-module-move-core.mjs';
+import { readPageSource } from './helpers/page-source.mjs';
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const MODULE = 'src/scene-legacy-page-module.mjs';
@@ -75,6 +76,17 @@ test('a module file at the repository root is the page text verbatim, with no he
   assert.deepEqual(Object.keys(moved.files).sort(), ['index.html', 'legacy-page-remainder.mjs', LOADER].sort());
   assert.equal(moved.files[LOADER], loaderAfter('../legacy-page-remainder.mjs'));
   assert.equal((await verifyRewrite({ bodyLines: moved.bodyLines, modulePath: 'legacy-page-remainder.mjs', esbuild })).verified, 'verbatim');
+});
+
+test('the moved files, read back through the tests\' page-source helper, are the page as it was', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'kaminos-page-move-readback-'));
+  try {
+    for (const text of [page(), page(["import 'three';", 'const caf\u00e9 = \'\u706b\';']), page(BODY, ['<!doctype html>'], SUFFIX.slice(0, 4))]) {
+      const moved = move(text, { modulePath: DEFAULT_MODULE_PATH });
+      for (const name of ['index.html', DEFAULT_MODULE_PATH]) writeFileSync(join(dir, name), moved.files[name]);
+      assert.equal(readPageSource({ root: dir }), text);
+    }
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
 test('a page from before the loader keeps one script tag where its inline module was', () => {

@@ -1,7 +1,10 @@
 #!/usr/bin/env node
 // Static check for the authoring page: every identifier that an inline script
-// or an inline event-handler attribute of index.html reads or writes must be
-// declared where the browser would find it. A function deleted while a call to
+// or an inline event-handler attribute of index.html reads or writes, and every
+// one the page's module file reads or writes, must be declared where the
+// browser would find it. The module file is legacy-page-remainder.mjs, beside
+// index.html: the page's loader script starts it, so it is one more module
+// script of the page, with its own top-level scope. A function deleted while a call to
 // it stays behind is a ReferenceError the page only raises when that code runs;
 // this finds it from the source.
 //
@@ -16,7 +19,8 @@
 //
 // Not modelled: `with`, direct `eval`, the `with(element)` part of handler
 // scope (an element property read bare inside an onclick is reported), and
-// external scripts (`src=`), which are listed but not read.
+// external scripts (`src=`), which are listed but not read. Module files are
+// read only when named: what they import is not followed.
 //
 // Parsing uses the acorn that ships inside Node (process.versions.acorn), which
 // is reachable only with --expose-internals; the command line re-executes
@@ -24,7 +28,11 @@
 // under it. KAMINOS_UNRESOLVED_ACORN_MODULE replaces the module path, so the
 // parser-unavailable path can be exercised.
 //
-//   node tools/index-html-unresolved-names.mjs [--json] [--allow a,b] [index.html]
+//   node tools/index-html-unresolved-names.mjs [--json] [--allow a,b] [--module file]... [index.html]
+//
+// With no page named it reads this checkout's index.html and the module file
+// beside it. With a page named it reads that page and the module files named
+// with --module, and no others. A finding in a module file carries that file.
 //
 // Exit 0 when nothing is unresolved, 1 when something is (or a script does not
 // parse), 2 for a usage error, 3 when the parser is unavailable (the reason is
@@ -38,6 +46,8 @@ import { fileURLToPath } from 'node:url';
 
 export const SCHEMA = 'kaminos.index-html-unresolved-names.v1';
 export const ACORN_INTERNAL_PATH = 'internal/deps/acorn/acorn/dist/acorn';
+/** The module file this checkout's page starts, beside index.html. */
+export const PAGE_MODULE = 'legacy-page-remainder.mjs';
 export const EXIT_PARSER_UNAVAILABLE = 3;
 const acornModulePath = () => process.env.KAMINOS_UNRESOLVED_ACORN_MODULE || ACORN_INTERNAL_PATH;
 
@@ -440,7 +450,10 @@ function lineTable(text) {
   };
 }
 
-export function analyzeHtml(html, { acorn = loadAcorn(), file = 'index.html', allow = [] } = {}) {
+// `modules` are the module files the page starts, each { file, text }: every
+// one is analysed as a module script of the page, and its findings carry its
+// own file, line and column.
+export function analyzeHtml(html, { acorn = loadAcorn(), file = 'index.html', allow = [], modules = [] } = {}) {
   const started = performance.now();
   const { scripts, handlers, elementIds } = scanHtml(html);
   const at = lineTable(html);
@@ -473,6 +486,28 @@ export function analyzeHtml(html, { acorn = loadAcorn(), file = 'index.html', al
     const context = { label: scope.context, base: script.start, approximate: false };
     for (const statement of program.body) analyzer.visit(statement, scope);
     for (const s of analyzer.scopes) if (!s.context && s.kind !== 'global' && s.kind !== 'script') { s.context = context.label; s.base = context.base; }
+    summary.declarations = [...scope.names.keys()].length;
+  }
+
+  const moduleFiles = [];
+  for (const module of modules) {
+    const inModule = lineTable(module.text);
+    const lines = module.text.split('\n');
+    if (lines.at(-1) === '') lines.pop();
+    const summary = { file: module.file, kind: 'module', lines: lines.length, chars: module.text.length };
+    moduleFiles.push(summary);
+    const label = `module file ${path.basename(module.file)}`;
+    let program;
+    try {
+      program = acorn.parse(module.text, { ecmaVersion: 'latest', sourceType: 'module', allowHashBang: false });
+    } catch (error) {
+      parseErrors.push({ context: label, message: error.message, file: module.file, ...inModule(typeof error.pos === 'number' ? error.pos : 0) });
+      continue;
+    }
+    const scope = analyzer.scope('module', classicTop, { sloppy: false });
+    Object.assign(scope, { context: label, base: 0, file: module.file, at: inModule });
+    for (const statement of program.body) analyzer.visit(statement, scope);
+    for (const s of analyzer.scopes) if (!s.context && s.kind !== 'global' && s.kind !== 'script') Object.assign(s, { context: label, base: 0, file: module.file, at: inModule });
     summary.declarations = [...scope.names.keys()].length;
   }
 
@@ -509,19 +544,21 @@ export function analyzeHtml(html, { acorn = loadAcorn(), file = 'index.html', al
       while (s) { if (s.names.has(ref.name)) { found = true; break; } s = s.parent; }
       if (found) continue;
       const offset = (scope.base ?? 0) + ref.node.start;
-      const entry = { name: ref.name, ...at(offset), offset, context: scope.context || 'unknown', write: ref.write, ...(scope.approximate ? { approximate: true } : {}) };
+      const entry = { name: ref.name, ...(scope.file ? { file: scope.file } : {}), ...(scope.at ?? at)(offset), offset, context: scope.context || 'unknown', write: ref.write, ...(scope.approximate ? { approximate: true } : {}) };
       if (elementIds.has(ref.name)) namedAccess.push(entry); else unresolved.push(entry);
     }
   }
-  unresolved.sort((a, b) => a.offset - b.offset);
-  namedAccess.sort((a, b) => a.offset - b.offset);
+  // The page's findings in document order, then each module file's in its own.
+  const order = list => { const place = new Map(modules.map((module, index) => [module.file, index + 1])); return list.sort((a, b) => (place.get(a.file) ?? 0) - (place.get(b.file) ?? 0) || a.offset - b.offset); };
+  order(unresolved);
+  order(namedAccess);
   const counts = {};
   for (const u of unresolved) counts[u.name] = (counts[u.name] || 0) + 1;
 
   return {
     schema: SCHEMA, file, ok: unresolved.length === 0 && parseErrors.length === 0,
     acorn: acorn.version, durationMs: Math.round(performance.now() - started),
-    scripts: chunks, handlers: handlerSummary,
+    scripts: chunks, modules: moduleFiles, handlers: handlerSummary,
     windowAssignments: [...analyzer.windowAssignments.keys()].sort(),
     elementIds: elementIds.size, allowed: [...allow],
     unresolvedNames: counts, unresolved, namedAccess, parseErrors,
@@ -530,7 +567,7 @@ export function analyzeHtml(html, { acorn = loadAcorn(), file = 'index.html', al
 
 export function formatReport(report) {
   const lines = [];
-  const where = e => `${report.file}:${e.line}:${e.column}${e.approximate ? ' (approximate)' : ''}`;
+  const where = e => `${e.file ?? report.file}:${e.line}:${e.column}${e.approximate ? ' (approximate)' : ''}`;
   for (const error of report.parseErrors) lines.push(`parse error in ${error.context} at ${where(error)}: ${error.message}`);
   const byName = new Map();
   for (const u of report.unresolved) { if (!byName.has(u.name)) byName.set(u.name, []); byName.get(u.name).push(u); }
@@ -539,17 +576,19 @@ export function formatReport(report) {
     for (const u of uses) lines.push(`  ${where(u)}  ${u.write ? 'write' : 'read'} in ${u.context}`);
   }
   for (const n of report.namedAccess) lines.push(`named access: ${n.name} at ${where(n)} resolves only through an element id (${n.context})`);
-  const scripts = report.scripts.map(s => `${s.kind}${s.src ? ` src=${s.src}` : ''} (lines ${s.startLine}-${s.endLine}${s.declarations !== undefined ? `, ${s.declarations} top-level names` : ''})`);
+  const scripts = [...report.scripts.map(s => `${s.kind}${s.src ? ` src=${s.src}` : ''} (lines ${s.startLine}-${s.endLine}${s.declarations !== undefined ? `, ${s.declarations} top-level names` : ''})`),
+    ...(report.modules ?? []).map(m => `module file ${m.file} (${m.lines} lines${m.declarations !== undefined ? `, ${m.declarations} top-level names` : ''})`)];
   lines.push(`${report.ok ? 'OK' : 'FAILED'}  ${report.unresolved.length} unresolved, ${report.parseErrors.length} parse errors, ${report.namedAccess.length} named-access; scripts: ${scripts.join('; ')}; handlers: ${report.handlers.count}; window assignments: ${report.windowAssignments.length}; acorn ${report.acorn}; ${report.durationMs} ms`);
   return lines.join('\n');
 }
 
 export function parseArgs(argv) {
-  const args = { json: false, allow: [], file: null };
+  const args = { json: false, allow: [], modules: [], file: null };
   for (let i = 0; i < argv.length; i += 1) {
     const flag = argv[i];
     if (flag === '--json') args.json = true;
     else if (flag === '--allow') { if (i + 1 >= argv.length) throw new Error('--allow requires a value'); args.allow.push(...argv[++i].split(',').filter(Boolean)); }
+    else if (flag === '--module') { if (i + 1 >= argv.length) throw new Error('--module requires a file'); args.modules.push(argv[++i]); }
     else if (flag.startsWith('--')) throw new Error(`unknown argument ${flag}`);
     else if (args.file) throw new Error(`one file at a time, got ${args.file} and ${flag}`);
     else args.file = flag;
@@ -573,10 +612,17 @@ if (invokedAsMain) {
   }
   let args;
   try { args = parseArgs(process.argv.slice(2)); } catch (error) { console.error(error.message); process.exit(2); }
-  const file = path.resolve(args.file || path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'index.html'));
-  let html;
-  try { html = fs.readFileSync(file, 'utf8'); } catch (error) { console.error(error.message); process.exit(2); }
-  const report = analyzeHtml(html, { acorn, file: path.relative(process.cwd(), file) || file, allow: args.allow });
+  const checkout = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
+  const file = path.resolve(args.file || path.join(checkout, 'index.html'));
+  // This checkout's page comes with the module it starts; a page that is named comes with the modules named.
+  const moduleFiles = (args.file || args.modules.length ? args.modules : [path.join(checkout, PAGE_MODULE)]).map(module => path.resolve(module));
+  const shown = name => path.relative(process.cwd(), name) || name;
+  let html, modules;
+  try {
+    html = fs.readFileSync(file, 'utf8');
+    modules = moduleFiles.map(module => ({ file: shown(module), text: fs.readFileSync(module, 'utf8') }));
+  } catch (error) { console.error(error.message); process.exit(2); }
+  const report = analyzeHtml(html, { acorn, file: shown(file), allow: args.allow, modules });
   console.log(args.json ? JSON.stringify(report, null, 2) : formatReport(report));
   process.exit(report.ok ? 0 : 1);
 }

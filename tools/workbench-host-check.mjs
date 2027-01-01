@@ -6,7 +6,8 @@
 // 1. Composition: every src/workbench-host/**/*.host.mjs loads and composes
 //    into one host, with no member provided twice, undeclared or missing.
 // 2. Page bindings: every binding a capability file names in `needs` or
-//    `writes` is declared at the top level of the page module, the ones it
+//    `writes` is declared at the top level of the page module (the file
+//    legacy-page-remainder.mjs, beside index.html), the ones it
 //    writes can be assigned, and the page's own binder, run as written,
 //    reaches each of them.
 // 3. Uses: every use of the host in experiments/, src/ and tests/fixtures/
@@ -76,16 +77,13 @@ export async function composeFromCheckout(root){
   return {host,contributions,members:workbenchHostMembers(host)};
 }
 
-/** The text of the page's inline module, where capability modules' page bindings live. */
-export function readPageModule(root,{page='index.html'}={}){
-  const html=fs.readFileSync(path.join(root,page),'utf8');
-  const template=html.indexOf('<template id="kaminos-legacy-page-module">');
-  if(template<0)throw Error(`${page}: the page module template was not found`);
-  const script=html.indexOf('<script',template),templateEnd=html.indexOf('</template>',template);
-  if(script<0||(templateEnd>=0&&script>templateEnd))throw Error(`${page}: the page module script was not found`);
-  const open=html.indexOf('>',script)+1,close=html.indexOf('</script>',open);
-  if(open<=0||close<0)throw Error(`${page}: the page module script was not found`);
-  return html.slice(open,close);
+/** The page module: the file beside index.html that the page starts, where capability modules' page bindings live. */
+export const PAGE_MODULE='legacy-page-remainder.mjs';
+
+/** The text of the page module. It is read from its file and nowhere else: no script in index.html stands in for it. */
+export function readPageModule(root,{module=PAGE_MODULE}={}){
+  try{return fs.readFileSync(path.join(root,module),'utf8');}
+  catch(error){if(error.code==='ENOENT')throw Error(`${module}: the page module file was not found`);throw error;}
 }
 
 /** The source of the page's binder, or null when the page module has none at its top level. */
@@ -414,15 +412,15 @@ export function warningsFor(report){
   const lines=[],say=(what,remedy)=>lines.push(oneLine(`Workbench host: ${what}. Remedy: ${remedy}`));
   const {composition,bindings,uses}=report;
   if(!composition.ok)say(`the capability files in ${HOST_DIRECTORY} do not compose: ${composition.error}`,'correct the file the message names. Until then the page cannot build its host and experiments do not open.');
-  if(bindings.error)say(`the page bindings could not be checked: ${bindings.error}`,'restore the page module in index.html, or bring tools/workbench-host-check.mjs up to date if the page module has moved.');
+  if(bindings.error)say(`the page bindings could not be checked: ${bindings.error}`,`restore ${PAGE_MODULE}, the page module, or bring tools/workbench-host-check.mjs up to date if the page module has moved.`);
   for(const problem of bindings.problems??[]){
     const files=listed(problem.sources??[]),{name}=problem;
     if(problem.kind==='undeclared')say(`${files} names the page binding ${name}, which the page module does not declare at its top level`,`name a binding the page module declares at its top level, or import what the capability uses from src/ instead of reaching into the page (${DOCS}).`);
     else if(problem.kind==='unwritable'&&problem.provider==='browser')say(`${files} lists ${name} in writes, but the browser provides ${name} and it cannot be assigned`,`take ${name} out of writes and set a property on it instead.`);
     else if(problem.kind==='unwritable')say(`${files} lists ${name} in writes, but the page declares it as a constant or an import`,`take ${name} out of writes and change what it holds through its own methods, or declare it with let in the page.`);
-    else if(problem.kind==='shadowed')say(`${files} names the page binding ${name}, which the page's ${PAGE_BINDER} cannot reach (${problem.reason})`,`rename what ${PAGE_BINDER} declares for itself in index.html so that it cannot match a page binding.`);
-    else if(problem.kind==='binder')say(`index.html has no ${PAGE_BINDER} function at the top level of the page module, so capability files cannot reach page bindings`,`restore the function beside installOwnerWorkbenchEntry, or bring tools/workbench-host-check.mjs up to date if the bridge to the page has gone.`);
-    else say(`the page module could not be read as a module: ${problem.message}`,'correct the page module in index.html.');
+    else if(problem.kind==='shadowed')say(`${files} names the page binding ${name}, which the page's ${PAGE_BINDER} cannot reach (${problem.reason})`,`rename what ${PAGE_BINDER} declares for itself in ${PAGE_MODULE} so that it cannot match a page binding.`);
+    else if(problem.kind==='binder')say(`${PAGE_MODULE} has no ${PAGE_BINDER} function at its top level, so capability files cannot reach page bindings`,`restore the function beside installOwnerWorkbenchEntry, or bring tools/workbench-host-check.mjs up to date if the bridge to the page has gone.`);
+    else say(`the page module could not be read as a module: ${problem.message}`,`correct ${PAGE_MODULE}.`);
   }
   for(const use of uses.unresolved??[])say(`${use.file}:${use.line} uses ${use.chain}: ${use.reason}`,`use a member that a file in ${HOST_DIRECTORY} provides, or add a capability file that provides it (${DOCS}). If this is not the Workbench host, give the variable another name.`);
   for(const entry of uses.unparsed??[])say(`${entry.file} could not be parsed, so its uses of the host are not checked: ${entry.error}`,'correct the syntax, or bring the parser in tools/workbench-host-check.mjs up to date if the syntax is newer than it knows.');

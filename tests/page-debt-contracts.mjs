@@ -3,7 +3,7 @@
 // counts, measured from source by tools/page-debt.mjs:
 //   - test files that read the page's text, split into those that extract
 //     code from it and run it and those that assert on its text;
-//   - lines in the page's inline module;
+//   - lines in the page's module, the file legacy-page-remainder.mjs;
 //   - distinct window names that module assigns.
 //
 // Every run writes one line per count to this test's log,
@@ -28,7 +28,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { classifyPageTextTest, inlineModule, assignedWindowNames, measurePageDebt, pageDebtLines, pageDebtReport } from '../tools/page-debt.mjs';
+import { MODULE_FILE, classifyPageTextTest, inlineModule, pageModule, assignedWindowNames, measurePageDebt, pageDebtLines, pageDebtReport } from '../tools/page-debt.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const tool = path.join(root, 'tools', 'page-debt.mjs');
@@ -41,15 +41,25 @@ const [EXTRACT, PIN, PY_PIN, BROWSER, MENTION, COPY, ELSEWHERE, HELPER_PIN, HELP
     'writes-its-own-page.mjs', 'reads-another-page.mjs', 'names-the-page-for-a-tool.mjs',
     'assert-from-the-root.mjs', 'assert-through-a-name.mjs', 'assert-through-a-reader.mjs', 'extract-in-a-child-script.mjs'].map(sample));
 
-// A page shaped like the real one: the application module as text in a
-// template, a one-line script that loads it, and whatever follows.
+// The page as it was before its module was a file: the application module as
+// text in a template, a one-line script that loads it, and whatever follows.
+// A branch's merge-base with main can still be a tree like this.
 const TEMPLATE = moduleLines => ['<template id="kaminos-legacy-page-module">', '<script type="module">', ...moduleLines, '</script>', '</template>'];
 const page = (moduleLines, { template = TEMPLATE(moduleLines), after = [] } = {}) => ['<!doctype html><html><head><style>body { margin: 0; }</style></head><body>',
   ...template, '<script type="module">window.kaminosLoader = 1;</script>', ...after, '</body></html>', ''].join('\n');
+// A tree shaped like the real one: the page with its loader and no template,
+// and the application module in its file beside it.
+const moved = ({ after = [] } = {}) => page([], { template: [], after });
+const moduleFile = moduleLines => `${moduleLines.join('\n')}\n`;
 // A classic script longer than the fixture module, as the real page has after
 // its loader.
 const CLASSIC = ['<script>', ...Array.from({ length: 9 }, (_, i) => `window.kaminosClassic${i} = ${i};`), '</script>'];
 const NO_TEMPLATE = 'index.html has no template with id kaminos-legacy-page-module';
+const NO_MODULE = `legacy-page-remainder.mjs is not in the tree, and ${NO_TEMPLATE}`;
+const BOTH = 'the tree has legacy-page-remainder.mjs, and index.html has a template with id kaminos-legacy-page-module as well: the page\'s module is in one or the other';
+const NOT_MEASURED = reason => `page debt: module not measured: ${reason}; tools/page-debt.mjs looks for the page's module in legacy-page-remainder.mjs, and in that template for a tree from before the module was a file, and nowhere else, so its lines and window names are not counted; if the module has moved, the tool must be taught where it went`;
+const LINES = n => `page debt: the page's module, legacy-page-remainder.mjs, is ${n} lines`;
+const NAMES = n => `page debt: the page's module assigns ${n} distinct window names`;
 const MODULE = ['import { a } from "./src/a.mjs";', 'window.kaminosThing = a;', 'window.kaminosThing = null;',
   'window.kaminosOther = window.kaminosOther || {};', 'if (window.kaminosFlag === 1 || window.kaminosFlag == 2) a();', 'window.kaminosList.push(1);'];
 const TESTS = [{ path: 'tests/extract.mjs', text: EXTRACT }, { path: 'tests/pin.mjs', text: PIN }, { path: 'tests/helpers/pin.py', text: PY_PIN },
@@ -60,7 +70,8 @@ const BASE = 'abc1234d00000000000000000000000000000000';
 // would make the census count this file as one more reader of the page.
 const HELPER_CALL = `${'readPage'}${'Source'}()`;
 const itself = (...files) => `${files.join(', ')} ${files.length === 1 ? 'reads index.html itself' : 'read index.html themselves'}: get the page's text from ${HELPER_CALL} in tests/helpers/page-source.mjs`;
-const baseline = () => measurePageDebt({ page: page(MODULE), tests: TESTS });
+const measure = (moduleLines, tests = TESTS) => measurePageDebt({ page: moved(), module: moduleFile(moduleLines), tests });
+const baseline = () => measure(MODULE);
 
 test('the census sorts a test file by what it does with the page text, as the plan\'s instrument does', () => {
   assert.equal(classifyPageTextTest(EXTRACT), 'extract-and-run');
@@ -82,10 +93,10 @@ test('a test that gets the page\'s text from the tests\' helper is counted as th
   // not a pin, as copying the file is not.
   assert.equal(classifyPageTextTest(HELPER_COPY), null);
   // Moving a test from its own read to the helper changes no count and no line.
-  const moved = measurePageDebt({ page: page(MODULE), tests: TESTS.map(file => (file.text === PIN ? { ...file, text: HELPER_PIN } : file.text === EXTRACT ? { ...file, text: HELPER_EXTRACT } : file)) });
-  assert.deepEqual(moved.extractAndRun, baseline().extractAndRun);
-  assert.deepEqual(moved.assertOnText, baseline().assertOnText);
-  assert.equal(pageDebtLines({ current: moved, base: { sha: BASE, debt: baseline() } })[0],
+  const throughHelper = measure(MODULE, TESTS.map(file => (file.text === PIN ? { ...file, text: HELPER_PIN } : file.text === EXTRACT ? { ...file, text: HELPER_EXTRACT } : file)));
+  assert.deepEqual(throughHelper.extractAndRun, baseline().extractAndRun);
+  assert.deepEqual(throughHelper.assertOnText, baseline().assertOnText);
+  assert.equal(pageDebtLines({ current: throughHelper, base: { sha: BASE, debt: baseline() } })[0],
     'page debt: 3 test files read index.html text (1 extract and run code, 2 assert on text); this branch adds 0');
 });
 
@@ -106,13 +117,13 @@ test('a test is counted only when it reads the repository\'s page: one that writ
   // A lane that adds tests of the first three kinds adds nothing to the count
   // and is warned of nothing.
   const lane = [{ path: 'tests/builder-integration.mjs', text: OWN_PAGE }, { path: 'tests/atlas.mjs', text: OTHER_PAGE }, { path: 'tests/controls.mjs', text: FOR_A_TOOL }];
-  const current = measurePageDebt({ page: page(MODULE), tests: [...TESTS, ...lane] });
+  const current = measure(MODULE, [...TESTS, ...lane]);
   assert.deepEqual(current, baseline());
   assert.equal(pageDebtLines({ current, base: { sha: BASE, debt: baseline() } })[0],
     'page debt: 3 test files read index.html text (1 extract and run code, 2 assert on text); this branch adds 0');
   // One that reads the page in any of the other ways is one more, and is named.
   const readers = [{ path: 'tests/child.mjs', text: CHILD_SCRIPT }, { path: 'tests/name.mjs', text: THROUGH_NAME }, { path: 'tests/reader.mjs', text: THROUGH_READER }, { path: 'tests/rooted.mjs', text: FROM_ROOT }];
-  const more = measurePageDebt({ page: page(MODULE), tests: [...TESTS, ...readers] });
+  const more = measure(MODULE, [...TESTS, ...readers]);
   assert.deepEqual(more.extractAndRun, ['tests/child.mjs', 'tests/extract.mjs']);
   assert.deepEqual(more.assertOnText, ['tests/helpers/pin.py', 'tests/name.mjs', 'tests/pin.mjs', 'tests/reader.mjs', 'tests/rooted.mjs']);
 });
@@ -122,18 +133,33 @@ test('the helper and its own test are not counted, whatever their text; the same
   // by their text alone they would be counted as pins.
   assert.equal(classifyPageTextTest(PIN), 'assert-on-text');
   const own = [{ path: 'tests/helpers/page-source.mjs', text: PIN }, { path: 'tests/page-source.mjs', text: HELPER_PIN }];
-  const current = measurePageDebt({ page: page(MODULE), tests: [...TESTS, ...own] });
+  const current = measure(MODULE, [...TESTS, ...own]);
   assert.deepEqual(current.assertOnText, baseline().assertOnText);
   assert.deepEqual(current.extractAndRun, baseline().extractAndRun);
   assert.equal(pageDebtLines({ current, base: { sha: BASE, debt: baseline() } })[0],
     'page debt: 3 test files read index.html text (1 extract and run code, 2 assert on text); this branch adds 0');
   const elsewhere = [{ path: 'tests/other/page-source.mjs', text: PIN }, { path: 'tests/helpers/page-source-more.mjs', text: HELPER_PIN }, { path: 'tests/page-source-more.mjs', text: HELPER_EXTRACT }];
-  const counted = measurePageDebt({ page: page(MODULE), tests: [...TESTS, ...elsewhere] });
+  const counted = measure(MODULE, [...TESTS, ...elsewhere]);
   assert.deepEqual(counted.assertOnText, ['tests/helpers/page-source-more.mjs', 'tests/helpers/pin.py', 'tests/other/page-source.mjs', 'tests/pin.mjs']);
   assert.deepEqual(counted.extractAndRun, ['tests/extract.mjs', 'tests/page-source-more.mjs']);
 });
 
-test('the module is the module script in the page\'s module template; its lines and the window names it assigns are counted from it alone', () => {
+test('the module is the file beside the page; its lines and the window names it assigns are counted from it alone', () => {
+  const module = pageModule({ page: moved({ after: CLASSIC }), module: moduleFile(MODULE) });
+  assert.deepEqual(module, { in: MODULE_FILE, lines: 6, body: MODULE.join('\n') });
+  assert.equal(MODULE_FILE, 'legacy-page-remainder.mjs');
+  // Assignments only: comparisons and reads are not names the module adds,
+  // and no script in the page is part of it.
+  assert.deepEqual(assignedWindowNames(module.body), ['kaminosOther', 'kaminosThing']);
+  // The file's last newline ends its last line; it is not one more line. A
+  // last line with no newline is still a line, and a blank last line is one.
+  assert.equal(pageModule({ page: moved(), module: MODULE.join('\n') }).lines, 6);
+  assert.equal(pageModule({ page: moved(), module: `${moduleFile(MODULE)}\n` }).lines, 7);
+  // A tree from before the module was a file gives the same module, from the template.
+  assert.deepEqual(pageModule({ page: page(MODULE, { after: CLASSIC }), module: null }), { in: 'index.html', lines: 6, body: MODULE.join('\n') });
+});
+
+test('before it was a file the module was the module script in the page\'s module template, found by the template and not by size', () => {
   const module = inlineModule(page(MODULE));
   assert.equal(module.lines, 6);
   assert.equal(module.body, MODULE.join('\n'));
@@ -148,9 +174,17 @@ test('the module is the module script in the page\'s module template; its lines 
   assert.equal(inlineModule(page(quoting, { after: CLASSIC })).body, quoting.join('\n'));
 });
 
-// Once the module moves to its own file the page keeps its loader and a
-// classic script. Neither is the module, and the meter says it found none.
-test('a page without the module template, or with no module script in it, has no module: no other script is taken for it', () => {
+// The page keeps its loader and a classic script. Neither is the module, and
+// with no module file the meter says it found none.
+test('a tree with no module file and no module in a template has no module: no other script is taken for it, and two modules are not one', () => {
+  assert.deepEqual(pageModule({ page: moved({ after: CLASSIC }), module: null }), { notFound: NO_MODULE });
+  assert.deepEqual(pageModule({ page: '<p>no script here</p>', module: null }), { notFound: NO_MODULE });
+  const shell = page([], { template: ['<template id="kaminos-legacy-page-module">', '<script>window.kaminosNotAModule = 1;</script>', '</template>'] });
+  assert.deepEqual(pageModule({ page: shell, module: null }), { notFound: 'legacy-page-remainder.mjs is not in the tree, and the template with id kaminos-legacy-page-module in index.html holds no module script' });
+  // A module file beside a page that still has the template, filled or not.
+  assert.deepEqual(pageModule({ page: page(MODULE), module: moduleFile(MODULE) }), { notFound: BOTH });
+  assert.deepEqual(pageModule({ page: shell, module: moduleFile(MODULE) }), { notFound: BOTH });
+  assert.deepEqual(pageModule({ page: null, module: moduleFile(MODULE) }), { notFound: 'index.html is not in the tree' });
   assert.deepEqual(inlineModule(page([], { template: [], after: CLASSIC })), { notFound: NO_TEMPLATE });
   assert.deepEqual(inlineModule('<p>no script here</p>'), { notFound: NO_TEMPLATE });
   const emptied = ['<template id="kaminos-legacy-page-module">', '<script>window.kaminosNotAModule = 1;</script>', '</template>'];
@@ -160,21 +194,22 @@ test('a page without the module template, or with no module script in it, has no
 
 test('the three counts come from the page and every test source file under tests/', () => {
   const ITSELF = ['tests/extract.mjs', 'tests/helpers/pin.py', 'tests/pin.mjs'];
-  assert.deepEqual(baseline(), { extractAndRun: ['tests/extract.mjs'], assertOnText: ['tests/helpers/pin.py', 'tests/pin.mjs'], readsPageItself: ITSELF, moduleLines: 6, windowNames: ['kaminosOther', 'kaminosThing'] });
-  // A tree with no page, or a page with no module, has no module counts: null,
-  // never zero, with the reason.
+  assert.deepEqual(baseline(), { extractAndRun: ['tests/extract.mjs'], assertOnText: ['tests/helpers/pin.py', 'tests/pin.mjs'], readsPageItself: ITSELF, moduleIn: MODULE_FILE, moduleLines: 6, windowNames: ['kaminosOther', 'kaminosThing'] });
+  // A tree with no page, or with no module, has no module counts: null, never
+  // zero, with the reason. An empty module file is a module of no lines.
   assert.deepEqual(measurePageDebt({ page: null, tests: [] }), { extractAndRun: [], assertOnText: [], readsPageItself: [], moduleLines: null, windowNames: null, moduleNotFound: 'index.html is not in the tree' });
-  assert.deepEqual(measurePageDebt({ page: page([], { template: [], after: CLASSIC }), tests: TESTS }),
-    { extractAndRun: ['tests/extract.mjs'], assertOnText: ['tests/helpers/pin.py', 'tests/pin.mjs'], readsPageItself: ITSELF, moduleLines: null, windowNames: null, moduleNotFound: NO_TEMPLATE });
+  assert.deepEqual(measurePageDebt({ page: moved({ after: CLASSIC }), tests: TESTS }),
+    { extractAndRun: ['tests/extract.mjs'], assertOnText: ['tests/helpers/pin.py', 'tests/pin.mjs'], readsPageItself: ITSELF, moduleLines: null, windowNames: null, moduleNotFound: NO_MODULE });
+  assert.deepEqual(measurePageDebt({ page: moved(), module: '', tests: [] }), { extractAndRun: [], assertOnText: [], readsPageItself: [], moduleIn: MODULE_FILE, moduleLines: 0, windowNames: [] });
 });
 
 test('a branch that adds a text pin reads "this branch adds 1" and names the file', () => {
-  const current = measurePageDebt({ page: page(MODULE), tests: [...TESTS, { path: 'tests/new-pin.mjs', text: PIN }] });
+  const current = measure(MODULE, [...TESTS, { path: 'tests/new-pin.mjs', text: PIN }]);
   assert.equal(current.assertOnText.length, baseline().assertOnText.length + 1);
   assert.deepEqual(pageDebtLines({ current, base: { sha: BASE, debt: baseline() } }), [
     'page debt: 4 test files read index.html text (1 extract and run code, 3 assert on text); this branch adds 1 (extract and run +0, assert on text +1) since its merge-base with main abc1234d: now counted tests/new-pin.mjs; ' + itself('tests/new-pin.mjs') + '; prefer a test that imports a module and exercises it (docs/testing.md)',
-    "page debt: index.html's inline module is 6 lines; this branch adds 0",
-    'page debt: the inline module assigns 2 distinct window names; this branch adds 0',
+    `${LINES(6)}; this branch adds 0`,
+    `${NAMES(2)}; this branch adds 0`,
   ]);
 });
 
@@ -182,29 +217,29 @@ test('a branch that changes nothing prints the same lines whatever its merge-bas
   const lines = pageDebtLines({ current: baseline(), base: { sha: BASE, debt: baseline() } });
   assert.deepEqual(lines, [
     'page debt: 3 test files read index.html text (1 extract and run code, 2 assert on text); this branch adds 0',
-    "page debt: index.html's inline module is 6 lines; this branch adds 0",
-    'page debt: the inline module assigns 2 distinct window names; this branch adds 0',
+    `${LINES(6)}; this branch adds 0`,
+    `${NAMES(2)}; this branch adds 0`,
   ]);
   assert.deepEqual(pageDebtLines({ current: baseline(), base: { sha: 'f'.repeat(40), debt: baseline() } }), lines);
 });
 
 test('growth in the module and its window names is counted and named; a retired pin reads "removes"', () => {
-  const current = measurePageDebt({ page: page([...MODULE, 'window.kaminosNew = 1;', 'window.kaminosOther = null;']), tests: TESTS.filter(file => file.path !== 'tests/extract.mjs') });
+  const current = measure([...MODULE, 'window.kaminosNew = 1;', 'window.kaminosOther = null;'], TESTS.filter(file => file.path !== 'tests/extract.mjs'));
   assert.deepEqual(pageDebtLines({ current, base: { sha: BASE, debt: baseline() } }), [
     'page debt: 2 test files read index.html text (0 extract and run code, 2 assert on text); this branch removes 1 (extract and run -1, assert on text +0) since its merge-base with main abc1234d: no longer counted tests/extract.mjs',
-    "page debt: index.html's inline module is 8 lines; this branch adds 2 since its merge-base with main abc1234d; put new code in a module under src/ and import it",
-    'page debt: the inline module assigns 3 distinct window names; this branch adds 1 since its merge-base with main abc1234d: new window.kaminosNew; prefer a module export to a new window name',
+    `${LINES(8)}; this branch adds 2 since its merge-base with main abc1234d; put new code in a module under src/ and import it`,
+    `${NAMES(3)}; this branch adds 1 since its merge-base with main abc1234d: new window.kaminosNew; prefer a module export to a new window name`,
   ]);
 });
 
 test('a test that moves between the two kinds, and one pin swapped for another, show in the detail though the total is unchanged', () => {
   const tests = [{ path: 'tests/extract.mjs', text: PIN }, { path: 'tests/pin-renamed.mjs', text: PIN }, { path: 'tests/helpers/pin.py', text: PY_PIN }];
-  const [line] = pageDebtLines({ current: measurePageDebt({ page: page(MODULE), tests }), base: { sha: BASE, debt: baseline() } });
+  const [line] = pageDebtLines({ current: measure(MODULE, tests), base: { sha: BASE, debt: baseline() } });
   assert.equal(line, 'page debt: 3 test files read index.html text (0 extract and run code, 3 assert on text); this branch adds 0 (extract and run -1, assert on text +1) since its merge-base with main abc1234d: now counted tests/pin-renamed.mjs; no longer counted tests/pin.mjs; ' + itself('tests/pin-renamed.mjs') + '; prefer a test that imports a module and exercises it (docs/testing.md)');
 });
 
 test('an added test that opens the page\'s file itself is told to use the helper; one that already does, and a Python test, are not', () => {
-  const line = added => pageDebtLines({ current: measurePageDebt({ page: page(MODULE), tests: [...TESTS, ...added] }), base: { sha: BASE, debt: baseline() } })[0];
+  const line = added => pageDebtLines({ current: measure(MODULE, [...TESTS, ...added]), base: { sha: BASE, debt: baseline() } })[0];
   const ADVICE = 'prefer a test that imports a module and exercises it (docs/testing.md)';
   // Through the helper: still one more pin, and the warning says so, but the
   // helper is not the remedy for a test that already uses it.
@@ -218,7 +253,7 @@ test('an added test that opens the page\'s file itself is told to use the helper
     `page debt: 7 test files read index.html text (2 extract and run code, 5 assert on text); this branch adds 4 (extract and run +1, assert on text +3) since its merge-base with main abc1234d: now counted tests/helper-pin.mjs, tests/new-extract.mjs, tests/new-pin.mjs, tests/new_pin.py; ${itself('tests/new-extract.mjs', 'tests/new-pin.mjs')}; ${ADVICE}`);
   // A test already counted at the merge-base is not named, however it reads.
   assert.equal(line([]).includes('itself'), false);
-  assert.deepEqual(measurePageDebt({ page: page(MODULE), tests: [{ path: 'tests/helper-pin.mjs', text: HELPER_PIN }, { path: 'tests/new-pin.mjs', text: PIN }] }).readsPageItself, ['tests/new-pin.mjs']);
+  assert.deepEqual(measure(MODULE, [{ path: 'tests/helper-pin.mjs', text: HELPER_PIN }, { path: 'tests/new-pin.mjs', text: PIN }]).readsPageItself, ['tests/new-pin.mjs']);
 });
 
 test('without a merge-base the lines give the counts and call the comparison unknown, and one more line says why; none gives a number added', () => {
@@ -226,32 +261,59 @@ test('without a merge-base the lines give the counts and call the comparison unk
   const lines = pageDebtLines({ current: baseline(), base: { unavailable: why } });
   assert.deepEqual(lines, [
     'page debt: 3 test files read index.html text (1 extract and run code, 2 assert on text); what this branch adds is unknown',
-    "page debt: index.html's inline module is 6 lines; what this branch adds is unknown",
-    'page debt: the inline module assigns 2 distinct window names; what this branch adds is unknown',
+    `${LINES(6)}; what this branch adds is unknown`,
+    `${NAMES(2)}; what this branch adds is unknown`,
     `page debt not compared: ${why}; what this branch adds is unknown; git fetch origin main, with its history, makes the comparison possible`,
   ]);
   for (const line of lines) assert.doesNotMatch(line, /this branch (adds|removes) \d/);
 });
 
-test('a page whose module is gone says the module was not measured and why, in place of its two counts', () => {
-  const moved = measurePageDebt({ page: page([], { template: [], after: CLASSIC }), tests: TESTS });
-  assert.deepEqual(pageDebtLines({ current: moved, base: { sha: BASE, debt: baseline() } }), [
+test('a tree whose module is gone, or is in two places, says the module was not measured and why, in place of its two counts', () => {
+  const lost = measurePageDebt({ page: moved({ after: CLASSIC }), module: null, tests: TESTS });
+  assert.deepEqual(pageDebtLines({ current: lost, base: { sha: BASE, debt: baseline() } }), [
     'page debt: 3 test files read index.html text (1 extract and run code, 2 assert on text); this branch adds 0',
-    `page debt: module not measured: ${NO_TEMPLATE}; tools/page-debt.mjs looks for the page's module there and nowhere else, so its lines and window names are not counted; if the module has moved, the tool must be taught where it went`,
+    NOT_MEASURED(NO_MODULE),
+  ]);
+  const twice = measurePageDebt({ page: page(MODULE), module: moduleFile(MODULE), tests: TESTS });
+  assert.deepEqual(pageDebtLines({ current: twice, base: { sha: BASE, debt: baseline() } }).slice(1), [NOT_MEASURED(BOTH)]);
+});
+
+// The move itself: the merge-base has the module in the page's template and
+// the branch has the same text in the module's file.
+test('moving the module from the template to its file adds nothing: the same lines and the same window names', () => {
+  const before = measurePageDebt({ page: page(MODULE, { after: CLASSIC }), tests: TESTS });
+  const after = measurePageDebt({ page: moved({ after: CLASSIC }), module: moduleFile(MODULE), tests: TESTS });
+  assert.deepEqual([before.moduleIn, before.moduleLines, before.windowNames], ['index.html', 6, ['kaminosOther', 'kaminosThing']]);
+  assert.deepEqual([after.moduleIn, after.moduleLines, after.windowNames], [MODULE_FILE, 6, ['kaminosOther', 'kaminosThing']]);
+  assert.deepEqual(pageDebtLines({ current: after, base: { sha: BASE, debt: before } }), [
+    'page debt: 3 test files read index.html text (1 extract and run code, 2 assert on text); this branch adds 0',
+    `${LINES(6)}; this branch adds 0`,
+    `${NAMES(2)}; this branch adds 0`,
+  ]);
+  // A move that loses a line and a name says so, with the same arithmetic.
+  const short = measurePageDebt({ page: moved(), module: moduleFile(MODULE.filter(line => !line.includes('kaminosOther'))), tests: TESTS });
+  assert.deepEqual(pageDebtLines({ current: short, base: { sha: BASE, debt: before } }).slice(1), [
+    `${LINES(5)}; this branch removes 1 since its merge-base with main abc1234d`,
+    `${NAMES(1)}; this branch removes 1 since its merge-base with main abc1234d: gone window.kaminosOther`,
+  ]);
+  // A tree still measured from its template says where, in the same words otherwise.
+  assert.deepEqual(pageDebtLines({ current: before, base: { sha: BASE, debt: before } }).slice(1), [
+    'page debt: the page\'s module, inline in index.html, is 6 lines; this branch adds 0',
+    `${NAMES(2)}; this branch adds 0`,
   ]);
 });
 
 test('a module the merge-base did not have is counted, and what the branch adds to it is unknown, never the whole module', () => {
-  const before = measurePageDebt({ page: page([], { template: [], after: CLASSIC }), tests: TESTS });
+  const before = measurePageDebt({ page: moved({ after: CLASSIC }), module: null, tests: TESTS });
   assert.deepEqual(pageDebtLines({ current: baseline(), base: { sha: BASE, debt: before } }), [
     'page debt: 3 test files read index.html text (1 extract and run code, 2 assert on text); this branch adds 0',
-    "page debt: index.html's inline module is 6 lines; what this branch adds is unknown",
-    'page debt: the inline module assigns 2 distinct window names; what this branch adds is unknown',
-    `page debt: module not compared: at the merge-base with main abc1234d, ${NO_TEMPLATE}; what this branch adds to the module's lines and window names is unknown`,
+    `${LINES(6)}; what this branch adds is unknown`,
+    `${NAMES(2)}; what this branch adds is unknown`,
+    `page debt: module not compared: at the merge-base with main abc1234d, ${NO_MODULE}; what this branch adds to the module's lines and window names is unknown`,
   ]);
 });
 
-// A scratch checkout with its own main: the page and one pin, committed.
+// A scratch checkout with its own main: the page, its module and one pin, committed.
 const GIT = ['-c', 'user.name=Kaminos Test', '-c', 'user.email=kaminos-test@example.invalid', '-c', 'commit.gpgsign=false', '-c', 'core.hooksPath=/dev/null'];
 const gitEnv = Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^GIT_(DIR|WORK_TREE|INDEX_FILE|COMMON_DIR|OBJECT_DIRECTORY|ALTERNATE_OBJECT_DIRECTORIES)$/.test(name)));
 function git(repo, ...args) {
@@ -263,12 +325,14 @@ async function scratch(t) {
   const dir = await realpath(await mkdtemp(path.join(os.tmpdir(), 'kaminos-page-debt-')));
   t.after(() => rm(dir, { recursive: true, force: true }));
   await mkdir(path.join(dir, 'tests'));
-  await writeFile(path.join(dir, 'index.html'), page(MODULE));
+  await writeFile(path.join(dir, 'index.html'), moved());
+  await writeFile(path.join(dir, MODULE_FILE), moduleFile(MODULE));
   await writeFile(path.join(dir, 'tests', 'pin.mjs'), PIN);
   return dir;
 }
-async function checkout(t) {
+async function checkout(t, prepare = async () => {}) {
   const repo = await scratch(t);
+  await prepare(repo);
   git(repo, 'init', '-q', '-b', 'main');
   git(repo, 'add', '-A');
   git(repo, 'commit', '-q', '-m', 'main');
@@ -281,8 +345,8 @@ test('in a checkout the working tree, committed or not, is compared with the mer
   const unchanged = pageDebtReport({ repoRoot: repo });
   assert.deepEqual(unchanged.lines, [
     'page debt: 1 test file reads index.html text (0 extract and run code, 1 assert on text); this branch adds 0',
-    "page debt: index.html's inline module is 6 lines; this branch adds 0",
-    'page debt: the inline module assigns 2 distinct window names; this branch adds 0',
+    `${LINES(6)}; this branch adds 0`,
+    `${NAMES(2)}; this branch adds 0`,
   ]);
   // Nothing raised, nothing to warn about: the lines are for the log.
   assert.deepEqual(unchanged.warnings, []);
@@ -293,15 +357,15 @@ test('in a checkout the working tree, committed or not, is compared with the mer
   // Not committed: an extraction test in a subdirectory and a longer module.
   await mkdir(path.join(repo, 'tests', 'helpers'));
   await writeFile(path.join(repo, 'tests', 'helpers', 'extract.mjs'), EXTRACT);
-  await writeFile(path.join(repo, 'index.html'), page([...MODULE, 'window.kaminosNew = 1;']));
+  await writeFile(path.join(repo, MODULE_FILE), moduleFile([...MODULE, 'window.kaminosNew = 1;']));
   const report = pageDebtReport({ repoRoot: repo });
-  assert.deepEqual(report.base, { ref: 'main', sha: main, debt: { extractAndRun: [], assertOnText: ['tests/pin.mjs'], readsPageItself: ['tests/pin.mjs'], moduleLines: 6, windowNames: ['kaminosOther', 'kaminosThing'] } });
-  assert.deepEqual(report.current, { extractAndRun: ['tests/helpers/extract.mjs'], assertOnText: ['tests/pin.mjs', 'tests/second-pin.mjs'], readsPageItself: ['tests/helpers/extract.mjs', 'tests/pin.mjs', 'tests/second-pin.mjs'], moduleLines: 7, windowNames: ['kaminosNew', 'kaminosOther', 'kaminosThing'] });
+  assert.deepEqual(report.base, { ref: 'main', sha: main, debt: { extractAndRun: [], assertOnText: ['tests/pin.mjs'], readsPageItself: ['tests/pin.mjs'], moduleIn: MODULE_FILE, moduleLines: 6, windowNames: ['kaminosOther', 'kaminosThing'] } });
+  assert.deepEqual(report.current, { extractAndRun: ['tests/helpers/extract.mjs'], assertOnText: ['tests/pin.mjs', 'tests/second-pin.mjs'], readsPageItself: ['tests/helpers/extract.mjs', 'tests/pin.mjs', 'tests/second-pin.mjs'], moduleIn: MODULE_FILE, moduleLines: 7, windowNames: ['kaminosNew', 'kaminosOther', 'kaminosThing'] });
   const at = main.slice(0, 8);
   assert.deepEqual(report.lines, [
     `page debt: 3 test files read index.html text (1 extract and run code, 2 assert on text); this branch adds 2 (extract and run +1, assert on text +1) since its merge-base with main ${at}: now counted tests/helpers/extract.mjs, tests/second-pin.mjs; ${itself('tests/helpers/extract.mjs', 'tests/second-pin.mjs')}; prefer a test that imports a module and exercises it (docs/testing.md)`,
-    `page debt: index.html's inline module is 7 lines; this branch adds 1 since its merge-base with main ${at}; put new code in a module under src/ and import it`,
-    `page debt: the inline module assigns 3 distinct window names; this branch adds 1 since its merge-base with main ${at}: new window.kaminosNew; prefer a module export to a new window name`,
+    `${LINES(7)}; this branch adds 1 since its merge-base with main ${at}; put new code in a module under src/ and import it`,
+    `${NAMES(3)}; this branch adds 1 since its merge-base with main ${at}: new window.kaminosNew; prefer a module export to a new window name`,
   ]);
   // Each of the three counts rose, so each line is a warning.
   assert.deepEqual(report.warnings, report.lines);
@@ -311,7 +375,7 @@ test('a branch that lowers the counts, or swaps one pin for another, has its lin
   const repo = await checkout(t);
   git(repo, 'checkout', '-q', '-b', 'cc/lane');
   await rm(path.join(repo, 'tests', 'pin.mjs'));
-  await writeFile(path.join(repo, 'index.html'), page(MODULE.filter(line => !line.includes('kaminosOther'))));
+  await writeFile(path.join(repo, MODULE_FILE), moduleFile(MODULE.filter(line => !line.includes('kaminosOther'))));
   const lowered = pageDebtReport({ repoRoot: repo });
   assert.equal(lowered.lines.length, 3);
   assert.match(lowered.lines[0], /^page debt: 0 test files read index\.html text \(0 extract and run code, 0 assert on text\); this branch removes 1 /);
@@ -358,8 +422,8 @@ test('a checkout with no main, and a directory that is not a checkout, log their
     assert.equal(report.base.debt, undefined);
     assert.deepEqual(report.lines.slice(0, 3), [
       'page debt: 1 test file reads index.html text (0 extract and run code, 1 assert on text); what this branch adds is unknown',
-      "page debt: index.html's inline module is 6 lines; what this branch adds is unknown",
-      'page debt: the inline module assigns 2 distinct window names; what this branch adds is unknown',
+      `${LINES(6)}; what this branch adds is unknown`,
+      `${NAMES(2)}; what this branch adds is unknown`,
     ]);
     assert.equal(report.lines.length, 4);
     assert.match(report.lines[3], /^page debt not compared: no merge-base with main \(origin\/main: .+; main: .+\); what this branch adds is unknown; git fetch origin main, with its history, makes the comparison possible$/);
@@ -371,24 +435,53 @@ test('a checkout with no main, and a directory that is not a checkout, log their
   }
 });
 
-test('a checkout whose page has lost the module warns that the module was not measured, and still compares the test files', async t => {
+test('a checkout whose module file is gone warns that the module was not measured, and still compares the test files', async t => {
   const repo = await checkout(t);
-  await writeFile(path.join(repo, 'index.html'), page([], { template: [], after: CLASSIC }));
-  const moved = pageDebtReport({ repoRoot: repo });
-  assert.deepEqual(moved.current, { extractAndRun: [], assertOnText: ['tests/pin.mjs'], readsPageItself: ['tests/pin.mjs'], moduleLines: null, windowNames: null, moduleNotFound: NO_TEMPLATE });
-  assert.deepEqual(moved.lines, [
+  await rm(path.join(repo, MODULE_FILE));
+  const lost = pageDebtReport({ repoRoot: repo });
+  assert.deepEqual(lost.current, { extractAndRun: [], assertOnText: ['tests/pin.mjs'], readsPageItself: ['tests/pin.mjs'], moduleLines: null, windowNames: null, moduleNotFound: NO_MODULE });
+  assert.deepEqual(lost.lines, [
     'page debt: 1 test file reads index.html text (0 extract and run code, 1 assert on text); this branch adds 0',
-    `page debt: module not measured: ${NO_TEMPLATE}; tools/page-debt.mjs looks for the page's module there and nowhere else, so its lines and window names are not counted; if the module has moved, the tool must be taught where it went`,
+    NOT_MEASURED(NO_MODULE),
   ]);
-  assert.deepEqual(moved.warnings, [moved.lines[1]]);
+  assert.deepEqual(lost.warnings, [lost.lines[1]]);
   // The other way round: main has no module and the working tree has one.
   git(repo, 'add', '-A');
   git(repo, 'commit', '-q', '-m', 'main without the module');
-  await writeFile(path.join(repo, 'index.html'), page(MODULE));
+  await writeFile(path.join(repo, MODULE_FILE), moduleFile(MODULE));
   const returned = pageDebtReport({ repoRoot: repo });
   assert.equal(returned.lines.length, 4);
-  assert.match(returned.lines[3], /^page debt: module not compared: at the merge-base with main [0-9a-f]{8}, index\.html has no template with id kaminos-legacy-page-module; what this branch adds to the module's lines and window names is unknown$/);
+  assert.match(returned.lines[3], /^page debt: module not compared: at the merge-base with main [0-9a-f]{8}, legacy-page-remainder\.mjs is not in the tree, and index\.html has no template with id kaminos-legacy-page-module; what this branch adds to the module's lines and window names is unknown$/);
   assert.deepEqual(returned.warnings, [returned.lines[3]]);
+});
+
+// The move as a branch: main has the module in the page's template, and the
+// branch has the same text in the module's file.
+test('in a checkout, moving the module out of the page reads "adds 0" for its lines and window names, committed or not, and warns of nothing', async t => {
+  const repo = await checkout(t, async dir => {
+    await rm(path.join(dir, MODULE_FILE));
+    await writeFile(path.join(dir, 'index.html'), page(MODULE, { after: CLASSIC }));
+  });
+  git(repo, 'checkout', '-q', '-b', 'cc/move');
+  await writeFile(path.join(repo, 'index.html'), moved({ after: CLASSIC }));
+  await writeFile(path.join(repo, MODULE_FILE), moduleFile(MODULE));
+  const expected = [
+    'page debt: 1 test file reads index.html text (0 extract and run code, 1 assert on text); this branch adds 0',
+    `${LINES(6)}; this branch adds 0`,
+    `${NAMES(2)}; this branch adds 0`,
+  ];
+  const report = pageDebtReport({ repoRoot: repo });
+  assert.deepEqual([report.base.debt.moduleIn, report.base.debt.moduleLines, report.current.moduleIn, report.current.moduleLines], ['index.html', 6, MODULE_FILE, 6]);
+  assert.deepEqual(report.lines, expected);
+  assert.deepEqual(report.warnings, []);
+  git(repo, 'add', '-A');
+  git(repo, 'commit', '-q', '-m', 'move the module to its file');
+  assert.deepEqual(pageDebtReport({ repoRoot: repo }).lines, expected);
+  // The template put back beside the file: two modules, and neither is measured.
+  await writeFile(path.join(repo, 'index.html'), page(MODULE));
+  const twice = pageDebtReport({ repoRoot: repo });
+  assert.deepEqual(twice.lines.slice(1), [NOT_MEASURED(BOTH)]);
+  assert.deepEqual(twice.warnings, [twice.lines[1]]);
 });
 
 test('a tree without the page says the debt was not measured, and never reports zero for it', async t => {

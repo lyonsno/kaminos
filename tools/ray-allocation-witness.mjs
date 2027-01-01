@@ -15,7 +15,7 @@ const root=process.cwd(),report={status:'failed',phase:'setup',root,errors:[],ar
 let server,browser,page,serverError;
 const save=()=>fs.writeFile(path.join(out,'report.json'),JSON.stringify(report,null,2));
 let sourceFiles;
-const discoverSources=()=>execFileSync('git',['ls-files','-co','--exclude-standard'],{encoding:'utf8'}).trim().split('\n').filter(f=>/^(volume-|activity-grid-witness|fine-grid-witness|flame-authoring|index.html|scene-fire-schema|tools\/(three-grid-scene|grid-editor|fine-grid-witness|ray-allocation-witness))/.test(f));
+const discoverSources=()=>execFileSync('git',['ls-files','-co','--exclude-standard'],{encoding:'utf8'}).trim().split('\n').filter(f=>/^(volume-|activity-grid-witness|fine-grid-witness|flame-authoring|index.html|legacy-page-remainder\.mjs|scene-fire-schema|tools\/(three-grid-scene|grid-editor|fine-grid-witness|ray-allocation-witness))/.test(f));
 const hashes=async()=>Object.fromEntries(await Promise.all(sourceFiles.map(async f=>[f,createHash('sha256').update(await fs.readFile(path.join(root,f))).digest('hex')])));
 try{
  assert.ok(Number.isInteger(materialWidth)&&materialWidth>=4);

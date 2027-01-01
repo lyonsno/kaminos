@@ -219,18 +219,21 @@ function checkout(files){
   for(const [name,text] of Object.entries(files)){if(text===undefined)continue;const file=path.join(directory,name);fs.mkdirSync(path.dirname(file),{recursive:true});fs.writeFileSync(file,text);}
   return directory;
 }
-const page=script=>`<template id="kaminos-legacy-page-module"><script type="module">\n${script}\n</script></template>`;
+// The page's module is a file beside the page; the check reads it there and nowhere else.
+const MODULE='legacy-page-remainder.mjs';
+const page=script=>`${script}\n`;
+const inTemplate=script=>`<!DOCTYPE html><template id="kaminos-legacy-page-module"><script type="module">\n${script}\n</script></template>`;
 const capability=({needs="['workingScene']",writes='[]',members="{objects:{kind:'live',pageOnly:'live records'},isVisible:{kind:'snapshot',returns:'shown',pageOnly:false}}",
   install='page=>({objects:()=>page.workingScene.objects,isVisible:()=>true})'}={})=>
   `export const group='scene';export const needs=${needs};export const writes=${writes};export const members=${members};export const install=${install};`;
 const sound={
-  'index.html':page("import {working} from './src/working-scene.mjs';\nconst workingScene=working;\nlet draft=null;\nfunction helper(){const hidden=1;return hidden;}"),
+  [MODULE]:page("import {working} from './src/working-scene.mjs';\nconst workingScene=working;\nlet draft=null;\nfunction helper(){const hidden=1;return hidden;}"),
   'src/workbench-host/scene.host.mjs':capability(),
   'experiments/study.experiment.mjs':"export default {create({host}){host.scene.objects();return host.scene.isVisible('a');}};",
 };
 const tool=path.join(root,'tools','workbench-host-check.mjs');
 const BINDER="function workbenchHostBinding(__workbenchHostName){return eval(`({get value(){return ${__workbenchHostName};},set value(__workbenchHostValue){${__workbenchHostName}=__workbenchHostValue;}})`);}";
-const bound={...sound,'index.html':page("import {working} from './src/working-scene.mjs';\nconst workingScene=working;\nlet draft=null;\nfunction helper(){const hidden=1;return hidden;}\n"+BINDER)};
+const bound={...sound,[MODULE]:page("import {working} from './src/working-scene.mjs';\nconst workingScene=working;\nlet draft=null;\nfunction helper(){const hidden=1;return hidden;}\n"+BINDER)};
 function runCheck(change,{json=true,both=false}={}){
   const directory=checkout({...bound,...change});
   const command=(...flags)=>spawnSync(process.execPath,['--expose-internals',tool,'--repo-root',directory,...flags],{encoding:'utf8',maxBuffer:64*1024*1024});
@@ -306,19 +309,24 @@ test('a name every object already has cannot be a group or a member',()=>{
   }finally{delete Object.kaminosHostProbe;delete Object.prototype.hasOwnProperty.kaminosHostProbe;}
 });
 
-checked('a page whose module script is missing is reported, not read as something else',()=>{
-  const {status,report}=runCheck({'index.html':'<!DOCTYPE html><script>var other=1;</script><template id="kaminos-legacy-page-module"></template>'});
-  assert.match(report.bindings.error??'',/the page module script was not found/);assert.equal(report.ok,false);assert.equal(status,1);
+checked('a checkout without the page module file is reported, and no script in index.html is read in its place',()=>{
+  // The module as the page carried it before it was a file, binder and all: sound, and not where the check looks.
+  const {status,report}=runCheck({[MODULE]:undefined,'index.html':inTemplate(bound[MODULE])});
+  assert.equal(report.bindings.error,'legacy-page-remainder.mjs: the page module file was not found');assert.equal(report.bindings.probed,0);assert.equal(report.ok,false);assert.equal(status,1);
+  assert.deepEqual(report.warnings,['Workbench host: the page bindings could not be checked: legacy-page-remainder.mjs: the page module file was not found. Remedy: restore legacy-page-remainder.mjs, the page module, or bring tools/workbench-host-check.mjs up to date if the page module has moved.']);
+  // With the file there, index.html is not read at all: a page that holds another module changes nothing.
+  const beside=runCheck({'index.html':inTemplate('const nothing=1;')});
+  assert.equal(beside.report.ok,true,JSON.stringify(beside.report.warnings));assert.equal(beside.report.bindings.probed,1);
 });
 
 checked('a name the page’s binder declares for itself is reported as out of reach',()=>{
   const eager="function workbenchHostBinding(name){return eval(`({get value(){return ${name};},set value(next){${name}=next;}})`);}";
-  const parameters=runCheck({'index.html':page("const workingScene={};\nlet draft=null,name='page',next=1;\n"+eager),'src/workbench-host/scene.host.mjs':capability({needs:"['workingScene','name']",writes:"['next']"})}).report;
+  const parameters=runCheck({[MODULE]:page("const workingScene={};\nlet draft=null,name='page',next=1;\n"+eager),'src/workbench-host/scene.host.mjs':capability({needs:"['workingScene','name']",writes:"['next']"})}).report;
   assert.deepEqual(bindingProblems(parameters),[['shadowed','name'],['shadowed','next']]);assert.equal(parameters.ok,false);
   const late="function workbenchHostBinding(__n){const accessor=eval(`({get value(){return ${__n};},set value(__v){${__n}=__v;}})`);const host=accessor,{id,inputsText}=host;return accessor;}";
-  const locals=runCheck({'index.html':page("const workingScene={},host='h',id='i',inputsText='t';\n"+late),'src/workbench-host/scene.host.mjs':capability({needs:"['workingScene','host','id','inputsText']"})}).report;
+  const locals=runCheck({[MODULE]:page("const workingScene={},host='h',id='i',inputsText='t';\n"+late),'src/workbench-host/scene.host.mjs':capability({needs:"['workingScene','host','id','inputsText']"})}).report;
   assert.deepEqual(bindingProblems(locals),[['shadowed','host'],['shadowed','id'],['shadowed','inputsText']]);
-  const absent=runCheck({'index.html':sound['index.html']}).report;
+  const absent=runCheck({[MODULE]:sound[MODULE]}).report;
   assert.equal(absent.ok,false);assert.match(JSON.stringify(absent.bindings),/no workbenchHostBinding function/);
 });
 

@@ -11,7 +11,7 @@ const save=()=>writeFileSync(out+'/report.json',JSON.stringify(report,null,2));s
 try{
  assert.ok(args.get('--repo'),'--repo required');assert.ok(origin,'--url required');repo=resolve(args.get('--repo'));report.phase='source';save();
  report.identity=await verifyAuthoringServer({origin,repoRoot:repo});report.sources={};
- for(const name of ['index.html','ash/refinement-gpu.mjs','ash/refinement-shader.mjs','ash/refinement-surface.mjs','ash/refinement-wgsl.mjs','ash/scene-object.mjs','ash/refinement-controls.mjs','tools/ash-refinement-native-witness.mjs']){
+ for(const name of ['index.html','legacy-page-remainder.mjs','ash/refinement-gpu.mjs','ash/refinement-shader.mjs','ash/refinement-surface.mjs','ash/refinement-wgsl.mjs','ash/scene-object.mjs','ash/refinement-controls.mjs','tools/ash-refinement-native-witness.mjs']){
   const remote=await fetch(new URL(name,origin));assert.ok(remote.ok);const hash=b=>createHash('sha256').update(b).digest('hex');
   const digest=hash(Buffer.from(await remote.arrayBuffer()));assert.equal(digest,hash(readFileSync(resolve(repo,name))));report.sources[name]=digest;
  }

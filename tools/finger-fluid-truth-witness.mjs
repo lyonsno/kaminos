@@ -95,6 +95,7 @@ function sha256(bytes) {
 async function bindServedSourceIdentity() {
   const sources = [
     ['index.html', new URL('./index.html', requestedUrlObject), new URL('../index.html', import.meta.url)],
+    ['legacy-page-remainder.mjs', new URL('./legacy-page-remainder.mjs', requestedUrlObject), new URL('../legacy-page-remainder.mjs', import.meta.url)],
     [
       'src/finger-fluid-webgpu-core.js',
       new URL('./src/finger-fluid-webgpu-core.js', requestedUrlObject),

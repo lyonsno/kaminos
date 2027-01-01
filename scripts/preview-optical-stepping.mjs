@@ -16,7 +16,7 @@ try {
   if (raySteps !== undefined) assert.ok(Number.isInteger(raySteps) && raySteps >= 1 && raySteps <= 160, 'invalid requested ray steps');
   report.requestedRaySteps = raySteps;
   report.source={head:execFileSync('git',['rev-parse','HEAD'],{cwd:root,encoding:'utf8'}).trim()};
-  const files=['src/volume-core.js','src/volume-optical-native.mjs','index.html','scripts/preview-optical-stepping.mjs','scripts/check-optical-step-gpu.mjs'];
+  const files=['src/volume-core.js','src/volume-optical-native.mjs','index.html','legacy-page-remainder.mjs','scripts/preview-optical-stepping.mjs','scripts/check-optical-step-gpu.mjs'];
   report.source.files=[];
   for (const file of files) {
     const bytes=await fs.readFile(root+'/'+file);

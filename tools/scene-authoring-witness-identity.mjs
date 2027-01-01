@@ -14,7 +14,7 @@ export async function verifyAuthoringServer({ origin, repoRoot, fetch = globalTh
     throw new Error('Witness origin does not serve the requested checkout');
   }
   const hashes = {};
-  for (const name of ['index.html', 'serve.py', 'src/scene-persistence-core.js', 'src/scene-authoring.mjs', 'volume-settings-preset.html']) {
+  for (const name of ['index.html', 'legacy-page-remainder.mjs', 'serve.py', 'src/scene-persistence-core.js', 'src/scene-authoring.mjs', 'volume-settings-preset.html']) {
     // Saved scenes navigate to the flat URL even though the loader lives in pages/.
     const localPath = name === 'volume-settings-preset.html' ? 'pages/' + name : name;
     const response = await fetch(new URL(`/${name}`, origin), { cache: 'no-store' });
