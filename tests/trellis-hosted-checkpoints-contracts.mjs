@@ -34,7 +34,7 @@ function storage({quota=Infinity}={}){
   const map=new Map();let used=0;
   const cache={async match(k){const b=map.get(k);return b&&new Response(b);},async delete(k){return map.delete(k);},
     async put(k,r){const b=new Uint8Array(await r.arrayBuffer());if(used+b.length>quota)throw new DOMException('no room','QuotaExceededError');used+=b.length;map.set(k,b);}};
-  return {map,open:async()=>cache,delete:async()=>assert.fail('a deleted cache leaves every open page writing to an orphan')};
+  return {map,grow:()=>{quota=Infinity;},open:async()=>cache,delete:async()=>assert.fail('a deleted cache leaves every open page writing to an orphan')};
 }
 function host(p,{fail=()=>null}={}){
   const seen=[];
@@ -89,6 +89,11 @@ test('a browser that cannot store the weights stops prefetching, says why, and s
   const state=await weights.download();assert.equal(state.complete,false);assert.match(state.cacheError,/QuotaExceeded/);
   assert.ok(h.seen.length<p.index.files.length,'it does not download everything only to drop it');
   assert.deepEqual([...await weights.fetchTensor('textureDecoder.block0.w')],[9,8]);
+});
+test('deleting the weights after storage ran out lets the same page store them again',async t=>{
+  const p=pack(t),cache=storage({quota:p.receipt.indexBytes+80}),weights=await open(p,host(p),cache);
+  assert.match((await weights.download()).cacheError,/QuotaExceededError/);
+  cache.grow();await weights.clear();const again=await weights.download();assert.equal(again.cacheError,null);assert.equal(again.complete,true);
 });
 test('wrong bytes never reach the model: a bad host fails, a damaged stored file is replaced',async t=>{
   const p=pack(t),file=p.index.files[p.index.tensors['dino.patch'][0]],bad=new Uint8Array(file.byteLength);

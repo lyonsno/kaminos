@@ -10,9 +10,10 @@ export const trellisModelDeps=async()=>{
 };
 
 // What can be refused before any download.
-export function validateTrellisOptions({textureSize=1024,decoderActivationStorage,onPreview},device){
+export function validateTrellisOptions({textureSize=1024,targetFaces=1,decoderActivationStorage,onPreview},device){
   if(!Number.isSafeInteger(textureSize)||textureSize<1||!Number.isSafeInteger(textureSize**2))
     throw TypeError('positive representable texture size required');
+  if(!Number.isSafeInteger(targetFaces)||targetFaces<1)throw RangeError('positive targetFaces required');
   if(onPreview!==undefined&&typeof onPreview!=='function')throw TypeError('preview observer must be a function');
   if(decoderActivationStorage!==undefined&&!['f32','f16'].includes(decoderActivationStorage))throw TypeError('f32 or f16 decoder activation storage');
   if(decoderActivationStorage==='f16'&&device?.features?.has?.('shader-f16')===false)throw Error('f16 decoder activations need shader-f16 on the page device');

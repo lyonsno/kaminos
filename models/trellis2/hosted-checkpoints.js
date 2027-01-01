@@ -145,6 +145,6 @@ export async function createTrellisHostedCheckpoints({baseUrl,indexFile='trellis
     return status();
   }
   // Entry by entry: deleting the whole cache would leave every open page writing to an orphan.
-  async function clear(){open.clear();if(cache)for(const file of [pinned,...index.files])await cache.delete(cacheKey(file));}
+  async function clear(){open.clear();if(!cache)return;for(const file of [pinned,...index.files])await cache.delete(cacheKey(file));cacheError=null;}
   return Object.freeze({manifest,manifestSha256,totalBytes,fetchTensor,status,download,clear,source:{baseUrl:base,indexFile}});
 }

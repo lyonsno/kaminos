@@ -58,7 +58,7 @@ function showShape(preview){
   const run=running,size=preview.count*12,read=preview.device.createBuffer({size,usage:GPUBufferUsage.COPY_DST|GPUBufferUsage.MAP_READ});
   const encoder=preview.device.createCommandEncoder();encoder.copyBufferToBuffer(preview.coordinates.buffer,preview.coordinates.bufferOffset??0,read,0,size);preview.device.queue.submit([encoder.finish()]);
   return read.mapAsync(GPUMapMode.READ).then(()=>{
-    if(running!==run)return;
+    if(running!==run||stopping.signal.aborted)return;
     viewer?.showCells(new Int32Array(read.getMappedRange().slice(0)),preview.grid.dimensions[0],preview.spatial.sourceToGltf);
     onStage=true;$('poster').hidden=true;$('caption').textContent='The rough shape. Detail and color come next.';
   }).finally(()=>read.destroy());
@@ -103,7 +103,7 @@ async function generate(){
     await show(result.glb,name);$('caption').textContent+=` · made in ${clock(performance.now()-generated)}`;
     window.trellisLastResult=result;
   }catch(error){
-    stages.stop();
+    stages.stop();$('caption').textContent='';
     if(error.name!=='AbortError'){fail(error.message);console.error(error);}
     // A lost device or an unreleased run cannot be reused; the next run gets a new one.
     if(app?.snapshot().error){await app.destroy().catch(()=>{});app=null;}
@@ -121,7 +121,7 @@ addEventListener('paste',e=>{const file=[...e.clipboardData.files][0];if(file)ch
 addEventListener('beforeunload',e=>{if(running)e.preventDefault();});
 document.addEventListener('visibilitychange',async()=>{if(running&&document.visibilityState==='visible')lock=await navigator.wakeLock?.request('screen').catch(()=>null);});
 $('go').addEventListener('click',generate);
-$('clear').addEventListener('click',async()=>{$('clear').hidden=true;await weights.clear();await describeWeights();});
+$('clear').addEventListener('click',async()=>{$('clear').hidden=$('go').disabled=true;try{await weights.clear();await describeWeights();}finally{ready();}});
 $('stop').addEventListener('click',()=>{stopping?.abort(new DOMException('Stopped','AbortError'));});
 $('pause').addEventListener('click',async()=>{
   const paused=app.snapshot().control?.pauseRequested;$('pause').disabled=true;

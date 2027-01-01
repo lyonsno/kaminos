@@ -154,7 +154,7 @@ export async function createTrellisApp({appGpu,session:lentSession,foreground:le
         const state=await load({signal,onProgress:progress=>options.onPhase?.({phase:'weight-download',...progress})});
         const pack=await checkpoints();
         request.options={...options,manifest:pack.manifest,fetchTensor:name=>pack.fetchTensor(name,{signal}),weights:{manifestSha256:pack.manifestSha256,...pack.source,stored:state?.complete??null}};
-      }catch(error){modelFailure=error;throw error;}
+      }catch(error){throw modelFailure=signal.aborted?abortError(signal):error;}
     },
     async execute(_options,schedule){
       if(!schedule)throw Error('TRELLIS requires cooperative application execution');
@@ -191,8 +191,8 @@ export async function createTrellisApp({appGpu,session:lentSession,foreground:le
         work=createTrellisAssetRun({surfels:false,...options,deps:deps??await trellisModelDeps()});
         let result,timing;
         try{result=await work.produce(run,model=>model(invocation));}finally{timing=await work.timing(run);}
-        return {...result,runId,timing,input,weights:options.weights??null};
-      }catch(error){if(!work)finishing?.postprocessMesh?.dispose?.();modelFailure=error;throw error;}
+        return {...result,runId,timing,input,weights:options.weights??null,...(options.onPreview?{previewDelivery:work.previewDelivery()}:{})};
+      }catch(error){if(!work)finishing?.postprocessMesh?.dispose?.();throw modelFailure=schedule.signal.aborted&&!error?.gpuRouteHeld?abortError(schedule.signal):error;}
     },
     async settle(){
       await queue.onSubmittedWorkDone();settled=true;const done=work;work=null;done?.dispose();
@@ -221,7 +221,7 @@ export async function createTrellisApp({appGpu,session:lentSession,foreground:le
     closing=(async()=>{
       await Promise.allSettled([runner.pending]);
       if(fatal?.gpuRouteHeld)throw fatal;
-      u2net?.dispose();u2net=null;
+      u2net?.dispose();u2net=u2netPackage=null;
       if(owned){await foreground.dispose();session.close();device.destroy();}
     })();
     return closing;

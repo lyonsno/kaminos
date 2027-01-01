@@ -189,7 +189,8 @@ test('the coarse-shape preview is delivered with the identities of the real run'
   f.deps.createTrellisImageGenerationAdapter=o=>({...produce(o),async run(invocation){
     o.onPreview(createTrellisOccupancyPreview({runtime:{device:f.device},coordinates,plan,runId:o.runId,routeId:o.route.routeId,steps:8,invocation,isCurrent:()=>true}));
     return produce(o).run(invocation);}});
-  const app=await createTrellisApp(options(f)),{runId}=await app.generate({onPreview:p=>{seen.push(p);}});
+  const app=await createTrellisApp(options(f)),{runId,...result}=await app.generate({onPreview:p=>{seen.push(p);}});
+  assert.ok('previewDelivery' in result,'a preview that failed must be visible');
   assert.equal(seen.length,1);assert.equal(seen[0].runId,runId);assert.equal(seen[0].jobId,runId);assert.equal(seen[0].count,2);
   await app.destroy();await close(f);
 });
@@ -205,9 +206,19 @@ test('the image and the background model are read before the weights and before 
   }finally{Object.assign(globalThis,was);}
   await close(f);
 });
+test('Stop while the image or background model is being read is an AbortError, and the app can run again',async()=>{
+  const f=fixture(),{pixelValues:_,...rest}=options(f),was=globalThis.fetch,asked=deferred();
+  globalThis.fetch=(url,{signal})=>new Promise((_,reject)=>{signal.addEventListener('abort',()=>reject(signal.reason));asked.resolve();});
+  try{
+    const app=await createTrellisApp(rest),running=app.generate({image:'https://host.test/a.png'});running.catch(()=>{});
+    await asked.promise;app.stop();await assert.rejects(running,{name:'AbortError'});
+    assert.equal((await app.generate({image:undefined,pixelValues:new Float32Array(512*512*3)})).glb,glb);await app.destroy();
+  }finally{globalThis.fetch=was;}
+  await close(f);
+});
 test('a wrong option fails before anything is downloaded',async()=>{
   const f=fixture(),store=weights({hold:deferred()}),{manifest:_,fetchTensor:__,...rest}=options(f),app=await createTrellisApp({...rest,weights:store});
-  await assert.rejects(app.generate({textureSize:.5}),/texture size/);await assert.rejects(app.generate({onPreview:1}),/preview observer/);
+  await assert.rejects(app.generate({textureSize:.5}),/texture size/);await assert.rejects(app.generate({onPreview:1}),/preview observer/);await assert.rejects(app.generate({targetFaces:0}),/targetFaces/);
   await assert.rejects(app.generate({decoderActivationStorage:'f8'}),/f32 or f16/);assert.deepEqual(store.calls,[]);
   await app.destroy();await close(f);
 });
