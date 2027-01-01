@@ -1,9 +1,10 @@
 // Workbench host: volume. The fire volume runtime owns GPU state on the page.
 import {live} from './contract.mjs';
 import {Vector3} from '../../lib/three.core.js';
+import {volumePrototype} from '../workbench-state/stage.mjs';
 
 export const group='volume';
-export const needs=['ownerVolumeReady','volumePrototype','followFlameDomain'];
+export const needs=['ownerVolumeReady','followFlameDomain'];
 export const members={
   ready:live('a promise for the volume runtime'),
   get:live('returns the volume runtime, which owns GPU resources'),
@@ -11,7 +12,7 @@ export const members={
 };
 export function install(page){
   return {
-    get ready(){return page.ownerVolumeReady;},get:()=>page.volumePrototype,
-    followObject:object=>page.volumePrototype.bindFollowingDomain({getPosition:()=>object.getWorldPosition(new Vector3()).toArray(),onTranslation:translation=>page.followFlameDomain(translation)}),
+    get ready(){return page.ownerVolumeReady;},get:()=>volumePrototype,
+    followObject:object=>volumePrototype.bindFollowingDomain({getPosition:()=>object.getWorldPosition(new Vector3()).toArray(),onTranslation:translation=>page.followFlameDomain(translation)}),
   };
 }

@@ -20,6 +20,7 @@ import * as fire from '../src/workbench-host/fire.host.mjs';
 import * as atmosphere from '../src/workbench-host/atmosphere.host.mjs';
 import * as rendering from '../src/workbench-host/rendering.host.mjs';
 import * as flame from '../src/workbench-host/flame.host.mjs';
+import {setVolumePrototype} from '../src/workbench-state/stage.mjs';
 import {installRelativeNumberDrag} from '../src/scene-control-history.mjs';
 import {BoxGeometry,Mesh,PerspectiveCamera,Vector3} from '../lib/three.core.js';
 import {resolveChain,binderReaches,ENTRY_STATEMENTS} from '../tools/workbench-host-check.mjs';
@@ -148,13 +149,20 @@ test('scene wraps the working scene, its materials and the viewport',async()=>{
 
 test('volume.followObject moves the flame domain with the object it follows',()=>{
   const {log,record}=calls();let binding;
-  const page={ownerVolumeReady:'loading',volumePrototype:{bindFollowingDomain(options){binding=options;return 'bound';}},
-    followFlameDomain:translation=>{record('follow')(translation);return 'primitives';}};
-  const group=one(volume,page);
-  assert.equal(group.ready,'loading');page.ownerVolumeReady='loaded';assert.equal(group.ready,'loaded');assert.equal(group.get(),page.volumePrototype);
-  assert.equal(group.followObject({getWorldPosition:target=>target.set(4,5,6)}),'bound');assert.deepEqual(binding.getPosition(),[4,5,6]);
-  assert.equal(binding.onTranslation([1,2,3]),'primitives','the runtime gets the collision primitives the page answers with');
-  assert.deepEqual(log,[['follow',[1,2,3]]]);
+  const page={ownerVolumeReady:'loading',followFlameDomain:translation=>{record('follow')(translation);return 'primitives';}};
+  const group=one(volume,page),runtime=answer=>({bindFollowingDomain(options){binding=options;return answer;}});
+  assert.equal(group.ready,'loading');page.ownerVolumeReady='loaded';assert.equal(group.ready,'loaded');
+  const object={getWorldPosition:target=>target.set(4,5,6)};
+  try{
+    const first=runtime('bound'),rebuilt=runtime('bound again');
+    assert.equal(group.get(),null,'there is no runtime until the page starts one');
+    setVolumePrototype(first);assert.equal(group.get(),first);
+    assert.equal(group.followObject(object),'bound');assert.deepEqual(binding.getPosition(),[4,5,6]);
+    assert.equal(binding.onTranslation([1,2,3]),'primitives','the runtime gets the collision primitives the page answers with');
+    assert.deepEqual(log,[['follow',[1,2,3]]]);
+    setVolumePrototype(rebuilt);assert.equal(group.get(),rebuilt,'a runtime rebuilt after a lost device is the one in use');
+    assert.equal(group.followObject(object),'bound again');
+  }finally{setVolumePrototype(null);}
 });
 
 test('no capability file assigns a page binding',()=>{
@@ -168,7 +176,7 @@ test('fire places an owned unit with an explicit handle and disposal',async()=>{
     window:{kaminosSceneAuthoring:{addFlameEmitter:(id,options)=>['added',id,options]},kaminosFlameEmitterState:()=>'emitter',kaminosFlameAuthoring:{read:()=>'settings'},selectSceneObject:id=>'selected '+id,_kaminosDirty:record('dirty')},
     scenePlacementTools:{edits:{apply:(...args)=>args}},
     readFineCoverageState(){},setFineCoverageSettings(){},readAdaptiveMaterialSettings(){},setAdaptiveMaterialSettings(){},adoptAdaptiveMaterialExperiment(){},
-    primaryAuthoredFlameSource:()=>({id:'flame-source'}),volumePrototype:{canvasElement:()=>({style})}};
+    primaryAuthoredFlameSource:()=>({id:'flame-source'})};
   const group=one(fire,page);
   const placed=await group.placeBasin('vsp-1',{scale:2});
   assert.deepEqual(log,[['basin','vsp-1',{scale:2}]]);assert.equal(placed.id,'unit-1');assert.equal(placed.active(),true);
@@ -183,7 +191,7 @@ test('fire places an owned unit with an explicit handle and disposal',async()=>{
   assert.equal(group.coverage.read,page.readFineCoverageState);assert.equal(group.coverage.set,page.setFineCoverageSettings);
   assert.equal(group.adaptiveMaterial.read,page.readAdaptiveMaterialSettings);assert.equal(group.adaptiveMaterial.set,page.setAdaptiveMaterialSettings);assert.equal(group.adaptiveMaterial.adopt,page.adoptAdaptiveMaterialExperiment);
   assert.equal(group.select(),'selected flame-source');
-  group.setVisible(false);assert.equal(style.opacity,'0');group.setVisible(true);assert.equal(style.opacity,'1');
+  try{setVolumePrototype({canvasElement:()=>({style})});group.setVisible(false);assert.equal(style.opacity,'0');group.setVisible(true);assert.equal(style.opacity,'1');}finally{setVolumePrototype(null);}
 });
 
 test('atmosphere.open shares ash settings with the volume through the page',async()=>{
