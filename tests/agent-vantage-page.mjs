@@ -10,6 +10,8 @@ import * as core from '../src/agent-vantage-core.mjs';
 import {createSceneCameras, cameraViewFromRecord} from '../src/scene-camera.mjs';
 import {createSceneEdits} from '../src/scene-edit-session.mjs';
 import {installScenePlacementTools} from '../src/scene-placement-tools.mjs';
+import {DEFAULT_VOLUME_CAMERA_FRAME, frameVolumeCamera} from '../src/page/volume.mjs';
+import {publishStage, setVantageCaptureHeld} from '../src/workbench-state/stage.mjs';
 import * as THREE from '../lib/three.core.js';
 import {PerspectiveCamera, Vector3} from '../lib/three.core.js';
 
@@ -634,8 +636,7 @@ test('a picture waits for a touch gesture already moving the view', () => {
 });
 
 test('tool framing buttons wait while a picture holds the viewport', () => {
-  // The Motion tab's frameMotionAgencyCamera left the page: tests/motion-witness-contracts.mjs checks it.
-  for (const name of ['frameForgeHostCamera', 'frameVolumeCamera']) {
+  for (const name of ['frameForgeHostCamera']) {
     const writes = [];
     const vector = label => ({set: (...value) => writes.push([label, value]), copy: () => writes.push([label]), fromArray: () => writes.push([label])});
     const scope = {vantageCaptureHeld: true, camera: {position: vector('position'), up: vector('up'), lookAt: () => writes.push(['lookAt'])},
@@ -646,6 +647,24 @@ test('tool framing buttons wait while a picture holds the viewport', () => {
     fromIndexLive(name, scope)();
     assert.ok(writes.length > 0, `${name} frames once the picture is done`);
   }
+});
+
+test('the volume camera button waits while a picture holds the viewport', () => {
+  const camera = new PerspectiveCamera(), controls = {target: new Vector3(), update() {}}, info = {textContent: ''};
+  camera.position.set(9, 9, 9);
+  publishStage({camera, controls});
+  const page = {window: globalThis.window, document: globalThis.document};
+  Object.assign(globalThis, {window: {}, document: {getElementById: id => (id === 'info-bar' ? info : null)}});
+  try {
+    setVantageCaptureHeld(true);
+    frameVolumeCamera();
+    assert.deepEqual([camera.position.toArray(), controls.target.toArray()], [[9, 9, 9], [0, 0, 0]], 'the borrowed camera stays where it is');
+    assert.equal(info.textContent, 'The agent sub is taking a picture');
+    setVantageCaptureHeld(false);
+    frameVolumeCamera();
+    assert.deepEqual([camera.position.toArray(), controls.target.toArray()],
+      [[...DEFAULT_VOLUME_CAMERA_FRAME.position], [...DEFAULT_VOLUME_CAMERA_FRAME.target]], 'the button frames the volume once the picture is done');
+  } finally { Object.assign(globalThis, page); setVantageCaptureHeld(false); }
 });
 
 test('the sketch carries the matrices the operator viewport renders with', async () => {
