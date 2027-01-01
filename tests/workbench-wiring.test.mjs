@@ -122,6 +122,22 @@ test('firstOpened hears what is open after the first open, and not a first open 
   await assert.rejects(failing.wiring.firstOpen(),/Close authored water/);assert.deepEqual(told,['study',null]);
 });
 
+test('firstOpenSettled hears every first open once it is over: made, refused or failed',async()=>{
+  const told=[];
+  const watch=file('watch',['firstOpened','firstOpenSettled'],()=>({firstOpened({id}){told.push(['opened',id]);},firstOpenSettled(outcome){told.push(['settled',outcome]);}}));
+  await compose([watch],{href:addressed('study')}).wiring.firstOpen();
+  assert.deepEqual(told.splice(0),[['opened','study'],['settled',{id:'study',refused:false}]]);
+  await compose([watch]).wiring.firstOpen();
+  assert.deepEqual(told.splice(0),[['opened',null],['settled',{id:null,refused:false}]]);
+  const gate=file('gate',['allowFirstOpen'],()=>({allowFirstOpen:()=>false}));
+  assert.equal(await compose([watch,gate],{href:addressed('study')}).wiring.firstOpen(),undefined);
+  assert.deepEqual(told.splice(0),[['settled',{id:null,refused:true}]]);
+  const failing=compose([watch],{href:addressed('study'),api:experimentsApi({fail:'Close authored water'})});
+  await assert.rejects(failing.wiring.firstOpen(),/Close authored water/);
+  assert.equal(told.length,1);assert.equal(told[0][0],'settled');assert.equal(told[0][1].refused,false);assert.equal(told[0][1].id,null);
+  assert.match(told[0][1].error.message,/Close authored water/,'the failure is handed to the listener and still rejects');
+});
+
 test('installed runs once per file with the experiments, in file order, each awaited',async()=>{
   const order=[];
   const {wiring,api}=compose([
@@ -183,7 +199,7 @@ test('what a file declares and what it installs must be the same hooks',()=>{
   refuses({source:'/src/workbench-wiring/paint.wiring.mjs',module:{hooks:[],install(){}}},/must export needs/);
   refuses({source:'/src/workbench-wiring/paint.wiring.mjs',module:{needs:[],install(){}}},/must export hooks/);
   refuses({source:'/src/workbench-wiring/paint.wiring.mjs',module:{needs:[],writes:'draft',hooks:[],install(){}}},/exports writes, which must be a list of page bindings/);
-  assert.deepEqual([...WIRING_HOOKS].sort(),['address','allowFirstOpen','beforeClose','changed','firstOpen','firstOpened','installed','mounted','selectedAfter','selectedBefore']);
+  assert.deepEqual([...WIRING_HOOKS].sort(),['address','allowFirstOpen','beforeClose','changed','firstOpen','firstOpenSettled','firstOpened','installed','mounted','selectedAfter','selectedBefore']);
 });
 
 test('a file with no hooks is a step that runs once when the entry is wired, with the host and a way to open',async()=>{
