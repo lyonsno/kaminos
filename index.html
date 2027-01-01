@@ -2969,6 +2969,7 @@ let flameEmitterPose = defaultFlameEmitterPose(), applyFlameEmitterPose = null;
 let flameEmitterInjectionSuspended = false;
 let authoredFlamePresent = true;
 const proceduralMeshes = new Map(), groupProxies = new Map(), groupEditTargets = new Set();
+publishStage({proceduralMeshes,groupProxies});
 let flameDomainGuide = null, localLiquidDomainGuide = null;
 let worldSmokeGuide = null, intermediateSmokeGuide = null, worldSmokeOverlayMode = 'off';
 function refreshWorldSmokeOverlay() {
@@ -3160,6 +3161,7 @@ const sceneColliderCollection=createSceneColliderCollection(THREE,{
   beautyLods:()=>typeof sceneBeautyLods!=='undefined'?sceneBeautyLods:null,
   onRungReady:()=>{if(typeof syncSceneLodReadout==='function')syncSceneLodReadout();window._kaminosDirty?.();},
 });
+publishStage({sceneColliderCollection});
 function syncCollisionVoxelView() {
   if(!collisionVoxelVisible) {if(collisionVoxelMesh)collisionVoxelMesh.visible=false;return;}
   const snapshot=volumePrototype?.readSceneCollisionMask?.(collisionVoxelRevision);
@@ -3364,6 +3366,7 @@ const {
   resolveFingerFluidParticleCount,
   resolveFingerFluidWaterfallOraclePreset,
 } = await loadFingerFluidBenchFeature(new URLSearchParams(window.location.search));
+import {publishStage} from './src/workbench-state/stage.mjs';
 
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import {createSceneGltfLoaderClass} from './src/scene-gltf-loader.mjs';
@@ -3377,6 +3380,7 @@ import { seedInitialBeautyLevels, releaseInitialBeautyLevels, createSceneBeautyL
 import { giProxySettingFor, checkedGiProxySetting, canHaveGiProxy } from './src/scene-gi-proxy-settings.mjs';
 // Every GLB this page loads understands TRELLIS surfel assets (src/trellis-surfels.mjs); other GLBs are unaffected.
 const GLTFLoader=createSceneGltfLoaderClass({THREE,readRenderer:()=>renderer});
+publishStage({GLTFLoader});
 // Surfel detail follows the drawing buffer's real height (backing pixels), read at every LOD update.
 configureSurfelRendering({ viewportHeight: () => { try { return renderer?.domElement?.height || 0; } catch { return 0; } } });
 import { RGBELoader } from 'three/addons/loaders/RGBELoader.js';
@@ -3507,6 +3511,7 @@ const volumeCockpitLayoutReady = Promise.resolve().then(() => {
     onPhase: publishVolumeCockpitLayoutPhase,
   });
 });
+publishStage({volumeCockpitLayoutReady});
 volumeCockpitLayoutReady.then(receipt => {
   window.__kaminosVolumeCockpitLayoutReceipt = receipt;
 }).catch(error => {
@@ -3533,6 +3538,7 @@ let deviceRecovery=null;
 const deviceRecoveryHeld=()=>deviceRecovery&&deviceRecovery.state().phase!=='active';
 let assemblyEditing=null;
 const assemblyOutletChoices=new Map(),assemblyGuides=new Map();
+publishStage({assemblyGuides});
 let sceneExposureControls=null;
 let viewportGizmosVisible=true;
 let viewportDisplay=checkedViewportDisplay();
@@ -3634,6 +3640,7 @@ document.addEventListener('click',event=>{const button=event.target.closest?.('.
 // can subscribe through window.kaminosProxySnapshots. A producer runs while any
 // subscriber listens.
 const proxySnapshots=createProxySnapshotRegistry();
+publishStage({proxySnapshots});
 window.kaminosProxySnapshots={latest:proxySnapshots.latest,subscribe:proxySnapshots.subscribe,sources:proxySnapshots.sources,state:proxySnapshots.state};
 // Proxy meshes live on their own three.js layer. The viewport camera enables it
 // only in Proxy display; another camera (an agent's sub view, an inset) enables
@@ -3641,6 +3648,7 @@ window.kaminosProxySnapshots={latest:proxySnapshots.latest,subscribe:proxySnapsh
 // source's proxy mesh alive while the viewport shows the full render.
 const PROXY_LAYER=3,FIRE_PROXY_LAYER=4;
 const proxyRequirements=new Map();
+publishStage({proxyRequirements});
 window.kaminosProxyPreview={layer:PROXY_LAYER,layers:{water:PROXY_LAYER,fire:FIRE_PROXY_LAYER},
  require(source){proxyRequirements.set(source,(proxyRequirements.get(source)??0)+1);window._kaminosDirty?.();let released=false;
   return ()=>{if(released)return;released=true;const n=(proxyRequirements.get(source)??1)-1;if(n>0)proxyRequirements.set(source,n);else proxyRequirements.delete(source);window._kaminosDirty?.();};},
@@ -3749,12 +3757,15 @@ let authoringBusy = false;
 let vantageCaptureHeld = false;
 let reconstructionEvaluationHeld = null;
 const reconstructionControlLock=createReconstructionControlLock(document);
+publishStage({reconstructionControlLock});
 let volumePrototype = null;
 const authoredFireUnits=new Map();
+publishStage({authoredFireUnits});
 let fireUnitSceneDepthProvider=null;
 let sceneBurning = null;
 let sceneAshAtmosphereSettings={density:0,color:[0,0,0],displayColor:[0,0,0]};
 const flameFeature=createAuthoredFlameFeature({runtime:()=>volumePrototype,composed:()=>!!activeSceneComposition,visible:()=>isSceneItemVisible('flame-field')});
+publishStage({flameFeature});
 const syncAuthoredFireActivity=flameFeature.sync;
 let ownerVolumeReady = null;
 let annularBurner = null;
@@ -4127,9 +4138,12 @@ let fingerFluidBenchState = createFingerFluidBenchState({
 window.__kaminosFingerFluidBenchDebugState = () => fingerFluidBenchState;
 let volumePrimitives = [];
 const workingScene = createWorkingScene();
+publishStage({workingScene});
 let materialInspector=null,restoreSceneReflectionSettings=null;
 const sceneMaterials=createSceneMaterials({entries:()=>[...workingScene.objects,...workingScene.suspendedObjects()],definitions:sceneMaterialPrograms,retainedEntries:()=>workingScene.retainedObjects(),representations:entry=>sceneBeautyLods?.materialRoots(entry.object)??[],changed:()=>{window._kaminosDirty?.();materialInspector?.sync();}});
+publishStage({sceneMaterials});
 const authoredAsh = new Map();
+publishStage({authoredAsh});
 let ashInspector=null,ashSourceInspector=null;
 const ashEditTargets=new Set();
 const sceneRecords = createSceneRecordOperations({
@@ -4156,11 +4170,13 @@ const sceneRecords = createSceneRecordOperations({
     async glb(record,{activate,loadRequestId,preparedAsset}){const object=await showGLB(record.source,{clear:false,activate,normalize:false,metadata:record,preparedAsset,isCurrent:loadRequestId==null?undefined:()=>sceneLoadRequests.isCurrent(loadRequestId)});const leveling=normalizeArrivalLeveling(record.arrivalLeveling);if(leveling)object.userData.kaminosLeveling=leveling;return object;},
   },
 });
+publishStage({sceneRecords});
 
 let sceneNavigation = null;
 // GI proxy handles (src/scene-gi-proxies.mjs): a stored low tier of each TRELLIS object's hero, loaded off the frame
 // loop and never in the scene. The GI renderer reads them via window.kaminosGiProxies; pass policy is its own.
 const preparedAssetBounds=createAssetBoundsCache();
+publishStage({preparedAssetBounds});
 function readPreparedAssetBounds(object){return preparedAssetBounds.read(object);}
 async function prepareSavedSceneGeometryBounds(isCurrent=()=>true){
   const roots=workingScene.objects.filter(entry=>entry.object&&entry.object.visible!==false&&!['camera','light'].includes(entry.type)).map(entry=>entry.object);
@@ -4174,6 +4190,7 @@ const fullSceneAssetPool=createPreparedAssetPool({load:async source=>{
   catch(error){disposePreparedAsset(asset);throw error;}
 }});
 const sceneLodAssetPool=createPreparedAssetPool();
+publishStage({sceneLodAssetPool});
 const parseGiProxyGlb=async bytes => (await new GLTFLoader().register(parser => ({
     name: 'KaminosUntexturedGiProxy',
     beforeRoot() {
@@ -4205,6 +4222,7 @@ async function loadPreparedLod(level,{untextured=false}={}){
 const autoPreparedLodSources = new Set(), inFlightLodPrepares = new Map();
 const sceneGiProxies = createGiProxyRegistry({THREE,loadLevel:level=>loadPreparedLod(level,{untextured:true}),parseGlb:parseGiProxyGlb,
   ownsPreparation:(_root,base)=>autoPreparedLodSources.has(base.heroSha??base.assetSha)||inFlightLodPrepares.has(base.heroSha??base.assetSha)});
+publishStage({sceneGiProxies});
 let sceneAssetPreparationActive=false,sceneAssetPreparationOwner=null;
 function setSceneAssetPreparationActive(value){sceneAssetPreparationActive=value;sceneBeautyLods?.setPreparation(value);}
 let sceneArrivalState={phase:'idle',coarseObjects:0,expectedCoarseObjects:0};
@@ -4317,6 +4335,7 @@ let sceneGeometryPreview=null,presentSceneCoarseFrame=null;
 let sceneViewerPaused = null;
 
 const sceneLoadRequests = workingScene.loads;
+publishStage({sceneLoadRequests});
 let sceneDocumentFrameHolds = 0;
 function syncVolumeSceneFrameHold(lightingHeld = sceneLightingPreparation?.state().held === true) {
   return volumePrototype?.setSceneLightingRebuildPending(lightingHeld || sceneDocumentFrameHolds > 0);
@@ -4360,6 +4379,7 @@ function createPageSceneDocumentSession(options = {}) {
   });
 }
 const sceneDocument = createPageSceneDocumentSession();
+publishStage({sceneDocument});
 
 const waterFeature = createAuthoredWaterFeature({
   loadExperiment:createAuthoredWaterExperimentHost,
@@ -4375,6 +4395,7 @@ const waterFeature = createAuthoredWaterFeature({
   refresh:()=>{authoredWaterControls?.refresh();refreshLocalLiquidPerformance();if(!waterFeature.host)sharedWorkbench?.update({source:waterFeature.setup?'Authored water sources':'Shared scene',status:waterFeature.setup?'Initial preview':'No water',clock:waterFeature.setup?'Release starts water':''});window._kaminosDirty?.();},
   report:setInfo,
 });
+publishStage({waterFeature});
 const simFrameCoordinator = createSimFrameCoordinator();
 window.kaminosSimFrameCoordinator = () => simFrameCoordinator.read();
 
@@ -4429,6 +4450,7 @@ let hybridSplatOverlayState = {
   rendererControlsTelemetry: null,
   frameCount: 0,
 };
+publishStage({hybridSplatOverlayState});
 
 class HybridMeshSplatRoute {
   constructor() {
@@ -4486,6 +4508,7 @@ class HybridMeshSplatRoute {
 }
 
 const hybridMeshSplatRoute = new HybridMeshSplatRoute();
+publishStage({hybridMeshSplatRoute});
 
 function hybridSplatOverlayIsRendering() {
   return !!hybridSplatOverlayState.handle
@@ -10587,6 +10610,7 @@ function createPageSceneMembershipOperations() {
   });
 }
 const sceneMembership = createPageSceneMembershipOperations();
+publishStage({sceneMembership});
 
 // Existing authoring entrances share the same operations as owner sessions.
 
@@ -10695,6 +10719,7 @@ document.getElementById('sidebar')?.addEventListener('change', saveSettings);
 
 // --- HDR Environments ---
 const HDR_ENVS = SCENE_HDR_PRESETS;
+publishStage({HDR_ENVS});
 
 const sceneAO=createSceneAOState();
 let sceneAOControls=null;
@@ -10739,6 +10764,7 @@ const sceneAppearanceResources=createSceneAppearanceResources({THREE,readScene:(
     }
   },
 });
+publishStage({sceneEnvironment});
 const environmentLoader=sceneAppearanceResources.environment;
 window.kaminosEnvironmentLoading = {state: environmentLoader.read, whenSettled: environmentLoader.whenSettled};
 
@@ -10882,6 +10908,7 @@ async function initScene() {
   const vp = document.getElementById('viewport');
   const readSceneViewport=()=>({width:vp.clientWidth,height:vp.clientHeight,pixelRatio:Math.min(window.devicePixelRatio,2)});
   ({scene,camera}=createSceneRenderObjects({THREE,viewport:readSceneViewport}));
+  publishStage({scene,camera});
   cameraProjectionBase=camera.updateProjectionMatrix.bind(camera);
   camera.updateProjectionMatrix=()=>{if(outputCaptureExtent||recordingExtent){const extent=outputCaptureExtent??recordingExtent;camera.aspect=extent.width/extent.height;cameraProjectionBase();return;}const state=sceneCameras?.state();if(state?.mode!=='camera')camera.aspect=document.getElementById('viewport').clientWidth/document.getElementById('viewport').clientHeight;if(state?.mode==='camera'){camera.aspect=sceneCameras.read().settings.aspect[0]/sceneCameras.read().settings.aspect[1];}cameraProjectionBase();if(state?.mode==='camera'){const vp=document.getElementById('viewport'),frame=state.frame;const clip=new THREE.Matrix4().set(frame.width/vp.clientWidth,0,0,2*(frame.x+frame.width/2)/vp.clientWidth-1,0,frame.height/vp.clientHeight,0,1-2*(frame.y+frame.height/2)/vp.clientHeight,0,0,1,0,0,0,0,1);camera.projectionMatrix.premultiply(clip);camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert();}};
 
@@ -10978,6 +11005,7 @@ async function initScene() {
   window.kaminosStartup?.phase('Building lighting & GI pipeline');
 
   controls = new OrbitControls(camera, renderer.domElement);
+  publishStage({controls});
   controls.enableDamping = true;
   controls.dampingFactor = 0.06;
   controls.rotateSpeed = -0.72;
@@ -11004,6 +11032,7 @@ async function initScene() {
   // fan projects a center sample across the entire floor. Local ring cells
   // keep that receiving footprint below .3 units on the experimental route.
   groundPlane=sceneAppearanceResources.initializeGround({assertCurrent(){}});
+  publishStage({groundPlane});
 
   // Fire-light geometry witness set: neutral primitives at the positions
   // that exercise the light field - a pillar beside the flame (vertical
@@ -11067,6 +11096,7 @@ async function initScene() {
 
   // Transform gizmo
   transformControls = new TransformControls(camera, renderer.domElement);
+  publishStage({transformControls});
   transformControls.addEventListener('dragging-changed', e => {
     transformGizmoDragging = e.value;
     window.__kaminosSceneRadiance?.setEditing?.('gizmo',e.value);
@@ -11076,6 +11106,7 @@ async function initScene() {
   transformControls.visible = false;
   scene.add(transformControls.getHelper());
   sceneRaycaster = new THREE.Raycaster();
+  publishStage({sceneRaycaster});
   scenePointerNdc = new THREE.Vector2();
   installStartupStudioLights(scene);
 
@@ -11127,6 +11158,7 @@ async function initScene() {
       if(!state.held)window._kaminosDirty?.();
     },
   });
+  publishStage({sceneLightingPreparation});
   window.kaminosCompileSceneLighting=change=>sceneLightingPreparation.request(change);
   window.kaminosSceneLightingPreparation={state:sceneLightingPreparation.state,whenIdle:sceneLightingPreparation.whenIdle,retry:sceneLightingPreparation.retry};
   document.querySelector('#scene-lighting-preparation-status button').onclick=()=>{sceneLightingPreparation.retry()?.catch(()=>{});};
@@ -11150,6 +11182,7 @@ async function initScene() {
   window.kaminosSceneLoadPresentation=()=>({document:sceneDocument.state(),preview:sceneGeometryPreview.read()});
   let activeSceneDepth = prePassDepth;
   selectionFeedback=createSelectionFeedback(camera);
+  publishStage({selectionFeedback});
   window.kaminosSelectionFeedbackState=()=>selectionFeedback.state();
   let rawSceneOutput, outlinedSceneOutput, outlinedCameraOutput, sceneEmissiveCamera = null;
   const giOutputGraphs = new Map();
@@ -11399,6 +11432,7 @@ async function initScene() {
     status: updateNavigationHint,
   });
   sceneNavigation = navigation;
+  publishStage({sceneNavigation});
   for (const entry of workingScene.objects) prepareSceneNavigationRoot(entry.object);
   if (currentMesh && !workingScene.objects.some(entry => entry.object === currentMesh)) navigation.prepare(currentMesh);
   navigationInput.addEventListener('change', () => {
@@ -11463,6 +11497,7 @@ async function initScene() {
     },
     historyScopes: [document.getElementById('tab-assets'), document.getElementById('transform-inspector'), document.getElementById('selected-flame-properties'), document.getElementById('authoring-source-burner'), document.getElementById('authoring-source-environment'), document.getElementById('authoring-source-render'), document.getElementById('authoring-source-fire-light'), document.getElementById('tab-assets'), document.getElementById('tab-volume'), document.getElementById('volume-authored-mix-panel')],
   });
+  publishStage({scenePlacementTools});
   sceneMembership.attachHistory(scenePlacementTools.edits);
   scenePlacementTools.edits.register('@water-domain',{read:acceptedWaterDomainPose,write:writeWaterDomainPose,check:checkWaterDomainPose});
   scenePlacementTools.edits.register('@flame-domain',{read:()=>structuredClone(flameDomainDraft||acceptedFlameDomainPose()),write:writeFlameDomainPreview,check:checkedFlameDomainPose});
@@ -11550,6 +11585,7 @@ async function initScene() {
     capture:item=>window.captureComposition({result:true,cameraView:item}),
   });
   sceneCameras=createSceneCameras({edits:scenePlacementTools.edits,supportsProjection:projection=>projection==='perspective',readObjects:()=>workingScene.objects.filter(o=>o.type===CAMERA_TYPE).map(serializeSceneObject),writeCameras:writeAuthoredCameras,readViewport:readAuthoredCameraView,writeViewport:writeAuthoredCameraView,size:()=>({width:viewportEl.clientWidth,height:viewportEl.clientHeight}),changed:()=>{cameraAuthoring?.refresh();cameraViewsPanel?.refresh();syncEditorHelperVisibility();markDirty();},admit:()=>{if(authoringBusy||vantageCaptureHeld||sceneDocument.state().blocked||greenroomPreviewIsActive()||splatCorrectionMode)throw Error('Finish the current document or preview action');},capture:(item,frame,original)=>window.captureComposition({result:true,cameraObject:item,cameraFrame:frame,cameraOriginal:original})});
+  publishStage({sceneCameras});
   cameraViewsPanel=installCameraViewsPanel({document,views:cameraViews,edits:scenePlacementTools.edits,onError:error=>setInfo(error.message)});
   authoringControlSessions.push(cameraViewsPanel.session);
   cameraAuthoring=installCameraAuthoring({document,service:sceneCameras,bookmarks:cameraViews,edits:scenePlacementTools.edits,selected:()=>selectedSceneObjectEntry(),select:id=>window.selectSceneObject(id),selectCreated:setActiveSceneObject,onError:error=>setInfo(error.message)});
@@ -11564,7 +11600,9 @@ async function initScene() {
   viewPie=installViewPie({document,viewport:viewportEl,invoke:cameraViewAction,allowed:()=>!authoringBusy&&!vantageCaptureHeld&&!reconstructionEvaluationHeld&&!scenePlacementTools.edits.state().active&&!scenePlacementTools.edits.state().replaying,onError:error=>setInfo(error.message)});
   // Polygon Edit Mode (Tab) on the selected mesh object; the object tools above yield to it through polyEdit.active().
   sceneComponents=createSceneComponentEdit({selected:()=>workingScene.selection.ids.length===1?workingScene.selection.activeId:null,cancel:()=>scenePlacementTools.finish(false),refresh:()=>{const entry=selectedPlacementEntry();currentMesh=entry?.object??null;if(currentMesh)attachViewportGizmo(currentMesh);else transformControls.detach();renderSceneObjectList();updateTransformInspector();updateSelectionFeedback();markDirty();}});
+  publishStage({sceneComponents});
   assemblyEditing=createAssemblyEditing({scene:workingScene,components:sceneComponents,select:setSceneSelection,changed:()=>{syncAssemblyPresentation();}});
+  publishStage({assemblyEditing});
   assemblyEditing.sync();
   window.kaminosAssemblyEdit={read:assemblyEditing.read,enter:assemblyEditing.enter,exit:assemblyEditing.exit};
   polyEdit=installPolyEditMode({document,viewport:viewportEl,canvas:renderer.domElement,camera,setInfo,gizmo:transformControls,ownerComponents:sceneComponents,
@@ -11572,6 +11610,7 @@ async function initScene() {
     selectedId:()=>workingScene.selection.ids.length===1?workingScene.selection.activeId:null,
     blocked:()=>!!(viewPie?.state()||vantageCaptureHeld||authoringBusy||greenroomPreviewIsActive()||splatCorrectionMode||scenePlacementTools?.state().modal||scenePlacementTools?.edits.state().active),
     overlayHit:viewportEventHitsInteractiveOverlay,redraw:()=>window._kaminosDirty?.(),separate:separatePolySelection,slice:slicePolySelection,origin:originToPolySelection});
+  publishStage({polyEdit});
   window.kaminosPolyEdit=polyEdit.api;
   const sceneCommandBlocked=()=>{
       const edit=scenePlacementTools.edits.state();
@@ -11951,6 +11990,7 @@ async function initScene() {
       }
     },
   });
+  publishStage({deviceRecovery});
   window.kaminosDeviceRecovery={state:deviceRecovery.state,whenSettled:deviceRecovery.whenSettled,retry:deviceRecovery.retry,authoredFlameRoute:()=>recoverySimulation?.flameRoute};
   // Explicit test injection; normal callers cannot accidentally destroy a device.
   if(new URLSearchParams(location.search).get('device_loss_test')==='1')window.kaminosLoseDevice=()=>renderer.backend.device.destroy();
@@ -12249,6 +12289,7 @@ async function restoreSceneFlame(options,route=fireLightFieldRouteParams()){
   return flameFeature.restore(options);
 }
 const sceneLifecycle=createPageSceneLifecycle();
+publishStage({sceneLifecycle});
 function clearScene(options={}) {return sceneLifecycle.clear(options);}
 function clearSceneEditingState(){
   for(const target of ashEditTargets)scenePlacementTools?.edits.unregister(target);ashEditTargets.clear();
@@ -12671,6 +12712,7 @@ function frameAssetArrival(object, prepared = null) {
 let sceneLoadingStandInGroup = null;
 const lowLodStandInBytesCache = new Map();
 const activeSceneStandIns = new Map();
+publishStage({activeSceneStandIns});
 const settledSceneStandInIds = new Set();
 let activeSceneStandInRequestId = null;
 let coarseSceneGroups=[];
@@ -17684,7 +17726,9 @@ function volumeGridHeightRatioLabel(ratio) {
 // restore supersedes the pending edit (review GH-R4-01).
 const VOLUME_REBUILD_CONTROL_IDS = ['volume-grid-height-ratio'];
 const volumeRebuildApplied = new Map();
+publishStage({volumeRebuildApplied});
 const volumeRebuildPending = new Map();
+publishStage({volumeRebuildPending});
 function volumeRebuildControlValue(id) {
   if (volumeRebuildPending.has(id)) return volumeRebuildPending.get(id);
   const value = document.getElementById(id).value;
@@ -19705,6 +19749,7 @@ function createFlameQuickFields() {
     writeValue:(control,value)=>{if(control.type==='range')applyVolumeRangeSavedValue(control,Number(value));else control.value=String(value);},
     readControlBounds:id=>id==='volume-immersed-radius'?immersedRadiusBounds(flamePoseToDomain(selectedFlameControlEntry()?.type===FLAME_EMITTER_TYPE?sceneObjectTransformState(selectedFlameControlEntry().object):flameEmitterPose,flameDomainTranslation,flameDomainScale)):null,
     onError:error=>setInfo(error.message)});
+  publishStage({flameInspector});
 }
 
 function flameSettingsState(preset=readVolumeSettingsValues(),source=activeVolumeSettingsPresetReceipt,options={}) {
@@ -23650,6 +23695,7 @@ for (const [key, label, type, step, min, max] of burnerFields) {
 }
 
 const sceneSpotLights=new Map();
+publishStage({sceneSpotLights});
 window.kaminosSceneLightState=()=>Array.from(sceneSpotLights,([id,{light,marker}])=>({id,parentIsScene:light.parent===scene,markerIsScene:marker.parent===scene,visible:light.visible,power:light.intensity,position:light.position.toArray(),target:light.target.position.toArray()}));
 function mountSceneSpotLight(raw) {
   const record=checkedSceneLightRecord(raw);let entry=workingScene.objects.find(o=>o.id===record.id),binding=sceneSpotLights.get(record.id);
@@ -23833,6 +23879,7 @@ function duplicateSceneObject(id,{interactive=false,deferRecord=false}={}) {
   return copyId;
 }
 const sceneMembershipBatch=createPageSceneMembershipBatch();
+publishStage({sceneMembershipBatch});
 function duplicateSceneGroup(id,options={}) {
   assertSceneConstructionAvailable();
   return sceneMembershipBatch.duplicateGroup(id,{...options,start:(mode,complete)=>scenePlacementTools.start(mode,complete)});
@@ -24301,6 +24348,7 @@ function installSceneConstruction() {
   sceneBurning=createSceneBurning({objects:()=>workingScene.objects,retained:()=>[...workingScene.retainedObjects(),...workingScene.suspendedObjects()],runtime:()=>activeSceneComposition?volumePrototype:null,
     createGas:createLogGasSourceGpu,createBody:entry=>createSceneBurnBody({entry,renderer,scene,document,kelvinPerHeat:()=>Number(document.getElementById('volume-physical-kelvin-per-heat').value),ground:()=>({center:[groundPlane.position.x,groundPlane.position.y,groundPlane.position.z],height:groundPlane.position.y,radius:5,visible:groundPlane.visible}),onFrame:workbenchSceneFrames.onFrame,beautyLods:()=>sceneBeautyLods,resolveSurfaceGeometry:(e,opts)=>sceneColliderCollection.resolveBurnableSurface(e,opts)}),
     onError:error=>{setInfo('Combustion: '+error.message);console.error('Scene combustion',error);},dirty:()=>window._kaminosDirty?.()});
+  publishStage({sceneBurning});
   workbenchSceneFrames.onFrame(()=>void sceneBurning.sync().then(syncBurnableStatus));
   // Automatic shadow proxies and viewport LOD controls, with the effective beauty readout.
   const renderPanel=document.createElement('section');renderPanel.id='selected-render-properties';renderPanel.hidden=true;
@@ -24380,6 +24428,7 @@ let selectionTransforms=null,selectionProxy=null;
 let transformPreferences={orientation:'world',pivot:'median',explicit:true};
 let viewportHelpersVisible=true;
 const selectionBoxes=new Map();
+publishStage({selectionBoxes});
 function sceneSelectionMembers(ids=workingScene.selection.ids){return [...new Set(ids.flatMap(id=>id==='flame-field'||id==='water-field'?[]:id.startsWith('@group:')?workingScene.groups.find(g=>g.id===id.slice(7))?.objectIds||[]:[id]))];}
 function selectionRootState(id){
   if(id.startsWith('@group:')){const group=workingScene.groups.find(g=>g.id===id.slice(7));if(!group)throw Error('Selected group is absent');return groupEditState(group);}
@@ -25553,6 +25602,7 @@ initKaminosFingerJuiceHostRoute();
     return {data, plan};
   });
 const sceneWorkerRequested = new URLSearchParams(location.search).get('scene_worker') === '1';
+publishStage({sceneWorkerRequested});
 let sceneWorkerPresentation = null;
 function assertLegacyPageGpuOwner() {
   if (sceneWorkerRequested) throw Error('This action requires its scene worker command; page GPU construction is disabled on the worker route');
