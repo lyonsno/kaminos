@@ -12,9 +12,8 @@ test('a name holds its starting value until the page hands it over', async () =>
   const stage = await freshStage();
   assert.equal(stage.scene, undefined);
   assert.equal(stage.workingScene, undefined);
-  // The page declares groundPlane and scenePlacementTools as null, and code compares them with null.
-  assert.equal(stage.groundPlane, null);
-  assert.equal(stage.scenePlacementTools, null);
+  // The page declares sceneBurning as null, and code compares it with null.
+  assert.equal(stage.sceneBurning, null);
 });
 
 // The setter of `name` is set + the name with its first letter capitalised.
@@ -68,12 +67,12 @@ test('handing a name over again with a different value throws and keeps the firs
 
 test('a value that is false or null still counts as handed over', async () => {
   const stage = await freshStage();
-  stage.publishStage({ sceneWorkerRequested: false, groundPlane: null });
-  stage.publishStage({ sceneWorkerRequested: false, groundPlane: null });
-  assert.throws(() => stage.publishStage({ sceneWorkerRequested: true }), { message: /^sceneWorkerRequested was already handed/ });
-  assert.throws(() => stage.publishStage({ groundPlane: {} }), { message: /^groundPlane was already handed/ });
-  assert.equal(stage.sceneWorkerRequested, false);
-  assert.equal(stage.groundPlane, null);
+  stage.publishStage({ sceneLifecycle: false, sceneBurning: null });
+  stage.publishStage({ sceneLifecycle: false, sceneBurning: null });
+  assert.throws(() => stage.publishStage({ sceneLifecycle: true }), { message: /^sceneLifecycle was already handed/ });
+  assert.throws(() => stage.publishStage({ sceneBurning: {} }), { message: /^sceneBurning was already handed/ });
+  assert.equal(stage.sceneLifecycle, false);
+  assert.equal(stage.sceneBurning, null);
 });
 
 test('a name the stage does not hold is refused', async () => {

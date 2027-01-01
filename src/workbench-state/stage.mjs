@@ -1,6 +1,9 @@
-// The page's shared state: state that the code of two or more feature families uses, made importable from
-// outside the page. A name has one home. It lives here or in index.html, never as a copy in both, with one
-// exception: state that is created once.
+// The page's shared state: page state that modules outside index.html read, made importable for them. A name has
+// one home. It lives here or in index.html, never as a copy in both, with one exception: state that is created once.
+//
+// A name is here only when a module outside the page reads it, and the change that brings its first reader adds it.
+// State that only index.html uses stays there, and state that one feature's modules alone use belongs in that
+// feature's own module.
 //
 // Who may import this module: index.html, modules under src/page/, and capability files under
 // src/workbench-host/. Nothing else. An experiment reaches the scene only through `host`.
@@ -30,30 +33,15 @@
 // The worker route (?scene_worker=1) never starts the page module, so nothing on that route loads this file.
 
 // Page constants, handed over while the page module loads.
-export let proceduralMeshes, groupProxies, groupEditTargets, sceneColliderCollection, GLTFLoader,
-  workbenchSceneFrames, volumeCockpitLayoutReady, assemblyGuides, assemblyOutletChoices, proxySnapshots,
-  proxyRequirements, reconstructionControlLock, authoredFireUnits, flameFeature, workingScene,
-  sceneMaterials, authoredAsh, ashEditTargets, sceneRecords, preparedAssetBounds, sceneLodAssetPool,
-  autoPreparedLodSources, sceneGiProxies, sceneLoadRequests, sceneDocument, waterFeature,
-  simFrameCoordinator, hybridSplatOverlayState, hybridMeshSplatRoute, flameSourceDataTargets,
-  sceneMembership, HDR_ENVS, sceneAO, sceneEnvironment, sceneAppearanceResources, environmentLoader,
-  loadingTelemetry, sceneLifecycle, activeSceneStandIns, volumeRebuildApplied, volumeRebuildPending,
-  arrivalLightingState, sceneSpotLights, promptEditTargets, sceneMembershipBatch, meshDataTargets,
-  colliderEditTargets, burnableEditTargets, giProxyEditTargets, selectionBoxes, startupSceneHash,
-  startupRestoreRequested, sceneWorkerRequested;
+export let GLTFLoader, workingScene, sceneMaterials, authoredAsh, sceneRecords, sceneLodAssetPool, sceneDocument,
+  hybridSplatOverlayState, hybridMeshSplatRoute, sceneMembership, sceneLifecycle, volumeRebuildApplied,
+  volumeRebuildPending;
 
 // Assigned once during startup. The page declares these with no value.
-export let scene, camera, controls, transformControls, sceneRaycaster, scenePointerNdc, sceneComponents;
+export let scene, camera, controls;
 
-// Assigned once during startup. The page starts these at null, so they start at null here too.
-export let samHostConfig = null, groundPlane = null, renderPipeline = null, sceneLightingPreparation = null,
-  sceneGeometryPreview = null, selectionFeedback = null, updateSceneGI = null,
-  getLocalLiquidDisplayPolicy = null, sceneNavigation = null, scenePlacementTools = null,
-  sceneControlHistory = null, sceneCameras = null, viewPie = null, assemblyEditing = null, polyEdit = null,
-  workbenchSceneHost = null, ordinarySceneDepthProvider = null, fireUnitSceneDepthProvider = null,
-  compositionHost = null, deviceRecovery = null, flameInspector = null, sceneExposureControls = null,
-  studioKeyLight = null, studioRimLight = null, ashInspector = null, ashSourceInspector = null,
-  sceneBurning = null, sceneSelectionHistory = null, selectionTransforms = null;
+// Assigned once during startup. The page starts this at null, so it starts at null here too.
+export let sceneBurning = null;
 
 // Replaced while the page runs. One home, here; the page writes through the setter.
 
@@ -64,95 +52,23 @@ export function setVolumePrototype(value) { volumePrototype = value; }
 
 // Created once: what publishStage accepts, and how it writes each binding.
 const assign = {
-  proceduralMeshes(value) { proceduralMeshes = value; },
-  groupProxies(value) { groupProxies = value; },
-  groupEditTargets(value) { groupEditTargets = value; },
-  sceneColliderCollection(value) { sceneColliderCollection = value; },
   GLTFLoader(value) { GLTFLoader = value; },
-  workbenchSceneFrames(value) { workbenchSceneFrames = value; },
-  volumeCockpitLayoutReady(value) { volumeCockpitLayoutReady = value; },
-  assemblyGuides(value) { assemblyGuides = value; },
-  assemblyOutletChoices(value) { assemblyOutletChoices = value; },
-  proxySnapshots(value) { proxySnapshots = value; },
-  proxyRequirements(value) { proxyRequirements = value; },
-  reconstructionControlLock(value) { reconstructionControlLock = value; },
-  authoredFireUnits(value) { authoredFireUnits = value; },
-  flameFeature(value) { flameFeature = value; },
   workingScene(value) { workingScene = value; },
   sceneMaterials(value) { sceneMaterials = value; },
   authoredAsh(value) { authoredAsh = value; },
-  ashEditTargets(value) { ashEditTargets = value; },
   sceneRecords(value) { sceneRecords = value; },
-  preparedAssetBounds(value) { preparedAssetBounds = value; },
   sceneLodAssetPool(value) { sceneLodAssetPool = value; },
-  autoPreparedLodSources(value) { autoPreparedLodSources = value; },
-  sceneGiProxies(value) { sceneGiProxies = value; },
-  sceneLoadRequests(value) { sceneLoadRequests = value; },
   sceneDocument(value) { sceneDocument = value; },
-  waterFeature(value) { waterFeature = value; },
-  simFrameCoordinator(value) { simFrameCoordinator = value; },
   hybridSplatOverlayState(value) { hybridSplatOverlayState = value; },
   hybridMeshSplatRoute(value) { hybridMeshSplatRoute = value; },
-  flameSourceDataTargets(value) { flameSourceDataTargets = value; },
   sceneMembership(value) { sceneMembership = value; },
-  HDR_ENVS(value) { HDR_ENVS = value; },
-  sceneAO(value) { sceneAO = value; },
-  sceneEnvironment(value) { sceneEnvironment = value; },
-  sceneAppearanceResources(value) { sceneAppearanceResources = value; },
-  environmentLoader(value) { environmentLoader = value; },
-  loadingTelemetry(value) { loadingTelemetry = value; },
   scene(value) { scene = value; },
   camera(value) { camera = value; },
-  samHostConfig(value) { samHostConfig = value; },
   controls(value) { controls = value; },
-  groundPlane(value) { groundPlane = value; },
-  transformControls(value) { transformControls = value; },
-  sceneRaycaster(value) { sceneRaycaster = value; },
-  scenePointerNdc(value) { scenePointerNdc = value; },
-  renderPipeline(value) { renderPipeline = value; },
-  sceneLightingPreparation(value) { sceneLightingPreparation = value; },
-  sceneGeometryPreview(value) { sceneGeometryPreview = value; },
-  selectionFeedback(value) { selectionFeedback = value; },
-  updateSceneGI(value) { updateSceneGI = value; },
-  getLocalLiquidDisplayPolicy(value) { getLocalLiquidDisplayPolicy = value; },
-  sceneNavigation(value) { sceneNavigation = value; },
-  scenePlacementTools(value) { scenePlacementTools = value; },
-  sceneControlHistory(value) { sceneControlHistory = value; },
-  sceneCameras(value) { sceneCameras = value; },
-  viewPie(value) { viewPie = value; },
-  sceneComponents(value) { sceneComponents = value; },
-  assemblyEditing(value) { assemblyEditing = value; },
-  polyEdit(value) { polyEdit = value; },
-  workbenchSceneHost(value) { workbenchSceneHost = value; },
-  ordinarySceneDepthProvider(value) { ordinarySceneDepthProvider = value; },
-  fireUnitSceneDepthProvider(value) { fireUnitSceneDepthProvider = value; },
-  compositionHost(value) { compositionHost = value; },
-  deviceRecovery(value) { deviceRecovery = value; },
   sceneLifecycle(value) { sceneLifecycle = value; },
-  activeSceneStandIns(value) { activeSceneStandIns = value; },
   volumeRebuildApplied(value) { volumeRebuildApplied = value; },
   volumeRebuildPending(value) { volumeRebuildPending = value; },
-  flameInspector(value) { flameInspector = value; },
-  sceneExposureControls(value) { sceneExposureControls = value; },
-  arrivalLightingState(value) { arrivalLightingState = value; },
-  studioKeyLight(value) { studioKeyLight = value; },
-  studioRimLight(value) { studioRimLight = value; },
-  sceneSpotLights(value) { sceneSpotLights = value; },
-  promptEditTargets(value) { promptEditTargets = value; },
-  sceneMembershipBatch(value) { sceneMembershipBatch = value; },
-  meshDataTargets(value) { meshDataTargets = value; },
-  colliderEditTargets(value) { colliderEditTargets = value; },
-  burnableEditTargets(value) { burnableEditTargets = value; },
-  giProxyEditTargets(value) { giProxyEditTargets = value; },
-  ashInspector(value) { ashInspector = value; },
-  ashSourceInspector(value) { ashSourceInspector = value; },
   sceneBurning(value) { sceneBurning = value; },
-  selectionBoxes(value) { selectionBoxes = value; },
-  sceneSelectionHistory(value) { sceneSelectionHistory = value; },
-  selectionTransforms(value) { selectionTransforms = value; },
-  startupSceneHash(value) { startupSceneHash = value; },
-  startupRestoreRequested(value) { startupRestoreRequested = value; },
-  sceneWorkerRequested(value) { sceneWorkerRequested = value; },
 };
 const handedOver = new Map();
 
