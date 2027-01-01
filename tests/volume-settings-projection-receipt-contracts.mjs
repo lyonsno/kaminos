@@ -107,7 +107,7 @@ function page(controls = [], answer = () => assert.fail('nothing is sent')) {
     return { ok: true, status: 200, json: async () => answer(request) };
   };
   const { load } = pageModules();
-  return { status, promotion, picker, requests, volume: load('src/page/volume.mjs'), flame: load('src/page/flame.mjs') };
+  return { status, promotion, picker, requests, volume: load('src/page/volume.mjs'), flame: load('src/page/flame.mjs'), stage: load('src/workbench-state/stage.mjs') };
 }
 const quietly = async run => { const { log } = console; console.log = () => {}; try { return await run(); } finally { console.log = log; } };
 const crownflame = { ...receipt, label: 'Crownflame', alias: 'crownflame', requestedPresetRef: 'crownflame', storePath: '/store' };
@@ -195,6 +195,16 @@ const density = () => cockpitControl('volume-density', 0.5);
   volume.setActiveVolumeSettingsPresetReceipt(crownflame);
   await quietly(() => volume.saveVolumeSettingsPreset({ sceneSnapshot: true, label: 'Crownflame', preset: counts }));
   assert.equal(requests[0].body.publishAlias, false, 'scene snapshots move no label, so the reuse guard does not apply');
+}
+{
+  // Settings are saved whatever the scene, the renderer and the grid are doing: with no renderer, and with one that reports all three failed.
+  const failing = { isActive: () => false, debugState: () => ({ sceneReceipt: { status: 'failed' }, boundarySplatMode: 'unavailable', resolution: null }) };
+  for (const prototype of [null, failing]) {
+    const { requests, volume, stage } = page([density()], ({ method }) => method === 'POST' ? written() : library);
+    stage.setVolumePrototype(prototype);
+    await quietly(() => volume.saveVolumeSettingsPreset());
+    assert.deepEqual([requests[0].url, requests[0].method], ['/api/volume-settings-presets', 'POST'], `the save is sent with ${prototype ? 'a failing' : 'no'} renderer`);
+  }
 }
 {
   // A save whose library publish succeeded and local write failed says both.

@@ -195,8 +195,6 @@ assert.match(index, /async function admitVolumeSettingsPresetRoute[\s\S]*validat
 assert.match(index, /async function initKaminosVolumeRoute\(\) \{[\s\S]*?await admitVolumeSettingsPresetRoute\(params\);[\s\S]*?setRoutedBonfireAblationControls\(/, 'Preset admission completes before any route settings are applied');
 assert.deepEqual([capturedPreset.stateExclusions.fluidField, capturedPreset.stateExclusions.replayState], [true, true], 'Settings preset records that runtime fields and replay state are excluded');
 assert.doesNotMatch(index, /const runtimeContext = settingsPreset/, 'Settings presets no longer share a replay/runtime capture builder');
-const settingsSaveBlock = index.match(/async function saveVolumeSettingsPreset\(\) \{[\s\S]*?\n\}/)?.[0] || '';
-assert.doesNotMatch(settingsSaveBlock, /sceneReceipt|boundarySplatMode|resolution/, 'Settings persistence has no scene, renderer, or grid admission gate');
 assert.match(index, /\/api\/volume-settings-presets/, 'Volume cockpit uses the branch-independent settings store API');
 assert.deepEqual(Object.keys(capturedPreset.domControls), ['volume-density'], 'Volume capture reads all live DOM volume controls, not only curated look fields');
 assert.deepEqual([capturedRoute.get('volume_density'), capturedRoute.get('volume_steps')], ['2', '2'], 'Volume capture serializes all live DOM controls into the replay route');
