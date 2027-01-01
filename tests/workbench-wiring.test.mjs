@@ -168,7 +168,11 @@ test('the selected context is the first that is set: files before the placement 
     file('inspection',['selectedAfter'],()=>({selectedAfter:()=>answers.inspection})),
     file('components',['selectedBefore','selectedAfter'],()=>({selectedBefore:()=>answers.components,selectedAfter:()=>answers.active})),
   ]);
-  assert.equal(wiring.selected(()=>null),null);assert.equal(wiring.selected(()=>undefined),undefined,'with nothing selected it is the placement’s own answer');
+  assert.equal(wiring.selected(()=>undefined),null,'with nothing selected it is the last answer, as before ?? placement ?? after would give');
+  answers.inspection=undefined;assert.equal(wiring.selected(()=>null),undefined);answers.inspection=null;
+  const alone=compose([]).wiring;assert.equal(alone.selected(()=>null),null);assert.equal(alone.selected(()=>undefined),undefined,'with no files it is the placement’s own answer');
+  const before=compose([file('components',['selectedBefore'],()=>({selectedBefore:()=>'unused'===answers.components?1:undefined}))]).wiring;
+  assert.equal(before.selected(()=>null),null,'a file before the placement does not replace the placement’s answer when neither is set');
   answers.active='active';assert.equal(wiring.selected(()=>null),'active');
   answers.inspection='inspection';assert.equal(wiring.selected(()=>null),'active','after the placement, files answer in file order');
   assert.equal(wiring.selected(()=>'placement'),'placement');
