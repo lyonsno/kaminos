@@ -57,7 +57,7 @@
 //
 // A hook that throws is not caught here: the error reaches whoever asked, as
 // it would from a line written in place.
-import {loadWorkbenchHost,pageView} from '../workbench-host/compose.mjs';
+import {checkBindingNames,loadWorkbenchHost,pageView} from '../workbench-host/compose.mjs';
 import {readOwnerExperimentAddress,writeOwnerExperimentAddress} from '../owner-experiment-entry.mjs';
 
 const LABEL='Workbench wiring';
@@ -76,6 +76,7 @@ export function checkWorkbenchWiring(contributions){
     if(typeof module?.install!=='function')fail('must export install(page, entry)');
     if(!Array.isArray(module.needs))fail('must export needs, the page bindings it reads');
     if(module.writes!==undefined&&!Array.isArray(module.writes))fail('exports writes, which must be a list of page bindings');
+    checkBindingNames(source,[...module.needs,...(module.writes??[])],LABEL);
     if(!Array.isArray(module.hooks))fail('must export hooks, the points of the entry it takes part in');
     const named=new Set();
     for(const name of module.hooks){
@@ -107,8 +108,11 @@ export function composeWorkbenchWiring({contributions=[],bind,entry}){
   const experiments=()=>entry.experiments();
   const given=Object.freeze({...entry,experiments,open:(...args)=>experiments().open(...args)});
   const taking=Object.fromEntries([...WIRING_HOOKS].map(name=>[name,[]]));
-  for(const {source,module} of [...contributions].sort(bySource)){
-    const provided=module.install(pageView(source,module.needs,module.writes??[],bind,LABEL),given)??{};
+  // Every file's page bindings are reached before the first file is installed, so a file that names one the
+  // page does not have leaves none of the others half done.
+  const views=[...contributions].sort(bySource).map(({source,module})=>({source,module,page:pageView(source,module.needs,module.writes??[],bind,LABEL)}));
+  for(const {source,module,page} of views){
+    const provided=module.install(page,given)??{};
     if(typeof provided!=='object')throw Error(`${LABEL}: ${source} install() must return its hooks`);
     for(const name of module.hooks){
       if(typeof provided[name]!=='function')throw Error(`${LABEL}: ${source} declares the hook ${name} but install() does not provide it`);

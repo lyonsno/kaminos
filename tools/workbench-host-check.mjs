@@ -34,7 +34,7 @@ import vm from 'node:vm';
 import {spawnSync} from 'node:child_process';
 import {createRequire} from 'node:module';
 import {fileURLToPath,pathToFileURL} from 'node:url';
-import {composeWorkbenchHost,workbenchHostMembers} from '../src/workbench-host/compose.mjs';
+import {composeWorkbenchHost,isBindingName,workbenchHostMembers} from '../src/workbench-host/compose.mjs';
 import {checkWorkbenchWiring} from '../src/workbench-wiring/compose.mjs';
 import {ACORN_INTERNAL_PATH,loadAcorn} from './index-html-unresolved-names.mjs';
 
@@ -479,9 +479,10 @@ export async function checkWorkbenchHost({root,transform,acorn=loadAcorn()}={}){
       pageOnly:members.filter(member=>composed.members[member].pageOnly!==false).length,
       groups:[...new Set(members.map(member=>member.split('.')[0]))]};
   }catch(error){report.composition={ok:false,error:error.message};report.warnings=warningsFor(report);return report;}
-  // A wiring file whose needs or writes is not a list has already failed the wiring check; its names cannot be read.
-  const listedNames=value=>value===undefined||Array.isArray(value);
-  const reaching=[...composed.contributions,...wired.contributions.filter(({module})=>listedNames(module.needs)&&listedNames(module.writes))];
+  // An entry of a wiring file's needs or writes that could not name a binding has already failed the wiring
+  // check. It is left out here, so that the page is not blamed for it and the file's other names are still checked.
+  const bindable=list=>Array.isArray(list)?list.filter(isBindingName):[];
+  const reaching=[...composed.contributions,...wired.contributions.map(({source,module})=>({source,module:{needs:bindable(module.needs),writes:bindable(module.writes)}}))];
   const named=[...new Set(reaching.flatMap(c=>[...(c.module.needs??[]),...(c.module.writes??[])]))].sort();
   report.bridge={count:named.length,names:named};
   try{

@@ -25,6 +25,15 @@
 import {checkMember} from './contract.mjs';
 
 const IDENTIFIER=/^[A-Za-z_$][\w$]*$/;
+// Words a module cannot use as the name of a binding, though they look like one.
+const RESERVED=new Set(('arguments await break case catch class const continue debugger default delete do else enum eval export extends false finally for function if '+
+  'implements import in instanceof interface let new null package private protected public return static super switch this throw true try typeof var void while with yield').split(' '));
+/** Could this be the name of a page binding? The page reaches one by evaluating its name, so nothing else may get that far. */
+export const isBindingName=name=>typeof name==='string'&&IDENTIFIER.test(name)&&!RESERVED.has(name);
+/** Throws unless every entry of a file's `needs` and `writes` could name a page binding. */
+export function checkBindingNames(source,names,label){
+  for(const name of names)if(!isBindingName(name))throw Error(`${label}: ${source} names ${JSON.stringify(name)}, which is not a binding name`);
+}
 const SEGMENT=/^[A-Za-z_$][\w$]*$/;
 
 /** Symbol under which a composed host carries its declarations: {'scene.open': {kind, …, source}}. */
@@ -46,8 +55,8 @@ export function bindingsFrom(values){
  */
 export function pageView(source,needs,writes,bind,label='Workbench host'){
   const accessors=new Map();
+  checkBindingNames(source,[...needs,...writes],label);
   for(const name of new Set([...needs,...writes])){
-    if(typeof name!=='string'||!IDENTIFIER.test(name))throw Error(`${label}: ${source} names ${JSON.stringify(name)}, which is not a binding name`);
     let accessor;
     try{accessor=bind(name);void accessor.value;}
     catch(error){throw Error(`${label}: ${source} needs the page binding ${name}: ${error.message}`,{cause:error});}
