@@ -219,6 +219,22 @@ export async function findStageUse(root, stage, { acorn = loadAcorn() } = {}) {
   return { findings, notes, read: names.length - unread.length };
 }
 
+/** The page of one checkout. */
+export const loadPage = root => fs.readFileSync(path.join(root, PAGE), 'utf8');
+
+/** The stage of one checkout, described. */
+export const loadStage = async root => describeStage(await import(pathToFileURL(path.resolve(root, STAGE)).href));
+
+/** The whole report on one page: its own assignments and, when `checkout` is given, the files around it there. */
+export async function checkPageState({ html, stage, file = PAGE, checkout = null }, { acorn = loadAcorn() } = {}) {
+  const inPage = findStateWrites(html, stage, { acorn, file });
+  const around = checkout === null ? { findings: [], notes: [], read: null } : await findStageUse(path.resolve(checkout), stage, { acorn });
+  const findings = [...inPage.findings, ...around.findings];
+  const summary = `${findings.length} to fix; of the names in ${STAGE}, ${file} declares ${inPage.declared} of ${stage.createdOnce.size} created once and imports ${inPage.imported} of ${stage.replaced.size} replaced`
+    + (around.read === null ? '' : `, and modules outside the page read ${around.read} of ${namesOf(stage).length}`);
+  return { file, summary, findings, notes: around.notes };
+}
+
 export function parseArgs(argv) {
   const args = { json: false, repoRoot: path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..'), page: null };
   for (let i = 0; i < argv.length; i += 1) {
@@ -244,15 +260,11 @@ if (invokedAsMain) {
   try {
     args = parseArgs(process.argv.slice(2));
     if (args.page === '-') { const chunks = []; for await (const chunk of process.stdin) chunks.push(chunk); html = Buffer.concat(chunks).toString('utf8'); }
-    else html = fs.readFileSync(args.page ?? path.join(args.repoRoot, PAGE), 'utf8');
-    stage = describeStage(await import(pathToFileURL(path.resolve(args.repoRoot, STAGE)).href));
+    else html = args.page === null ? loadPage(args.repoRoot) : fs.readFileSync(args.page, 'utf8');
+    stage = await loadStage(args.repoRoot);
   } catch (error) { console.error(error.message); process.exit(2); }
   const file = args.page === null || args.page === '-' ? PAGE : args.page;
-  const inPage = findStateWrites(html, stage, { acorn, file });
-  const around = args.page === null ? await findStageUse(path.resolve(args.repoRoot), stage, { acorn }) : { findings: [], notes: [], read: null };
-  const findings = [...inPage.findings, ...around.findings], total = namesOf(stage).length;
-  const summary = `${findings.length} to fix; of the names in ${STAGE}, ${file} declares ${inPage.declared} of ${stage.createdOnce.size} created once and imports ${inPage.imported} of ${stage.replaced.size} replaced`
-    + (around.read === null ? '' : `, and modules outside the page read ${around.read} of ${total}`);
-  if (args.json) console.log(JSON.stringify({ file, summary, findings, notes: around.notes }, null, 1));
-  else { for (const finding of findings) console.log(finding.message); for (const note of around.notes) console.log(`note: ${note.message}`); console.log(summary); }
+  const report = await checkPageState({ html, stage, file, checkout: args.page === null ? args.repoRoot : null }, { acorn });
+  if (args.json) console.log(JSON.stringify(report, null, 1));
+  else { for (const finding of report.findings) console.log(finding.message); for (const note of report.notes) console.log(`note: ${note.message}`); console.log(report.summary); }
 }
