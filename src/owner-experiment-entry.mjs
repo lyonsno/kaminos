@@ -57,7 +57,10 @@ export async function installOwnerExperimentEntry({document,root,host,discover=d
  async function close({ask=true}={}){
   if(current){
    if(ask){try{await beforeClose(current);}catch(error){select.value=current.id;throw error;}}
-   const old=current;current=null;selected=null;currentModuleUrl=null;await old.dispose();
+   const old=current;current=null;selected=null;currentModuleUrl=null;
+   // Nothing is open from here on, so what it mounted goes even when disposing it throws.
+   try{await old.dispose();}finally{content.replaceChildren();}
+   return;
   }
   content.replaceChildren();
  }

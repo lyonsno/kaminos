@@ -45,3 +45,15 @@ test('close queued during lazy activation disposes the mounted instance before n
   await entry.open('slow');assert.deepEqual(events,['create','mount','dispose','create','mount']);
  }finally{release();await entry?.close();globalThis.Option=oldOption;delete globalThis.__activationWait;delete globalThis.__activationStarted;delete globalThis.__activationEvents;}
 });
+
+test('an experiment that throws while it is disposed leaves nothing of itself on the page',async()=>{
+ const f=fixture(),oldOption=globalThis.Option;globalThis.Option=class{};
+ const shown=[];const content=f.document.createElement().querySelector('.owner-experiment-content');content.replaceChildren=(...nodes)=>{shown.length=0;shown.push(...nodes);};
+ const moduleUrl='data:text/javascript,'+encodeURIComponent("export default {id:'stuck',title:'Stuck',create(){return {read:()=>({}),operations:{},mount({root}){root.replaceChildren('panel');},dispose(){throw Error('cannot let go');}};}}");
+ try{
+  const entry=await installOwnerExperimentEntry({...f,host:{},discover:async()=>[{id:'stuck',title:'Stuck',moduleUrl}]});
+  await entry.open('stuck');assert.deepEqual(shown,['panel']);
+  await assert.rejects(entry.close(),/cannot let go/,'the reason still reaches whoever closed it');
+  assert.equal(entry.state().id,null);assert.deepEqual(shown,[],'the panel is gone with the experiment');
+ }finally{globalThis.Option=oldOption;}
+});
