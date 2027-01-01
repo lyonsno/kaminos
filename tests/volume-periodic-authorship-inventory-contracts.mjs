@@ -38,6 +38,7 @@ const admitted = new Map([
     {class:'spherical emission direction quadrature',line:/radial\*cos\(phi\).*radial\*sin\(phi\)/,calls:2},
   ]],
   ['volume-optical-particles.mjs', [
+    {class:'transported ribbon orientation',line:/x=base\*cos\(roll\)\+cross\(base,y\)\*sin\(roll\);/,calls:2},
     {class:'symmetric covariance eigenvalue',line:/return mean\+2\.0\*scale\*cos\(angle\)/,calls:1},
     {class:'particle covariance footprint geometry',line:/let axis=vec2<f32>\(cos\(angle\),sin\(angle\)\)/,calls:2},
     {class:'particle covariance footprint geometry',line:/let faxis=vec2<f32>\(cos\(theta\),sin\(theta\)\)/,calls:2},
@@ -104,6 +105,7 @@ function assertPeriodicAuthorshipInventory(entries) {
     [...new Set(observedClasses)].sort(),
     [
       'projected carrier orientation',
+      'transported ribbon orientation',
       'spherical emission direction quadrature',
       'spherical receiver direction quadrature',
       'symmetric covariance eigenvalue',

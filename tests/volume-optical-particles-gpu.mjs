@@ -1321,9 +1321,20 @@ test('emitter births use admitted supply without a ray batch, and light refresh 
    assert.ok(cold(contact).every(p=>p[0]>0&&p[20]===0&&p[11]===0&&p[23]>.99));
    check(cold(contact).reduce((v,p)=>v+p[16]**2*p[19]*p[23],0),.5*(.999+.001*(.6-3*.8))); // Fine clamps to the last center minus .001
    assert.deepEqual((await owner.statistics()).air,{freeBefore:8,eligible:4,placed:4,deferred:0});
+   const airCenters=async step=>{
+    // The emitter camera shifts both populations half a unit right. Center
+    // the view so x > 0 contains only the four air parcels.
+    source.viewProj=identity;
+    try{
+     const pixels=await draw(step,{...air,carrierView:1,coverage:{basis:'heat',heatMax:1}},null,{},true);
+     return pixels.some((v,i)=>i%4===0&&i%256>=16*4&&i%256<32*4&&v>3);
+    }finally{source.viewProj=emitterVP;}
+   };
+   assert.equal(await airCenters(2),false,'untouched oxygen is not cold flame material');
    assert.deepEqual((await draw(2,air)).records,contact.records,'paused air is held');
    const mixed=await draw(3,air);
    assert.equal(cold(mixed).length,4,'no double spend');
+   assert.equal(await airCenters(3),true,'mixed parcels join the carried heat bands');
    assert.ok(cold(mixed).some(p=>p[20]>0&&p[21]>0&&p[11]>=p[20]),'a cold birth inherits heat, fuel and its reference');
    const total=(r,k)=>[...cohort(r),...cold(r)].reduce((v,p)=>v+p[16]**2*p[19]*p[k],0);
    for(const k of [11,20,21,22,23])check(total(contact,k),total(mixed,k));

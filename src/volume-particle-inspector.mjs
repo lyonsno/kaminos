@@ -1,3 +1,4 @@
+import {AIR_MATERIAL_WGSL} from './volume-particle-air.mjs';
 // Workbench-only inspection. Read the live pool or actual cell deposits after
 // simulation and lighting. Never feed this image back into the optical path.
 export const HEAT_BANDS=['#294058','#438fc4','#37dcc5','#f3d660','#fffadf'];
@@ -20,13 +21,17 @@ fn mark(point:vec3<f32>,rank:f32,color:vec3<f32>)->Mark{
 `;
 const heat=/* wgsl */`
 @group(0) @binding(1) var<storage,read> particles:array<Particle>;
-@group(0) @binding(2) var<uniform> axis:vec4<f32>;
+${AIR_MATERIAL_WGSL}
+struct HeatAxis {maximum:f32,band:u32,airStart:u32}
+@group(0) @binding(2) var<uniform> axis:HeatAxis;
 @vertex fn center(@builtin(vertex_index) i:u32)->Mark{
  let p=particles[i];
  if(p.anchor.w<=0.0||p.shape.w<=0.0){return hide();}
- let h=p.state.y/axis.x;
+ // Match smoke intake. Show cold spent material, skip untouched oxygen.
+ if(i>=axis.airStart&&!airHasMixed(p)){return hide();}
+ let h=p.state.y/axis.maximum;
  let band=u32(h>.2)+u32(h>.4)+u32(h>.6)+u32(h>.8);
- if(axis.y>0.0&&u32(axis.y)!=band+1u){return hide();}
+ if(axis.band>0u&&axis.band!=band+1u){return hide();}
  let colors=array<vec3<f32>,5>(${HEAT_BANDS.map(rgb).join(',')});
  return mark(p.anchor.xyz,f32(band+1u)/6.0,colors[band]);
 }
@@ -58,7 +63,7 @@ export function createCarrierInspector(device,abi,retire){
   if(ranks)retire([ranks,axis]);
   ranks=axis=null;
  }
- return {release,draw(encoder,{view,format,width,height,mode,options,particles,slots,heatMax,grid}){
+ return {release,draw(encoder,{view,format,width,height,mode,options,particles,slots,airStart,heatMax,grid}){
   if(!mode){release();return;}
   if(ranks&&(ranks.width!==width||ranks.height!==height))release();
   if(!ranks){
@@ -80,7 +85,11 @@ export function createCarrierInspector(device,abi,retire){
    colorAttachments:[{view,loadOp:'clear',storeOp:'store',clearValue}],
    depthStencilAttachment:{view:ranks.createView(),depthLoadOp:'clear',depthClearValue:0,depthStoreOp:'discard'}});
   if(!showGrid||grid){
-   if(!showGrid)device.queue.writeBuffer(axis,0,new Float32Array([heatMax,Math.max(0,mode-2),0,0]));
+   if(!showGrid){
+    const data=new Float32Array([heatMax,0,0,0]);
+    new Uint32Array(data.buffer).set([Math.max(0,mode-2),airStart],1);
+    device.queue.writeBuffer(axis,0,data);
+   }
    const buffers=showGrid?[options,grid.buffer,grid.params,grid.additions]:[options,particles,axis];
    pass.setPipeline(pipeline);
    pass.setBindGroup(0,device.createBindGroup({layout:pipeline.getBindGroupLayout(0),entries:buffers.map((buffer,binding)=>({binding,resource:{buffer}}))}));

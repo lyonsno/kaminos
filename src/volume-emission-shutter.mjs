@@ -117,7 +117,7 @@ export const SHUTTER_GEOMETRY=`
  let legStart=mix(center,start,fraction);let legFinish=mix(center,finish,fraction);
  center=mix(legStart,legFinish,location);
  let pixelOffset=(axis*coord.x*major+perp*coord.y*minor);
- center.xy=(origin+pixelOffset*2.0/u.raster.xy)*center.w;
+ center=vec4<f32>((origin+pixelOffset*2.0/u.raster.xy)*center.w,center.zw);
  out.sweep=sweep;out.local=coord;
  out.exposurePhase=vec2<f32>(0,1);if(window>1e-5){out.exposurePhase=vec2<f32>(t0,span)/window;}
  if(all(a.light==vec3<f32>(0))&&all(b.light==vec3<f32>(0))){out.clip=vec4<f32>(2,2,2,1);return out;}

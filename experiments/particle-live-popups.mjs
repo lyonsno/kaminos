@@ -158,7 +158,7 @@ export function mountParticleLivePopups({document,root,lightingHost=root,particl
    note.textContent=view===0?'':view===2?(!grid?'No persistent grid. Enable Transfer spent smoke.':
      (grid.transferring?'Pings mark cells receiving material in the last step. Pause to hold them.':'Intake is off. Stored soot still drifts.')+
      ' Blue shows peak stored soot per pixel, half bright at 0.01.'):
-     (view>=3?'One band. Click it again for all. ':'Hottest center per pixel. Click a band to isolate it. ')+
+     (view>=3?'One band. Click it again for all. ':'Hottest center per pixel. Waiting air is hidden. Click a band to isolate it. ')+
      (axis.basis==='heat'?'Colors follow the heat axis.':'Heat range 0–'+value(5)+'. Choose Carried heat on the horizontal axis to align the curves.');
   };
  }
@@ -346,7 +346,7 @@ export function mountParticleLivePopups({document,root,lightingHost=root,particl
    if(chosen===null){chosen=0;draw();return;}
    if(e.key==='Delete'||e.key==='Backspace'){removePoint();return;}
    if(e.key==='ArrowLeft'||e.key==='ArrowRight'){chosen=clamp(chosen+(e.key==='ArrowLeft'?-1:1),0,points.length-1);draw();return;}
-   if(positive&&e.key==='ArrowDown'&&points[chosen][1]<=.05)return;
+   if(positive&&e.key==='ArrowDown'&&points[chosen][1]<=Math.fround(.05))return;
    points[chosen][1]=Math.max(0,points[chosen][1]+(e.key==='ArrowUp'?.05:-.05));oneEdit({...current(),[kind]:points},'Move '+title.toLowerCase()+' point');
   });
   reset.addEventListener('click',()=>{chosen=null;oneEdit({...current(),[kind]:[[0,1],[1,1]]},'Reset '+title.toLowerCase()+' curve');});
