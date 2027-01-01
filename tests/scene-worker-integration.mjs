@@ -256,7 +256,7 @@ test('--continue finishes a rebase that plain Git began, beside untracked files'
   assert.equal(git('status', '--porcelain'), littered);
 });
 
-test('an untracked file in the way of an incoming one is left as it was', t => {
+test('an untracked file where the upstream tracks one is named and left as it was', t => {
   const {root, git, put, commit, integrate} = fixture(t);
   put('src/arrived.mjs', 'from main');
   commit('main adds a module');
@@ -265,11 +265,73 @@ test('an untracked file in the way of an incoming one is left as it was', t => {
   commit('feature source');
   const before = git('rev-parse', 'HEAD');
   put('src/arrived.mjs', 'mine, never committed');
+  litter(put);
   const result = integrate('--rebase', 'main');
   assert.notEqual(result.status, 0);
+  // Git will not overwrite it, so no rebase begins. The other untracked files
+  // are in nothing's way and are not named.
+  assert.match(result.stderr, /Git did not start the rebase\. Move or remove these untracked files, which main tracks, and retry\.\nsrc\/arrived\.mjs\n$/);
   assert.equal(readFileSync(join(root, 'src/arrived.mjs'), 'utf8'), 'mine, never committed');
   assert.equal(git('rev-parse', 'HEAD'), before);
   assert.equal(git('branch', '--show-current'), 'feature');
+  assert.equal(git('status', '--porcelain'), linked + '\n?? scribble.txt\n?? src/arrived.mjs\n?? src/notes.txt');
+});
+
+test('a refusal to start that the helper cannot pin on a file is left to Git to explain', t => {
+  const {root, git, put, commit, integrate} = fixture(t);
+  mkdirSync(join(root, 'src/extras'));
+  put('src/extras/part.mjs', 'from main');
+  commit('main adds a folder');
+  git('switch', '-q', 'feature');
+  put(runtime, 'globalThis.worker = 2;');
+  commit('feature source');
+  const before = git('rev-parse', 'HEAD');
+  put('src/extras', 'a file where main has a folder');
+  const result = integrate('--rebase', 'main');
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /Git did not start the rebase\. Its message above says why\.\n$/);
+  assert.equal(readFileSync(join(root, 'src/extras'), 'utf8'), 'a file where main has a folder');
+  assert.equal(git('rev-parse', 'HEAD'), before);
+  assert.equal(git('branch', '--show-current'), 'feature');
+});
+
+test('a rebase that began and then stops on an untracked file is reported as stopped and stays open', t => {
+  const {root, git, put, commit, integrate} = fixture(t);
+  put('index.html', '<input id="dial" value="current">');
+  commit('main moves');
+  git('switch', '-q', 'feature');
+  put('src/extra.mjs', 'added');
+  commit('add a module');
+  rmSync(join(root, 'src/extra.mjs'));
+  commit('drop it again');
+  const before = git('rev-parse', 'HEAD');
+  put('src/extra.mjs', 'mine, never committed');
+  const result = integrate('--rebase', 'main');
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /Rebase stopped without a file conflict\. Check git status\.\n$/);
+  // Aborting fails unless a rebase is open.
+  git('rebase', '--abort');
+  assert.equal(git('rev-parse', 'HEAD'), before);
+  assert.equal(git('branch', '--show-current'), 'feature');
+  assert.equal(readFileSync(join(root, 'src/extra.mjs'), 'utf8'), 'mine, never committed');
+});
+
+test('color forced on in Git settings changes nothing the helper reads', t => {
+  const {git, put, commit, build, integrate, values} = fixture(t);
+  put('index.html', '<input id="dial" value="current">');
+  build(); commit('change page controls');
+  git('switch', '-q', 'feature');
+  put(runtime, 'globalThis.worker = 2;');
+  build(); commit('built worker');
+  put(runtime, 'globalThis.worker = 3;');
+  commit('source only');
+  for (const use of ['ui', 'diff', 'status', 'branch']) git('config', 'color.' + use, 'always');
+  const result = integrate('--rebase', 'main');
+  git('config', '--remove-section', 'color');
+  assert.equal(result.status, 0, result.stderr + result.stdout);
+  assert.deepEqual(values(), ['current', 3]);
+  assert.equal(git('log', '--format=%s', 'main..'), 'Refresh the scene worker from the rebased sources\nsource only\nbuilt worker');
+  assert.equal(git('status', '--porcelain'), linked);
 });
 
 test('an untracked module that tracked source imports stops a rebase before any worker is committed', t => {

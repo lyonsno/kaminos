@@ -26,7 +26,7 @@ function integrate(options) {
   if (realpathSync(git('rev-parse', '--show-toplevel')) !== root) throw Error('Use the worktree root');
   const gitDir = git('rev-parse', '--absolute-git-dir');
   const report = join(gitDir, 'scene-worker-build.json');
-  const conflicts = () => git('diff', '--diff-filter=U', '--name-only', '-z').split('\0').filter(Boolean);
+  const conflicts = () => git('diff', '--no-color', '--diff-filter=U', '--name-only', '-z').split('\0').filter(Boolean);
   console.log('Worker integration in', root, '· build report', report);
 
   function stage() {
@@ -48,7 +48,7 @@ function integrate(options) {
     for (const file of [bundle, 'index.html', 'tools/build-scene-worker.mjs', 'tools/scene-worker-control-definitions.py']) {
       if (!tracked.has(file)) throw Error('Missing tracked input or output ' + file);
     }
-    if (git('diff', '--name-only', '-z').split('\0').some(path => path && !unresolved.includes(path))) throw Error('Stage source repairs first. The build reads the working tree.');
+    if (git('diff', '--no-color', '--name-only', '-z').split('\0').some(path => path && !unresolved.includes(path))) throw Error('Stage source repairs first. The build reads the working tree.');
     const temp = mkdtempSync(join(root, 'src', '.worker-build-'));
     try {
       const output = join(temp, 'worker.mjs');
@@ -86,6 +86,15 @@ function integrate(options) {
     const upstream = git('rev-parse', '--verify', '--end-of-options', options.rebase + '^{commit}');
     if (git('rev-list', '--merges', upstream + '..HEAD')) throw Error('This branch contains merges. Preserve the stack with git merge --no-commit and --stage.');
     status = run('git', ['rebase', '--merge', '--no-autostash', '--no-update-refs', upstream], false, true);
+    if (status && !existsSync(join(gitDir, 'rebase-merge'))) {
+      // Git refuses to begin rather than overwrite an untracked file. Name
+      // the ones the upstream tracks; any other reason is in Git's own words.
+      const incoming = new Set(git('ls-tree', '-r', '--name-only', '-z', upstream).split('\0'));
+      const blocking = git('ls-files', '--others', '--exclude-standard', '-z').split('\0').filter(path => path && incoming.has(path));
+      throw Error(blocking.length
+        ? `Git did not start the rebase. Move or remove these untracked files, which ${options.rebase} tracks, and retry.\n` + blocking.join('\n')
+        : 'Git did not start the rebase. Its message above says why.');
+    }
     if (status && !conflicts().length) throw Error('Rebase stopped without a file conflict. Check git status.');
   } else {
     status = 1;
