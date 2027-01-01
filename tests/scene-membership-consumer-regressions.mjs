@@ -335,9 +335,9 @@ test('geometry replacement after membership Undo survives release of the old roo
     clearActiveSceneObjectSelection:()=>workingScene.clearSelection(),
     renderSceneObjectList(){}, updateTransformInspector(){}, setInfo(){}, window:{},
   });
+  vm.runInContext(disposeSource, context);
   // Exercise the production adapter and geometry replacement path together.
   for (const [first,last] of [
-    ['function disposeObjectTree(', 'function renderHandoffCapabilities('],
     ['function createPageSceneMembershipOperations(', 'const sceneMembership ='],
     ['function checkedObjectData(', 'function addProceduralMesh('],
     ['function mountProceduralMesh(', 'function readBurnerGraph('],
