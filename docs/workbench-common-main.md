@@ -269,7 +269,7 @@ export function install(page,entry){
 
 | Hook | When, and what the answer does |
 | --- | --- |
-| `selectedBefore()`, `selectedAfter()` | Asked for the owner controls' selected context, before and after the page's own placement selection. The first answer that is not `null` or `undefined` is used. |
+| `selectedBefore()`, `selectedAfter()` | Asked for the owner controls' selected context, before and after the page's own placement selection. The first answer that is not `null` or `undefined` is used; with none, the last one asked. |
 | `installed(experiments)` | Once, when the experiment entry is installed and before anything opens. Awaited. |
 | `allowFirstOpen()` | Return `false` to refuse the first open. Any file may. |
 | `firstOpen({id, inputsText, open})` | Decides what the first open is. `id` and `inputsText` are what the address names (`id` is `null` when it names nothing) and `open()` opens that. One file only. |
@@ -278,7 +278,7 @@ export function install(page,entry){
 | `address(change, {url, state})` | Before the address is rewritten for a change. Return `false` to refuse the rewrite. A file may edit `url` and put its own keys into `state`, which are added to `history.state`. |
 | `changed(change, {rewritten})` | After it, whether or not the address was rewritten. |
 | `mounted(experiment, context)` | An experiment was mounted and shown. `context` is the third argument `open` was given. |
-| `beforeClose(experiment)` | Awaited before an open experiment is disposed, on close and on opening another. Throw to refuse the close. |
+| `beforeClose(experiment)` | Awaited before an open experiment is disposed, on close and on opening another. Throw to refuse the close: the experiment stays open and the call rejects with what was thrown. An open refused this way writes the reason to the status line; a close leaves that to whoever asked for it. |
 
 Two decisions have one answer, and the rule for each is fixed:
 
