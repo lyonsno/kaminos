@@ -191,6 +191,24 @@ test('needs and writes are the whole account of what a wiring file takes from th
   assert.throws(()=>compose([file('library',[],()=>{},{needs:['missingThing']})],{page}),/Workbench wiring: \/src\/workbench-wiring\/library\.wiring\.mjs needs the page binding missingThing/);
 });
 
+// The page reaches a binding by evaluating its name, so an entry that is not one plain name cannot be reached.
+for(const [what,entry,shown] of [['a path','a.b','"a.b"'],['a name with a dash','bad-name','"bad-name"'],['an empty string','','""'],['a reserved word','class','"class"'],['a number',123,'123'],['null',null,'null']])
+  for(const list of ['needs','writes'])test(`${what} in ${list} is refused before any file is installed`,()=>{
+    const installed=[];
+    const sound=file('a-sound',[],()=>{installed.push('a-sound');},{needs:['controls']});
+    const faulty=file('b-faulty',[],()=>{installed.push('b-faulty');},{needs:['controls'],writes:['draft'],[list]:['controls',entry]});
+    const refusal=error=>error.message===`Workbench wiring: /src/workbench-wiring/b-faulty.wiring.mjs names ${shown}, which is not a binding name`;
+    assert.throws(()=>checkWorkbenchWiring([sound,faulty]),refusal,'the check of a set of files says so');
+    assert.throws(()=>compose([sound,faulty],{page:{controls:{},draft:1}}),refusal,'and so does the page');
+    assert.deepEqual(installed,[]);
+  });
+
+test('a page binding that is not there is refused before any file is installed',()=>{
+  const installed=[];
+  assert.throws(()=>compose([file('a-sound',[],()=>{installed.push('a-sound');}),file('b-faulty',[],()=>{},{needs:['missingThing']})]),/b-faulty\.wiring\.mjs needs the page binding missingThing/);
+  assert.deepEqual(installed,[]);
+});
+
 test('what a file declares and what it installs must be the same hooks',()=>{
   const at=/Workbench wiring: \/src\/workbench-wiring\/paint\.wiring\.mjs /;
   const refuses=(contribution,reason)=>{assert.throws(()=>compose([contribution]),error=>at.test(error.message)&&reason.test(error.message),String(reason));};

@@ -439,6 +439,17 @@ checked('a wiring file’s page bindings are held to the page as a capability fi
   assert.match(report.warnings[0],/^Workbench host: src\/workbench-wiring\/paint\.wiring\.mjs names the page binding hidden, which the page module does not declare at its top level\. Remedy: /);
 });
 
+checked('an entry of needs or writes that is not a binding name is the wiring file’s fault, and hides nothing else',()=>{
+  for(const list of ['needs','writes'])for(const entry of ["'a.b'","'bad-name'","'class'",'123']){
+    const names={needs:"['draft','alsoMissing']",writes:"['draft']"};names[list]=names[list].replace('[',`[${entry},`);
+    const {status,report}=runCheck({[WIRING+'bad.wiring.mjs']:wiringFile(names)}),where=`${list} ${entry}`;
+    assert.equal(status,1);assert.equal(report.wiring.ok,false,where);
+    assert.equal(report.wiring.error,`Workbench wiring: src/workbench-wiring/bad.wiring.mjs names ${entry.replaceAll("'",'"')}, which is not a binding name`);
+    assert.deepEqual(bindingProblems(report),[['undeclared','alsoMissing']],where+': the page is not blamed, and the name that is really missing is still found');
+    assert.deepEqual(report.bridge.names,['alsoMissing','draft','workingScene'],where);assert.equal(report.warnings.length,2);
+  }
+});
+
 checked('wiring files that cannot be composed fail the check, each for its own reason',()=>{
   const failing=(change,warnings=1)=>{const {status,report}=runCheck(change);assert.equal(status,1);assert.equal(report.ok,false);assert.equal(report.wiring.ok,false);assert.equal(report.warnings.length,warnings,JSON.stringify(report.warnings));return report;};
   const claimed=failing({[WIRING+'a.wiring.mjs']:wiringFile({hooks:"['firstOpen']",install:'()=>({firstOpen(){}})'}),[WIRING+'b.wiring.mjs']:wiringFile({hooks:"['firstOpen']",install:'()=>({firstOpen(){}})'})});
