@@ -141,7 +141,7 @@ test('GI-PROXY-01: clearing the registry (a cleared or reopened scene) disposes 
 });
 
 test('GI-PROXY-01: the page clears the registry when it clears a scene, and releases a removed object',async()=>{
-  const fs=await import('node:fs'),html=readPageSource();
+  const html=readPageSource();
   const body=name=>{const a=html.indexOf(`function ${name}(`);let depth=0,i=html.indexOf(") {",a)+2;for(;i<html.length;i++){if(html[i]==='{')depth++;else if(html[i]==='}'&&--depth===0)break;}return html.slice(a,i);};
   const {createWorkingScene}=await import('../src/working-scene.mjs'),{createSceneLifecycle}=await import('../src/scene-lifecycle.mjs'),vm=await import('node:vm');
   const {registry}=world(),{root}=sceneObject(heroSource);await registry.attach(root);let disposed=0;
