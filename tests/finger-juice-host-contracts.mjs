@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { fingerJuiceHostRouteFromParams, fingerJuiceHostState } from '../src/page/finger-fluid-bench.mjs';
 
 const root = new URL('..', import.meta.url).pathname;
 const hostCorePath = join(root, 'src/finger-juice-host-core.js');
@@ -28,14 +29,22 @@ assert.match(hostCoreSource, /direct_lerms_finger_juice_debug_route/, 'host core
 assert.match(indexSource, /data-tab="finger-juice-host"/, 'Kaminos sidebar exposes a native Finger Juice host tab');
 assert.match(indexSource, /id="tab-finger-juice-host"/, 'Kaminos app shell contains native Finger Juice host content');
 assert.match(indexSource, /kaminos_finger_juice_host=1/, 'Kaminos route can open directly into the native host');
-assert.match(indexSource, /finger_juice_host_root/, 'native host supports file-root packet loading');
-assert.match(indexSource, /finger_juice_host_path/, 'native host supports file-path packet loading');
-assert.match(indexSource, /finger_juice_host_url/, 'native host supports direct packet URL loading');
+const fileRootHostRoute = fingerJuiceHostRouteFromParams(new URLSearchParams({
+  finger_juice_host_root: 'lerms',
+  finger_juice_host_path: 'reports/host-packet.json',
+}));
+assert.equal(fileRootHostRoute.root, 'lerms', 'native host supports file-root packet loading');
+assert.equal(fileRootHostRoute.path, 'reports/host-packet.json', 'native host supports file-path packet loading');
+assert.deepEqual(
+  fingerJuiceHostRouteFromParams(new URLSearchParams({ finger_juice_host_url: '/fixtures/host-packet.json' })),
+  { url: '/fixtures/host-packet.json', mode: 'external_url' },
+  'native host supports direct packet URL loading',
+);
 assert.match(indexSource, /id="finger-juice-host-canvas"/, 'native host owns a canvas instead of accepting an iframe as the host surface');
 assert.match(indexSource, /window\.kaminosFingerJuiceHostDebugState/, 'native host exposes state for browser witnesses');
 assert.match(indexSource, /kaminos\/finger-juice-host/, 'native host displays its route identity');
 assert.match(indexSource, /big-papa-finger-juice\.host-packet\.v0/, 'native host displays Big Papa packet schema identity');
-assert.match(indexSource, /host_packet_preview_payload_not_native_render_buffer/, 'native host displays render-buffer downgrade');
+assert.ok(fingerJuiceHostState.downgrades.includes('host_packet_preview_payload_not_native_render_buffer'), 'native host displays render-buffer downgrade');
 assert.match(indexSource, /finger-juice-host-open-direct/, 'native host keeps direct debug route as an explicit escape hatch');
 
 assert.match(hostWitnessSource, /kaminos_finger_juice_host=1/, 'host witness opens the native host route');
