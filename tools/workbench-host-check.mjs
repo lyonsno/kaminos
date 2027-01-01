@@ -219,7 +219,8 @@ export async function pageBindingProblems({pageModule,contributions,transform,ac
     if(match)undeclared.add(match[1]);else problems.push({kind:'page-module',message:text});
   }
   for(const name of names)if(undeclared.has(name))problems.push({kind:'undeclared',name,sources:sources(name),message:`the page module does not declare ${name}`});
-  for(const [name,files] of writers){
+  for(const [name,entries] of writers){
+    const files=[...new Set(entries)];
     if(PAGE_GLOBALS.has(name)){problems.push({kind:'unwritable',name,sources:files,provider:'browser',message:`the browser provides ${name}, which cannot be assigned`});continue;}
     if(undeclared.has(name))continue;
     const errors=await probe(pageModule+`\n${name}=${name};\n`);

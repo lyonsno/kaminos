@@ -396,11 +396,11 @@ checked('each problem is one warning that names the file, the member or binding,
   const use=runCheck(experiment("export default {create({host}){\n return host.scene.visible('a');}};")).report;
   assert.equal(use.warnings.length,1);
   assert.match(use.warnings[0],/^Workbench host: experiments\/study\.experiment\.mjs:2 uses host\.scene\.visible: the host has no scene\.visible\. Remedy: /);
-  const binding=runCheck({'src/workbench-host/scene.host.mjs':capability({needs:"['workingScene','hidden']",writes:"['workingScene']"})}).report;
+  const binding=runCheck({'src/workbench-host/scene.host.mjs':capability({needs:"['workingScene','hidden']",writes:"['workingScene','workingScene']"})}).report;
   assert.equal(binding.warnings.length,2);
   assert.match(binding.warnings[0],/^Workbench host: src\/workbench-host\/scene\.host\.mjs names the page binding hidden, which the page module does not declare at its top level\. Remedy: /);
   assert.match(binding.warnings[1],/^Workbench host: src\/workbench-host\/scene\.host\.mjs lists workingScene in writes, but the page declares it as a constant\. Remedy: take workingScene out of writes and change what it holds through its own methods, or declare it with let in the page\.$/);
-  const moved=runCheck({'src/workbench-host/scene.host.mjs':capability({needs:"['workingScene','working','working']",writes:"['working']"})}).report;
+  const moved=runCheck({'src/workbench-host/scene.host.mjs':capability({needs:"['workingScene','working','working']",writes:"['working','working']"})}).report;
   assert.deepEqual(moved.warnings.length,2);
   assert.match(moved.warnings[0],/^Workbench host: src\/workbench-host\/scene\.host\.mjs lists working in writes, but the page imports it from \.\/src\/working-scene\.mjs, and only that module can assign it\. Remedy: take working out of writes, and import and call the function that module exports for changing it/);
   assert.match(moved.warnings[1],/^Workbench host: src\/workbench-host\/scene\.host\.mjs names the page binding working, which the page itself imports/,'a file that lists a name twice is named once');

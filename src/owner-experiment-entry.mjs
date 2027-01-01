@@ -43,7 +43,9 @@ export async function discoverOwnerExperiments({fetch=globalThis.fetch}={}) {
  * refused: the experiment stays open, the chooser goes back to it and the call
  * rejects. An open() refused this way says why in the status line, as any
  * failed open does; a close() leaves that to whoever asked. It is not asked
- * about an experiment whose open failed.
+ * about an experiment whose open failed. An experiment that throws while it is
+ * disposed is closed all the same: the call rejects with the reason, and
+ * onChange hears that nothing is open.
  */
 export async function installOwnerExperimentEntry({document,root,host,discover=discoverOwnerExperiments,worker=false,onOpen=()=>{},onChange=()=>{},onMounted=()=>{},beforeClose=()=>{}}) {
  const section=document.createElement('section');section.className='owner-experiment-entry';
@@ -58,9 +60,16 @@ export async function installOwnerExperimentEntry({document,root,host,discover=d
   if(current){
    if(ask){try{await beforeClose(current);}catch(error){select.value=current.id;throw error;}}
    const old=current;current=null;selected=null;currentModuleUrl=null;
-   // Nothing is open from here on, so what it mounted goes even when disposing it throws.
-   try{await old.dispose();}finally{content.replaceChildren();}
-   return;
+   // Nothing is open from here on, even when disposing it throws. What it mounted goes, and the chooser, the status
+   // line and the address let go of it before the error goes on. Undoing a failed open sees to those three itself.
+   try{await old.dispose();}catch(error){
+    content.replaceChildren();
+    if(ask){
+     select.value='';status.textContent='';
+     try{await onChange({id:null,inputs:null});}catch(second){console.error('Announcing that '+old.id+' is closed:',second);}
+    }
+    throw error;
+   }
   }
   content.replaceChildren();
  }
