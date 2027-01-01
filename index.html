@@ -3232,7 +3232,7 @@ import {
   sampleMotionPlan,
   sampleMotionTrack,
 } from './src/motion-core.js';
-import { updateMotionAgencyReadout, makeMotionDecisionVisual, MOTION_PHRASE_CONTROL_KEYS, motionPhraseControlsFromInputs, setMotionPhraseControlInputs, updateMotionPhraseControlLabels, currentMotionPhraseControlledPlan, makeGeneratedPoseOutputMapVisual, loadGeneratedPoseTemporalRegistry, createWorldSpaceBehaviorReadout, updateWorldSpaceBehaviorReadout, motionPanelSourceGhostModeFromInputs, motionPanelSourceGhostOpacityFromInputs, motionPanelSpeedFromInputs, createMotionSourceGhostVisual, updateMotionSourceGhostFrame, setMotionPanelTemporalStatus, wireMotionPanelSlider, motionPromptValueForPreview, motionPreviewNumberFromInputs, motionPanelExportSettingsFromInputs, applyMotionPanelExportReferenceOverride, restoreMotionPanelExportReferenceOverride, motionPanelSafeExportFilename, loadMotionPanelExportImage } from './src/page/motion-panel.mjs';
+import { updateMotionAgencyReadout, makeMotionDecisionVisual, MOTION_PHRASE_CONTROL_KEYS, motionPhraseControlsFromInputs, setMotionPhraseControlInputs, updateMotionPhraseControlLabels, currentMotionPhraseControlledPlan, makeGeneratedPoseOutputMapVisual, loadGeneratedPoseTemporalRegistry, createWorldSpaceBehaviorReadout, updateWorldSpaceBehaviorReadout, motionPanelSourceGhostModeFromInputs, motionPanelSourceGhostOpacityFromInputs, motionPanelSpeedFromInputs, createMotionSourceGhostVisual, updateMotionSourceGhostFrame, setMotionPanelTemporalStatus, wireMotionPanelSlider, motionPromptValueForPreview, motionPreviewNumberFromInputs, motionPanelExportSettingsFromInputs, applyMotionPanelExportReferenceOverride, restoreMotionPanelExportReferenceOverride, motionPanelCurrentViewCameraEvidence, motionPanelSafeExportFilename, loadMotionPanelExportImage } from './src/page/motion-panel.mjs';
 import {
   buildSceneDocument,
   isReloadableSceneObjectRecord,
@@ -9106,16 +9106,6 @@ async function generateMotionPanelTemporalPreview() {
 }
 window.generateMotion = generateMotionPanelTemporalPreview;
 
-function motionPanelCurrentViewCameraEvidence() {
-  camera?.updateMatrixWorld?.();
-  return {
-    schema: 'kaminos.motion-panel-current-view-camera.v0',
-    position: camera?.position?.toArray?.().map(value => Number(value.toFixed(5))) || null,
-    target: controls?.target?.toArray?.().map(value => Number(value.toFixed(5))) || null,
-    fov: Number(camera?.fov || 0),
-    zoom: Number(camera?.zoom || 1),
-  };
-}
 window.motionPanelCurrentViewCameraEvidence = motionPanelCurrentViewCameraEvidence;
 
 async function captureMotionPanelRendererFrame(label, index) {

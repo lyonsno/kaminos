@@ -1,6 +1,7 @@
 // The Motion tab: its harness scenes, the generated-pose preview with its source skeleton, and the current-view export.
 import * as THREE from '../../lib/three.webgpu.js';
 import { DEFAULT_DECISION_MOTION_PLAN, DEFAULT_MOTION_PHRASE_CONTROLS, DEFAULT_GENERATED_POSE_TEMPORAL_REGISTRY_URL, applyMotionPhraseControls, normalizeMotionPhraseControls } from '../motion-core.js';
+import { camera, controls } from '../workbench-state/stage.mjs';
 
 let generatedPoseTemporalRegistryPromise = null;
 
@@ -716,6 +717,17 @@ export function applyMotionPanelExportReferenceOverride() {
 export function restoreMotionPanelExportReferenceOverride(referenceRestore) {
   if (!referenceRestore?.applied) return motionPanelSourceGhostModeFromInputs();
   return setMotionPanelSourceGhostModeValue(referenceRestore.previousMode) || motionPanelSourceGhostModeFromInputs();
+}
+
+export function motionPanelCurrentViewCameraEvidence() {
+  camera?.updateMatrixWorld?.();
+  return {
+    schema: 'kaminos.motion-panel-current-view-camera.v0',
+    position: camera?.position?.toArray?.().map(value => Number(value.toFixed(5))) || null,
+    target: controls?.target?.toArray?.().map(value => Number(value.toFixed(5))) || null,
+    fov: Number(camera?.fov || 0),
+    zoom: Number(camera?.zoom || 1),
+  };
 }
 
 export function motionPanelSafeExportFilename(prompt = '') {

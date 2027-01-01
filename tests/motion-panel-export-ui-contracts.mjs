@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 const index = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
 
 import * as motionPanel from '../src/page/motion-panel.mjs';
+import { publishStage } from '../src/workbench-state/stage.mjs';
 
 assert.match(index, /id="motion-panel-export-view"/, 'motion panel exposes a current-view export button');
 assert.match(index, /id="motion-panel-export-resolution"/, 'motion panel exposes an export resolution selector');
@@ -48,8 +49,20 @@ assert.equal(ghostModeSelect.value, 'sidecar', 'and leaves the live selector alo
 assert.match(index, /async function exportMotionPanelCurrentViewFilmstrip/, 'motion panel implements current-view filmstrip export');
 assert.match(index, /window\.exportMotionPanelCurrentViewFilmstrip = exportMotionPanelCurrentViewFilmstrip/, 'current-view export is scriptable for smoke automation');
 assert.match(index, /renderer\.domElement/, 'current-view export captures the existing renderer canvas');
-assert.match(index, /camera\.position\.toArray/, 'current-view export records camera position evidence');
-assert.match(index, /controls\.target\.toArray/, 'current-view export records controls target evidence');
+// The camera evidence reads the stage's camera and controls. The test hands the stage stand-ins the way the page
+// hands it the real ones.
+assert.deepEqual(motionPanel.motionPanelCurrentViewCameraEvidence(),
+  { schema: 'kaminos.motion-panel-current-view-camera.v0', position: null, target: null, fov: 0, zoom: 1 },
+  'camera evidence is empty before the stage holds a camera');
+let cameraMatrixUpdates = 0;
+publishStage({
+  camera: { position: { toArray: () => [0.123456789, 2.1, 5.3] }, fov: 40, zoom: 1.5, updateMatrixWorld() { cameraMatrixUpdates += 1; } },
+  controls: { target: { toArray: () => [0.05, 0.15, 0.1500049] } },
+});
+assert.deepEqual(motionPanel.motionPanelCurrentViewCameraEvidence(),
+  { schema: 'kaminos.motion-panel-current-view-camera.v0', position: [0.12346, 2.1, 5.3], target: [0.05, 0.15, 0.15], fov: 40, zoom: 1.5 },
+  'current-view export records camera position and controls target evidence, rounded to five places');
+assert.equal(cameraMatrixUpdates, 1, 'the camera matrix is brought up to date before it is read');
 assert.match(index, /window\.motionPanelCurrentViewCameraEvidence = motionPanelCurrentViewCameraEvidence/, 'current-view camera evidence is scriptable for smoke automation');
 assert.match(index, /canvas\.toDataURL\('image\/png'\)/, 'current-view export captures the displayed WebGPU canvas pixels');
 assert.match(index, /a\.download = `kaminos-motion-current-view/, 'current-view export downloads a shareable PNG');
