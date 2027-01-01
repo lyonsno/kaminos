@@ -40,8 +40,42 @@ assert.match(index, /id="forge-host-offer-list"/, 'Forge Host tab exposes select
 assert.match(index, /id="forge-host-smoke-chamber"/, 'Forge Host tab exposes a smoke chamber for opened offers');
 assert.match(index, /data-forge-host-smoke-chamber-schema="kaminos\.forge-host\.smoke-chamber\.v0"/, 'Forge Host smoke chamber preserves route schema identity in the DOM');
 assert.match(index, /function createForgeHostStationScene\(/, 'Forge Host stations render through an explicit scene creation path');
-assert.match(index, /\/api\/forge-host\/registry/, 'Forge Host can request the live Epistaxis registry snapshot through the Kaminos server');
-assert.match(index, /buildForgeHostManifestFromRegistrySnapshot/, 'Forge Host browser route can build station manifests from live registry snapshots');
+{
+  const { loadForgeHostRegistrySnapshot, buildForgeHostManifestForSource } = await import('../src/page/forge.mjs');
+  const registrySnapshot = {
+    schema: 'kaminos.forge-host.registry-snapshot.v0',
+    sourceAuthority: 'live_registry',
+    loadedAt: '2026-06-29T04:20:00Z',
+    endpointRegistry: { path: '/tmp/directive-alert-endpoints.json', schema: 'epistaxis.directive_alert_endpoints.v1', exists: true, loaded: true },
+    diaulosRegistry: { path: '/tmp/diauloi.json', schema: 'epistaxis.diaulos-registry.v1', exists: true, loaded: true },
+    endpoints: [{
+      diaulos: 'wake-and-bake-pit-boss',
+      diaulosId: 'dia-wake-fixture',
+      status: 'active',
+      observedAt: '2026-06-29T04:19:00Z',
+      endpoint: { cwd: '/tmp/lerms', kind: 'wezterm-pane', pane_id: '37', resume: 'codex resume wake-thread', thread_id: 'wake-thread', tool: 'codex' },
+      registryStatus: 'active',
+      sourceTopoi: ['projects/lerms/topoi/codex-wake-and-bake-pit-boss-0627.md'],
+    }],
+    warnings: [],
+  };
+  const requested = [];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async url => { requested.push(String(url)); return { ok: true, status: 200, json: async () => registrySnapshot }; };
+  try {
+    assert.equal(await loadForgeHostRegistrySnapshot(), registrySnapshot, 'Forge Host can request the live Epistaxis registry snapshot through the Kaminos server');
+    assert.deepEqual(requested, ['/api/forge-host/registry'], 'Forge Host asks the Kaminos server for the registry snapshot');
+    const liveManifest = await buildForgeHostManifestForSource('live_registry');
+    assert.equal(liveManifest.sourceAuthority, 'live_registry', 'Forge Host browser route can build station manifests from live registry snapshots');
+    assert.equal(liveManifest.stations[0].actorId, 'forge-station:wake-and-bake-pit-boss', 'the live manifest carries the registry row, not the fixture rows');
+    assert.equal((await buildForgeHostManifestForSource('fixture')).sourceAuthority === 'live_registry', false, 'the fixture route does not claim the live registry');
+    assert.equal(requested.length, 2, 'only the live route asks the server');
+    globalThis.fetch = async () => ({ ok: true, status: 200, json: async () => ({ ...registrySnapshot, schema: 'something-else' }) });
+    await assert.rejects(loadForgeHostRegistrySnapshot(), /schema mismatch/, 'a registry snapshot with another schema is refused');
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+}
 assert.match(index, /routeForgeHostSmokeOfferToChamber/, 'Forge Host browser route materializes smoke offers into chamber state');
 assert.match(index, /kaminos\.forge-host\.smoke-offer\.v0/, 'Forge Host UI preserves smoke-offer schema identity');
 assert.match(index, /kaminos\.forge-host\.smoke-chamber\.v0/, 'Forge Host UI preserves smoke-chamber schema identity');
