@@ -6,7 +6,13 @@
 //     code from it and run it and those that assert on its text;
 //   - lines in the page's inline module, the module script in its
 //     kaminos-legacy-page-module template;
-//   - distinct window names that module assigns.
+//   - distinct window names the page's code assigns, in that module or in a
+//     module under src/page/, where code goes when it leaves the page; and how
+//     many of them only a module there assigns. A name both assign is counted
+//     once and has not moved: __kaminosHostSurfaceDebugState, which the page
+//     and src/page/shared.mjs each assign, is not among the "only". So a move
+//     raises the second number, and the first falls only when nothing assigns
+//     a name any more.
 // Each is reported for the working tree with what the branch adds, which is
 // the difference from the branch's merge-base with main.
 //
@@ -31,6 +37,9 @@ import { fileURLToPath } from 'node:url';
 
 export const PAGE = 'index.html';
 const TEST_SOURCE = /\.(mjs|js|py|cjs)$/;
+// Where the page's code goes when it leaves the page.
+const PAGE_CODE = 'src/page';
+const PAGE_CODE_SOURCE = /^src\/page\/.*\.mjs$/;
 const RERUN = 'node tools/page-debt.mjs --repo-root . reruns the count';
 
 const firstLine = text => String(text ?? '').split(/\r?\n|\r/).find(line => line.trim())?.trim() ?? '';
@@ -88,10 +97,12 @@ export function assignedWindowNames(body) {
 }
 
 // The counts for one tree: `page` is the page's text (null when the tree has
-// none) and `tests` every file under tests/ as { path, text }. A tree whose
-// module was not found has null for the module's two counts, never zero, and
-// `moduleNotFound` with the reason.
-export function measurePageDebt({ page, tests }) {
+// none), `pageFiles` every module under src/page/ and `tests` every file under
+// tests/, each as { path, text }. `windowNames` are the names the page's module
+// and those modules assign, and `windowNamesOutsidePage` the ones among them
+// that the page's module does not. A tree whose module was not found has null
+// for the lines and the names, never zero, and `moduleNotFound` with the reason.
+export function measurePageDebt({ page, pageFiles = [], tests }) {
   const extractAndRun = [], assertOnText = [];
   for (const file of tests) {
     if (!TEST_SOURCE.test(file.path)) continue;
@@ -101,8 +112,9 @@ export function measurePageDebt({ page, tests }) {
   }
   const module = page === null ? { notFound: `${PAGE} is not in the tree` } : inlineModule(page);
   const debt = { extractAndRun: extractAndRun.sort(), assertOnText: assertOnText.sort() };
-  return module.notFound ? { ...debt, moduleLines: null, windowNames: null, moduleNotFound: module.notFound }
-    : { ...debt, moduleLines: module.lines, windowNames: assignedWindowNames(module.body) };
+  if (module.notFound) return { ...debt, moduleLines: null, windowNames: null, windowNamesOutsidePage: null, moduleNotFound: module.notFound };
+  const inPage = assignedWindowNames(module.body), windowNames = [...new Set([...inPage, ...pageFiles.flatMap(file => assignedWindowNames(file.text))])].sort();
+  return { ...debt, moduleLines: module.lines, windowNames, windowNamesOutsidePage: minus(windowNames, inPage) };
 }
 
 const signed = n => (n < 0 ? `${n}` : `+${n}`);
@@ -138,15 +150,17 @@ function findings({ current, base }) {
   if (current.moduleNotFound) {
     say(`page debt: module not measured: ${current.moduleNotFound}; tools/page-debt.mjs looks for the page's module there and nowhere else, so its lines and window names are not counted; if the module has moved, the tool must be taught where it went`, true);
   } else {
-    const lines = `page debt: ${PAGE}'s inline module is ${current.moduleLines} lines`, names = `page debt: the inline module assigns ${current.windowNames.length} distinct window names`;
+    const lines = `page debt: ${PAGE}'s inline module is ${current.moduleLines} lines`, names = `page debt: the page's code assigns ${current.windowNames.length} distinct window names, ${current.windowNamesOutsidePage.length} of them only in ${PAGE_CODE}/`;
     if (!was || was.moduleNotFound) { say(`${lines}; ${UNKNOWN}`); say(`${names}; ${UNKNOWN}`); }
     else {
       const dLines = current.moduleLines - was.moduleLines;
       say(`${lines}; ${!dLines ? branch(0) : `${branch(dLines)} ${since}${dLines > 0 ? '; put new code in a module under src/ and import it' : ''}`}`, dLines > 0);
       const fresh = minus(current.windowNames, was.windowNames), gone = minus(was.windowNames, current.windowNames);
-      if (!fresh.length && !gone.length) say(`${names}; ${branch(0)}`);
+      const moved = minus(current.windowNamesOutsidePage, [...fresh, ...was.windowNamesOutsidePage]);
+      if (!fresh.length && !gone.length && !moved.length) say(`${names}; ${branch(0)}`);
       else {
-        const detail = [fresh.length ? `new ${fresh.map(name => `window.${name}`).join(', ')}` : '', gone.length ? `gone ${gone.map(name => `window.${name}`).join(', ')}` : '',
+        const list = names => names.map(name => `window.${name}`).join(', ');
+        const detail = [fresh.length ? `new ${list(fresh)}` : '', moved.length ? `moved to ${PAGE_CODE}/ ${list(moved)}` : '', gone.length ? `gone ${list(gone)}` : '',
           fresh.length ? 'prefer a module export to a new window name' : ''].filter(Boolean);
         say(`${names}; ${branch(fresh.length - gone.length)} ${since}: ${detail.join('; ')}`, fresh.length > gone.length);
       }
@@ -197,7 +211,9 @@ function walk(root, relative, out) {
   return out;
 }
 
-// The page and test sources as they are on disk, committed or not.
+// The page, its modules and the test sources as they are on disk, committed or
+// not. A module that cannot be read stops the measurement: left out, its window
+// names would look gone.
 function workingTree(root) {
   const page = fs.readFileSync(path.join(root, PAGE), 'utf8');
   const names = walk(root, 'tests', []);
@@ -206,14 +222,15 @@ function workingTree(root) {
     // A name that cannot be read (a dangling link) is not a test source.
     try { tests.push({ path: name, text: fs.readFileSync(path.join(root, name), 'utf8') }); } catch {}
   }
-  return { page, tests };
+  const pageFiles = walk(root, PAGE_CODE, []).filter(name => PAGE_CODE_SOURCE.test(name)).map(name => ({ path: name, text: fs.readFileSync(path.join(root, name), 'utf8') }));
+  return { page, pageFiles, tests };
 }
 
 // The same files as one commit has them, read in a single git process.
 function committedTree(root, sha) {
-  const listed = git(root, ['ls-tree', '-r', '-z', '--name-only', sha, '--', 'tests']);
-  if (!listed.ok) throw new Error(`the tests at ${sha.slice(0, 8)} could not be listed: ${listed.why}`);
-  const names = [PAGE, ...listed.stdout.toString('utf8').split('\0').filter(name => TEST_SOURCE.test(name))];
+  const listed = git(root, ['ls-tree', '-r', '-z', '--name-only', sha, '--', 'tests', PAGE_CODE]);
+  if (!listed.ok) throw new Error(`the tests and page modules at ${sha.slice(0, 8)} could not be listed: ${listed.why}`);
+  const names = [PAGE, ...listed.stdout.toString('utf8').split('\0').filter(name => PAGE_CODE_SOURCE.test(name) || name.startsWith('tests/') && TEST_SOURCE.test(name))];
   const batch = git(root, ['cat-file', '--batch'], names.map(name => `${sha}:${name}\n`).join(''));
   if (!batch.ok) throw new Error(`the files at ${sha.slice(0, 8)} could not be read: ${batch.why}`);
   const texts = [];
@@ -232,7 +249,8 @@ function committedTree(root, sha) {
     texts.push(batch.stdout.subarray(at, at + Number(blob[1])).toString('utf8'));
     at += Number(blob[1]) + 1;
   }
-  return { page: texts[0], tests: names.slice(1).map((name, i) => ({ path: name, text: texts[i + 1] })) };
+  const files = names.slice(1).map((name, i) => ({ path: name, text: texts[i + 1] }));
+  return { page: texts[0], pageFiles: files.filter(file => PAGE_CODE_SOURCE.test(file.path)), tests: files.filter(file => !PAGE_CODE_SOURCE.test(file.path)) };
 }
 
 // Measures the checkout and its merge-base with main. Returns { current,
@@ -245,7 +263,7 @@ export function pageDebtReport({ repoRoot } = {}) {
   let current;
   try { current = measurePageDebt(workingTree(repoRoot)); }
   catch (error) {
-    const why = error.path === path.join(repoRoot, PAGE) ? `${PAGE} could not be read: ${error.code}` : firstLine(error.message);
+    const why = error.path ? `${path.relative(repoRoot, error.path)} could not be read: ${error.code}` : firstLine(error.message);
     const line = `page debt not measured: ${why}; ${RERUN}`;
     return { current: null, base: null, lines: [line], warnings: [line] };
   }
