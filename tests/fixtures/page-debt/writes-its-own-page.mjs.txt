@@ -1,0 +1,16 @@
+// Sample for tests/page-debt-contracts.mjs: writes a one-line page of its own into a scratch checkout for a builder, then runs what the builder wrote. It reads nothing from the repository's page.
+import assert from 'node:assert/strict';
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import vm from 'node:vm';
+import { buildControls } from '../tools/build-controls.mjs';
+const root = mkdtempSync(join(tmpdir(), 'controls-'));
+const put = (name, text) => writeFileSync(join(root, name), text);
+put('index.html', '<input id="dial" value="base">');
+buildControls({ root });
+const built = readFileSync(join(root, 'controls.bundle.mjs'), 'utf8');
+assert.equal(vm.runInNewContext(built.slice(built.indexOf('(')), {}).dial, 'base');
+writeFileSync(join(root, 'index.html'), '<input id="dial" value="next">');
+buildControls({ root });
+assert.match(readFileSync(join(root, 'controls.bundle.mjs'), 'utf8'), /next/);

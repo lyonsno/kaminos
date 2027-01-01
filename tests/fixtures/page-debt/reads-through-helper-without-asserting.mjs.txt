@@ -1,0 +1,7 @@
+// Sample for tests/page-debt-contracts.mjs: gets the page from the tests' helper, copies it, and asserts nothing about its text.
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { readPageSource } from './helpers/page-source.mjs';
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'page-copy-'));
+fs.writeFileSync(path.join(dir, 'page.html'), readPageSource());

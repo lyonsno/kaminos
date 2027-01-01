@@ -1,0 +1,8 @@
+// Sample for tests/page-debt-contracts.mjs: reads the page through a reader of its own, by the page's name alone, and asserts on its wording.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+const read = relative => readFileSync(new URL(`../${relative}`, import.meta.url), 'utf8');
+const cockpit = read('index.html');
+const shader = read('src/volume-raymarch.wgsl');
+assert.match(cockpit, /id="volume-cockpit"/);
+assert.ok(shader.includes('fn march('));

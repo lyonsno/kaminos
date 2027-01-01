@@ -21,9 +21,10 @@
 // not measured. tests/page-debt-contracts.mjs writes the lines to its log on
 // every test run and prints the warnings as warnings (docs/testing.md).
 //
-// The counts are the ones the page breakup plan's instruments produce: a test
-// file is sorted by patterns in its text, so the census is a consistent
-// measure and not a proof of what each test does.
+// A test file is sorted by patterns in its text, as the page breakup plan's
+// instruments sort it, so the census is a consistent measure and not a proof
+// of what each test does. It is stricter than they were in one way: a test is
+// counted only when it reads the repository's page.
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -35,19 +36,92 @@ const RERUN = 'node tools/page-debt.mjs --repo-root . reruns the count';
 
 const firstLine = text => String(text ?? '').split(/\r?\n|\r/).find(line => line.trim())?.trim() ?? '';
 
+// The helper tests get the page's text from, and the helper's own test. Both
+// name the page and read it because that is their job, and the helper checks
+// what it read; neither is a test of the page's wording. They are left out of
+// the census by path, so an edit to either cannot turn it into a counted pin.
+export const PAGE_SOURCE_HELPER = 'tests/helpers/page-source.mjs';
+const HELPER_CALL = 'readPageSource(';
+const NOT_COUNTED = new Set([PAGE_SOURCE_HELPER, 'tests/page-source.mjs']);
+
+// Whether a test file reads the repository's page: it calls the helper, or
+// reads the root index.html itself. Naming the page is not reading it. A test
+// that writes a page of its own into a scratch directory, reads another
+// directory's index.html (docs/flame-atlas/index.html), puts the page in an
+// address, or hands its path to a tool reads nothing from the page and is not
+// counted, whatever else it reads or runs.
+//
+// The root page is index.html with nothing in front of it but steps up to the
+// checkout ('index.html', '../index.html'), or joined to a name for the
+// checkout root (join(root, 'index.html'), `${root}/index.html`), or to any
+// name by steps up alone (join(here, '..', 'index.html')). A read of it is a
+// read call that takes one of those directly, or inside calls that pass a path
+// through (new URL(, fileURLToPath(, an environment variable's || fallback);
+// or takes a name one of those was bound to; or is a call to a reader the test
+// defines, with the page's name. In Python it is open( or read_text( on the
+// same. These are the forms the tests on main used before the helper, so a
+// tree from before the helper and the same tree after it count the same
+// tests; a form not listed here is not counted, and the helper's call always
+// is.
+const Q = '[\'"`]';
+const BARE = `${Q}(?:\\.\\./)*index\\.html${Q}`;
+const UP = `${Q}\\.\\.${Q}\\s*,\\s*`;
+const ROOT_NAME = '[\\w.$]*root[\\w.$]*';
+const ROOT_PAGE = `(?:${BARE}|(?:[\\w$]+\\.)?(?:join|resolve)\\(\\s*(?:${ROOT_NAME}\\s*,\\s*(?:${UP})*|[\\w.$]+\\s*,\\s*(?:${UP})+)${BARE}|\`\\$\\{${ROOT_NAME}\\}/index\\.html\`)`;
+const THROUGH = '(?:(?:new\\s+)?[\\w.$]+\\(\\s*|[\\w.$]+\\s*(?:\\|\\||\\?\\?)\\s*)*';
+const READ_CALL = 'readFile(?:Sync)?';
+const NAME = '[\\w$]+';
+const BOUND = `(?:const|let|var)\\s+(${NAME})\\s*=\\s*`;
+const escaped = name => name.replace(/\$/g, '\\$');
+const PYTHON_READ = new RegExp(`(?:joinpath\\(\\s*|/\\s*)${BARE}\\s*\\)*\\.(?:read_text|read_bytes|open)\\(|\\bopen\\(\\s*(?:[\\w.]+\\(\\s*)*(?:${ROOT_NAME}\\s*,\\s*)?${BARE}`, 'i');
+
+// The names of the readers a test defines: a function, or an arrow function
+// bound to a name, whose body has a read call.
+function definedReaders(text) {
+  const names = [];
+  const definition = new RegExp(`(?:function\\s+(${NAME})\\s*\\(|${BOUND}(?:async\\s+)?(?:\\([^)\\n]*\\)|${NAME})\\s*=>)[^\\n]*(?:\\{[ \\t]*\\n[\\s\\S]*?\\n[ \\t]*\\})?`, 'g');
+  for (const found of text.matchAll(definition)) if (new RegExp(`${READ_CALL}\\(`).test(found[0])) names.push(found[1] || found[2]);
+  return names;
+}
+
+// The names that hold the page's path: bound to the root page, or to an
+// expression that mentions a name that is (a script run in another process is
+// handed the path that way).
+function pagePathNames(text) {
+  const names = new Set([...text.matchAll(new RegExp(`${BOUND}${THROUGH}${ROOT_PAGE}`, 'gi'))].map(found => found[1]));
+  for (let grew = names.size > 0; grew;) {
+    grew = false;
+    for (const found of text.matchAll(new RegExp(`${BOUND}[^;\\n]*(?<![\\w$.])(?:${[...names].map(escaped).join('|')})(?![\\w$])`, 'g'))) {
+      if (!names.has(found[1])) { names.add(found[1]); grew = true; }
+    }
+  }
+  return [...names];
+}
+
+function readsRepositoryPage(text) {
+  if (text.includes(HELPER_CALL)) return true;
+  if (!text.includes(PAGE)) return false;
+  if (PYTHON_READ.test(text)) return true;
+  const calls = `(?<![\\w$])(?:${[READ_CALL, ...definedReaders(text).map(escaped)].join('|')})\\(\\s*${THROUGH}`;
+  if (new RegExp(`${calls}${ROOT_PAGE}`, 'i').test(text)) return true;
+  const held = pagePathNames(text);
+  return held.length > 0 && new RegExp(`${calls}(?:${held.map(escaped).join('|')})(?![\\w$])`).test(text);
+}
+
 // How a test file uses the page's text: 'extract-and-run' when it cuts code
-// out and executes it, 'assert-on-text' when it reads the file and matches
-// its wording, null otherwise (it never names the page, drives it in a
-// browser, reads it without asserting, or only mentions it).
+// out and executes it, 'assert-on-text' when it matches the page's wording,
+// null otherwise: it does not read the repository's page (above), drives it
+// in a browser, or reads it without asserting. The helper changes where the
+// text comes from, not what the test does with it, so a test is the same kind
+// whether it reads the page itself or through the helper.
 export function classifyPageTextTest(text) {
-  if (!text.includes(PAGE)) return null;
+  if (!readsRepositoryPage(text)) return null;
   const executes = /\bvm\.|new Function\(|runInContext|runInNewContext|SourceTextModule/.test(text);
   const slices = /\.slice\(|\.substring\(|indexOf\(|\.split\(/.test(text);
   if (executes && slices) return 'extract-and-run';
   if (/playwright|puppeteer|chromium|page\.goto|CDP|remote-debugging/i.test(text)) return null;
-  const reads = /readFile(Sync)?\([^)]*index\.html|read_text\(|open\([^)]*index\.html/.test(text) || text.includes('readFileSync');
   const matches = /assert\.(match|doesNotMatch)\(|\.test\(|re\.search|includes\(/.test(text);
-  return reads && matches ? 'assert-on-text' : null;
+  return matches ? 'assert-on-text' : null;
 }
 
 // The page's application module: the module script inside the template with
@@ -94,7 +168,7 @@ export function assignedWindowNames(body) {
 export function measurePageDebt({ page, tests }) {
   const extractAndRun = [], assertOnText = [];
   for (const file of tests) {
-    if (!TEST_SOURCE.test(file.path)) continue;
+    if (!TEST_SOURCE.test(file.path) || NOT_COUNTED.has(file.path)) continue;
     const kind = classifyPageTextTest(file.text);
     if (kind === 'extract-and-run') extractAndRun.push(file.path);
     else if (kind === 'assert-on-text') assertOnText.push(file.path);

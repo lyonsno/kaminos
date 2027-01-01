@@ -1,0 +1,10 @@
+// Sample for tests/page-debt-contracts.mjs: binds the page's path to a name, reads the file that name holds, and asserts on its wording.
+import assert from 'node:assert/strict';
+import { existsSync, readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+const root = join(dirname(fileURLToPath(import.meta.url)), '..');
+const indexPath = join(root, 'index.html');
+assert.ok(existsSync(indexPath), 'the page is in the checkout');
+const page = readFileSync(indexPath, 'utf8');
+assert.ok(page.includes('id="scene-object-list"'));

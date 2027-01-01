@@ -1,0 +1,13 @@
+// Sample for tests/page-debt-contracts.mjs: passes the page's address to a script it runs in another process, which reads the page, slices a function out of it and runs it.
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+const hostURL = new URL('../index.html', import.meta.url);
+const result = spawnSync(process.execPath, ['--input-type=module', '-e', String.raw`
+ import { readFileSync } from 'node:fs';
+ import vm from 'node:vm';
+ const base = ${JSON.stringify(hostURL.href)};
+ const host = readFileSync(new URL(base), 'utf8');
+ const start = host.indexOf('function clampUnit(');
+ console.log(vm.runInNewContext(host.slice(start, host.indexOf('\n}\n', start) + 2) + '; clampUnit(2)'));
+`], { encoding: 'utf8' });
+assert.equal(result.stdout.trim(), '1');

@@ -1,0 +1,11 @@
+// Sample for tests/page-debt-contracts.mjs: asserts on the wording of another directory's page, docs/flame-atlas/index.html. It reads nothing from the repository's page.
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const read = relativePath => fs.readFileSync(path.join(repoRoot, relativePath), 'utf8');
+const atlas = read('docs/flame-atlas/index.html');
+assert.match(atlas, /<title>Flame atlas<\/title>/);
+assert.ok(fs.readFileSync(new URL('../docs/flame-atlas/index.html', import.meta.url), 'utf8').includes('id="atlas"'));
+assert.ok(fs.readFileSync(path.join(repoRoot, 'docs', 'index.html'), 'utf8').includes('Flame atlas'));

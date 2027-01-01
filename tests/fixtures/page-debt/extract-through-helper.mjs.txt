@@ -1,0 +1,10 @@
+// Sample for tests/page-debt-contracts.mjs: slices a function out of the page's text, which it gets from the tests' helper, and runs it.
+import assert from 'node:assert/strict';
+import vm from 'node:vm';
+import { readPageSource } from './helpers/page-source.mjs';
+const page = readPageSource();
+const start = page.indexOf('function clampUnit(');
+const source = page.slice(start, page.indexOf('\n}\n', start) + 2);
+const context = vm.createContext({});
+vm.runInContext(`${source}; globalThis.clampUnit = clampUnit;`, context);
+assert.equal(context.clampUnit(2), 1);

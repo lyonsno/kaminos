@@ -34,8 +34,12 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const tool = path.join(root, 'tools', 'page-debt.mjs');
 const WARNING = 'kaminos-test-warning: ';
 const sample = name => readFile(path.join(root, 'tests', 'fixtures', 'page-debt', `${name}.txt`), 'utf8');
-const [EXTRACT, PIN, PY_PIN, BROWSER, MENTION, COPY, ELSEWHERE] = await Promise.all(
-  ['extract-and-run.mjs', 'assert-on-text.mjs', 'assert-on-text.py', 'drives-a-page.mjs', 'mentions-only.mjs', 'reads-without-asserting.mjs', 'another-file.mjs'].map(sample));
+const [EXTRACT, PIN, PY_PIN, BROWSER, MENTION, COPY, ELSEWHERE, HELPER_PIN, HELPER_EXTRACT, HELPER_COPY,
+  OWN_PAGE, OTHER_PAGE, FOR_A_TOOL, FROM_ROOT, THROUGH_NAME, THROUGH_READER, CHILD_SCRIPT] = await Promise.all(
+  ['extract-and-run.mjs', 'assert-on-text.mjs', 'assert-on-text.py', 'drives-a-page.mjs', 'mentions-only.mjs', 'reads-without-asserting.mjs', 'another-file.mjs',
+    'assert-through-helper.mjs', 'extract-through-helper.mjs', 'reads-through-helper-without-asserting.mjs',
+    'writes-its-own-page.mjs', 'reads-another-page.mjs', 'names-the-page-for-a-tool.mjs',
+    'assert-from-the-root.mjs', 'assert-through-a-name.mjs', 'assert-through-a-reader.mjs', 'extract-in-a-child-script.mjs'].map(sample));
 
 // A page shaped like the real one: the application module as text in a
 // template, a one-line script that loads it, and whatever follows.
@@ -61,6 +65,67 @@ test('the census sorts a test file by what it does with the page text, as the pl
   // a copy of the page with no assertion on it, and code extracted from a
   // file that is not the page.
   for (const [name, text] of Object.entries({ BROWSER, MENTION, COPY, ELSEWHERE })) assert.equal(classifyPageTextTest(text), null, name);
+});
+
+test('a test that gets the page\'s text from the tests\' helper is counted as the same kind as one that opens the file itself', () => {
+  // These samples never name the page's file: the helper's file name is how
+  // they name the page, and its call is how they read it.
+  for (const text of [HELPER_PIN, HELPER_EXTRACT, HELPER_COPY]) assert.equal(text.includes('index.html'), false);
+  assert.equal(classifyPageTextTest(HELPER_PIN), 'assert-on-text');
+  assert.equal(classifyPageTextTest(HELPER_EXTRACT), 'extract-and-run');
+  // Getting the page from the helper and asserting nothing about its text is
+  // not a pin, as copying the file is not.
+  assert.equal(classifyPageTextTest(HELPER_COPY), null);
+  // Moving a test from its own read to the helper changes no count and no line.
+  const moved = measurePageDebt({ page: page(MODULE), tests: TESTS.map(file => (file.text === PIN ? { ...file, text: HELPER_PIN } : file.text === EXTRACT ? { ...file, text: HELPER_EXTRACT } : file)) });
+  assert.deepEqual(moved.extractAndRun, baseline().extractAndRun);
+  assert.deepEqual(moved.assertOnText, baseline().assertOnText);
+  assert.equal(pageDebtLines({ current: moved, base: { sha: BASE, debt: baseline() } })[0],
+    'page debt: 3 test files read index.html text (1 extract and run code, 2 assert on text); this branch adds 0');
+});
+
+test('a test is counted only when it reads the repository\'s page: one that writes a page of its own, reads another directory\'s, or hands the page\'s path to a tool is not', () => {
+  // Each of these names index.html, reads files and checks what it read.
+  // Naming the page beside any read, or beside code it runs, is not reading it.
+  for (const [name, text] of Object.entries({ OWN_PAGE, OTHER_PAGE, FOR_A_TOOL })) {
+    assert.ok(text.includes('index.html') && /\breadFile/.test(text) && /assert\.match\(|includes\(/.test(text), name);
+    assert.equal(classifyPageTextTest(text), null, name);
+  }
+  // A read of the repository's page is counted however the page's path reaches
+  // it: joined to the checkout root, through a name the path is bound to,
+  // through a reader the test defines, or in a script the test runs.
+  assert.equal(classifyPageTextTest(FROM_ROOT), 'assert-on-text');
+  assert.equal(classifyPageTextTest(THROUGH_NAME), 'assert-on-text');
+  assert.equal(classifyPageTextTest(THROUGH_READER), 'assert-on-text');
+  assert.equal(classifyPageTextTest(CHILD_SCRIPT), 'extract-and-run');
+  // A lane that adds tests of the first three kinds adds nothing to the count
+  // and is warned of nothing.
+  const lane = [{ path: 'tests/builder-integration.mjs', text: OWN_PAGE }, { path: 'tests/atlas.mjs', text: OTHER_PAGE }, { path: 'tests/controls.mjs', text: FOR_A_TOOL }];
+  const current = measurePageDebt({ page: page(MODULE), tests: [...TESTS, ...lane] });
+  assert.deepEqual(current, baseline());
+  assert.equal(pageDebtLines({ current, base: { sha: BASE, debt: baseline() } })[0],
+    'page debt: 3 test files read index.html text (1 extract and run code, 2 assert on text); this branch adds 0');
+  // One that reads the page in any of the other ways is one more, and is named.
+  const readers = [{ path: 'tests/child.mjs', text: CHILD_SCRIPT }, { path: 'tests/name.mjs', text: THROUGH_NAME }, { path: 'tests/reader.mjs', text: THROUGH_READER }, { path: 'tests/rooted.mjs', text: FROM_ROOT }];
+  const more = measurePageDebt({ page: page(MODULE), tests: [...TESTS, ...readers] });
+  assert.deepEqual(more.extractAndRun, ['tests/child.mjs', 'tests/extract.mjs']);
+  assert.deepEqual(more.assertOnText, ['tests/helpers/pin.py', 'tests/name.mjs', 'tests/pin.mjs', 'tests/reader.mjs', 'tests/rooted.mjs']);
+});
+
+test('the helper and its own test are not counted, whatever their text; the same text at any other path is', () => {
+  // Both must name the page and read it, and the helper checks what it read:
+  // by their text alone they would be counted as pins.
+  assert.equal(classifyPageTextTest(PIN), 'assert-on-text');
+  const own = [{ path: 'tests/helpers/page-source.mjs', text: PIN }, { path: 'tests/page-source.mjs', text: HELPER_PIN }];
+  const current = measurePageDebt({ page: page(MODULE), tests: [...TESTS, ...own] });
+  assert.deepEqual(current.assertOnText, baseline().assertOnText);
+  assert.deepEqual(current.extractAndRun, baseline().extractAndRun);
+  assert.equal(pageDebtLines({ current, base: { sha: BASE, debt: baseline() } })[0],
+    'page debt: 3 test files read index.html text (1 extract and run code, 2 assert on text); this branch adds 0');
+  const elsewhere = [{ path: 'tests/other/page-source.mjs', text: PIN }, { path: 'tests/helpers/page-source-more.mjs', text: HELPER_PIN }, { path: 'tests/page-source-more.mjs', text: HELPER_EXTRACT }];
+  const counted = measurePageDebt({ page: page(MODULE), tests: [...TESTS, ...elsewhere] });
+  assert.deepEqual(counted.assertOnText, ['tests/helpers/page-source-more.mjs', 'tests/helpers/pin.py', 'tests/other/page-source.mjs', 'tests/pin.mjs']);
+  assert.deepEqual(counted.extractAndRun, ['tests/extract.mjs', 'tests/page-source-more.mjs']);
 });
 
 test('the module is the module script in the page\'s module template; its lines and the window names it assigns are counted from it alone', () => {
@@ -355,4 +420,9 @@ test('this checkout: the three counts go to the log, and what needs attention is
   }
   const warnings = new Set(report.warnings);
   for (const line of report.lines) console.log(warnings.has(line) ? WARNING + line : line);
+  // The helper and its test are in this checkout and are not among the counted.
+  if (report.current) {
+    const counted = [...report.current.extractAndRun, ...report.current.assertOnText];
+    for (const file of ['tests/helpers/page-source.mjs', 'tests/page-source.mjs']) assert.equal(counted.includes(file), false, `${file} is counted`);
+  }
 });
