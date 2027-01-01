@@ -3310,7 +3310,7 @@ const {
   resolveFingerFluidParticleCount,
   resolveFingerFluidWaterfallOraclePreset,
 } = await loadFingerFluidBenchFeature(new URLSearchParams(window.location.search));
-import {publishStage,volumePrototype,setVolumePrototype,vantageCaptureHeld,setVantageCaptureHeld,viewportDisplay,setViewportDisplay,activeSceneComposition,setActiveSceneComposition,coarseSceneGroups,setCoarseSceneGroups} from './src/workbench-state/stage.mjs';
+import {publishStage,volumePrototype,setVolumePrototype,vantageCaptureHeld,setVantageCaptureHeld,viewportDisplay,setViewportDisplay,activeSceneComposition,setActiveSceneComposition,coarseSceneGroups,setCoarseSceneGroups,renderer,setRenderer} from './src/workbench-state/stage.mjs';
 
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import {createSceneGltfLoaderClass} from './src/scene-gltf-loader.mjs';
@@ -3470,7 +3470,7 @@ volumeCockpitLayoutReady.then(receipt => {
 });
 
 // --- State ---
-let scene, camera, renderer, controls, pmremGenerator, transformControls,sceneComponents;
+let scene, camera, controls, pmremGenerator, transformControls,sceneComponents;
 let deviceRecovery=null;
 const deviceRecoveryHeld=()=>deviceRecovery&&deviceRecovery.state().phase!=='active';
 let assemblyEditing=null;
@@ -7324,6 +7324,7 @@ let sceneAOControls=null;
 sceneAO.subscribe(applySceneAOParameters);
 const sceneEnvironment=createSceneEnvironmentState({presets:HDR_ENVS});
 sceneEnvironment.subscribe(applyEnvironmentParameters);
+if(typeof publishStage==='function')publishStage({sceneEnvironment});
 let neutralEnvironmentMap;
 const sceneAppearanceResources=createSceneAppearanceResources({THREE,readScene:()=>scene,readRenderer:()=>renderer,readPMREM:()=>pmremGenerator,
   environmentState:sceneEnvironment,readEntries:()=>workingScene.objects,
@@ -7594,7 +7595,7 @@ async function initScene() {
     readRendererOptions:()=>({exposure:sceneEnvironment.read().exposure,updateStyle:true,allowIndependentDevice:true,
       trackTimestamp:!!sharedGpu?.device&&(isFireLightFieldTimingRoute()||new URLSearchParams(location.search).get('ash_timing')==='1')}),
     readLightingOptions:()=>sceneAppearanceResources.lightingOptions,
-    onConstructed(next,{replacement}){renderer=next;if(!replacement){renderer.domElement.id='kaminos-host-renderer-canvas';vp.appendChild(renderer.domElement);window.kaminosStartup?.phase('Initializing renderer');}},
+    onConstructed(next,{replacement}){setRenderer(next);if(!replacement){renderer.domElement.id='kaminos-host-renderer-canvas';vp.appendChild(renderer.domElement);window.kaminosStartup?.phase('Initializing renderer');}},
   });
   const sceneRenderBootstrap=await sceneRenderResources.initializeRenderer({assertCurrent(){}});
   window.kaminosStartup?.phase('Building workspace');
@@ -8508,7 +8509,7 @@ async function initScene() {
   let recoverySimulation=null;
   const recoveryResources=createSceneRecoveryResourceCallbacks({
     state:{scene,sceneGI,renderPipeline,environmentLoader,frameComposition,waterFeature,giOutputGraphs,
-      get renderer(){return renderer;},set renderer(value){renderer=value;},
+      get renderer(){return renderer;},set renderer(value){setRenderer(value);},
       get sharedGpu(){return sharedGpu;},set sharedGpu(value){sharedGpu=value;},
       get transportPrototype(){return transportPrototype;},set transportPrototype(value){transportPrototype=value;},
       get authoredWaterFlameTransportActive(){return authoredWaterFlameTransportActive;},set authoredWaterFlameTransportActive(value){authoredWaterFlameTransportActive=value;},

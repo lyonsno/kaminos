@@ -1,10 +1,11 @@
 // Workbench host: scene.
 import {live,mount,operation,snapshot} from './contract.mjs';
 import {frameObjects} from '../scene-frame-selected.mjs';
+import {renderer} from '../workbench-state/stage.mjs';
 
 export const group='scene';
 export const needs=['workbenchViewerReady','workbenchSceneHost','setActiveTab','refreshWorkbenchAssetPresentation','isSceneItemVisible',
-  'renderer','workingScene','window','materialInspector','sceneMaterials','scenePlacementTools','groundPlane','camera','controls','authoringWorkspace'];
+  'workingScene','window','materialInspector','sceneMaterials','scenePlacementTools','groundPlane','camera','controls','authoringWorkspace'];
 export const members={
   open:live('returns a scene session that attaches live Three roots and frame callbacks, and reveals the page’s assets tool'),
   refreshPresentation:live('takes the session handle that carries the live Three root'),
@@ -28,7 +29,7 @@ export function install(page){
     refreshPresentation:page.refreshWorkbenchAssetPresentation,
     rendering:()=>page.workbenchSceneHost.rendering(),
     isVisible:id=>page.isSceneItemVisible(id),
-    renderer:()=>page.renderer,objects:()=>page.workingScene.objects,select:id=>page.window.selectSceneObject(id),
+    renderer:()=>renderer,objects:()=>page.workingScene.objects,select:id=>page.window.selectSceneObject(id),
     materials:{create:options=>page.materialInspector.create(options),edit:(id,patch)=>page.materialInspector.edit(id,patch),read:()=>page.sceneMaterials.read(),subscribe:fn=>page.scenePlacementTools.edits.subscribe(fn)},
     ground:()=>{const ground=page.groundPlane;return {center:[ground.position.x,ground.position.y,ground.position.z],height:ground.position.y,radius:5,visible:ground.visible};},
     frame:objects=>{frameObjects(objects,page.camera,page.controls);page.window._kaminosDirty?.();},

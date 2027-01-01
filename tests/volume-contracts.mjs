@@ -1796,7 +1796,7 @@ class RecordedRenderer{
   constructor(options){this.options=options;this.backend={device:options.device};this.shadowMap={};this.domElement={};}
   setSize(){} setPixelRatio(){} async init(){} dispose(){}
 }
-const recordedBootstrap=await vm.runInNewContext(`(async()=>{let renderer;${index.slice(rendererStart,rendererEnd)};return {renderer,sceneRenderBootstrap};})()`,{
+const recordedBootstrap=await vm.runInNewContext(`(async()=>{let renderer;const setRenderer=value=>{renderer=value;};${index.slice(rendererStart,rendererEnd)};return {renderer,sceneRenderBootstrap};})()`,{
   createSceneRenderResources,THREE:{WebGPURenderer:RecordedRenderer,PMREMGenerator:class{}},scene:{},camera:{},
   sharedGpu:{device:sharedRendererDevice,queue:sharedRendererDevice.queue},samHostContext:null,
   readSceneViewport:()=>({width:100,height:100,pixelRatio:1}),sceneEnvironment:{read:()=>({exposure:1})},

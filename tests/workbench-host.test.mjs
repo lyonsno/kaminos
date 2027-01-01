@@ -23,6 +23,7 @@ import * as flame from '../src/workbench-host/flame.host.mjs';
 import {installRelativeNumberDrag} from '../src/scene-control-history.mjs';
 import {BoxGeometry,Mesh,PerspectiveCamera,Vector3} from '../lib/three.core.js';
 import {resolveChain,binderReaches,ENTRY_STATEMENTS} from '../tools/workbench-host-check.mjs';
+import {setRenderer} from '../src/workbench-state/stage.mjs';
 
 const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
 const value=returns=>snapshot(returns);
@@ -127,7 +128,7 @@ test('scene wraps the working scene, its materials and the viewport',async()=>{
   const {log,record}=calls();
   const camera=new PerspectiveCamera(50,1,.1,100),orbit={target:new Vector3(0,0,-5),update:record('controls')},ground={position:{x:1,y:.5,z:-2},visible:true},objects=[{id:'a'}],session={};
   const page={workbenchViewerReady:Promise.resolve(),workbenchSceneHost:{open:()=>session,rendering:()=>'context'},setActiveTab:record('tab'),
-    refreshWorkbenchAssetPresentation(){},isSceneItemVisible:id=>id==='a',renderer:'renderer',workingScene:{objects},
+    refreshWorkbenchAssetPresentation(){},isSceneItemVisible:id=>id==='a',workingScene:{objects},
     window:{selectSceneObject:id=>'selected '+id,kaminosSetSceneObjectTransform:(id,pose)=>[id,pose],_kaminosDirty:record('dirty')},
     materialInspector:{create:options=>['create',options],edit:(id,patch)=>['edit',id,patch]},sceneMaterials:{read:()=>'materials'},
     scenePlacementTools:{edits:{subscribe:fn=>['subscribed',fn]}},groundPlane:ground,camera,controls:orbit,authoringWorkspace:{setMode:record('mode')}};
@@ -135,7 +136,8 @@ test('scene wraps the working scene, its materials and the viewport',async()=>{
   assert.equal(await group.open(),session);assert.deepEqual(log,[['tab','assets']]);
   assert.equal(group.refreshPresentation,page.refreshWorkbenchAssetPresentation);
   assert.equal(group.rendering(),'context');assert.equal(group.isVisible('a'),true);assert.equal(group.isVisible('b'),false);
-  assert.equal(group.renderer(),'renderer');assert.equal(group.objects(),objects);assert.equal(group.select('a'),'selected a');
+  try{setRenderer('first');assert.equal(group.renderer(),'first');setRenderer('rebuilt');assert.equal(group.renderer(),'rebuilt','a renderer rebuilt after a lost device is the one in use');}finally{setRenderer(undefined);}
+  assert.equal(group.objects(),objects);assert.equal(group.select('a'),'selected a');
   assert.deepEqual(group.materials.create({kind:'glaze'}),['create',{kind:'glaze'}]);assert.deepEqual(group.materials.edit('m',{name:'n'}),['edit','m',{name:'n'}]);
   assert.equal(group.materials.read(),'materials');const listener=()=>{};assert.deepEqual(group.materials.subscribe(listener),['subscribed',listener]);
   assert.deepEqual(group.ground(),{center:[1,.5,-2],height:.5,radius:5,visible:true});
@@ -188,10 +190,10 @@ test('fire places an owned unit with an explicit handle and disposal',async()=>{
 
 test('atmosphere.open shares ash settings with the volume through the page',async()=>{
   let created;const shared=[];
-  const page={workbenchViewerReady:Promise.resolve(),ownerVolumeReady:Promise.resolve(),scene:'scene',camera:'camera',renderer:'renderer',
+  const page={workbenchViewerReady:Promise.resolve(),ownerVolumeReady:Promise.resolve(),scene:'scene',camera:'camera',
     keepSharedAshAtmosphere:next=>shared.push(next),groundPlane:{position:{y:.25}},sceneAshAtmosphereSettings:{density:0,color:[0,0,0]}};
   const group=composeWorkbenchHost({contributions:[{source:'atmosphere.host.mjs',module:{...atmosphere,install:p=>atmosphere.install(p,{loadAtmosphere:async()=>({createAshAtmosphere:options=>{created=options;return 'atmosphere';}})})}}],bind:bindingsFrom(page)}).atmosphere;
-  assert.equal(await group.open({density:.3}),'atmosphere');
+  try{setRenderer('renderer');assert.equal(await group.open({density:.3}),'atmosphere');}finally{setRenderer(undefined);}
   assert.deepEqual([created.scene,created.camera,created.renderer,created.groundY,created.settings],['scene','camera','renderer',.25,{density:.3}]);
   const read=created.volume.sharedAshAtmosphere();assert.deepEqual(read,{density:0,color:[0,0,0]});assert.notEqual(read,page.sceneAshAtmosphereSettings);
   const next={density:1,color:[1,1,1]};created.volume.setSharedAshAtmosphere(next);

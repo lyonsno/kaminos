@@ -16,6 +16,7 @@ test('a name holds its starting value until the page hands it over', async () =>
   assert.equal(stage.volumePrototype, null);
   assert.equal(stage.vantageCaptureHeld, false);
   assert.equal(stage.viewportDisplay, null);
+  assert.equal(stage.renderer, undefined);
   assert.equal(stage.activeSceneComposition, null);
   assert.deepEqual(stage.coarseSceneGroups, []);
 });

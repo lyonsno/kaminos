@@ -35,12 +35,16 @@
 // The worker route (?scene_worker=1) never starts the page module, so nothing on that route loads this file.
 
 // Page constants, handed over while the page module loads.
-export let flameFeature, workingScene, waterFeature, activeSceneStandIns;
+export let flameFeature, workingScene, waterFeature, sceneEnvironment, activeSceneStandIns;
 
 // Assigned once during startup. The page declares these with no value.
 export let scene, camera, controls;
 
 // Replaced while the page runs. One home, here; the page writes through the setter.
+
+// The page's WebGPU renderer. The page sets it when it is constructed, and again when a lost GPU device is recovered.
+export let renderer;
+export function setRenderer(value) { renderer = value; }
 
 // The flame and smoke volume. The page builds it when a volume route starts, and clears and rebuilds it when a
 // lost GPU device is recovered.
@@ -72,6 +76,7 @@ const assign = {
   flameFeature(value) { flameFeature = value; },
   workingScene(value) { workingScene = value; },
   waterFeature(value) { waterFeature = value; },
+  sceneEnvironment(value) { sceneEnvironment = value; },
   scene(value) { scene = value; },
   camera(value) { camera = value; },
   controls(value) { controls = value; },
