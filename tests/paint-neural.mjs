@@ -254,6 +254,9 @@ test('directional training holds out the loop and both histories across the stri
  assert.ok(net.directional.lossEnd<net.directional.lossStart);
  assert.deepEqual(net.held.map(q=>[q.cut,q.load,q.peak]),[['loop',.78,.89],['loop',.78,.95]]);
  assert.equal(net.trainCount,net.training.reduce((n,q)=>n+q.rows,0));
+ const curved=net.training.filter(q=>q.cut.startsWith('scuff-'));
+ assert.ok(curved.length>0,'The only scores in training are deep straight crossings');
+ assert.ok(curved.every(q=>q.strokes.every(s=>s.depth<=36&&s.points.length>=3)));
  for(const q of net.training){
   assert.ok(!q.held && q.cut!=='loop' && ![.89,.95].includes(q.peak));
   assert.ok(q.transitionRows>0);

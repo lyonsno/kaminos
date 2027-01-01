@@ -75,6 +75,21 @@ const transition=directional?[
 const registeredRays=lipRays().map(({origin,direction})=>({origin,direction}));
 if(directional)for(const peak of [.86,.92,.98])for(const strokes of [[],slashes,crossCut])cases.push([.78,peak,strokes]);
 const cuts=new Map([[slashes,'slashes'],[crossCut,'cross'],[fit.strokes,'loop']]);
+// Change the distant reflectors without giving the net the held drawing.
+// Open, shallow passes along and across the lip vary pitch and curvature.
+if(directional){
+ const track=(depth,f)=>({depth,points:Array.from({length:61},(_,j)=>f(j/60))});
+ const scuffs=[
+  [track(26,t=>[.3+5.8*t,2.6+.8*Math.sin(8*t)])],
+  [track(30,t=>[3.8+1.3*Math.cos(6*t),.2+4.8*t]),track(22,t=>[.5+5.7*t,4.3-1.6*t*t])],
+  [track(32,t=>[2.1+3.7*t,1.2+3*t+.65*Math.cos(12*t)]),track(28,t=>[4.8+.55*Math.sin(7*t),4.9-4.5*t])],
+  [1.4,2.1,3.3].map((z,i)=>track(24+6*i,t=>[.4+5.6*t,z+1.2*t+.4*Math.sin(11*t+i)]))
+ ];
+ for(const [k,strokes] of scuffs.entries()){
+  cuts.set(strokes,'scuff-'+k);
+  for(const peak of [.78,.86,.92,.98,1])cases.push([.78,peak,strokes]);
+ }
+}
 const counts=[],samples=24;
 let seed=12312026,frame=0;
 const random=()=>{seed=(Math.imul(1664525,seed)+1013904223)>>>0;return seed/2**32;};
@@ -92,6 +107,7 @@ await withKaminosGpu(async({device})=>{
   coupon.root.traverse(o=>{o.geometry?.dispose();o.material?.dispose();});
   const count={load,peak,cut:cuts.get(strokes)??'uncut',held,bands:[],rows:0,proposals:{},layers:[0,0,0]};counts.push(count);
   if(directional)count.transitionRows=0;
+  if(count.cut.startsWith('scuff-'))count.strokes=strokes;
   try{
    const groups=[[],[],[],[]];
    for(const t of source.triangles){
@@ -161,7 +177,7 @@ await withKaminosGpu(async({device})=>{
    }
    assert.ok(count.rows>0);
    write('panels.json',{trainingScope:directional?'directional-peels':'crossed-peels',
-     ...(directional?{transition,stations,spacing}:{} ),seed:34,loop:fit.loopSHA,samples,counts});console.log(count);
+     ...(directional?{transition,stations,spacing}:{}),seed:34,loop:fit.loopSHA,samples,counts});console.log(count);
   }finally{teacher.dispose();}
  }
 },{onEvidence:e=>write('device.json',e)});

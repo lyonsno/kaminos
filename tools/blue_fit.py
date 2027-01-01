@@ -27,7 +27,9 @@ else:
     poses = {(0, 0), (.68, .68), (.78, .78), (.92, .92), (.78, 1), (.55, .87)}
     if directional:
         poses.update((.78, p) for p in (.86, .92, .98))
-        assert len(cases) == 3 * len(poses) + 2
+        scuffs = {("scuff-"+str(i), .78, p) for i in range(4) for p in (.78, .86, .92, .98, 1)}
+        assert {(c["cut"], c["load"], c["peak"]) for c in cases if c["cut"].startswith("scuff-")} == scuffs
+        assert len(cases) == 3 * len(poses) + 2 + len(scuffs)
         assert all((c["transitionRows"] == 0) == c["held"] for c in cases)
         assert all(cases[i]["load"] == .78 for i in held)
     for cut in ("uncut", "slashes", "cross"):
