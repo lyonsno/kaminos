@@ -7,7 +7,7 @@ import {readAdaptiveMaterialControls,ADAPTIVE_MATERIAL_FIELDS} from '../src/volu
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import nodeVm from 'node:vm';
-import { describeFlameSettingsProblems, flameSettingsProblemLabel, showFlameSettingsProblems } from '../src/page/flame.mjs';
+import { describeFlameSettingsProblems, flameSettingsProblemLabel, showFlameEditRefused, showFlameSettingsProblems } from '../src/page/flame.mjs';
 import { volumeSceneReceipt } from '../src/volume-scene-ontology.mjs';
 const vm = {
   ...nodeVm,
@@ -163,10 +163,14 @@ win2.__kaminosFlameSettingsProblems = [];
 showWith(win2, doc2);
 assert.deepEqual([viewportBanner.hidden, alias.classList.contains('volume-control-invalid'), alias.title], [true, false, 'drag to adjust'], 'clearing restores the alias');
 assert.match(index, /id:'@flame-settings',\n\s*controls:[^\n]*onError:error=>showFlameEditRefused\(error\)/, 'a refused flame press shows in the viewport');
-const refusedSource = grab('function showFlameEditRefused(');
-const vb = { hidden: true, textContent: '' };
-const timers = [];
-vm.runInNewContext(`${refusedSource}; showFlameEditRefused(new Error('Unsupported volume-wind-model: '))`, { setInfo: () => {}, clearTimeout: () => {}, setTimeout: (fn, ms) => timers.push([fn.name, ms]), showFlameSettingsProblems: function showFlameSettingsProblems() {}, document: { getElementById: id => (id === 'viewport-flame-settings-problems' ? vb : null) } });
-assert.deepEqual([vb.hidden, vb.textContent], [false, 'Flame edit refused: Unsupported volume-wind-model: ']);
-assert.deepEqual(timers, [['showFlameSettingsProblems', 4000]], 'a refusal message falls back to the load state after a few seconds');
+const refusedBanner = { hidden: true, textContent: '' }, infoBar = { textContent: '' }, timers = [];
+const pageGlobals = { window: globalThis.window, document: globalThis.document, setTimeout: globalThis.setTimeout };
+Object.assign(globalThis, {
+  window: {}, setTimeout: (fn, ms) => { timers.push([fn, ms]); },
+  document: { getElementById: id => ({ 'viewport-flame-settings-problems': refusedBanner, 'info-bar': infoBar })[id] ?? null },
+});
+try { showFlameEditRefused(new Error('Unsupported volume-wind-model: ')); } finally { Object.assign(globalThis, pageGlobals); }
+assert.deepEqual([refusedBanner.hidden, refusedBanner.textContent], [false, 'Flame edit refused: Unsupported volume-wind-model: ']);
+assert.equal(infoBar.textContent, refusedBanner.textContent, 'the info bar says the same');
+assert.deepEqual(timers, [[showFlameSettingsProblems, 4000]], 'a refusal message falls back to the load state after a few seconds');
 console.log('volume flame settings problems contracts passed');

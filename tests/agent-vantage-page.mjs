@@ -13,6 +13,7 @@ import * as core from '../src/agent-vantage-core.mjs';
 import {createSceneCameras, cameraViewFromRecord} from '../src/scene-camera.mjs';
 import {createSceneEdits} from '../src/scene-edit-session.mjs';
 import {installScenePlacementTools} from '../src/scene-placement-tools.mjs';
+import {DEFAULT_VOLUME_CAMERA_FRAME, frameVolumeCamera} from '../src/page/volume.mjs';
 import * as THREE from '../lib/three.core.js';
 import {PerspectiveCamera, Vector3} from '../lib/three.core.js';
 
@@ -638,17 +639,6 @@ test('a picture waits for a touch gesture already moving the view', () => {
 
 test('tool framing buttons wait while a picture holds the viewport', () => {
   // The Motion tab's frameMotionAgencyCamera left the page: tests/motion-witness-contracts.mjs checks it.
-  for (const name of ['frameVolumeCamera']) {
-    const writes = [];
-    const vector = label => ({set: (...value) => writes.push([label, value]), copy: () => writes.push([label]), fromArray: () => writes.push([label])});
-    const scope = {vantageCaptureHeld: true, camera: {position: vector('position'), up: vector('up'), lookAt: () => writes.push(['lookAt'])},
-      controls: {target: vector('target'), update() {}}};
-    fromIndexLive(name, scope)();
-    assert.deepEqual(writes, [], `${name} leaves the borrowed camera alone`);
-    scope.vantageCaptureHeld = false;
-    fromIndexLive(name, scope)();
-    assert.ok(writes.length > 0, `${name} frames once the picture is done`);
-  }
   // The forge's button lives in its module, which reads the camera and the hold from the stage.
   const camera = new PerspectiveCamera(), controls = {target: new Vector3(), update() {}};
   const info = {}, restore = standInGlobals({window: {}, document: {getElementById: () => info}});
@@ -661,6 +651,18 @@ test('tool framing buttons wait while a picture holds the viewport', () => {
     setVantageCaptureHeld(false);
     frameForgeHostCamera();
     assert.notDeepEqual(camera.position.toArray(), [0, 0, 0], 'frameForgeHostCamera frames once the picture is done');
+    // So does the volume's.
+    camera.position.set(9, 9, 9);
+    controls.target.set(0, 0, 0);
+    info.textContent = '';
+    setVantageCaptureHeld(true);
+    frameVolumeCamera();
+    assert.deepEqual([camera.position.toArray(), controls.target.toArray()], [[9, 9, 9], [0, 0, 0]], 'frameVolumeCamera leaves the borrowed camera alone');
+    assert.match(info.textContent, /taking a picture/);
+    setVantageCaptureHeld(false);
+    frameVolumeCamera();
+    assert.deepEqual([camera.position.toArray(), controls.target.toArray()],
+      [[...DEFAULT_VOLUME_CAMERA_FRAME.position], [...DEFAULT_VOLUME_CAMERA_FRAME.target]], 'frameVolumeCamera frames the volume once the picture is done');
   } finally {
     setVantageCaptureHeld(false);
     restore();

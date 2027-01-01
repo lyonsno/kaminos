@@ -1,7 +1,8 @@
 // kaminos-test: node
 import {resolveBoundaryFieldExecutionPlan} from '../src/volume-core.js';
 import {normalizePressureIterationCount} from '../src/volume-pressure-solver-config.mjs';
-import { CANONICAL_VOLUME_CONTENT_MODE_VALUES, LEGACY_PYRO_CONTROL_IDS, PYRO_CARRIER_WORKBENCH_PINNED_IDS, buildVolumeSettingsPreset, createVolumeMainRendererBridge, effectivePressureModeLabel, formatVolumeBasinRouteValue, isKaminosVolumeSmokeRoute, normalizeCanonicalVolumeSourceMode, readVolumeDomControlValue, readVolumeSettingsControls, selectedVolumeSettingsPresetUrl, setVolumeSettingsPresetIndex } from '../src/page/volume.mjs';
+import { CANONICAL_VOLUME_CONTENT_MODE_VALUES, LEGACY_PYRO_CONTROL_IDS, PYRO_CARRIER_WORKBENCH_PINNED_IDS, buildVolumeSettingsPreset, captureVolumeReactionAtlas, createVolumeMainRendererBridge, effectivePressureModeLabel, formatVolumeBasinRouteValue, isKaminosVolumeSmokeRoute, normalizeCanonicalVolumeSourceMode, normalizeVolumePrimitive, readVolumeDomControlValue, readVolumeSettingsControls, selectedVolumeSettingsPresetUrl, setVolumeSettingsPresetIndex } from '../src/page/volume.mjs';
+import { isFireLightFieldTimingRoute } from '../src/page/flame.mjs';
 import { publishStage, setVolumePrototype } from '../src/workbench-state/stage.mjs';
 import { CANONICAL_VOLUME_MACRO_PRESETS, TALL_PLUME_OPERATOR_PRESETS } from '../src/volume-builtin-presets.mjs';
 import {assertCalibratedFireNumerics} from './helpers/calibrated-fire-native.mjs';
@@ -130,6 +131,13 @@ assert.deepEqual([lamellarPrimitive.couplingSource, lamellarPrimitive.coupling.c
 assert.deepEqual([lamellarPrimitive.targetHookId, lamellarPrimitive.coupling.targetHookId], ['lamellar-0-0-selected', 'lamellar-0-0-selected'], 'Lamellar volume primitives preserve target hook identity');
 for (const part of [lamellarPrimitive, lamellarPrimitive.coupling, lamellarPrimitive.lamellarHook]) {
   assert.equal(part.placeholderContract, 'temporary-aesthetic-composition-primitive-not-final-lamellar-topology', 'Lamellar fixture preserves the placeholder topology contract');
+}
+{
+  const fixture = createVolumePrimitiveFixture();
+  const loaded = normalizeVolumePrimitive({ id: 7, note: 'kept', transform: { position: ['1', 2, 3] }, simulation: { density: 4 } });
+  assert.deepEqual([loaded.id, loaded.note, loaded.kind, loaded.shape], ['7', 'kept', fixture.kind, fixture.shape], 'a loaded volume primitive keeps its own fields and takes the rest from the fixture');
+  assert.deepEqual(loaded.transform, { ...fixture.transform, position: [1, 2, 3] }, 'its transform is numbers');
+  assert.deepEqual(loaded.simulation, { ...fixture.simulation, density: 4 }, 'and its simulation settings replace only the ones it names');
 }
 assert.match(index, /VOLUME_PRIMITIVE_SCHEMA/, 'scene data names the volume primitive schema explicitly');
 assert.match(index, /volumePrimitives/, 'scene data persists authored volume primitives');
@@ -768,7 +776,27 @@ assert.match(core, /reactionBoundaryControls/, 'renderer debug state exposes eff
 assert.match(core, /reactionBoundaryFireControls/, 'renderer debug state exposes effective boundary-fire controls for witness reports');
 assert.match(controlMapper, /reactionHeatMin:\s*parseFloat\(readControl\('volume-reaction-heat-min'\)\.value\)/, 'reaction-front heat threshold reaches the runtime controls object');
 assert.match(index, /volume-reaction-atlas-canvas/, 'reaction-front atlas has an in-page visual capture surface for operator smoke');
-assert.match(index, /captureVolumeReactionAtlas/, 'reaction-front atlas capture path can draw sampleFrame output without rewiring the renderer');
+{
+  const pageGlobals = { window: globalThis.window, document: globalThis.document, ImageData: globalThis.ImageData };
+  const drawn = [], state = { textContent: '' }, info = { textContent: '' };
+  const canvas = { width: 0, height: 0, getContext: () => ({ putImageData: (image, x, y) => drawn.push([[...image.data], image.width, image.height, x, y]) }) };
+  const atlas = { width: 2, height: 1, rgba: [1, 2, 3, 4, 5, 6, 7, 8], stageStats: { shellCandidate: { max: 0.5 } } };
+  Object.assign(globalThis, {
+    window: {}, ImageData: class { constructor(data, width, height) { Object.assign(this, { data, width, height }); } },
+    document: { getElementById: id => ({ 'volume-reaction-atlas-canvas': canvas, 'volume-reaction-atlas-state': state, 'info-bar': info })[id] ?? null },
+  });
+  try {
+    setVolumePrototype({ sampleFrame: async () => ({ ok: true, frameCount: 7, simStepCount: 9, effectiveRoute: 'live', simReadback: { reactionFrontAtlas: atlas } }) });
+    assert.equal(await captureVolumeReactionAtlas(), atlas, 'reaction-front atlas capture returns the atlas from one sampled frame');
+    assert.deepEqual([canvas.width, canvas.height, drawn], [2, 1, [[atlas.rgba, 2, 1, 0, 0]]], 'and draws it in the capture canvas at its own size');
+    const { capturedAt, ...last } = globalThis.window.__kaminosVolumeReactionFrontAtlasLast;
+    assert.deepEqual(last, { sampleFrame: 7, simStepCount: 9, effectiveRoute: 'live', atlas }, 'and keeps the frame it came from for the witness');
+    assert.equal(state.textContent, 'captured frame 7 / shell max 0.500');
+    setVolumePrototype({ sampleFrame: async () => ({ ok: false, reason: 'device lost' }) });
+    assert.equal(await captureVolumeReactionAtlas(), null, 'a failed sample captures nothing');
+    assert.deepEqual([state.textContent, info.textContent, drawn.length], ['capture failed: device lost', 'Reaction front atlas capture failed: device lost', 1], 'and says why');
+  } finally { Object.assign(globalThis, pageGlobals); setVolumePrototype(null); }
+}
 assert.match(core, /normalizeReactionFrontAtlasControls/, 'reaction-front atlas has a normalized controls contract independent of legacy pyro controls');
 assert.match(core, /reactionFrontAtlasControls/, 'reaction-front atlas readback returns effective extractor controls');
 assert.match(core, /stretchErode[\s\S]*divergenceGain[\s\S]*curlWarp[\s\S]*shellContrast/, 'reaction-front atlas supports stretch erosion, divergence gating, curl warp, and contrast shaping knobs');
@@ -1910,8 +1938,11 @@ try {
   globalThis.window = { location: { search: '?volume_light_field=0&kept=1', hash: '#volume_light_field=1&volume_other=1' } };
   const merged = fireLightFieldRouteParams();
   assert.equal(merged.get('volume_light_field'), '1', 'light-field route params merge the URL hash');
+  assert.equal(isFireLightFieldTimingRoute(), false, 'light-field GPU timing is off unless the address asks for it');
   assert.deepEqual([merged.get('kept'), merged.has('volume_other')], ['1', false], 'and take only light-field entries from it');
   assert.equal(isFireLightFieldRoute(), true, 'light-field route detection reads the merged params');
+  globalThis.window.location.hash = '#volume_light_field_timing=1';
+  assert.equal(isFireLightFieldTimingRoute(), true, 'light-field GPU timing reads the merged params');
   globalThis.window.location.hash = '';
   assert.equal(isFireLightFieldRoute(), false, 'and the query alone when the hash says nothing');
 } finally {
