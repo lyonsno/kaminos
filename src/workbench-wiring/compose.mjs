@@ -26,7 +26,8 @@
 //
 //   selectedBefore()  a selected context for the owner controls, asked before
 //   selectedAfter()   and after the page's own placement selection. The first
-//                     answer that is not null or undefined is used.
+//                     answer that is not null or undefined is used, as if the
+//                     page had written before ?? placement ?? after.
 //   installed(experiments)   once, when the experiment entry is installed and
 //                     before anything is opened.
 //   allowFirstOpen()  return false to refuse the first open. Any file may.
@@ -116,11 +117,14 @@ export function composeWorkbenchWiring({contributions=[],bind,entry}){
     for(const name of Object.keys(provided))if(!module.hooks.includes(name))throw Error(`${LABEL}: ${source} provides the hook ${name} without declaring it in hooks`);
   }
 
+  // The answer a page would get from writing `before ?? placement() ?? after` in place: the first that is
+  // set, and otherwise whatever the last one asked said.
   const selected=placement=>{
-    for(const {run} of taking.selectedBefore){const context=run();if(context!=null)return context;}
-    const placed=placement();if(placed!=null)return placed;
-    for(const {run} of taking.selectedAfter){const context=run();if(context!=null)return context;}
-    return placed;
+    let answer;
+    for(const {run} of taking.selectedBefore)if((answer=run())!=null)return answer;
+    if((answer=placement())!=null)return answer;
+    for(const {run} of taking.selectedAfter)if((answer=run())!=null)return answer;
+    return answer;
   };
 
   const onChange=change=>{
