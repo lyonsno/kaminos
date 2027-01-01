@@ -7,6 +7,11 @@
 // - replaced: the page imports it and writes it through its setter. Assigning an import throws.
 // It also compares what a created-once name starts at in the page with what it starts at in the stage.
 //
+// The second mistake is not the stage's alone: a feature's module in src/page/ exports variables with setters too. So
+// every name the page imports, from any module, is checked for an assignment, and the report names the setter when the
+// module exports one (set<Name>). Such a line merges, loads and passes the unresolved-names check. It does not see a
+// write through an import of a whole module (`flame.pose = 1`).
+//
 // Around the page it reports two more things:
 // - a file that imports the stage and is not index.html, in src/page/ or in src/workbench-host/ (or a test);
 // - names in the stage that no module outside the page reads, when this branch adds them or takes their last reader
@@ -21,7 +26,7 @@
 //
 //   node tools/page-state-writes.mjs [--json] [--repo-root <checkout>] [--page <file>|-]
 //
-// With --page it checks that page's assignments and nothing around it. Findings are for a person to read and never
+// With --page it checks that page's assignments, against the modules of the checkout, and nothing around it. Findings are for a person to read and never
 // change the exit code. Exit 0 when the check ran, 2 for a usage error, 3 when Node's bundled parser is unavailable
 // (the reason is on stderr). Like tools/index-html-unresolved-names.mjs, whose parser and scope analysis this uses, it
 // runs itself again with --expose-internals when it needs to.
@@ -51,7 +56,7 @@ class WriteAnalyzer extends Analyzer {
 export function describeStage(stage) {
   const replaced = new Map();
   for (const name of Object.keys(stage)) {
-    const setter = `set${name[0].toUpperCase()}${name.slice(1)}`;
+    const setter = setterOf(name);
     if (typeof stage[setter] === 'function') replaced.set(name, setter);
   }
   return { createdOnce: new Map(stage.stageNames.map(name => [name, stage[name]])), replaced };
@@ -75,11 +80,47 @@ function usesOfModuleNames(program) {
   return { writes, reads };
 }
 
+const setterOf = name => `set${name[0].toUpperCase()}${name.slice(1)}`;
+
+/** The names that the module `file` of the checkout `root` exports, those it passes on with `export *` included. */
+export function exportedNames(root, file, { acorn = loadAcorn(), seen = new Set() } = {}) {
+  const names = new Set();
+  if (seen.has(file)) return names;
+  seen.add(file);
+  const bind = pattern => {
+    if (pattern?.type === 'Identifier') names.add(pattern.name);
+    else if (pattern) for (const part of pattern.properties ?? pattern.elements ?? [pattern.value ?? pattern.argument ?? pattern.left]) bind(part);
+  };
+  let text, program;
+  try { text = fs.readFileSync(path.join(root, file), 'utf8'); } catch (error) { throw Error(`${file} could not be read: ${error.code ?? error.message}`); }
+  try { program = acorn.parse(text, { ecmaVersion: 'latest', sourceType: 'module' }); } catch (error) { throw Error(`${file} does not parse: ${error.message}`); }
+  for (const node of program.body) {
+    if (node.type === 'ExportAllDeclaration' && !node.exported) { const from = importedPath(file, node.source); if (from) for (const name of exportedNames(root, from, { acorn, seen })) names.add(name); }
+    if (node.type !== 'ExportNamedDeclaration') continue;
+    for (const { exported } of node.specifiers) names.add(exported.name ?? exported.value);
+    for (const { id } of node.declaration?.declarations ?? (node.declaration ? [node.declaration] : [])) bind(id);
+  }
+  return names;
+}
+
+// What to do about the page's assignment to one name it imports: the setter to call, when the module exports one.
+function remedyFor(root, source, specifier, acorn) {
+  const from = importedPath(PAGE, source), name = specifier.type === 'ImportSpecifier' ? specifier.imported.name ?? specifier.imported.value : null;
+  if (!from || !name || name === 'default') return { from: from ?? source.value, setter: null, remedy: "give the value to a variable of the page's own" };
+  const setter = setterOf(name);
+  let exported;
+  try { exported = exportedNames(root, from, { acorn }); }
+  catch (error) { return { from, setter: null, remedy: `whether it exports ${setter} is not known, because ${error.message}` }; }
+  return exported.has(setter) ? { from, setter, remedy: `call ${setter}(value) instead, imported from the same module` }
+    : { from, setter: null, remedy: `it exports no ${setter}: export one there and call it` };
+}
+
 /** Every finding in the module scripts of `html`, in the order of their first line, and how many of the stage's names
- * the scripts declare or import: a name the page no longer has is not checked here. */
-export function findStateWrites(html, { createdOnce, replaced }, { acorn = loadAcorn(), file = PAGE } = {}) {
+ * the scripts declare or import: a name the page no longer has is not checked here. `root` is the checkout whose
+ * modules the page imports. */
+export function findStateWrites(html, { createdOnce, replaced }, { acorn = loadAcorn(), file = PAGE, root }) {
   const findings = [], declared = new Set(), imported = new Set();
-  const add = (kind, name, lines, text) => findings.push({ kind, name, lines, message: text(lines.map(line => `${file}:${line}`).join(' and ')) });
+  const add = (kind, name, lines, text, more = {}) => findings.push({ kind, name, lines, ...more, message: text(lines.map(line => `${file}:${line}`).join(' and ')) });
   for (const script of scanHtml(html).scripts.filter(script => script.kind === 'module')) {
     const line = offset => lineAt(html, script.start + offset);
     let program;
@@ -88,13 +129,14 @@ export function findStateWrites(html, { createdOnce, replaced }, { acorn = loadA
     const { writes } = usesOfModuleNames(program);
 
     for (const statement of program.body) {
-      if (statement.type === 'ImportDeclaration' && importedPath(PAGE, statement.source) === STAGE) {
+      if (statement.type === 'ImportDeclaration') {
+        const fromStage = importedPath(PAGE, statement.source) === STAGE;
         for (const specifier of statement.specifiers) {
-          const name = specifier.imported?.name, at = writes.get(specifier.local.name);
-          if (replaced.has(name)) imported.add(name);
+          const local = specifier.local.name, name = specifier.imported?.name ?? specifier.imported?.value ?? local, at = writes.get(local);
+          if (fromStage && replaced.has(name)) imported.add(name);
           if (!at) continue;
-          add('direct-assignment', name ?? specifier.local.name, at.map(line), where => `${where} assigns ${specifier.local.name}, which the page imports from ${STAGE}, so the line throws when it runs; `
-            + (replaced.has(name) ? `call ${replaced.get(name)}(value) instead` : 'the stage has no setter for it: export one there and call it'));
+          const { from, setter, remedy } = remedyFor(root, statement.source, specifier, acorn);
+          add('direct-assignment', name, at.map(line), where => `${where} assigns ${local}, which the page imports from ${from}${name === local ? '' : ` as ${name}`}, so the line throws when it runs; ${remedy}`, { from, setter });
         }
       }
       if (statement.type !== 'VariableDeclaration') continue;
@@ -229,9 +271,10 @@ export const loadPage = root => fs.readFileSync(path.join(root, PAGE), 'utf8');
 /** The stage of one checkout, described. */
 export const loadStage = async root => describeStage(await import(pathToFileURL(path.resolve(root, STAGE)).href));
 
-/** The whole report on one page: its own assignments and, when `checkout` is given, the files around it there. */
-export async function checkPageState({ html, stage, file = PAGE, checkout = null }, { acorn = loadAcorn() } = {}) {
-  const inPage = findStateWrites(html, stage, { acorn, file });
+/** The whole report on one page: its own assignments, with the modules of the checkout `root`, and, when `checkout` is
+ * given, the files around it there. */
+export async function checkPageState({ html, stage, file = PAGE, root, checkout = null }, { acorn = loadAcorn() } = {}) {
+  const inPage = findStateWrites(html, stage, { acorn, file, root: path.resolve(root) });
   const around = checkout === null ? { findings: [], notes: [], read: null } : await findStageUse(path.resolve(checkout), stage, { acorn });
   const findings = [...inPage.findings, ...around.findings];
   const summary = `${findings.length} to fix; of the names in ${STAGE}, ${file} declares ${inPage.declared} of ${stage.createdOnce.size} created once and imports ${inPage.imported} of ${stage.replaced.size} replaced`
@@ -268,7 +311,7 @@ if (invokedAsMain) {
     stage = await loadStage(args.repoRoot);
   } catch (error) { console.error(error.message); process.exit(2); }
   const file = args.page === null || args.page === '-' ? PAGE : args.page;
-  const report = await checkPageState({ html, stage, file, checkout: args.page === null ? args.repoRoot : null }, { acorn });
+  const report = await checkPageState({ html, stage, file, root: args.repoRoot, checkout: args.page === null ? args.repoRoot : null }, { acorn });
   if (args.json) console.log(JSON.stringify(report, null, 1));
   else { for (const finding of report.findings) console.log(finding.message); for (const note of report.notes) console.log(`note: ${note.message}`); console.log(report.summary); }
 }

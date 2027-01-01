@@ -66,7 +66,7 @@ Three warnings are measured from the checkout itself, in every run that includes
 **Page state.** `src/workbench-state/stage.mjs` holds the page state that modules outside the page import. `tests/page-state-writes-contracts.mjs` runs `tools/page-state-writes.mjs` over the checkout and prints one `kaminos-test-warning: page state: …` line, with the place and what to do, for each of these:
 
 - a name handed to the stage as created once that the page assigns a second time, which leaves every module that imported it with the first object;
-- a direct assignment to a name the page imports from the stage, which throws when the line runs and has to be a call to the name's setter;
+- a direct assignment in the page to a name it imports, from the stage or from any other module, which throws when the line runs and has to be a call to the name's setter. A branch that still assigns a variable that has since moved into `src/page/` merges without a conflict when nothing else touched the line, so this is where it shows;
 - a created-once name that starts at one value in the page and another in the stage;
 - a file that imports the stage and is not `index.html`, in `src/page/` or in `src/workbench-host/` (tests may);
 - names in the stage that no module outside the page reads, in one line, when the branch adds them or removes their last reader. A file that may not import the stage does not count as a reader.
