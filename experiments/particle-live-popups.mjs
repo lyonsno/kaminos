@@ -7,14 +7,14 @@ export function mountParticleLivePopups({document,root,lightingHost=root,particl
  const win=document.defaultView;
  const create=(tag,text)=>{const e=document.createElement(tag);if(text)e.textContent=text;return e;};
  const cleanups=[];
- function popup(host,id,title,key,onToggle){
+ function popup(launcherHost,id,title,key,onToggle){
   const panel=create('section'),header=create('header'),name=create('strong',title),close=create('button','Close'),launcher=create('button',title+' · Alt-'+key);
   panel.id=id;panel.hidden=true;panel.setAttribute('role','dialog');panel.setAttribute('aria-label',title);panel.tabIndex=-1;
   panel.style.cssText='position:fixed;z-index:180;top:60px;right:16px;width:min(370px,calc(100vw - 32px));box-sizing:border-box;max-height:calc(100vh - 76px);overflow:auto;padding:14px;border:1px solid #62788a;border-radius:12px;background:#1b2633;color:#ecf1f7;box-shadow:0 8px 28px #0009;font:13px system-ui';
   panel.className='particle-live-popup';
   header.style.cssText='display:flex;justify-content:space-between;align-items:center;margin-bottom:9px';
   launcher.type=close.type='button';launcher.setAttribute('aria-controls',id);launcher.setAttribute('aria-expanded','false');
-  header.append(name,close);panel.append(header);document.body.append(panel);host.append(launcher);
+  header.append(name,close);panel.append(header);document.body.append(panel);launcherHost.append(launcher);
   const toggle=()=>{
    const opening=panel.hidden;panel.hidden=!opening;launcher.setAttribute('aria-expanded',String(opening));
    onToggle?.(opening);

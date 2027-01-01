@@ -63,8 +63,9 @@ export async function createWorkerParticleExperiment({host,inputs={},updateInput
   mount({root,document,invoke}){
    const label=document.createElement('label'),toggle=document.createElement('input');
    status=document.createElement('p');toggle.type='checkbox';toggle.checked=settings.enabled;
-   label.append(toggle,' Use particle integrator');root.append(label,status);
-   popups=mountParticleLivePopups({document,root,particleQualityHost:host.particleQualityHost,controls:{installNumberDrag:installRelativeNumberDrag},edits:flame.edits?{undo:()=>replay('undo'),redo:()=>replay('redo')}:null,
+   label.append(toggle,' Use particle integrator');
+   const lightingHost=document.createElement('div');root.append(lightingHost,label,status);
+   popups=mountParticleLivePopups({document,root,lightingHost,particleQualityHost:host.particleQualityHost,controls:{installNumberDrag:installRelativeNumberDrag},edits:flame.edits?{undo:()=>replay('undo'),redo:()=>replay('redo')}:null,
     readCoverage:()=>settings.coverage,coverageHistory:history,readSupport:()=>settings,
     readSmokeAvailable:()=>settings.acquisitionMode===2&&!settings.debugView,readLighting:()=>lighting,setLighting});
    let timer;
