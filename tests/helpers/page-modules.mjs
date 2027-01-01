@@ -27,7 +27,7 @@ registerHooks({
     if (specifier.startsWith('page-copy:')) return { url: specifier.slice('page-copy:'.length), format: 'module', shortCircuit: true };
     const found = next(specifier, context), copy = copyName.exec(context.parentURL ?? '')?.[1];
     if (copy === undefined || !isCopied(found.url, roots[copy])) return found;
-    if (!found.url.endsWith('.mjs')) throw Error(`${context.parentURL.replace(copyName, '.mjs')} imports ${specifier}: with a query or a hash that is a second instance of the module, which holds nothing of the page's; import it without`);
+    if (/[?#]/.test(found.url)) throw Error(`${context.parentURL.replace(copyName, '.mjs')} imports ${specifier}: with a query or a hash that is a second instance of the module, which holds nothing of the page's; import it without`);
     return { ...found, url: renamed(found.url, copy) };
   },
   load(url, context, next) {

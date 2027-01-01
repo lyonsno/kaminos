@@ -9,6 +9,8 @@ import test, { after } from 'node:test';
 import * as sharedStage from '../src/workbench-state/stage.mjs';
 import { pageModules } from './helpers/page-modules.mjs';
 
+// What an import can add to a module's path and so name a second instance of it.
+const SECOND_INSTANCE = ['?v=1', '#v1', '?x=.mjs', '#x.mjs'];
 const root = mkdtempSync(path.join(os.tmpdir(), 'kaminos-page-modules-'));   // on macOS this path goes through a symbolic link
 after(() => rmSync(root, { recursive: true, force: true }));
 for (const [file, text] of Object.entries({
@@ -29,7 +31,7 @@ export const readAll = () => ({ scene: readScene(), volume, calls });
 `,
   'src/workbench-wiring/flame.wiring.mjs': "export { readScene } from '../page/shared.mjs';\n",
   'src/workbench-host/flame.host.mjs': "import { scene } from '../workbench-state/stage.mjs';\nexport const readScene = () => scene;\n",
-  'src/page/second-instance.mjs': "import { scene } from '../workbench-state/stage.mjs?v=1';\nexport const readScene = () => scene;\n",
+  ...Object.fromEntries(SECOND_INSTANCE.map((suffix, i) => [`src/page/second-instance-${i}.mjs`, `import { scene } from '../workbench-state/stage.mjs${suffix}';\nexport const readScene = () => scene;\n`])),
   'src/thing.mjs': 'export class Thing {}\n',
 })) { mkdirSync(path.dirname(path.join(root, file)), { recursive: true }); writeFileSync(path.join(root, file), text); }
 const copy = state => pageModules(state, { root });
@@ -92,8 +94,9 @@ test('a module is known by where it is, however its path is written', () => {
   for (const file of ['src/page/../thing.mjs', 'src/workbench-state/../../src/thing.mjs', '../src/page/shared.mjs']) assert.throws(() => page.load(file), { message: /would not be a copy/ }, file);
 });
 
-test('an import with a query, which would be a second instance that holds nothing, is refused', () => {
-  assert.throws(() => copy({ scene: {} }).load('src/page/second-instance.mjs'), { message: /second-instance.*stage\.mjs\?v=1/s });
+test('an import with a query or a hash, which would be a second instance that holds nothing, is refused', () => {
+  SECOND_INSTANCE.forEach((suffix, i) => assert.throws(() => copy({ scene: {} }).load(`src/page/second-instance-${i}.mjs`),
+    ({ message }) => message.includes(`second-instance-${i}.mjs imports ../workbench-state/stage.mjs${suffix}:`), suffix));
 });
 
 test('every other module stays single, so its classes are the same everywhere', async () => {
