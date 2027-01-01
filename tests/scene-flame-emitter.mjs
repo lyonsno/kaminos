@@ -4,8 +4,12 @@ import { test } from 'node:test';
 import { buildSceneDocument, planSceneRestore, isReloadableSceneObjectRecord } from '../src/scene-persistence-core.js';
 import { createSceneEdits } from '../src/scene-edit-session.mjs';
 import { flamePoseInDomain,effectiveFlameDomainControls } from '../src/scene-flame-emitter.mjs';
+import { primaryAuthoredFlameSource } from '../src/page/flame.mjs';
+import { publishStage } from '../src/workbench-state/stage.mjs';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
+// The flame module reads the scene from the stage; it follows whichever fixture is running.
+let page;publishStage({workingScene:{get objects(){return page.workingScene.objects;}}});
 
 test('a placed flame source is an authored, reloadable scene object', () => {
   const source = { id: 'flame-emitter', type: 'flame-emitter', source: 'kaminos:analytic-flame',
@@ -114,12 +118,12 @@ test('switching to cluster removes the analytic member from scene membership', (
   assert.ok(start>0 && end>start);
   const flame={id:'flame-emitter',type:'flame-emitter',object:{}};
   const removed=[];
-  const context={isSceneItemVisible:()=>true,activeSceneComposition:{},refreshFlameDomainPreview:()=>{},authoredFlamePresent:true,scene:{remove:object=>removed.push(object)},isFireLightFieldRoute:()=>true,
+  const context={primaryAuthoredFlameSource,isSceneItemVisible:()=>true,activeSceneComposition:{},refreshFlameDomainPreview:()=>{},authoredFlamePresent:true,scene:{remove:object=>removed.push(object)},isFireLightFieldRoute:()=>true,
     applyFlameEmitterPose:()=>{},window:{__kaminosVolumeEmitterReceipt:{effective:{family:'cluster',sourceMode:'cluster'}}},
     sceneObjects:[flame],FLAME_EMITTER_ID:'flame-emitter',activeSceneObjectId:null,localLiquidDomainGuide:null,flameDomainGuide:null,
     scenePlacementTools:{finish:()=>{},edits:{discard:()=>{}}},
     disposeObjectTree:()=>{},renderSceneObjectList:()=>{},pruneSceneGroups:()=>{},pruneSceneSelection:()=>{}};
-  runInSceneContext(html.slice(start,end)+'\nensureAuthoredFlameEmitter();',context);
+  page=sceneContext(context);runInSceneContext(html.slice(start,end)+'\nensureAuthoredFlameEmitter();',context);
   assert.equal(context.sceneObjects.length,0);
   assert.deepEqual(removed,[flame.object]);
 });
@@ -130,14 +134,14 @@ test('a source-free analytic family retains the flame handle for editing and sav
   const end=html.indexOf('function acceptedFlameDomainPose()',start);
   const flame={id:'flame-emitter',type:'flame-emitter',object:{}};
   let removed=0,updated=0;
-  const context={isSceneItemVisible:()=>true,activeSceneComposition:{},refreshFlameDomainPreview:()=>{},authoredFlamePresent:true,scene:{remove:()=>removed++},isFireLightFieldRoute:()=>true,
+  const context={primaryAuthoredFlameSource,isSceneItemVisible:()=>true,activeSceneComposition:{},refreshFlameDomainPreview:()=>{},authoredFlamePresent:true,scene:{remove:()=>removed++},isFireLightFieldRoute:()=>true,
     applyFlameEmitterPose:()=>{},window:{__kaminosVolumeEmitterReceipt:{effective:{family:'ring',sourceMode:'off'}}},
     sceneObjects:[flame],FLAME_EMITTER_ID:'flame-emitter',activeSceneObjectId:'flame-emitter',localLiquidDomainGuide:null,flameDomainGuide:{visible:false,box:{set:()=>{}}},
     flameDomainTranslation:[0,0,0],flameDomainScale:1,viewportDisplay:{domains:true,domainOpacity:.82,emitters:true,emitterWidth:1,emitterOpacity:.82},styleHelperLines(){},viewportHelpersVisible:true,selectionCaptureSuspended:false,sceneSelectionMembers:()=>['flame-emitter'],activeSceneFieldId:null,
     flameEmitterPose:{position:[2,0,0],rotation:[0,0,0],scale:[1,1,1]},
     applySceneObjectTransformState:()=>updated++,updateFlameEmitterSupportOutline:()=>{},
     THREE:{Vector3:class {add(){return this;}}}};
-  runInSceneContext(html.slice(start,end)+'\nensureAuthoredFlameEmitter();',context);
+  page=sceneContext(context);runInSceneContext(html.slice(start,end)+'\nensureAuthoredFlameEmitter();',context);
   assert.equal(removed,0);
   assert.equal(updated,1);
   assert.equal(context.flameDomainGuide.visible,true);

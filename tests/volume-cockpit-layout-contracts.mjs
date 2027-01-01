@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { readVolumeSettingsControls } from '../src/page/volume.mjs';
 
 const root = join(import.meta.dirname, '..');
 const index = readFileSync(join(root, 'index.html'), 'utf8');
@@ -59,7 +60,8 @@ assert.equal(
   'the ordering contract rejects moving volume admission until after initScene has started',
 );
 assert.doesNotMatch(index, /--kaminos-operator-overlay-safe-top/, 'the shared authored-mix panel must not reserve space for a volume-only viewport overlay');
-assert.match(index, /collectVolumeCockpitControlElements\(document\)/, 'preset capture reads every explicit canonical control root');
+globalThis.document = { getElementById: root => ({ querySelectorAll: () => [{ id: `control-in-${root}`, dataset: {}, type: 'range', tagName: 'INPUT', value: '1', closest: () => null }] }) };
+assert.deepEqual(Object.keys(readVolumeSettingsControls()), ['control-in-volume-primary-control-root', 'control-in-volume-authored-mix-control-root'], 'preset capture reads every explicit canonical control root');
 assert.doesNotMatch(
   index,
   /querySelectorAll\(['"]#sidebar input\[id\^=[^\n]+#sidebar textarea/,

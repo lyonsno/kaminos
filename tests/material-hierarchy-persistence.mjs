@@ -8,6 +8,7 @@ import {createWorkbenchSceneHost} from '../src/workbench-scene-host.mjs';
 import {buildSceneDocument,planSceneRestore} from '../src/scene-persistence-core.js';
 import {projectFireSettingsToSchema} from '../src/scene-fire-domain.mjs';
 import experiment from '../experiments/material-hierarchy.experiment.mjs';
+import {readAdaptiveMaterialSettings} from '../src/page/volume.mjs';
 import {readAdaptiveMaterialControls,patchAdaptiveMaterialControls,hasAuthoredAdaptiveMaterial} from '../src/volume-adaptive-material-controls.mjs';
 const schema=JSON.parse(readFileSync(new URL('../schemas/volume-settings-preset-schema-v2.json',import.meta.url)));
 const values={'volume-adaptive-material':true,'volume-adaptive-budget':.75,'volume-adaptive-spread':.5,'volume-adaptive-max-detail':4,'volume-adaptive-persistence':2,'volume-adaptive-lookahead':1.25,'volume-adaptive-reaction-weight':0,'volume-adaptive-mixing-weight':1,'volume-adaptive-thermal-weight':.3,'volume-adaptive-smoke-weight':.1};
@@ -69,14 +70,14 @@ test('the experiment edits domain state, respects saved disabled state and leave
 });
 test('legacy adoption waits for basin admission and preserves authored disabled policy',async()=>{
  const html=readFileSync(new URL('../index.html',import.meta.url),'utf8');
- const source=html.slice(html.indexOf('function readAdaptiveMaterialSettings('),html.indexOf('function readVolumeDomControls()'));
+ const source=html.slice(html.indexOf('function setAdaptiveMaterialSettings('),html.indexOf('\n}',html.indexOf('function adoptAdaptiveMaterialExperiment('))+2);
  for(const authored of [false,true]){
-  const controls=Object.fromEntries(schema.controls.filter(f=>f.key.startsWith('volume-adaptive-')).map(f=>[f.key,descriptor(f.key,f.additiveDefault)]));
+  const controls=Object.fromEntries(schema.controls.filter(f=>f.key.startsWith('volume-adaptive-')).map(f=>[f.key,{...descriptor(f.key,f.additiveDefault),get checked(){return this.value;}}]));
   const context=vm.createContext({window:{},volumePrototype:null,adaptiveMaterialSettingsAuthored:false,
    ADAPTIVE_MATERIAL_FIELDS:(await import('../src/volume-adaptive-material-controls.mjs')).ADAPTIVE_MATERIAL_FIELDS,
-   readAdaptiveMaterialControls,patchAdaptiveMaterialControls,
-   document:{getElementById:id=>controls[id]},readVolumeDomControlValue:el=>el.value,
+   readAdaptiveMaterialControls,patchAdaptiveMaterialControls,readAdaptiveMaterialSettings,
    readVolumeDomControls:()=>controls,setVolumeControlValue:(id,value)=>{controls[id].value=value;}});
+  globalThis.document={getElementById:id=>controls[id]};
   vm.runInContext(source,context);
   let initialized;const ready=new Promise(resolve=>{initialized=resolve;});
   const host={volume:{ready},controls:{document:{defaultView:{}}},

@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import * as volumeCore from '../src/volume-core.js';
 import * as emitterBasis from '../src/volume-emitter-basis.mjs';
 import { applyVolumeEmitterFamilyRuntime } from '../src/volume-emitter-runtime.mjs';
+import { renderVolumeEmitterReceipt } from '../src/page/volume.mjs';
 
 const root = new URL('../', import.meta.url);
 const coreSource = readFileSync(new URL('src/volume-core.js', root), 'utf8');
@@ -228,6 +229,15 @@ assert.match(cockpitSource, /Inlet Δv \(field\/step\)/, 'the direct velocity co
 assert.match(cockpitSource, /Shear width \(cells\)/, 'the spatial width is labeled in grid cells');
 assert.match(cockpitSource, /Edge entrainment \(×\)/, 'the entrainment response is labeled as a multiplier');
 assert.match(cockpitSource, /if \(event\?\.target\?\.id === 'volume-emitter-momentum-linked'[\s\S]*?\.checked === false\)[\s\S]*?volume-emitter-inlet-velocity[\s\S]*?linkedVolumeEmitterInletVelocity/, 'unlinking initializes the independent value from the currently effective linked inlet velocity');
-assert.match(cockpitSource, /linked \$\{formatVolumeEmitterInletVelocity\(receipt\.effective\.effectiveInletVelocity\)\}/, 'the concise operator receipt exposes the numeric linked velocity');
+const receiptRows = {};
+globalThis.document = { getElementById: id => (receiptRows[id] ??= {}) };
+renderVolumeEmitterReceipt({
+  requested: { family: 'wick', sourceLaw: 'analytic', inletProfile: 'plug', momentumLinked: true, inletVelocity: 9 },
+  effective: { family: 'wick', sourceLaw: 'analytic', inletProfile: 'plug', momentumLinked: true, effectiveInletVelocity: 0.123456, sourceMode: 'analytic', sourceCount: 1, coordinateSpace: 'domain' },
+  fallbackUsed: false,
+});
+for (const row of ['volume-emitter-requested', 'volume-emitter-effective']) {
+  assert.match(receiptRows[row].textContent, /linked 0\.1235/, 'the concise operator receipt exposes the numeric linked velocity');
+}
 
 console.log('volume inlet boundary profile contracts passed');

@@ -2,6 +2,7 @@ import {mapVolumeControlValues} from './helpers/volume-control-values.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { readVolumeDomControlValue, VOLUME_RETIRED_APERTURE_PATTERNS } from '../src/page/volume.mjs';
 
 const index = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
 const schema = JSON.parse(readFileSync(new URL('../schemas/volume-settings-preset-schema-v2.json', import.meta.url), 'utf8'));
@@ -78,7 +79,7 @@ test('the older emitter dynamics and the boundary gradient / softness / cut hide
 // controls snapshot sends the kept request to the resolver; authoring a new
 // pattern clears it.
 test('a retired pattern in a saved route loads as the family shape with its request kept for the receipt, until a new pattern is authored', () => {
-  assert.match(index, /const VOLUME_RETIRED_APERTURE_PATTERNS = \['concentric', 'spiral'\];/);
+  assert.deepEqual(VOLUME_RETIRED_APERTURE_PATTERNS, ['concentric', 'spiral']);
   const init = index.slice(index.indexOf('async function initKaminosVolumeRoute()'), index.indexOf('\n}\n', index.indexOf('async function initKaminosVolumeRoute()')));
   assert.match(init, /if \(id === 'volume-emitter-aperture-pattern' && VOLUME_RETIRED_APERTURE_PATTERNS\.includes\(value\)\) \{\s*\n\s*patternSelect\.value = 'shape';\s*\n\s*patternSelect\.dataset\.volumeRetiredPatternRequest = value;/, 'the loader keeps the retired request beside a valid selection');
   assert.equal(mapVolumeControlValues().emitterAperturePattern,'spiral','the actual snapshot sends the kept request so the resolver names the fallback');
@@ -90,8 +91,8 @@ test('a retired pattern in a saved route loads as the family shape with its requ
 // (the save path and the capture route) returns the kept request, as the
 // simulation snapshot does, until the operator authors a pattern.
 test('saving an untouched retired-pattern basin keeps its request (the DOM-control reader returns the kept request)', () => {
-  const reader = index.slice(index.indexOf('function readVolumeDomControlValue(el)'), index.indexOf('\n}\n', index.indexOf('function readVolumeDomControlValue(el)')));
-  assert.match(reader, /if \(el\.id === 'volume-emitter-aperture-pattern'\) return volumeAperturePatternValue\(el\);/, 'the reader returns the kept retired request for the pattern select (volumeAperturePatternValue, tests/volume-exact-load-contracts.mjs)');
+  const select = { id: 'volume-emitter-aperture-pattern', tagName: 'SELECT', type: 'select-one', value: 'shape', dataset: { volumeRetiredPatternRequest: 'spiral' } };
+  assert.equal(readVolumeDomControlValue(select), 'spiral', 'the reader returns the kept retired request for the pattern select (volumeAperturePatternValue, tests/volume-exact-load-contracts.mjs)');
 });
 
 // The hover help renders through one popover on body: the sidebar is a
