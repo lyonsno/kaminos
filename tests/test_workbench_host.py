@@ -1,5 +1,5 @@
 # kaminos-test: python
-"""The server lists Workbench host capability modules and entry wiring files from the directories themselves."""
+"""The server lists Workbench host capability modules, entry wiring files and scene step files from the directories themselves."""
 import importlib.util
 import io
 import json
@@ -26,6 +26,10 @@ def discover(root, **kwargs):
 
 def discover_wiring(root, **kwargs):
     return load().discover_wiring_modules(root, **kwargs)
+
+
+def discover_steps(root, **kwargs):
+    return load().discover_scene_steps(root, **kwargs)
 
 
 class HostDiscoveryTests(unittest.TestCase):
@@ -170,6 +174,27 @@ class HostRouteTests(unittest.TestCase):
             target.write_text('export const hooks = []')
             (wiring / target.name).symlink_to(target)
             status, body = self.get(directory, '/api/workbench-wiring')
+            self.assertEqual(status, 500)
+            self.assertIn(b'outside', body)
+
+    def test_the_scene_step_route_answers_with_the_step_files_and_with_none(self):
+        status, body = self.get(ROOT, '/api/scene-steps')
+        self.assertEqual((status, json.loads(body)), (200, {'modules': discover_steps(ROOT)}))
+        for module in discover_steps(ROOT):
+            self.assertRegex(module, r'^/src/scene-steps/.+\.step\.mjs$')
+        with tempfile.TemporaryDirectory() as directory, tempfile.TemporaryDirectory() as other:
+            status, body = self.get(directory, '/api/scene-steps')
+            self.assertEqual((status, json.loads(body)), (200, {'modules': []}))
+            steps = pathlib.Path(directory) / 'src' / 'scene-steps'
+            (steps / 'paint').mkdir(parents=True)
+            (steps / 'compose.mjs').write_text('export {}')
+            (steps / 'paint' / 'drag.step.mjs').write_text('export const hooks = []')
+            status, body = self.get(directory, '/api/scene-steps')
+            self.assertEqual((status, json.loads(body)), (200, {'modules': ['/src/scene-steps/paint/drag.step.mjs']}))
+            target = pathlib.Path(other) / 'outside.step.mjs'
+            target.write_text('export const hooks = []')
+            (steps / target.name).symlink_to(target)
+            status, body = self.get(directory, '/api/scene-steps')
             self.assertEqual(status, 500)
             self.assertIn(b'outside', body)
 

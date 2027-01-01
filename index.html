@@ -3412,6 +3412,7 @@ import {createSceneEnvironmentState} from './src/scene-environment-state.mjs';
 import {ENVIRONMENT_CONTROL_FIELDS,environmentLegacySettings,bindSceneEnvironmentControls} from './src/scene-environment-controls.mjs';
 import {installOwnerExperimentEntry,readOwnerExperimentAddress,sceneOwnerExperimentAddress,writeOwnerExperimentAddress} from './src/owner-experiment-entry.mjs';
 import {loadWorkbench} from './src/workbench-wiring/compose.mjs';
+import {loadSceneSteps} from './src/scene-steps/compose.mjs';
 import {createInvestigationEntry} from './src/investigation-entry.mjs';
 import {createWorkbenchFrameService,createWorkbenchSceneHost,disposeOwnedSceneTree} from './src/workbench-scene-host.mjs';
 import { checkedSceneLightRecord } from './src/scene-spot-light.mjs';
@@ -10710,6 +10711,7 @@ function createFireLightFieldReceiverPass(baseOutputNode,sceneDepthNode,sceneNor
     createFireLightFieldShadow,createFireShadowCasters,renderFireShadowBatch},baseOutputNode,sceneDepthNode,sceneNormalNode);
 }
 
+// src/scene-steps/*.step.mjs add to what this builds. To run a step when the editor is built, or to give the scene host something, add a file there.
 async function initScene() {
   assertLegacyPageGpuOwner();
   window.kaminosStartup?.phase('Reading startup configuration');
@@ -11353,6 +11355,7 @@ async function initScene() {
   window.kaminosSceneEdits = scenePlacementTools.edits;
   window.kaminosPlacementDebugState = scenePlacementTools.state;
   await volumeCockpitLayoutReady;
+  const sceneSteps=await loadSceneSteps({bind:workbenchHostBinding,failed:error=>{console.error(error);setInfo(error.message);}});
   const workspaceParam = initialViewerParams.get('workspace') ?? new URLSearchParams(location.hash.slice(1)).get('workspace');
   const authoredRoute = new URLSearchParams(location.hash.slice(1)).get('authoring') === '1';
   authoringWorkspace = installAuthoringWorkspace({
@@ -11479,13 +11482,13 @@ async function initScene() {
   window.kaminosCameraViews={...cameraViews,open:()=>{authoringWorkspace.setMode('authoring');authoringWorkspace.setContext('camera');cameraViewsPanel.refresh();}};
   installSelectionInput();
   const sceneResourceConsumers=()=>[scene,...workingScene.retainedObjects().map(row=>row.object),...workingScene.suspendedObjects().map(row=>row.object)];
-  workbenchSceneHost=createWorkbenchSceneHost({scene,camera,controls,resourceConsumers:sceneResourceConsumers,renderContext:()=>({renderer,viewportShading:()=>viewportDisplay.shading}),
+  workbenchSceneHost=createWorkbenchSceneHost(sceneSteps.sceneHost({scene,camera,controls,resourceConsumers:sceneResourceConsumers,renderContext:()=>({renderer,viewportShading:()=>viewportDisplay.shading}),
     loadAsset:(file,options)=>window.kaminosWorkbenchLoadAsset(file,options),
     registerObject:registerWorkbenchSceneObject,findObject:root=>workingScene.findRoot(root)??workingScene.suspendedObjects().find(row=>row.object===root),
     removeObject:handle=>sceneMembership.removeOwned(handle,
       root=>disposeOwnedSceneTree(root,sceneResourceConsumers(),[scene.environment,scene.background])),
     redraw:()=>window._kaminosDirty?.(),onFrame:workbenchSceneFrames.onFrame,
-  });
+  }));
   window.kaminosWorkbenchSceneState=()=>{
     const info=renderer.backend.adapter?.info;
     return {...workbenchSceneFrames.state(),
@@ -11986,6 +11989,7 @@ async function initScene() {
       window.kaminosNotes={pageId:notes.pageId,open:notes.open,compose:notes.compose,session:notes.session};
     }catch(error){console.error('Notes unavailable',error);}
   }
+  sceneSteps.built();
   animate();
 }
 

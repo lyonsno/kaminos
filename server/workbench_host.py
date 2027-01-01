@@ -1,9 +1,10 @@
-"""List the Workbench host capability modules and entry wiring files of an explicitly selected checkout.
+"""List the Workbench host capability modules, entry wiring files and scene step files of an explicitly selected checkout.
 
-The host is composed from every `*.host.mjs` under `src/workbench-host`, and
-what happens around the experiment entry from every `*.wiring.mjs` under
-`src/workbench-wiring`. A capability or a step is added by adding a file;
-nothing lists them by hand.
+The host is composed from every `*.host.mjs` under `src/workbench-host`, what
+happens around the experiment entry from every `*.wiring.mjs` under
+`src/workbench-wiring`, and what is added to the start of the scene from every
+`*.step.mjs` under `src/scene-steps`. A capability or a step is added by adding
+a file; nothing lists them by hand.
 """
 
 import argparse
@@ -42,11 +43,26 @@ def discover_wiring_modules(repo_root, directory='src/workbench-wiring'):
     return _list(repo_root, directory, '*.wiring.mjs', 'Workbench wiring')[2] or []
 
 
+def discover_scene_steps(repo_root, directory='src/scene-steps'):
+    """A checkout with no step files, or no directory for them, is an ordinary one."""
+    return _list(repo_root, directory, '*.step.mjs', 'Scene step')[2] or []
+
+
+#: What the server answers at each address.
+ROUTES = {
+    '/api/workbench-host': discover_host_modules,
+    '/api/workbench-wiring': discover_wiring_modules,
+    '/api/scene-steps': discover_scene_steps,
+}
+
+
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--repo-root', required=True)
     parser.add_argument('--directory')
-    parser.add_argument('--wiring', action='store_true', help='list the entry wiring files instead of the capability modules')
+    kind = parser.add_mutually_exclusive_group()
+    kind.add_argument('--wiring', action='store_true', help='list the entry wiring files instead of the capability modules')
+    kind.add_argument('--steps', action='store_true', help='list the scene step files instead of the capability modules')
     args = parser.parse_args()
-    discover = discover_wiring_modules if args.wiring else discover_host_modules
+    discover = discover_wiring_modules if args.wiring else discover_scene_steps if args.steps else discover_host_modules
     print(json.dumps(discover(args.repo_root, args.directory) if args.directory else discover(args.repo_root)))

@@ -53,6 +53,28 @@ test('sidebar history scope permits undo without enabling viewport transform sho
  assert.deepEqual(pose.position,[0,0,0],'the same sidebar scope must continue to permit scene-history undo');
 });
 
+test('a listener hears each finished edit, undo and redo after the page has settled it, until it stops listening',()=>{
+ const f=fixture(),order=[];const tools=installScenePlacementTools({viewport:f.viewport,camera:new PerspectiveCamera(45,4/3,.1,100),controls:f.controls,gizmo:f.gizmo,selected:()=>'kiln',
+  read:()=>structuredClone(pose),write:(_,next)=>pose=structuredClone(next),object:()=>({userData:{},updateWorldMatrix(){}}),refresh(){},settled:event=>order.push(['page',event.operation])});
+ var pose={position:[0,0,0],rotation:[0,0,0],scale:[1,1,1]};
+ const stop=tools.onSettled(event=>order.push(['listener',event.operation,event.id,event.before.position[0],event.after.position[0]]));
+ tools.edits.apply('kiln',{position:[2,0,0]});tools.edits.undo();tools.edits.redo();
+ assert.deepEqual(order,[['page','commit'],['listener','commit','kiln',0,2],['page','undo'],['listener','undo','kiln',2,0],['page','redo'],['listener','redo','kiln',0,2]]);
+ stop();order.length=0;tools.edits.undo();assert.deepEqual(order,[['page','undo']]);
+});
+test('a listener that throws is reported and does not take the edit back, or the event from the next listener',()=>{
+ const f=fixture(),reported=[],heard=[],old=console.error;
+ f.tools.onSettled(()=>{throw Error('no notice');});f.tools.onSettled(event=>heard.push(event.operation));
+ console.error=(...args)=>reported.push(args.map(value=>value?.message??value).join(' '));
+ try{f.tools.edits.apply('kiln',{position:[2,0,0]});f.tools.edits.undo();}finally{console.error=old;}
+ assert.deepEqual(f.pose.position,[0,0,0],'the undo stands');assert.deepEqual(heard,['commit','undo']);
+ assert.equal(reported.length,2);assert.match(reported[0],/no notice/);
+});
+test('edits made by another owner are not heard here, and saying so is better than silence',()=>{
+ const f=fixture({workerProjection:true}),scoped=()=>installScenePlacementTools({placementEdits:f.tools.edits,viewport:f.viewport,camera:new PerspectiveCamera(45,4/3,.1,100),controls:f.controls,gizmo:f.gizmo,selected:()=>'kiln',read:()=>f.pose,write(){},object:()=>null,refresh(){}});
+ assert.throws(()=>scoped().onSettled(()=>{}),/edits are kept by another owner/);
+});
+
 test('scene history undo remains available after sidebar selection returns focus to the page',()=>{
  const f=fixture();
  f.document.body=new Element();f.document.activeElement=f.document.body;

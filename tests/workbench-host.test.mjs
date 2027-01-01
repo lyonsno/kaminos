@@ -24,6 +24,7 @@ import {setVolumePrototype} from '../src/workbench-state/stage.mjs';
 import {installRelativeNumberDrag} from '../src/scene-control-history.mjs';
 import {BoxGeometry,Mesh,PerspectiveCamera,Vector3} from '../lib/three.core.js';
 import {resolveChain,binderReaches,ENTRY_STATEMENTS} from '../tools/workbench-host-check.mjs';
+import {STEP_RUNNERS} from '../tools/scene-start-steps.mjs';
 
 const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
 const value=returns=>snapshot(returns);
@@ -529,8 +530,8 @@ checked('window names assigned from wiring files are counted as the page’s own
   const {status,report,text}=runCheck({[WIRING+'paint.wiring.mjs']:wiringFile({needs:"['window']",hooks:'[]',install:'page=>{page.window.kaminosPaint={};page.window.kaminosPaint=page.window.other===1;window.kaminosStudies=2;}'}),
     [WIRING+'library.wiring.mjs']:wiringFile({needs:"['window']",hooks:'[]',install:'page=>{page.window.kaminosLibrary=1;page.window.kaminosPaint.open();}'})},{json:false,both:true});
   assert.equal(status,0,JSON.stringify(report.warnings));assert.deepEqual(report.windowNames,{count:3,names:['kaminosLibrary','kaminosPaint','kaminosStudies']});
-  assert.match(text,/^window names  3 assigned from wiring files: kaminosLibrary, kaminosPaint, kaminosStudies$/m);
-  const none=runCheck({},{json:false,both:true});assert.deepEqual(none.report.windowNames,{count:0,names:[]});assert.match(none.text,/^window names  0 assigned from wiring files$/m);
+  assert.match(text,/^window names  3 assigned from wiring and step files: kaminosLibrary, kaminosPaint, kaminosStudies$/m);
+  const none=runCheck({},{json:false,both:true});assert.deepEqual(none.report.windowNames,{count:0,names:[]});assert.match(none.text,/^window names  0 assigned from wiring and step files$/m);
 });
 
 checked('wiring files that cannot be composed fail the check, each for its own reason',()=>{
@@ -545,6 +546,137 @@ checked('wiring files that cannot be composed fail the check, each for its own r
   assert.match(broken.wiring.error,/^Workbench wiring: src\/workbench-wiring\/a\.wiring\.mjs did not load: /);assert.deepEqual(broken.uses.unparsed.map(entry=>entry.file),[WIRING+'a.wiring.mjs']);
   const text=runCheck({[WIRING+'a.wiring.mjs']:wiringFile({hooks:"['onChange']"})},{json:false}).text;
   assert.match(text,/^wiring  FAILED  Workbench wiring: src\/workbench-wiring\/a\.wiring\.mjs names the hook onChange/m);assert.match(text,/^FAILED$/m);
+});
+
+// Step files (src/scene-steps/*.step.mjs) are checked the way wiring files are, each on its own.
+const STEPS='src/scene-steps/';
+const stepFile=({needs="['draft']",writes='[]',hooks="['built']",install='()=>({built(){}})'}={})=>wiringFile({needs,writes,hooks,install});
+
+checked('step files are listed with the hooks they take and the order they run in, and their page bindings count toward the bridge',()=>{
+  const both="['sceneHost','built']";
+  const {status,report,text}=runCheck({[STEPS+'compose.mjs']:'export {};',[STEPS+'pick.step.mjs']:stepFile({hooks:both,writes:"['draft']"}),
+    [STEPS+'library/axis.step.mjs']:stepFile({needs:"['window']",install:'page=>({built(){page.window.kaminosAxis={};}})'})},{json:false,both:true});
+  assert.equal(status,0,JSON.stringify(report.warnings));assert.equal(report.ok,true);
+  const axis=STEPS+'library/axis.step.mjs',pick=STEPS+'pick.step.mjs';
+  assert.deepEqual(report.steps,{ok:true,files:[axis,pick],hooks:{built:[axis,pick],sceneHost:[pick]}});
+  assert.deepEqual(report.bridge.names,['draft','window','workingScene']);assert.deepEqual(report.windowNames.names,['kaminosAxis']);
+  assert.match(text,/^scene steps  OK  2 files: built 2, sceneHost 1$/m);
+  assert.match(text,/^  built runs src\/scene-steps\/library\/axis\.step\.mjs, then src\/scene-steps\/pick\.step\.mjs$/m);
+  const none=runCheck({},{json:false,both:true});
+  assert.deepEqual(none.report.steps,{ok:true,files:[],hooks:{}});assert.match(none.text,/^scene steps  OK  no step files$/m);
+});
+
+checked('each step file that could not take part fails the check by name, and the others are still checked',()=>{
+  const {status,report,text}=runCheck({[STEPS+'a.step.mjs']:stepFile({hooks:"['mounted']"}),[STEPS+'b.step.mjs']:"export const hooks=[];export const install=()=>{};",
+    [STEPS+'c.step.mjs']:stepFile({needs:"['hidden','a.b']"}),[STEPS+'d.step.mjs']:stepFile()},{json:false,both:true});
+  assert.equal(status,1);assert.equal(report.steps.ok,false);
+  assert.deepEqual(report.steps.files,[STEPS+'d.step.mjs']);assert.equal(report.steps.errors.length,3);
+  assert.match(report.steps.errors[0],/^Scene step: src\/scene-steps\/a\.step\.mjs names the hook mounted, which the scene start does not have; /);
+  assert.match(report.steps.errors[1],/b\.step\.mjs must export needs/);assert.match(report.steps.errors[2],/c\.step\.mjs names "a\.b", which is not a binding name$/);
+  assert.deepEqual(bindingProblems(report),[['undeclared','hidden']]);assert.equal(report.warnings.length,4);
+  const own=report.warnings.filter(line=>line.startsWith('Scene step: '));assert.equal(own.length,3);
+  for(const line of own)assert.match(line,/Remedy: correct the file the message names .*Until then the page starts without that file's steps\.$/);
+  assert.match(text,/^scene steps  FAILED  3 files cannot take part$/m);
+});
+
+// What a branch adds to initScene itself is found by comparing it with main. These are checkouts with a main of their own.
+const SCENE=`async function initScene(){
+  const vp=document.getElementById('viewport');
+  let objects=[];
+  tools=installScenePlacementTools({vp,settled:event=>{
+    refreshScene(event.id);
+  }});
+  search=installCommandSearch({commands:()=>{const command=(id,label,run)=>({id,label,run});return [
+    command('view.all','Frame All',()=>frame()),
+    ...['x','y'].map(axis=>command('view.'+axis,axis,()=>look(axis))),
+  ];}});
+  ${STEP_RUNNERS[0]}
+  workbenchSceneHost=createWorkbenchSceneHost(sceneSteps.sceneHost({objects,
+    removeObject:handle=>objects.splice(objects.indexOf(handle),1),
+    redraw:()=>window._kaminosDirty?.(),
+  }));
+  vp.addEventListener('pointerdown',event=>console.log(event));
+  ${STEP_RUNNERS[1]}
+  animate();
+}`;
+const IMPORTS="import {working} from './src/working-scene.mjs';\nimport {publishStage,setDraft} from './src/workbench-state/stage.mjs';\n";
+const withScene=scene=>bound['index.html'].replace("import {working} from './src/working-scene.mjs';\n",IMPORTS).replace('\n</script>','\n'+scene+'\n</script>');
+const gitEnv=Object.fromEntries(Object.entries(process.env).filter(([name])=>!/^GIT_(DIR|WORK_TREE|INDEX_FILE|COMMON_DIR|OBJECT_DIRECTORY|ALTERNATE_OBJECT_DIRECTORIES)$/.test(name)));
+const git=(directory,...args)=>{
+  const run=spawnSync('git',['-c','user.name=Kaminos Test','-c','user.email=kaminos-test@example.invalid','-c','commit.gpgsign=false','-c','core.hooksPath=/dev/null','-C',directory,...args],{encoding:'utf8',env:gitEnv});
+  assert.equal(run.status,0,`git ${args.join(' ')}: ${run.stderr}`);return run.stdout.trim();
+};
+function onBranch(edits,{main=SCENE,change={}}={}){
+  const directory=checkout({...bound,'index.html':withScene(main)});
+  try{
+    git(directory,'init','-q','-b','main');git(directory,'add','-A');git(directory,'commit','-q','-m','main');git(directory,'checkout','-q','-b','lane');
+    let scene=main;for(const [from,to] of edits){assert.equal(scene.split(from).length,2,from);scene=scene.replace(from,()=>to);}
+    fs.writeFileSync(path.join(directory,'index.html'),withScene(scene));
+    for(const [name,text] of Object.entries(change)){fs.mkdirSync(path.dirname(path.join(directory,name)),{recursive:true});fs.writeFileSync(path.join(directory,name),text);}
+    const command=(...flags)=>spawnSync(process.execPath,['--expose-internals',tool,'--repo-root',directory,...flags],{encoding:'utf8',env:gitEnv,maxBuffer:64*1024*1024});
+    const run=command('--json'),report=JSON.parse(run.stdout);
+    assert.equal(report.ok,true,'it reports and never refuses: '+report.warnings.join('\n'));assert.equal(run.status,0);
+    return {report,scene:report.scene,line:report.warnings.find(line=>line.startsWith('Scene start: '))??null,text:()=>command().stdout};
+  }finally{fs.rmSync(directory,{recursive:true,force:true});}
+}
+
+checked('a branch that leaves initScene alone, respaces it, comments it or edits what is there adds no step',()=>{
+  const same=onBranch([]);assert.equal(same.line,null);assert.deepEqual([same.scene.found,same.scene.missing,same.scene.added,same.scene.options],[true,[],[],[]]);
+  assert.equal(onBranch([["let objects=[];","// What is in the scene.\n  let objects = [ ];"],['animate();','animate() ;']]).line,null);
+  const edited=onBranch([["let objects=[];","let objects=[vp];"],["event=>console.log(event)","event=>console.warn(event)"],['refreshScene(event.id)','refreshScene(event.id,event)'],['()=>frame()','()=>frame(objects)']]);
+  assert.equal(edited.line,null);assert.deepEqual(edited.scene.added,[]);
+});
+
+// What branches in flight do to the function, one case for each kind.
+for(const [what,edits,added,options] of [
+  ['a statement of its own',[['  animate();','  const ash=createAsh(vp);\n  animate();']],['const ash=createAsh(vp);'],[]],
+  ['a listener beside one of the same kind',[['  animate();',"  vp.addEventListener('pointerup',()=>{});\n  animate();"]],["vp.addEventListener('pointerup',()=>{});"],[]],
+  ['a second listener for the same event',[['  animate();',"  vp.addEventListener('pointerdown',()=>{});\n  animate();"]],["vp.addEventListener('pointerdown',()=>{});"],[]],
+  ['the same statement once more',[['  animate();','  animate();\n  animate();']],['animate();'],[]],
+  ['something more to do after each edit, undo and redo',[['    refreshScene(event.id);',"    refreshScene(event.id);\n    if(event.operation==='undo')setInfo('Undone');"]],["settled: if(event.operation==='undo')setInfo('Undone');"],[]],
+  ['a command in the search',[["    command('view.all',","    command('add.mechanism','Mechanism',()=>addMechanism()),\n    command('view.all',"]],["command('add.mechanism','Mechanism',()=>addMechanism())"],[]],
+  ['an option for the scene host',[['    redraw:','    canvas:vp.querySelector("canvas"),\n    redraw:']],[],['canvas:vp.querySelector("canvas")']],
+  ['another answer for an option the scene host has',[['removeObject:handle=>objects.splice(objects.indexOf(handle),1)','removeObject:async handle=>{await settled();objects.splice(objects.indexOf(handle),1);}']],[],['removeObject:async handle=>{await settled();objects.splice(objects.indexOf(handle),1);}']],
+])checked('a step added to initScene is reported: '+what,()=>{
+  const {line,scene}=onBranch(edits);
+  assert.deepEqual([scene.added,scene.options],[added,options]);assert.ok(line,'it is reported');
+  for(const step of [...added,...options])assert.ok(line.includes(step),line);
+  assert.match(line,/^Scene start: initScene in index\.html has a step this branch added since its merge-base with main [0-9a-f]{8}: /);
+  assert.match(line,/Remedy: put it in a file in src\/scene-steps\//);
+});
+
+checked('several steps are one line',()=>{
+  const {report}=onBranch([['  animate();','  const ash=createAsh(vp);\n  ash.start();\n  animate();'],['    redraw:','    ash:true,\n    redraw:']]);
+  const lines=report.warnings.filter(line=>line.startsWith('Scene start: '));assert.equal(lines.length,1);
+  assert.match(lines[0],/has 3 steps this branch added .*const ash=createAsh\(vp\); \| ash\.start\(\); \| ash:true\. Remedy/);
+});
+
+checked('handing a value over to a state module, and moving code out of the function, are not steps',()=>{
+  const handed=onBranch([['  animate();',"  if(typeof publishStage==='function')publishStage({objects});\n  setDraft(vp);\n  draft??setDraft(createDraft(vp));\n  animate();"]]);
+  assert.equal(handed.line,null);assert.deepEqual(handed.scene.added,[]);
+  const moved=onBranch([["  let objects=[];\n",'  const objects=sceneObjects();\n'],["  vp.addEventListener('pointerdown',event=>console.log(event));\n",'  installPointer(vp);\n']]);
+  assert.equal(moved.line,null);assert.equal(moved.scene.shorter,true);assert.ok(moved.scene.added.includes('installPointer(vp);'),'it is still listed');
+  assert.ok(onBranch([['  animate();','  setDraft(vp).then(start);\n  animate();']]).line,'only the call that hands over is left out');
+});
+
+checked('a page that no longer runs the step files is reported, and so is one that runs only some of them',()=>{
+  const whole=onBranch([[`  ${STEP_RUNNERS[0]}\n`,''],[`  ${STEP_RUNNERS[1]}\n`,''],['sceneSteps.sceneHost({','({']],{change:{[STEPS+'pick.step.mjs']:stepFile()}});
+  assert.equal(whole.scene.missing.length,3);assert.match(whole.line,/^Scene start: initScene in index\.html does not run the step files in src\/scene-steps: it has no /);
+  const built=onBranch([[`  ${STEP_RUNNERS[1]}\n`,'']]);assert.deepEqual(built.scene.missing,[STEP_RUNNERS[1]]);assert.ok(built.line.includes(STEP_RUNNERS[1]));
+});
+
+checked('the first branch to run step files is not told to put that in a step file',()=>{
+  const before=SCENE.replace(`  ${STEP_RUNNERS[0]}\n`,'').replace(`  ${STEP_RUNNERS[1]}\n`,'').replace('sceneSteps.sceneHost({','({');
+  const {line,scene}=onBranch([["  workbenchSceneHost=createWorkbenchSceneHost(({",`  ${STEP_RUNNERS[0]}\n  workbenchSceneHost=createWorkbenchSceneHost(sceneSteps.sceneHost({`],['  animate();',`  ${STEP_RUNNERS[1]}\n  animate();`]],{main:before});
+  assert.equal(line,null);assert.deepEqual([scene.missing,scene.added,scene.options],[[],[],[]]);
+});
+
+checked('where there is nothing to compare with, the check says so and warns about nothing',()=>{
+  const {status,report,text}=runCheck({'index.html':withScene(SCENE)},{json:false,both:true});
+  assert.equal(status,0);assert.equal(report.scene.found,true);assert.equal(report.scene.added,undefined);assert.deepEqual(report.warnings,[]);
+  assert.match(text,/^scene start  not compared: no merge-base with main \(/m);
+  assert.match(runCheck({},{json:false}).text,/^scene start  not compared: index\.html has no initScene$/m);
+  const fresh=onBranch([["async function initScene(){","async function initScene(){\n  first();"]],{main:SCENE});assert.match(fresh.report.scene.base,/^[0-9a-f]{40}$/);
 });
 
 // On this checkout the check reads files that other lanes own, so what it finds is

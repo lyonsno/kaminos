@@ -56,14 +56,15 @@
 //
 // A hook that throws is not caught here: the error reaches whoever asked, as
 // it would from a line written in place.
-import {checkBindingNames,loadWorkbenchHost,pageView} from '../workbench-host/compose.mjs';
+import {loadWorkbenchHost} from '../workbench-host/compose.mjs';
+import {checkHookFiles,installHookFiles} from '../workbench-host/hook-files.mjs';
 import {readOwnerExperimentAddress,writeOwnerExperimentAddress} from '../owner-experiment-entry.mjs';
 
 const LABEL='Workbench wiring';
 export const WIRING_HOOKS=new Set(['selectedBefore','selectedAfter','allowFirstOpen','firstOpen','firstOpened','firstOpenSettled','address','changed','mounted','beforeClose']);
 /** Hooks where the first answer that is set is used and the files after it are not asked. */
 export const FIRST_ANSWER_HOOKS=new Set(['selectedBefore','selectedAfter']);
-const bySource=(a,b)=>a.source<b.source?-1:a.source>b.source?1:0;
+const WIRING_FILES={label:LABEL,place:'the entry',takes:'(page, entry)',hooks:WIRING_HOOKS};
 
 /**
  * Checks a set of wiring files without installing any, and says which hooks
@@ -71,24 +72,10 @@ const bySource=(a,b)=>a.source<b.source?-1:a.source>b.source?1:0;
  * contributions: [{source, module}], where source names the file for messages.
  */
 export function checkWorkbenchWiring(contributions){
-  const ordered=[...contributions].sort(bySource),hooks={};
-  for(const {source,module} of ordered){
-    const fail=reason=>{throw Error(`${LABEL}: ${source} ${reason}`);};
-    if(typeof module?.install!=='function')fail('must export install(page, entry)');
-    if(!Array.isArray(module.needs))fail('must export needs, the page bindings it reads');
-    if(module.writes!==undefined&&!Array.isArray(module.writes))fail('exports writes, which must be a list of page bindings');
-    checkBindingNames(source,[...module.needs,...(module.writes??[])],LABEL);
-    if(!Array.isArray(module.hooks))fail('must export hooks, the points of the entry it takes part in');
-    const named=new Set();
-    for(const name of module.hooks){
-      if(!WIRING_HOOKS.has(name))fail(`names the hook ${typeof name==='string'?name:JSON.stringify(name)}, which the entry does not have; the hooks are ${[...WIRING_HOOKS].join(', ')}`);
-      if(named.has(name))fail(`names the hook ${name} twice`);
-      named.add(name);(hooks[name]??=[]).push(source);
-    }
-  }
+  const {files,hooks}=checkHookFiles(contributions,WIRING_FILES);
   const claims=hooks.firstOpen??[];
   if(claims.length>1)throw Error(`${LABEL}: the first open is claimed by both ${claims[0]} and ${claims[1]}; only one file may decide what it is`);
-  return {files:ordered.map(({source})=>source),hooks,firstOpen:claims[0]??null};
+  return {files,hooks,firstOpen:claims[0]??null};
 }
 
 /**
@@ -107,19 +94,7 @@ export function composeWorkbenchWiring({contributions=[],bind,entry}){
   if(typeof entry?.experiments!=='function')throw Error(`${LABEL}: entry.experiments must be a function that returns the installed experiment entry`);
   const experiments=()=>entry.experiments();
   const given=Object.freeze({...entry,experiments,open:(...args)=>experiments().open(...args)});
-  const taking=Object.fromEntries([...WIRING_HOOKS].map(name=>[name,[]]));
-  // Every file's page bindings are reached before the first file is installed, so a file that names one the
-  // page does not have leaves none of the others half done.
-  const views=[...contributions].sort(bySource).map(({source,module})=>({source,module,page:pageView(source,module.needs,module.writes??[],bind,LABEL)}));
-  for(const {source,module,page} of views){
-    const provided=module.install(page,given)??{};
-    if(typeof provided!=='object')throw Error(`${LABEL}: ${source} install() must return its hooks`);
-    for(const name of module.hooks){
-      if(typeof provided[name]!=='function')throw Error(`${LABEL}: ${source} declares the hook ${name} but install() does not provide it`);
-      taking[name].push({source,run:(...args)=>provided[name](...args)});
-    }
-    for(const name of Object.keys(provided))if(!module.hooks.includes(name))throw Error(`${LABEL}: ${source} provides the hook ${name} without declaring it in hooks`);
-  }
+  const taking=installHookFiles(contributions,WIRING_FILES,bind,given);
 
   // The answer a page would get from writing `before ?? placement() ?? after` in place: the first that is
   // set, and otherwise whatever the last one asked said.

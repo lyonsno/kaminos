@@ -24,16 +24,23 @@
 // 5. The entry function: installOwnerWorkbenchEntry in the page holds only the
 //    statements listed in ENTRY_STATEMENTS. One it does not list is a step
 //    kept in the page, and a warning that does not fail the check.
+// 6. Scene steps: every src/scene-steps/**/*.step.mjs loads and names only
+//    hooks the scene start has. Like wiring files they are not installed, and
+//    the page bindings they name are checked in step 2.
+// 7. The scene start: initScene in the page runs the step files, and has no
+//    step that it did not have at the merge-base with main
+//    (tools/scene-start-steps.mjs). Both are warnings that do not fail the
+//    check. Without a merge-base it says that nothing was compared.
 //
-// It also prints how many distinct page bindings capability and wiring files
-// reach by name, the size of the bridge to what still lives in the page, and
-// how many `window` names wiring files assign, counted as tools/page-debt.mjs
-// counts the page's own.
+// It also prints how many distinct page bindings capability, wiring and step
+// files reach by name, the size of the bridge to what still lives in the page,
+// and how many `window` names wiring and step files assign, counted as
+// tools/page-debt.mjs counts the page's own.
 //
 // Each problem is also given as one line that names the file, the member or
 // binding, and what to do about it (`warnings` in the JSON report).
 //
-// Exit 0 when all four hold, 1 when any does not, 2 on bad arguments, 3 when
+// Exit 0 when 1 to 4 and 6 hold, 1 when any does not, 2 on bad arguments, 3 when
 // Node's parser cannot be loaded. The parser is the Acorn inside Node, as in
 // tools/index-html-unresolved-names.mjs; run as a command, this tool restarts
 // itself under --expose-internals to reach it.
@@ -45,11 +52,14 @@ import {createRequire} from 'node:module';
 import {fileURLToPath,pathToFileURL} from 'node:url';
 import {composeWorkbenchHost,isBindingName,workbenchHostMembers} from '../src/workbench-host/compose.mjs';
 import {checkWorkbenchWiring,FIRST_ANSWER_HOOKS} from '../src/workbench-wiring/compose.mjs';
+import {checkSceneSteps} from '../src/scene-steps/compose.mjs';
 import {ACORN_INTERNAL_PATH,loadAcorn} from './index-html-unresolved-names.mjs';
 import {assignedWindowNames} from './page-debt.mjs';
+import {sceneStepsInCheckout} from './scene-start-steps.mjs';
 
 export const HOST_DIRECTORY='src/workbench-host';
 export const WIRING_DIRECTORY='src/workbench-wiring';
+export const STEPS_DIRECTORY='src/scene-steps';
 /** Names a capability may read that the browser provides, not the page module. */
 export const PAGE_GLOBALS=new Set(['window','document']);
 /** The page module function through which capability files reach page bindings by name. */
@@ -99,6 +109,28 @@ export async function checkWiringFromCheckout(root){
   }catch(error){return {wiring:{ok:false,error:error.message},contributions};}
 }
 
+export function listSceneSteps(root){
+  return walk(path.join(root,STEPS_DIRECTORY),file=>file.endsWith('.step.mjs')).map(file=>relative(root,file)).sort();
+}
+
+/**
+ * Loads the checkout's scene step files and checks what each declares, without
+ * installing any. The page leaves out a file that cannot take part and runs the
+ * others, so each is checked on its own: {ok, files, hooks} for those that can,
+ * with `errors` for those that cannot, and the contributions that loaded.
+ */
+export async function checkStepsFromCheckout(root){
+  const contributions=[],sound=[],errors=[];
+  for(const source of listSceneSteps(root)){
+    let module;
+    try{module=await import(pathToFileURL(path.join(root,source)).href);}
+    catch(error){errors.push(`Scene step: ${source} did not load: ${oneLine(error.message)}`);continue;}
+    contributions.push({source,module});
+    try{checkSceneSteps([{source,module}]);sound.push({source,module});}catch(error){errors.push(error.message);}
+  }
+  return {steps:{ok:!errors.length,...checkSceneSteps(sound),...(errors.length?{errors}:{})},contributions};
+}
+
 /** Stands in for any page value: readable, callable and constructible to any depth. */
 export function standIn(){
   const target=function(){};
@@ -117,7 +149,11 @@ export async function composeFromCheckout(root){
 
 /** The text of the page's inline module, where capability modules' page bindings live. */
 export function readPageModule(root,{page='index.html'}={}){
-  const html=fs.readFileSync(path.join(root,page),'utf8');
+  return pageModuleIn(fs.readFileSync(path.join(root,page),'utf8'),page);
+}
+
+/** The same, from the text of the page. */
+export function pageModuleIn(html,page='index.html'){
   const template=html.indexOf('<template id="kaminos-legacy-page-module">');
   if(template<0)throw Error(`${page}: the page module template was not found`);
   const script=html.indexOf('<script',template),templateEnd=html.indexOf('</template>',template);
@@ -492,6 +528,8 @@ export function checkUses(root,memberPaths,{acorn=loadAcorn()}={}){
 
 const DOCS='docs/workbench-common-main.md, "Adding a host capability"';
 const WIRING_DOCS='docs/workbench-common-main.md, "Adding a step at the entry"';
+const STEPS_DOCS='docs/workbench-common-main.md, "Adding a step to the scene start"';
+const stepList=steps=>steps.map(step=>step.length>160?step.slice(0,160)+' …':step).join(' | ');
 const listed=files=>files.length?files.join(' and '):'a capability file';
 
 /** One line per problem: the file, the member or binding, and what to do about it. */
@@ -515,20 +553,28 @@ export function warningsFor(report){
   for(const [hook,files] of Object.entries(wiring?.hooks??{}))if(FIRST_ANSWER_HOOKS.has(hook)&&files.length>1)
     lines.push(oneLine(`Workbench wiring: ${files.slice(0,-1).join(', ')} and ${files.at(-1)} ${files.length>2?'all':'both'} answer ${hook}, which uses the first answer that is set, so ${files[0]} is asked first because of its name. Remedy: if that is not the order wanted, rename a file; if it is, the files' owners say so in ${WIRING_DOCS}.`));
   const own=report.entry?.own??[];
-  if(own.length)lines.push(oneLine(`Workbench entry: ${ENTRY_FUNCTION} in index.html has ${own.length===1?'a step':own.length+' steps'} of its own: ${own.map(step=>step.length>160?step.slice(0,160)+' …':step).join(' | ')}. Remedy: put the step in a file in ${WIRING_DIRECTORY}/, or the capability in one in ${HOST_DIRECTORY}/, and leave the function as it is on main (${WIRING_DOCS}). If the function itself is meant to change, change ENTRY_STATEMENTS in tools/workbench-host-check.mjs with it.`));
+  if(own.length)lines.push(oneLine(`Workbench entry: ${ENTRY_FUNCTION} in index.html has ${own.length===1?'a step':own.length+' steps'} of its own: ${stepList(own)}. Remedy: put the step in a file in ${WIRING_DIRECTORY}/, or the capability in one in ${HOST_DIRECTORY}/, and leave the function as it is on main (${WIRING_DOCS}). If the function itself is meant to change, change ENTRY_STATEMENTS in tools/workbench-host-check.mjs with it.`));
+  for(const error of report.steps?.errors??[])lines.push(oneLine(`${error}. Remedy: correct the file the message names (${STEPS_DOCS}). Until then the page starts without that file's steps.`));
+  const {missing=[],added=[],options=[],shorter=false,base}=report.scene??{},steps=[...added,...options];
+  if(missing.length)lines.push(oneLine(`Scene start: initScene in index.html does not run the step files in ${STEPS_DIRECTORY}: it has no ${missing.join(' | ')}. Remedy: take the lines main has for it; until then what those files add is missing from the page (${STEPS_DOCS}).`));
+  if(steps.length&&!shorter)lines.push(oneLine(`Scene start: initScene in index.html has ${steps.length===1?'a step':steps.length+' steps'} this branch added since its merge-base with main ${base.slice(0,8)}: ${stepList(steps)}. Remedy: put ${steps.length===1?'it in a file':'them in files'} in ${STEPS_DIRECTORY}/, which adds to the scene host or runs when the editor is built, and leave the function as it is on main (${STEPS_DOCS}). A step that has to run in the middle of the function stays there; this line is then only a count.`));
   for(const use of uses.unresolved??[])say(`${use.file}:${use.line} uses ${use.chain}: ${use.reason}`,`use a member that a file in ${HOST_DIRECTORY} provides, or add a capability file that provides it (${DOCS}). If this is not the Workbench host, give the variable another name.`);
   for(const entry of uses.unparsed??[])say(`${entry.file} could not be parsed, so its uses of the host are not checked: ${entry.error}`,'correct the syntax, or bring the parser in tools/workbench-host-check.mjs up to date if the syntax is newer than it knows.');
   return lines;
 }
 
 export async function checkWorkbenchHost({root,transform,acorn=loadAcorn()}={}){
-  const report={schema:'kaminos.workbench-host-check.v1',root,ok:false,composition:{ok:false},bindings:{ok:false},bridge:{count:0,names:[]},windowNames:{count:0,names:[]},uses:{ok:false},wiring:{ok:false},entry:{found:false,own:[]},warnings:[]};
+  const report={schema:'kaminos.workbench-host-check.v1',root,ok:false,composition:{ok:false},bindings:{ok:false},bridge:{count:0,names:[]},windowNames:{count:0,names:[]},uses:{ok:false},wiring:{ok:false},entry:{found:false,own:[]},steps:{ok:false},scene:{found:false,missing:[],unavailable:'the page module could not be read'},warnings:[]};
   const wired=await checkWiringFromCheckout(root);report.wiring=wired.wiring;
-  // A file that cannot be read has already failed the wiring check by name.
+  const stepped=await checkStepsFromCheckout(root);report.steps=stepped.steps;
+  // A file that cannot be read has already failed its own check by name.
   const text=file=>{try{return fs.readFileSync(path.join(root,file),'utf8');}catch{return '';}};
-  const assigned=[...new Set(listWiringModules(root).flatMap(file=>assignedWindowNames(text(file))))].sort();
+  const assigned=[...new Set([...listWiringModules(root),...listSceneSteps(root)].flatMap(file=>assignedWindowNames(text(file))))].sort();
   // A page that cannot be read or parsed is reported with the page bindings below.
-  try{report.entry=entryStepsInPage(readPageModule(root),{acorn});}catch{}
+  try{
+    const pageModule=readPageModule(root);report.entry=entryStepsInPage(pageModule,{acorn});
+    report.scene=sceneStepsInCheckout(root,{acorn,readPageModule:pageModuleIn,pageModule});
+  }catch{}
   report.windowNames={count:assigned.length,names:assigned};
   let composed;
   try{
@@ -538,10 +584,10 @@ export async function checkWorkbenchHost({root,transform,acorn=loadAcorn()}={}){
       pageOnly:members.filter(member=>composed.members[member].pageOnly!==false).length,
       groups:[...new Set(members.map(member=>member.split('.')[0]))]};
   }catch(error){report.composition={ok:false,error:error.message};report.warnings=warningsFor(report);return report;}
-  // An entry of a wiring file's needs or writes that could not name a binding has already failed the wiring
+  // An entry of a wiring or step file's needs or writes that could not name a binding has already failed that file's
   // check. It is left out here, so that the page is not blamed for it and the file's other names are still checked.
   const bindable=list=>Array.isArray(list)?list.filter(isBindingName):[];
-  const reaching=[...composed.contributions,...wired.contributions.map(({source,module})=>({source,module:{needs:bindable(module.needs),writes:bindable(module.writes)}}))];
+  const reaching=[...composed.contributions,...[...wired.contributions,...stepped.contributions].map(({source,module})=>({source,module:{needs:bindable(module.needs),writes:bindable(module.writes)}}))];
   const named=[...new Set(reaching.flatMap(c=>[...(c.module.needs??[]),...(c.module.writes??[])]))].sort();
   report.bridge={count:named.length,names:named};
   try{
@@ -550,17 +596,24 @@ export async function checkWorkbenchHost({root,transform,acorn=loadAcorn()}={}){
   }catch(error){report.bindings={ok:false,names:named.length,probed:0,error:error.message,problems:[]};}
   const uses=checkUses(root,new Set(Object.keys(composed.members)),{acorn});
   report.uses={ok:!uses.unresolved.length&&!uses.unparsed.length,...uses};
-  report.ok=report.composition.ok&&report.bindings.ok&&report.uses.ok&&report.wiring.ok;
+  report.ok=report.composition.ok&&report.bindings.ok&&report.uses.ok&&report.wiring.ok&&report.steps.ok;
   report.warnings=warningsFor(report);
   return report;
 }
 
+function sceneLine({unavailable,added=[],options=[],shorter,base}){
+  if(unavailable)return `not compared: ${unavailable}`;
+  const own=[...added,...options],at=`its merge-base with main ${base.slice(0,8)}`;
+  return own.length&&shorter?`initScene is shorter than at ${at}; what this branch wrote in it: ${own.join(' | ')}`:`${own.length} ${own.length===1?'step':'steps'} added to initScene since ${at}`;
+}
+
 export function formatReport(report){
   const lines=[];
-  const {composition,bindings,bridge,uses,wiring,windowNames}=report;
-  const taken=Object.entries(wiring.hooks??{}).map(([name,files])=>`${name} ${files.length}`);
-  const wiringLine=!wiring.ok?`wiring  FAILED  ${wiring.error}`:!wiring.files.length?'wiring  OK  no wiring files'
-    :`wiring  OK  ${wiring.files.length} ${wiring.files.length===1?'file':'files'}${taken.length?': '+taken.join(', '):', no hooks'}`;
+  const {composition,bindings,bridge,uses,wiring,steps,scene,windowNames}=report;
+  const files=n=>`${n} ${n===1?'file':'files'}`,hookLines=hooks=>Object.entries(hooks??{}).filter(([,sources])=>sources.length>1).map(([hook,sources])=>`  ${hook} runs ${sources.join(', then ')}`);
+  const sound=(name,{files:sources,hooks},none)=>{const taken=Object.entries(hooks).map(([hook,takers])=>`${hook} ${takers.length}`);
+    return `${name}  OK  `+(!sources.length?none:files(sources.length)+(taken.length?': '+taken.join(', '):', no hooks'));};
+  const wiringLine=wiring.ok?sound('wiring',wiring,'no wiring files'):`wiring  FAILED  ${wiring.error}`;
   lines.push(composition.ok?`composition  OK  ${composition.modules.length} modules, ${composition.members} members in ${composition.groups.length} groups (${composition.pageOnly} page-only)`:`composition  FAILED  ${composition.error}`);
   if(composition.ok){
     lines.push(bindings.ok?`page bindings  OK  ${bindings.names} names resolve in the page module and through its ${PAGE_BINDER}`:`page bindings  FAILED  ${bindings.error??bindings.problems.length+' problem(s)'}`);
@@ -570,8 +623,10 @@ export function formatReport(report){
     if(uses.passedAlong.length)lines.push(`  ${uses.passedAlong.length} place(s) hand a whole group or namespace on, so its members are not followed: ${[...new Set(uses.passedAlong.map(use=>use.file))].join(', ')}`);
   }
   lines.push(wiringLine);
-  for(const [hook,files] of Object.entries(wiring.hooks??{}))if(files.length>1)lines.push(`  ${hook} runs ${files.join(', then ')}`);
-  lines.push(`window names  ${windowNames.count} assigned from wiring files${windowNames.count?': '+windowNames.names.join(', '):''}`);
+  lines.push(...hookLines(wiring.hooks));
+  lines.push(steps.ok?sound('scene steps',steps,'no step files'):`scene steps  FAILED  ${files(steps.errors?.length??0)} cannot take part`,...hookLines(steps.hooks));
+  lines.push('scene start  '+sceneLine(scene));
+  lines.push(`window names  ${windowNames.count} assigned from wiring and step files${windowNames.count?': '+windowNames.names.join(', '):''}`);
   for(const warning of report.warnings)lines.push('  '+warning);
   lines.push(report.ok?'OK':'FAILED');
   return lines.join('\n');

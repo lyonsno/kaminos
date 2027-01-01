@@ -55,7 +55,18 @@ export function installCommandSearch({ document, viewport, button, commands, blo
   let opened = false, pointer = null, previousFocus = null, matches = [], selected = 0, swallowRelease = false;
   const consume = event => { event.preventDefault(); event.stopImmediatePropagation(); };
   const reason = command => command.disabled?.() || null;
-  const catalogue = () => commands();
+  const added = [];
+  const catalogue = () => [...commands(), ...added];
+  // Commands from a feature's own file, listed after the page's: {id, category, label, run, aliases, shortcut, disabled}.
+  function add(entries) {
+    const taken = new Set(catalogue().map(command => command.id));
+    for (const entry of entries) {
+      if (!entry?.id || !entry.label || typeof entry.run !== 'function') throw new Error('A command needs an id, a label and run');
+      if (taken.has(entry.id)) throw new Error(`Command ${entry.id} is already in the search`);
+      taken.add(entry.id);
+    }
+    added.push(...entries);
+  }
   function select(index, scroll = false) {
     selected = index;
     [...results.children].forEach((row, i) => row.setAttribute('aria-selected', String(i === index)));
@@ -147,5 +158,5 @@ export function installCommandSearch({ document, viewport, button, commands, blo
   }, true);
   win.addEventListener('blur', () => { close({ restoreFocus: false }); swallowRelease = false; });
   document.addEventListener('kaminos-workspace-change', () => close());
-  return { open, close, run, search: query => searchCommands(catalogue(), query).map(command => ({ id: command.id, category: command.category, label: command.label, shortcut: command.shortcut || null, disabled: reason(command) })), state: () => ({ open: opened, query: input.value, selected: matches[selected]?.id ?? null, count: matches.length }) };
+  return { open, close, run, add, search: query => searchCommands(catalogue(), query).map(command => ({ id: command.id, category: command.category, label: command.label, shortcut: command.shortcut || null, disabled: reason(command) })), state: () => ({ open: opened, query: input.value, selected: matches[selected]?.id ?? null, count: matches.length }) };
 }
