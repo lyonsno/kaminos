@@ -25,7 +25,8 @@ import {installRelativeNumberDrag} from '../src/scene-control-history.mjs';
 import {pageModules} from './helpers/page-modules.mjs';
 import {BoxGeometry,Mesh,PerspectiveCamera,Vector3} from '../lib/three.core.js';
 import {resolveChain,binderReaches,ENTRY_STATEMENTS} from '../tools/workbench-host-check.mjs';
-import {setRenderer} from '../src/workbench-state/stage.mjs';
+import {readAdaptiveMaterialSettings} from '../src/page/volume.mjs';
+import {publishStage,setRenderer} from '../src/workbench-state/stage.mjs';
 
 const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
 const value=returns=>snapshot(returns);
@@ -180,8 +181,8 @@ test('fire places an owned unit with an explicit handle and disposal',async()=>{
     workingScene:{find:id=>id==='unit-1'?{object:unitRoot}:null},sceneMembership:{removeOwned:record('removeOwned')},
     window:{kaminosSceneAuthoring:{addFlameEmitter:(id,options)=>['added',id,options]},kaminosFlameEmitterState:()=>'emitter',kaminosFlameAuthoring:{read:()=>'settings'},selectSceneObject:id=>'selected '+id,_kaminosDirty:record('dirty')},
     scenePlacementTools:{edits:{apply:(...args)=>args}},
-    readFineCoverageState(){},setFineCoverageSettings(){},readAdaptiveMaterialSettings(){},setAdaptiveMaterialSettings(){},adoptAdaptiveMaterialExperiment(){},
-    primaryAuthoredFlameSource:()=>({id:'flame-source'})};
+    readFineCoverageState(){},setFineCoverageSettings(){},setAdaptiveMaterialSettings(){},adoptAdaptiveMaterialExperiment(){}};
+  publishStage({workingScene:{objects:[{id:'lamp',type:'light'},{id:'flame-source',type:'flame-emitter'}]}});
   const group=one(fire,page);
   const placed=await group.placeBasin('vsp-1',{scale:2});
   assert.deepEqual(log,[['basin','vsp-1',{scale:2}]]);assert.equal(placed.id,'unit-1');assert.equal(placed.active(),true);
@@ -194,7 +195,7 @@ test('fire places an owned unit with an explicit handle and disposal',async()=>{
   assert.deepEqual(group.setEnabled(true),['@flame-source-enabled',{enabled:true},'Enable fire source']);
   assert.equal(group.read(),'emitter');assert.equal(group.settings(),'settings');
   assert.equal(group.coverage.read,page.readFineCoverageState);assert.equal(group.coverage.set,page.setFineCoverageSettings);
-  assert.equal(group.adaptiveMaterial.read,page.readAdaptiveMaterialSettings);assert.equal(group.adaptiveMaterial.set,page.setAdaptiveMaterialSettings);assert.equal(group.adaptiveMaterial.adopt,page.adoptAdaptiveMaterialExperiment);
+  assert.equal(group.adaptiveMaterial.read,readAdaptiveMaterialSettings);assert.equal(group.adaptiveMaterial.set,page.setAdaptiveMaterialSettings);assert.equal(group.adaptiveMaterial.adopt,page.adoptAdaptiveMaterialExperiment);
   assert.equal(group.select(),'selected flame-source');
   try{setVolumePrototype({canvasElement:()=>({style})});group.setVisible(false);assert.equal(style.opacity,'0');group.setVisible(true);assert.equal(style.opacity,'1');}finally{setVolumePrototype(null);}
 });
