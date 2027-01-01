@@ -1,9 +1,20 @@
 import {prepareImageForTrellis,describeTrellisInput} from './authoring-trellis-page.mjs';
 export const U2NET_PACKAGE_URL='https://huggingface.co/BasinShapers/u2net-webgpu/resolve/f4f82a54b6e8d7ffd4321005dbff1cb03198c78b/f32/';
 
+// Where this page's TRELLIS weights come from. A server with no package installed uses the published
+// ones; a package that is disabled or fails its check keeps its own reason and is not replaced.
+export function trellisPageAvailability(config,{webgpu=true}={}){
+ if(!webgpu)return {status:'unavailable',message:'TRELLIS in this page needs WebGPU'};
+ if(config?.trellisPage?.mounted)return {status:'available',weights:'server'};
+ const report=config?.modelAvailability?.trellisPage;
+ if(config?.trellisPage||(report&&report.status!=='not-installed'))return {status:'unavailable',message:report?.reason||'This server could not mount its TRELLIS checkpoint package'};
+ return {status:'available',weights:'hosted',note:'TRELLIS 2 runs in this page on its GPU; it takes many minutes. The first run downloads 11 GB of model weights and keeps them in this browser.'};
+}
+
 // The ordinary page and scene worker use this same model composition.
 export function createTrellisAuthoringOperation({appGpuHost,request=globalThis.fetch,history=null,capture=()=>{},target='this-page',
- loadModule=specifier=>import(specifier),WorkerClass=globalThis.Worker}={}){
+ loadModule=specifier=>import(specifier),WorkerClass=globalThis.Worker,loadHostedWeights=async()=>{
+  const {createTrellisHostedCheckpoints,TRELLIS_HOSTED_WEIGHTS}=await loadModule('../models/trellis2/hosted-checkpoints.js');return createTrellisHostedCheckpoints(TRELLIS_HOSTED_WEIGHTS);}}={}){
  if(typeof appGpuHost!=='function')throw TypeError('TRELLIS requires the actual application GPU host');
  let u2netRunner=null;
  function backgroundRunner(appGpu){
@@ -16,12 +27,21 @@ export function createTrellisAuthoringOperation({appGpuHost,request=globalThis.f
   }
   return u2netRunner;
  }
+  let hosted=null;
+  async function checkpoints({signal,onPhase}={}){
+    const response=await request('/api/runtime-config',{cache:'no-store'}),config=response.ok?await response.json():{},source=trellisPageAvailability(config);
+    if(source.status!=='available')throw Error(source.message);
+    if(source.weights==='server'){const {createTrellisPageCheckpoints}=await loadModule('./authoring-trellis-page.mjs');return createTrellisPageCheckpoints({config:config.trellisPage,fetch:request});}
+    const pending=hosted??=loadHostedWeights();
+    let pack;try{pack=await pending;}catch(error){if(hosted===pending)hosted=null;throw error;}
+    await pack.download({signal,onProgress:progress=>onPhase?.({phase:'weight-download',...progress})});return pack;
+  }
   const run=async({pixels,highResolutionPixels,image,label='TRELLIS page',signal,onPhase,onInput,onPreview,finishMesh=true,textureSize=1024,scheduling,finishingMode='original-remesh',assertCurrent=()=>{}}={})=>{
     const check=()=>{signal?.throwIfAborted();assertCurrent();};check();
-    const response=await request('/api/runtime-config',{cache:'no-store'});const config=response.ok?await response.json():{};
-    const [{runTrellisInPage,createTrellisPageCheckpoints},{createBrowserMeshPostprocess},{createWasmXatlasUnwrapper}]=await Promise.all([
+    const [{runTrellisInPage},{createBrowserMeshPostprocess},{createWasmXatlasUnwrapper}]=await Promise.all([
       loadModule('./authoring-trellis-page.mjs'),loadModule('../models/trellis2/mesh-cleanup.js'),loadModule('../models/trellis2/wasm-xatlas.js')]);
-    check();const pack=await createTrellisPageCheckpoints({config:config.trellisPage,fetch:request});check();
+    check();const pack=await checkpoints({signal,onPhase});check();
+    if(pixels==='package'&&!pack.manifest.image)throw Error('The published TRELLIS weights have no prepared image; select an image');
     // pixels:'package' (the stand-in), or an alpha image (a saved SAM cutout, or the
     // Generate step's prepared image) prepared here by the model's own browser kernel.
     let pixelValues=pixels==='package'?await pack.fetchTensor(pack.manifest.image.pixelTensor):pixels,preparation=null,imageSha256=pixels==='package'?pack.manifest.image.pixelValuesSha256:null;
@@ -105,7 +125,9 @@ export function createTrellisAuthoringOperation({appGpuHost,request=globalThis.f
     }
   };
 
- return {run,async retire(){
+ // prepare() downloads published weights if they are needed: call it before taking the GPU, which would
+ // otherwise wait on the network. run() checks again and returns at once when they are stored.
+ return {run,async prepare(options){await checkpoints(options);},async retire(){
   const pending=u2netRunner;if(!pending)return;
   let runner;
   try{runner=await pending;}catch{if(u2netRunner===pending)u2netRunner=null;return;}

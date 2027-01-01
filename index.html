@@ -3420,7 +3420,7 @@ import {readAssetBytes} from './src/asset-input-preparation.mjs';
 import {createSf3dAuthoringGeneration} from './src/authoring-generation.mjs';
 import {createTrellisAuthoringGeneration,installMeshModelChoice,withExpressSnapshot} from './src/authoring-trellis-generation.mjs';
 import {createTrellisPageAuthoringGeneration} from './src/authoring-trellis-page.mjs';
-import {createTrellisAuthoringOperation} from './src/authoring-trellis-operation.mjs';
+import {createTrellisAuthoringOperation,trellisPageAvailability as describeTrellisWeights} from './src/authoring-trellis-operation.mjs';
 import {createTrellisAuthoringPersistence} from './src/authoring-trellis-persistence.mjs';
 import {readPipelineRunStream,pipelineRunOutputArtifacts,pipelineArtifactIsLoadableMesh,pipelineRunReadUrlForPath} from './src/authoring-pipeline-result.mjs';
 import {readFireRendering,restoreFireRendering,checkedFireRendering} from './src/scene-fire-render-settings.mjs';
@@ -25669,6 +25669,7 @@ function setupAuthoringAssets(){
       // The run holds a Greenroom lease (src/greenroom-lease.mjs) for its whole length, so queued GPU jobs wait
       // for it and it waits for them. A failed release stays owed (retried on page close); a run whose GPU
       // work did not settle leaves Greenroom blocked on purpose and says what recovery is needed.
+      await trellisOperation.prepare({signal:options?.signal,onPhase:options?.onPhase});
       const {withGreenroomLease}=await loadModule('./src/greenroom-lease.mjs');
       const post=async body=>{const r=await fetch('/api/gpu-lease',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
         const json=await r.json();if(!r.ok)throw Error(json.error||`HTTP ${r.status}`);return json;};
@@ -25712,8 +25713,7 @@ function setupAuthoringAssets(){
   const trellisPage=()=>{
     if(!authoringTrellisPageGenerator){
       fetch('/api/runtime-config',{cache:'no-store'}).then(r=>r.json()).then(config=>{
-        trellisPageAvailability=config.trellisPage?.mounted?(sharedGpu?.device?{status:'available'}:{status:'unavailable',message:'TRELLIS in this page needs WebGPU'})
-          :{status:'unavailable',message:'This server mounts no TRELLIS checkpoint package (KAMINOS_TRELLIS_CHECKPOINT_ROOT)'};redraw();
+        trellisPageAvailability=describeTrellisWeights(config,{webgpu:!!sharedGpu?.device});redraw();
       }).catch(error=>{trellisPageAvailability={status:'unavailable',message:`TRELLIS availability: ${error.message}`};redraw();});
       authoringTrellisPageGenerator=createTrellisPageAuthoringGeneration({availability:()=>trellisPageAvailability,changed:()=>redraw(),
         blocked:()=>authoringImageGenerator?.busy()?'An image is generating. Generate the mesh when it is saved.':meshBusy('sf3d')?'Stable Fast 3D is generating.':meshBusy('trellis')?'TRELLIS is generating.':meshBusy('trellisPage')?'TRELLIS is generating on this page.':null,

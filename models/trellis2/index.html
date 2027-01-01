@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TRELLIS.2 in your browser: image to 3D on WebGPU</title>
+<meta name="description" content="Turn one image into a textured 3D model with TRELLIS.2, running entirely on your own GPU in the browser through WebGPU. No install, no account, no server. Download a GLB.">
+<link rel="canonical" href="https://lyonsno.github.io/kaminos/inference-kit/trellis2/">
+<meta property="og:title" content="TRELLIS.2 in your browser">
+<meta property="og:description" content="One image in, a textured GLB out, on your own GPU through WebGPU.">
+<meta property="og:image" content="https://lyonsno.github.io/kaminos/models/trellis2/assets/example.jpg">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 32 32%22%3E%3Cpath d=%22M16 3 28 10v12L16 29 4 22V10z%22 fill=%22%232f6f5e%22/%3E%3Cpath d=%22M16 3 28 10 16 17 4 10z%22 fill=%22%237cc4ab%22/%3E%3C/svg%3E">
+<script type="importmap">{"imports":{"three":"../../lib/three.webgpu.js"}}</script>
+<style>
+  :root { color-scheme: light; --bg: #eef0ee; --panel: #fbfcfb; --stage: #dfe4e1; --fg: #18201d; --muted: #5a6560; --line: #cbd2ce; --accent: #1f6a56; --accent-fg: #fff; --bad: #9c2f1d; }
+  @media (prefers-color-scheme: dark) { :root { color-scheme: dark; --bg: #121614; --panel: #1a1f1d; --stage: #0c0f0e; --fg: #e9eeeb; --muted: #98a49e; --line: #303835; --accent: #7cc4ab; --accent-fg: #0d1a15; --bad: #ff9b85; } }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body { margin: 0; background: var(--bg); color: var(--fg); font: 16px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  a { color: inherit; text-underline-offset: 3px; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+  main { display: grid; grid-template-columns: minmax(300px, 380px) minmax(0, 1fr); min-height: 100dvh; }
+  .side { padding: 28px 24px; display: flex; flex-direction: column; gap: 20px; background: var(--panel); border-right: 1px solid var(--line); }
+  h1 { font-size: 26px; line-height: 1.2; letter-spacing: -.015em; margin: 0 0 8px; text-wrap: balance; }
+  p { margin: 0; }
+  .muted { color: var(--muted); font-size: 14px; }
+  .drop { position: relative; display: grid; place-items: center; text-align: center; min-height: 190px; padding: 16px; border: 1.5px dashed var(--line); border-radius: 10px; cursor: pointer; overflow: hidden; }
+  .drop:hover, .drop.over { border-color: var(--accent); }
+  .drop:focus-within { outline: 2px solid var(--accent); outline-offset: 3px; }
+  .drop input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
+  .drop img { max-width: 100%; max-height: 240px; border-radius: 6px; }
+  .samples { display: flex; gap: 10px; align-items: center; }
+  .samples button { padding: 0; width: 60px; height: 60px; border-radius: 8px; overflow: hidden; }
+  .samples img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  button, .button { font: inherit; padding: 10px 16px; border-radius: 8px; border: 1px solid var(--line); background: transparent; color: var(--fg); cursor: pointer; text-decoration: none; text-align: center; }
+  .primary { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); font-weight: 650; }
+  button:disabled { opacity: .5; cursor: default; }
+  .row { display: flex; gap: 10px; } .row > * { flex: 1; }
+  .status { display: grid; gap: 10px; }
+  .bar { height: 6px; border-radius: 3px; background: var(--line); overflow: hidden; }
+  .bar i { display: block; height: 100%; width: 0; background: var(--accent); }
+  ol { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; font-size: 14px; color: var(--muted); }
+  ol li { display: flex; justify-content: space-between; gap: 12px; font-variant-numeric: tabular-nums; }
+  ol li.now { color: var(--fg); font-weight: 650; } ol li.done { color: var(--fg); }
+  .error { color: var(--bad); overflow-wrap: anywhere; }
+  footer { margin-top: auto; display: grid; gap: 8px; }
+  .stage { position: sticky; top: 0; height: 100dvh; background: var(--stage); }
+  .stage canvas, .stage .poster { position: absolute; inset: 0; width: 100%; height: 100%; }
+  .stage canvas { touch-action: none; cursor: grab; } .stage canvas:active { cursor: grabbing; }
+  .poster { object-fit: contain; }
+  .caption { position: absolute; left: 20px; right: 20px; bottom: 16px; display: flex; justify-content: space-between; gap: 16px; align-items: end; pointer-events: none; font-size: 14px; color: var(--muted); }
+  .caption a { pointer-events: auto; }
+  @media (max-width: 780px) { main { grid-template-columns: minmax(0, 1fr); } .side { border-right: 0; border-bottom: 1px solid var(--line); } .stage { height: 70dvh; } }
+</style>
+<main>
+  <section class="side" aria-label="Controls">
+    <div>
+      <h1>Image to 3D, in your browser</h1>
+      <p class="muted">TRELLIS.2 turns one picture of an object into a textured 3D model on your own GPU. Nothing to install, and the picture never leaves your computer.</p>
+    </div>
+    <label class="drop" id="drop">
+      <input id="file" type="file" accept="image/png,image/jpeg,image/webp,image/avif" aria-label="Choose an image">
+      <span id="prompt"><b>Drop an image here</b><br><span class="muted">or click to choose. One object, fully in frame. The background is removed for you.</span></span>
+      <img id="input" alt="Your image" hidden>
+    </label>
+    <div class="samples" id="samples"><span class="muted">Or try</span></div>
+    <button id="go" class="primary" disabled>Checking your GPU…</button>
+    <p class="muted" id="weights"></p>
+    <div class="status" id="progress" hidden>
+      <div id="download" hidden><p class="muted" id="download-text"></p><div class="bar"><i id="download-bar"></i></div></div>
+      <ol id="stages"></ol>
+      <div class="row"><button id="pause">Pause</button><button id="stop">Stop</button></div>
+      <p class="muted">Keep this tab open. You can use other tabs while it works.</p>
+    </div>
+    <p class="error" id="error" role="alert" hidden></p>
+    <a class="button primary" id="save" hidden>Download GLB</a>
+    <footer class="muted">
+      <p><a href="https://github.com/lyonsno/kaminos/tree/main/models/trellis2">Use it in your own app</a> · <a href="https://github.com/lyonsno/kaminos">Kaminos</a> · <a href="https://huggingface.co/BasinShapers/trellis2-webgpu">Weights</a></p>
+      <p><a href="https://github.com/microsoft/TRELLIS.2">TRELLIS.2</a> by Microsoft, MIT License. The image encoder is DINOv3 by Meta; downloading it means accepting the <a href="https://huggingface.co/BasinShapers/trellis2-webgpu/blob/main/LICENSE-DINOv3.md">DINOv3 License</a>.</p>
+    </footer>
+  </section>
+  <section class="stage" aria-label="3D model">
+    <img class="poster" id="poster" alt="" hidden>
+    <canvas id="view" tabindex="0" aria-label="3D view. Drag to turn, scroll to zoom, or use the arrow keys."></canvas>
+    <div class="caption"><span id="caption" role="status"></span><span>Drag to turn · scroll to zoom</span></div>
+  </section>
+</main>
+<script type="module" src="../../models/trellis2/trellis-demo.js"></script>
+</html>

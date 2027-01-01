@@ -1,5 +1,5 @@
 // Assemble the Kaminos GitHub Pages site into a new directory: the flame boutique at the root,
-// model directory, Klein generation, UniMate motion and Material Photograph exploration with
+// model directory, Klein generation, TRELLIS.2 image-to-3D, UniMate motion and Material Photograph exploration with
 // their browser modules and assets. Local weight packages are not published.
 // Usage: node scripts/assemble-pages-site.mjs <out-dir>   (the directory must not exist)
 import fs from "node:fs";
@@ -8,6 +8,26 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+
+const copyToSite=(out,file)=>{const target=path.join(out,file);fs.mkdirSync(path.dirname(target),{recursive:true});fs.copyFileSync(path.join(repoRoot,file),target);};
+
+// Kaminos' own UV worker build, which the TRELLIS app replaces with its WASM one.
+const NOT_PUBLISHED=new Set(["lib/sf3d/assets/uv_unwrap_worker-29CGZ7RB.js"]);
+// Everything a browser module can reach: static and dynamic imports, workers and wasm.
+export function browserFiles(entry){
+  const pending=[entry],seen=new Set();
+  while(pending.length){
+    const file=pending.pop();if(seen.has(file)||NOT_PUBLISHED.has(file))continue;
+    seen.add(file);if(!/[.]m?js$/.test(file))continue;
+    const source=fs.readFileSync(path.join(repoRoot,file),"utf8");
+    for(const [,imported,url] of source.matchAll(/(?:from\s*|import\s*\(\s*|import\s+)['"](\.{1,2}\/[^'"]+)['"]|new URL\(\s*['"]([^'"`:]+[.]\w+)['"]\s*,\s*import\.meta\.url/g)){
+      const next=path.normalize(path.join(path.dirname(file),imported??url));
+      if(next.startsWith(".."))throw Error(`${file} loads ${imported??url}, outside the repository`);
+      pending.push(next);
+    }
+  }
+  return [...seen];
+}
 
 export function assemblePagesSite(out, { supermatWeightsUrl = null } = {}) {
   if (supermatWeightsUrl) {
@@ -62,6 +82,15 @@ export function assemblePagesSite(out, { supermatWeightsUrl = null } = {}) {
     recursive: true,
     filter: source => fs.statSync(source).isDirectory() || source.endsWith(".js"),
   });
+
+  // TRELLIS.2: the page, and every module, worker and wasm file its app can load.
+  const trellis=path.join(out,"inference-kit","trellis2");
+  fs.mkdirSync(trellis,{recursive:true});
+  fs.copyFileSync(path.join(repoRoot,"models","trellis2","index.html"),path.join(trellis,"index.html"));
+  for(const file of browserFiles("models/trellis2/trellis-demo.js"))copyToSite(out,file);
+  for(const file of fs.readdirSync(path.join(repoRoot,"models","trellis2","assets")))if(/\.(jpg|glb)$/.test(file))copyToSite(out,`models/trellis2/assets/${file}`);
+  for(const dir of fs.readdirSync(path.join(repoRoot,"models","trellis2","vendor")))
+    for(const file of fs.readdirSync(path.join(repoRoot,"models","trellis2","vendor",dir)))if(/^(LICENSE|COPYING|NOTICE)/i.test(file))copyToSite(out,`models/trellis2/vendor/${dir}/${file}`);
 
   const photograph=path.join(out,"inference-kit","material-photo");
   fs.mkdirSync(photograph,{recursive:true});
