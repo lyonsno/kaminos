@@ -121,7 +121,7 @@ export function frameMotionAgencyCamera() {
   window._kaminosDirty?.();
 }
 
-export function updateMotionAgencyReadout() {
+function updateMotionAgencyReadout() {
   const temporalDebug = window.kaminosGeneratedPoseTemporalDebugState?.();
   const outputMapDebug = window.kaminosGeneratedPoseOutputMapDebugState?.();
   const trackDebug = window.kaminosMotionTrackDebugState?.();
@@ -230,7 +230,7 @@ export function createMotionAgencyFixtureScene({ force = false } = {}) {
   return motionAgencyState;
 }
 
-export function makeMotionDecisionVisual({ id, label, color, origin, plan }) {
+function makeMotionDecisionVisual({ id, label, color, origin, plan }) {
   const baseColor = new THREE.Color(color);
   const group = new THREE.Group();
   group.name = id;
@@ -346,7 +346,7 @@ export function motionPhraseControlsFromInputs(source = 'ui') {
   return normalizeMotionPhraseControls(controls);
 }
 
-export function setMotionPhraseControlInputs(controls) {
+function setMotionPhraseControlInputs(controls) {
   const effective = normalizeMotionPhraseControls(controls);
   for (const key of MOTION_PHRASE_CONTROL_KEYS) {
     const input = document.getElementById(`motion-control-${key}`);
@@ -606,7 +606,7 @@ export function createGeneratedMotionTrackHarnessScene({ force = false } = {}) {
   return motionTrackState;
 }
 
-export function makeGeneratedPoseOutputMapVisual(harness) {
+function makeGeneratedPoseOutputMapVisual(harness) {
   const root = new THREE.Group();
   root.name = 'generated-pose-output-map-visual-root';
 
@@ -794,7 +794,7 @@ export function createWorldSpaceBehaviorReadout({ color = '#f0d28a' } = {}) {
   };
 }
 
-export function updateBehaviorReadoutTexture(readout, text, phase) {
+function updateBehaviorReadoutTexture(readout, text, phase) {
   const label = String(text || 'observing').replace(/-/g, ' ').toUpperCase();
   const sublabel = String(phase || '').replace(/-/g, ' ').toUpperCase();
   const nextText = `${label}|${sublabel}`;
@@ -846,27 +846,27 @@ export function updateWorldSpaceBehaviorReadout(readout, behaviorState, rootPosi
   return readout.debug;
 }
 
-export function motionPanelSourceGhostModeFromInputs() {
+function motionPanelSourceGhostModeFromInputs() {
   const mode = String(document.getElementById('motion-panel-source-ghost-mode')?.value || 'sidecar');
   return mode === 'overlay' || mode === 'hidden' ? mode : 'sidecar';
 }
 
-export function motionPanelSourceGhostOpacityFromInputs() {
+function motionPanelSourceGhostOpacityFromInputs() {
   const opacity = Number(document.getElementById('motion-panel-source-opacity')?.value || 0.38);
   return Math.max(0.02, Math.min(0.95, Number.isFinite(opacity) ? opacity : 0.38));
 }
 
-export function motionPanelSpeedFromInputs() {
+function motionPanelSpeedFromInputs() {
   const speed = Number(document.getElementById('motion-panel-speed')?.value || 1);
   return Math.max(0.05, Math.min(5, Number.isFinite(speed) ? speed : 1));
 }
 
-export function motionServerSourceRoot(result) {
+function motionServerSourceRoot(result) {
   const root = result?.root_positions?.[0] || result?.joints?.[0]?.[0] || [0, 0, 0];
   return [Number(root[0]) || 0, Number(root[1]) || 0, Number(root[2]) || 0];
 }
 
-export function motionServerJointBounds(result) {
+function motionServerJointBounds(result) {
   const joints = Array.isArray(result?.joints) ? result.joints : [];
   const bounds = {
     min: [Infinity, Infinity, Infinity],
@@ -933,7 +933,7 @@ export function inferMotionSourceGhostAxes(result, bounds = motionServerJointBou
   };
 }
 
-export function motionServerSourceBones(result) {
+function motionServerSourceBones(result) {
   const jointCount = Math.max(0, Number(result?.num_joints) || result?.joints?.[0]?.length || 0);
   const parents = Array.isArray(result?.parents) ? result.parents : [];
   const bones = [];
@@ -983,7 +983,7 @@ export function targetSourceGhostHeight(displayBasis, bounds) {
   return Math.max(0.28, Math.min(0.72, targetHeight / upSpan));
 }
 
-export function sampleMotionServerJointFrame(result, sourceFrame = 0) {
+function sampleMotionServerJointFrame(result, sourceFrame = 0) {
   const joints = Array.isArray(result?.joints) ? result.joints : [];
   if (!joints.length) return [];
   const clampedFrame = Math.max(0, Math.min(joints.length - 1, Number(sourceFrame) || 0));
@@ -1005,7 +1005,7 @@ export function sampleMotionServerJointFrame(result, sourceFrame = 0) {
   });
 }
 
-export function transformSourceGhostJoint(joint, sourceGhost, mode, rootPosition = null) {
+function transformSourceGhostJoint(joint, sourceGhost, mode, rootPosition = null) {
   const sourceRoot = sourceGhost.sourceRoot;
   const basis = sourceGhost.displayBasis;
   const scale = mode === 'overlay' ? sourceGhost.overlayScale : sourceGhost.sidecarScale;
@@ -1733,7 +1733,7 @@ export function motionPromptValueForPreview() {
   ).trim();
 }
 
-export function motionPreviewNumberFromInputs(panelId, legacyId, fallback) {
+function motionPreviewNumberFromInputs(panelId, legacyId, fallback) {
   const value = Number(
     document.getElementById(panelId)?.value
     ?? document.getElementById(legacyId)?.value
@@ -1811,7 +1811,7 @@ export function motionPanelExportReferenceModeFromInputs() {
   return mode === 'hidden' || mode === 'overlay' || mode === 'sidecar' ? mode : 'current';
 }
 
-export function setMotionPanelSourceGhostModeValue(mode) {
+function setMotionPanelSourceGhostModeValue(mode) {
   const select = document.getElementById('motion-panel-source-ghost-mode');
   if (!select) return null;
   select.value = mode === 'overlay' || mode === 'hidden' ? mode : 'sidecar';
