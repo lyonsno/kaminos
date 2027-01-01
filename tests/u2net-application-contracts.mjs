@@ -201,13 +201,20 @@ async function frame(f,id){assert.equal((await f.request({requestId:id,run:c=>c.
   await frame(app.foreground,'paused');app.stop();await assert.rejects(run,{name:'AbortError'});
   await app.removeForeground(image);await app.destroy();assert.ok(dev.buffers.every(b=>b.destroyed===1));
 }
-// Destroy cancels a failed/pending load without creating a model after closure.
-{
+// Only the signal's own cancellation is a clean Stop. A distinct exception
+// from the loader is a second cause even if it has the same name.
+for(const independent of [null,new DOMException('stopped','AbortError')]){
   const dev=device(),started=deferred();
   const app=await createU2NetApp({device:dev,load:false,loadPackage:async(_, {signal})=>{
-    started.resolve();await new Promise((resolve,reject)=>{signal.addEventListener('abort',()=>reject(new DOMException('stopped','AbortError')),{once:true});});
+    started.resolve(signal);
+    await new Promise((resolve,reject)=>{signal.addEventListener('abort',()=>reject(independent??signal.reason),{once:true});});
   }});
-  const load=app.load();const outcome=load.catch(e=>e);await started.promise;await app.destroy();
-  assert.equal((await outcome).name,'AbortError');assert.equal(dev.buffers.length,0);assert.equal(app.session.snapshot().status,'closed');
+  const outcome=app.load().catch(e=>e);const signal=await started.promise;await app.destroy();
+  const failure=await outcome;
+  if(independent){
+    assert.equal(failure.errors[0],signal.reason);
+    assert.equal(failure.errors[1],independent);
+  }else assert.equal(failure,signal.reason);
+  assert.equal(dev.buffers.length,0);assert.equal(app.session.snapshot().status,'closed');
 }
 console.log('U2Net application admission, options, cancellation, retry and ownership passed');

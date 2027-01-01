@@ -43,7 +43,7 @@ const request={prompt:'A brass hinge',seed:1,size:256};
 
 // Use the installed frame requester, not just the run ledger. A stranded
 // callback must fail the test without waiting forever on its completion.
-function pendingDraw(app){
+function pendingDraw(app,upload){
  const drawn=[];
  const draw=requestId=>app.requester({requestId,run:service=>{
   service.submit([requestId]);drawn.push(requestId);
@@ -59,7 +59,7 @@ function pendingDraw(app){
   const run=app.foreground.snapshot().activeRun;
   assert.equal(run.finishing,true);
   assert.equal(run.pressure.pendingRequestCount,0);
-  assert.deepEqual(app.unsettledRuns(),[run.runId]);
+  assert.deepEqual(app.unsettledRuns(),upload?[upload,run.runId]:[run.runId]);
   await assert.rejects(app.retire(),{gpuRouteHeld:true});
  };
 }
@@ -181,7 +181,9 @@ test('public Klein warmup holds the same borrowed host and pipeline as authoring
  let checkDraws;
  h.app.queue.onSubmittedWorkDone=()=>{
   if(!h.submissions.length)return Promise.resolve();
-  checkDraws??=pendingDraw(h.app);
+  const [upload]=h.app.unsettledRuns();
+  assert.match(upload,/^klein-app:/);
+  checkDraws??=pendingDraw(h.app,upload);
   return Promise.reject(Error('warmup fence failed'));
  };
  await assert.rejects(klein.load(),{gpuRouteHeld:true});
@@ -359,7 +361,10 @@ for(const phase of ['warmup','generation'])test(`authoring retires a held ${phas
  const before=attempts;
  await assert.rejects(h.operation.destroy(),{gpuRouteHeld:true});
  assert.ok(attempts>before,'retirement must attempt a new fence');
- assert.equal(h.app.unsettledRuns().length,1);
+ const owners=h.app.unsettledRuns();
+ assert.equal(owners.length,phase==='warmup'?2:1);
+ if(phase==='warmup')assert.match(owners[0],/:load:/);
+ assert.equal(owners.at(-1),h.app.foreground.snapshot().activeRun.runId);
  assert.equal(h.pipelines[0].retired,false);
  failing=false;
  await h.operation.destroy();
@@ -462,7 +467,9 @@ test('Stop cancels a queued warmup without dispatching or waiting for another mo
 test('failed warmup settlement holds app ownership and retains model resources across retry and retirement',async(t)=>{
  const h=await fixture(t,{settled:async({submitted})=>{if(submitted)throw Error('queue settlement unavailable');}});
  await assert.rejects(h.operation.run(request),error=>error.gpuRouteHeld===true);
- assert.equal(h.app.unsettledRuns().length,1);
+ const [upload]=h.app.unsettledRuns();
+ assert.match(upload,/:load:/);
+ assert.deepEqual(h.app.unsettledRuns(),[upload,h.app.foreground.snapshot().activeRun.runId]);
  assert.equal(h.pipelines[0].retired,false);
  await assert.rejects(h.operation.run(request),error=>error.gpuRouteHeld===true);
  await assert.rejects(h.operation.destroy(),error=>error.gpuRouteHeld===true);
@@ -495,10 +502,10 @@ test('production transformer reload forwards its caller admission to precompile'
  const original=globalThis.fetch;t.after(()=>{globalThis.fetch=original;});
  globalThis.fetch=async()=>({ok:true,json:async()=>({bundles:{}})});
  let admitted=0;
- const receiver={assertUsable(){},cacheWeights:false,residentBytes:{},urls:{},kernels:{},sched:{},
-  createTransformer:()=>({loadBundles:async()=>{},destroy(){}}),
-  async precompile(options){await options?.runWarmup?.(async()=>{admitted++;});}};
- await KleinPipeline.prototype.loadTransformer.call(receiver,'https://fixture.invalid/dit',()=>{},{runWarmup:work=>work()});
+ const receiver=new KleinPipeline({queue:{}},{cacheWeights:false});
+ receiver.createTransformer=()=>({loadBundles:async()=>{},destroy(){}});
+ receiver.precompile=async options=>options?.runWarmup?.(async()=>{admitted++;});
+ await receiver.loadTransformer('https://fixture.invalid/dit',()=>{},{runWarmup:work=>work()});
  assert.equal(admitted,1);
 });
 
@@ -716,6 +723,61 @@ for(const where of ['public','editor'])test(where+' Klein cleanup can fail after
  if(app)await app.destroy();else await h.operation.recoverHeld();
  assert.equal(attempts,2);assert.equal(producer.retired,true);
  assert.deepEqual(h.app.unsettledRuns(),[]);
+});
+
+test('a nested warmup can return its run without releasing the still-failing upload',async t=>{
+ const h=await fixture(t),app=await publicKlein(h);
+ const producer=app.pipeline,destroy=producer.destroy.bind(producer);
+ let attempts=0;
+ producer.destroy=async()=>{if(!attempts++)throw Error('cleanup refused');return destroy();};
+ h.app.queue.onSubmittedWorkDone=async()=>{if(h.submissions.length)throw Error('warmup failed');};
+ await assert.rejects(app.load(),{gpuRouteHeld:true});
+ h.app.queue.onSubmittedWorkDone=async()=>{};
+ await assert.rejects(app.destroy(),/destruction failed/);
+ assert.equal(h.app.foreground.snapshot().activeRun,null);
+ assert.equal(h.app.unsettledRuns().length,1);
+ await assert.rejects(h.app.retire(),{gpuRouteHeld:true});
+ await app.destroy();
+ assert.equal(attempts,2);
+ assert.deepEqual(h.app.unsettledRuns(),[]);
+});
+
+test('a stopped editor swap must report an independent AbortError from the queue',async t=>{
+ const h=await swapping(t),controller=new AbortController();
+ const fence=new DOMException('independent queue rejection','AbortError');
+ h.device.createBuffer=()=>({destroy(){}});
+ h.device.queue.writeBuffer=()=>{};
+ h.device.queue.onSubmittedWorkDone=async()=>{
+  if(!controller.signal.aborted){controller.abort(Error('stop'));throw fence;}
+ };
+ const error=await h.operation.run({...request,level:'3-bit',signal:controller.signal}).catch(e=>e);
+ assert.equal(h.operation.read().status,'failed');
+ assert.equal(error.errors[0].name,'AbortError');
+ assert.equal(error.errors[1],fence);
+ await h.operation.destroy();
+});
+
+for(const fail of [false,true])test('a wrapped inner service hands back the actual run, adapter throws '+fail,async t=>{
+ const h=await fixture(t),service=h.app.foreground,draws=[];
+ const draw=requestId=>h.app.requester({requestId,run:service=>{service.submit([requestId]);draws.push(requestId);}}).completion;
+ let pending,ran=false;
+ const foreground={...service,async beginRun(id,{routeId}){
+  const run=await service.beginRun(id,{routeId});
+  pending=draw('pending');
+  if(fail)throw Error('forwarding failed');
+  return run;
+ }};
+ const model=await createSuperMatApp({session:h.session,foreground,Adapter:async()=>({release(){},run(){ran=true;}})});
+ const result=await model.infer({cooperative:false}).catch(e=>e);
+ await model.destroy();
+ const later=draw('later');
+ await tick();
+ assert.deepEqual(draws,['pending','later']);
+ for(const receipt of await Promise.all([pending,later]))assert.equal(receipt.submissionCount,1);
+ assert.equal(service.snapshot().activeRun,null);
+ if(fail)assert.match(result.message,/forwarding failed/);
+ assert.equal(ran,!fail);
+ await h.app.retire();
 });
 
 test('a stale wrapper cannot invent a run without an acquisition',async t=>{

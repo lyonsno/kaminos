@@ -3,7 +3,7 @@
 // a registered route; each run maps one RGBA image to albedo, roughness and
 // metallic maps at 512x512, following the pinned source pipeline.
 import {
-  defineWebGpuModelResourceChunkPlan, defineWebGpuModelResourceManifest, runWebGpuWorkerPhase,
+  createWebGpuAllocationScope, defineWebGpuModelResourceChunkPlan, defineWebGpuModelResourceManifest, runWebGpuWorkerPhase,
 } from '../../webgpu-inference-kit/src/core.js';
 import { captureQueuePrefix } from '../../webgpu-inference-kit/src/queue-prefix.js';
 import { createSuperMatOps } from './supermat-ops.js';
@@ -72,22 +72,8 @@ const ADAPTER_OPTIONS = Object.freeze(['route', 'weightsUrl', 'signal', 'onProgr
 // returns a lease. Publishing a resident buffer withdraws its provisional
 // cleanup. Only remove a remaining entry once its release succeeds.
 export function createSuperMatWeights() {
-  const leases = new Set();
-  function retainPartial(lease) {
-    leases.add(lease);
-    return () => leases.delete(lease);
-  }
-  function releaseWeights() {
-    for (const lease of leases) {
-      const result = lease.release();
-      if (result?.status === 'release-failed') {
-        const reason = result.failures?.map(row => row.message).join(', ') || result.message;
-        throw new Error(reason || 'SuperMat weight release failed', { cause: result });
-      }
-      leases.delete(lease);
-    }
-  }
-  return { retainPartial, releaseWeights, get pending() { return leases.size > 0; } };
+  const weights = createWebGpuAllocationScope();
+  return { retainPartial: weights.retain, releaseWeights: weights.release, get pending() { return weights.pending; } };
 }
 
 export async function createSuperMatAdapter(options = {}) {

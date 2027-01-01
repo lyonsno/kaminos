@@ -7,12 +7,12 @@ import {createApplicationLifetime} from '../webgpu-inference-kit/src/application
 
 import {imageModel} from './authoring-image-models.mjs';
 export {KLEIN_AUTHORING_ROUTE_ID,KLEIN_PUBLISHED_WEIGHTS,AUTHORING_IMAGE_MODELS,authoringImageWeightRoot} from './authoring-image-models.mjs';
-export async function createAuthoringImagePipeline(device,urls,model='flux2'){
+export async function createAuthoringImagePipeline(device,urls,model='flux2',allocations){
   imageModel(model);
   if(model==='flux3'){
-    const {Flux3Pipeline}=await import('../models/flux3-klein/flux3-pipeline.js');return new Flux3Pipeline(device,{...urls,cacheWeights:false});
+    const {Flux3Pipeline}=await import('../models/flux3-klein/flux3-pipeline.js');return new Flux3Pipeline(device,{...urls,allocations,cacheWeights:false});
   }
-  const {KleinPipeline}=await import('../models/flux2-klein/klein-pipeline.js');return new KleinPipeline(device,{...urls,cacheWeights:!urls.transformerUrl.startsWith('/klein-weights/')});
+  const {KleinPipeline}=await import('../models/flux2-klein/klein-pipeline.js');return new KleinPipeline(device,{...urls,allocations,cacheWeights:!urls.transformerUrl.startsWith('/klein-weights/')});
 }
 // The sizes klein's own demo offers and its README times.
 export const KLEIN_IMAGE_SIZES=[256,384,512,768,1024];
@@ -172,7 +172,7 @@ export function createKleinAuthoringImageGeneration({context,deliver,weights,
     const owner=createApplicationLifetime({session,device,foreground:app??foreground,onFatal:error=>{heldError=error;}});
     const resource={core,session,foreground,owner,pipeline:null,base,app,level,model};
     try{
-    const pipeline=resource.pipeline=await createPipeline(device,{textEncoderUrl:`${base}/te`,transformerUrl:`${base}/${KLEIN_WEIGHT_LEVELS[level]}`,vaeUrl:`${base}/vae`},model);
+    const pipeline=resource.pipeline=await createPipeline(device,{textEncoderUrl:`${base}/te`,transformerUrl:`${base}/${KLEIN_WEIGHT_LEVELS[level]}`,vaeUrl:`${base}/vae`},model,owner.allocations);
     await owner.prepare(spec.routeId+':load',()=>pipeline.load((part,name,{loadedBytes,totalBytes})=>{
       if(abort?.signal.aborted)return;
       set({stage:'Loading weights',percent:totalBytes?Math.min(100,loadedBytes/totalBytes*100):null,progress:`Loading ${spec.name} weights (${part})`});
@@ -316,7 +316,14 @@ export function createKleinAuthoringImageGeneration({context,deliver,weights,
           const {runtime}=run.modelRoute;
           const execute=invocation=>generate(runtime,invocation,run.control,frames);
           if(app)return runtime.runInvocation({invocationId:runId},execute);
-          const completion=await run.modelRoute.enqueue({jobId:runId,execute}).completion;
+          // The queue serializes errors. Keep the actual exception so Stop
+          // cannot swallow an unrelated AbortError with the same name.
+          let failure;
+          const completion=await run.modelRoute.enqueue({jobId:runId,async execute(invocation){
+            try{return await execute(invocation);}
+            catch(error){failure=error;throw error;}
+          }}).completion;
+          if(failure)throw failure;
           if(completion.status!=='succeeded'){const error=Error(completion.failure?.message??completion.status);error.name=completion.failure?.name??'Error';throw error;}
           return completion.output;
         });
@@ -341,10 +348,10 @@ export function createKleinAuthoringImageGeneration({context,deliver,weights,
         state.preview={rgba:image.rgba,width:image.width,height:image.height,kind:'final',runId};
         return await savePending();
       }catch(error){
-        const identity=errorIdentity(error);
-        if(output){output.status=abort.signal.aborted&&identity.name==='AbortError'?'stopped':'failed';output.error=identity.message;if(!retainOutputPixels)output.preview=null;}
+        const identity=errorIdentity(error),stopped=abort.signal.aborted&&error===abort.signal.reason;
+        if(output){output.status=stopped?'stopped':'failed';output.error=identity.message;if(!retainOutputPixels)output.preview=null;}
         if(phase!=='persistence')state.preview=null;
-        if(phase!=='persistence'&&abort.signal.aborted&&identity.name==='AbortError'){set({status:'stopped',error:null,stage:null,percent:null,progress:'Image generation stopped. Your scene is unchanged.'});return null;}
+        if(phase!=='persistence'&&stopped){set({status:'stopped',error:null,stage:null,percent:null,progress:'Image generation stopped. Your scene is unchanged.'});return null;}
         set({status:'failed',error:`${phase}: ${identity.message}`,stage:null,percent:null});throw error;
       }finally{
         commandSignal?.removeEventListener('abort',cancelCommand);

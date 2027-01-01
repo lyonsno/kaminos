@@ -27,9 +27,9 @@ export function qwenRopeTable(L, theta, positions = null) {
 }
 
 export class KleinTextEncoder extends KleinBundledModel {
-  constructor(device, manifest, { attentionMode = 'materialized' } = {}) {
+  constructor(device, manifest, { allocations, attentionMode = 'materialized' } = {}) {
     if (!['materialized', 'causal-tiled'].includes(attentionMode)) throw Error(`unsupported attentionMode: ${attentionMode}`);
-    super(device, manifest);
+    super(device, manifest, allocations);
     this.attentionMode = attentionMode;
     this.cfg = manifest.config;
     this.D = this.cfg.hidden_size; this.QH = this.cfg.num_attention_heads; this.KVH = this.cfg.num_key_value_heads;

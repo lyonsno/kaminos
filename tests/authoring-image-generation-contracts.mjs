@@ -209,6 +209,14 @@ test('Stop during denoising leaves no image, settles the route, and gives the ki
  assert.equal(h.service.busy(),false);
 });
 
+test('Stop does not replace an independent generation AbortError with the command cancellation',async()=>{
+ const rejection=new DOMException('dispatch failed','AbortError');
+ const h=harness({onGenerate:()=>{h.service.stop();throw rejection;}});
+ await assert.rejects(h.service.run({prompt:'lantern',seed:1}),error=>error===rejection);
+ assert.equal(h.service.read().status,'failed');
+ assert.equal(h.delivered.length,0);
+});
+
 test('an already canceled worker command starts no image operation',async()=>{
  const h=harness(),controller=new AbortController();controller.abort();
  await assert.rejects(h.service.run({prompt:'lantern',seed:1,signal:controller.signal}),{name:'AbortError'});

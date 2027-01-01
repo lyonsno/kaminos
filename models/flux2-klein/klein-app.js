@@ -43,7 +43,14 @@ export async function createKleinApp({ device, session, foreground, gpu = global
     }
     session ??= await createWebGpuInferenceSession({ sessionId: `klein-app:${crypto.randomUUID()}`, device, adapterName });
     foreground ??= createWebGpuForegroundService({ routeId, device });
-    pipeline = new Pipeline(device, pipelineOptions);
+    runner = createWebGpuApplicationRunner({ session, device, foreground, routeId, assertOpen,
+      getError: () => fatal, onFatal: error => { fatal = error; },
+      label: 'Klein generation', phase: 'generating', runtimeLabel: 'klein-app',
+      scheduling: { maxInFlight: 2, ...scheduling },
+      prepare: () => loadWeights(),
+      execute: (options, schedule) => pipeline.generate(schedule ? { ...options, schedule } : options),
+    });
+    pipeline = makePipeline();
     device.addEventListener?.('uncapturederror', onGpuError);
     device.lost.then(info => {
       if (destroyed) return;
@@ -56,6 +63,9 @@ export async function createKleinApp({ device, session, foreground, gpu = global
     throw error;
   }
 
+  function makePipeline() {
+    return new Pipeline(device, { ...pipelineOptions, allocations: runner.allocations });
+  }
   const runWarmup = work => runner.warmup(work);
 
   async function releasePipeline() {
@@ -70,7 +80,7 @@ export async function createKleinApp({ device, session, foreground, gpu = global
     if (loaded) return Promise.resolve();
     loading = Promise.resolve().then(async () => {
       assertOpen();
-      pipeline ??= new Pipeline(device, pipelineOptions);
+      pipeline ??= makePipeline();
       await runner.prepareWeights(() => pipeline.load(progress, { runWarmup }), releasePipeline);
       assertOpen();
       loaded = true;
@@ -78,13 +88,6 @@ export async function createKleinApp({ device, session, foreground, gpu = global
     return loading;
   }
 
-  runner = createWebGpuApplicationRunner({ session, device, foreground, routeId, assertOpen,
-    getError: () => fatal, onFatal: error => { fatal = error; },
-    label: 'Klein generation', phase: 'generating', runtimeLabel: 'klein-app',
-    scheduling: { maxInFlight: 2, ...scheduling },
-    prepare: () => loadWeights(),
-    execute: (options, schedule) => pipeline.generate(schedule ? { ...options, schedule } : options),
-  });
   const { run: generate, pause, resume, stop } = runner;
 
   function snapshot() {

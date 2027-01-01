@@ -244,21 +244,22 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
 }`;
 
 export class KleinVaeDecoder {
-  constructor(device, manifest) {
+  constructor(device, manifest, allocations) {
     this.device = device; this.manifest = manifest; this.pipelines = {};
     this.sched = new KleinDutyScheduler(device, { label: 'klein.vae' });
     this.actType = 'f16';
-    this.weightBuffers = createWebGpuBufferGroup(device);
+    this.weightBuffers = createWebGpuBufferGroup(device, allocations);
     this.tensors = Object.fromEntries(manifest.bundle.tensors.map(t => [t.name, t]));
   }
 
   async load(bytes) {
     this.wbuf = this.weightBuffers.createBuffer({ size: Math.ceil(bytes.byteLength / 4) * 4, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
-    this.device.queue.writeBuffer(this.wbuf, 0, bytes);
+    this.weightBuffers.queue.writeBuffer(this.wbuf, 0, bytes);
     const bnMean = this.tensors['bn.running_mean'], bnVar = this.tensors['bn.running_var'];
     this.bn = this.weightBuffers.createBuffer({ size: 256 * 4, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST });
-    this.device.queue.writeBuffer(this.bn, 0, bytes, bnMean.offset, 512);
-    this.device.queue.writeBuffer(this.bn, 512, bytes, bnVar.offset, 512);
+    this.weightBuffers.queue.writeBuffer(this.bn, 0, bytes, bnMean.offset, 512);
+    this.weightBuffers.queue.writeBuffer(this.bn, 512, bytes, bnVar.offset, 512);
+    this.weightBuffers.publish();
   }
 
   pipeline(key, code) {

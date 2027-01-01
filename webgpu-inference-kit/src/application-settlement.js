@@ -1,4 +1,5 @@
 import { observeForegroundRun, quarantineForegroundRun } from './foreground-opportunity.js';
+import { bindAllocationScope, createWebGpuAllocationScope } from './buffer-group.js';
 import { captureQueuePrefix } from './queue-prefix.js';
 
 // A retry resumes at the first unfinished action, including async model callbacks.
@@ -25,7 +26,8 @@ function loadingCauses(signal, ...errors) {
 // One owner per model instance. Runs come and go; the submitting queue and any
 // obligations left by a failed run must survive until the last resource is gone.
 export function createApplicationLifetime({ session, device = session.device, foreground, onFatal, settle }) {
-  const queue = device?.queue;
+  const allocations = createWebGpuAllocationScope(device);
+  const { queue } = allocations;
   const host = session[Symbol.for('kaminos.webgpu.applicationHost')];
   if (host && foreground === host.foreground) foreground = host;
   const uploads = host ?? foreground;
@@ -46,6 +48,7 @@ export function createApplicationLifetime({ session, device = session.device, fo
     if (route.runtime?.device !== device || route.runtime.queue !== queue) {
       throw Error('registered runtime must use the application device and queue');
     }
+    route[bindAllocationScope]?.(allocations);
   }
 
   function admit({ routeId, runId, signal, runtimeOptions, message, onQueued, onFinishing, direct = false }, execute) {
@@ -60,7 +63,7 @@ export function createApplicationLifetime({ session, device = session.device, fo
         return run.modelRoute;
       },
     };
-    const settlement = createRunSettlement({ session, queue, settle, message, onFatal, signal });
+    const settlement = createRunSettlement({ session, queue, allocations, settle, message, onFatal, signal });
     async function runModel() {
       let failure;
       try {
@@ -69,11 +72,17 @@ export function createApplicationLifetime({ session, device = session.device, fo
         // The owner can recover the actual handle even when a forwarding
         // adapter filters options, throws after acquisition or returns stale data.
         const observe = (host ?? foreground)[observeForegroundRun]?.(runId);
+        // A forwarding adapter can enter the service without passing through
+        // host.beginRun. Recover that acquisition even if the adapter throws.
+        const inner = host?.foreground?.[observeForegroundRun]?.(runId);
         let frames;
         try {
           frames = await foreground.beginRun(runId, { routeId, onAcquired: value => { run.frames = value; } });
         } finally {
-          run.frames = observe?.() ?? run.frames;
+          const tracked = observe?.();
+          const untracked = !tracked && inner?.();
+          run.frames = tracked || untracked || run.frames;
+          if (untracked) run.releaseReservation = host.retainUpload(runId);
         }
         if (observe && !run.frames) throw Error('foreground run was not acquired');
         if (!frames?.foregroundOpportunities || typeof frames.finish !== 'function' || typeof frames.withForeground !== 'function') {
@@ -167,9 +176,12 @@ export function createApplicationLifetime({ session, device = session.device, fo
         if (!held?.quarantined) await captureQueuePrefix(queue);
         // On failure the partial model is still ours until its teardown
         // succeeds, or explicit retirement retries that same callback.
-        if (failures.length && !held && !releaseAll) await discard?.();
-        releaseUpload?.();
-        releaseUpload = null;
+        if (!held && !releaseAll) {
+          allocations.release();
+          if (failures.length) await discard?.();
+          releaseUpload?.();
+          releaseUpload = null;
+        }
       } catch (error) {
         loadFailure = Object.assign(new AggregateError([...failures, error],
           'preparation did not settle'), { gpuRouteHeld: true });
@@ -219,7 +231,11 @@ export function createApplicationLifetime({ session, device = session.device, fo
             if (!releaseAll) {
               try {
                 await captureQueuePrefix(queue);
-                if (!releaseAll) { await releaseWeights(); releaseWeights = null; }
+                if (!releaseAll) {
+                  allocations.release();
+                  await releaseWeights();
+                  releaseWeights = null;
+                }
               } catch (cleanupError) {
                 failure = loadFailure = Object.assign(new AggregateError(loadingCauses(signal, error, cleanupError), 'load cleanup failed'), { gpuRouteHeld: true });
                 onFatal(failure);
@@ -233,7 +249,6 @@ export function createApplicationLifetime({ session, device = session.device, fo
         const result = await job.completion;
         if (failure) {
           if (failure === loadFailure || !signal.aborted || failure === signal.reason) throw failure;
-          if (failure.name === 'AbortError') throw signal.reason;
           throw new AggregateError(loadingCauses(signal, failure), 'load stopped with an upload failure');
         }
         if (signal.aborted && releaseWeights && !releaseAll) {
@@ -281,6 +296,7 @@ export function createApplicationLifetime({ session, device = session.device, fo
   async function recover() {
     try {
       await captureQueuePrefix(queue);
+      allocations.release();
       await held?.recover();
       held = null;
     } catch (error) {
@@ -307,12 +323,12 @@ export function createApplicationLifetime({ session, device = session.device, fo
     return retirement;
   }
 
-  return { queue, assertOpen, admit, load, prepare, retire, get loading() { return loading ?? preparing; }, get loaded() { return loaded && !loadFailure; } };
+  return { queue, allocations, assertOpen, admit, load, prepare, retire, get loading() { return loading ?? preparing; }, get loaded() { return loaded && !loadFailure; } };
 }
 
 // The model settles inside the admitted job. The admission itself can only
 // drain outside that job. Preserve both errors even when the queue serializes one.
-function createRunSettlement({ session, queue, settle, message, onFatal, signal }) {
+function createRunSettlement({ session, queue, allocations, settle, message, onFatal, signal }) {
   const errors = [];
   let heldError, executionError, retained, resume, pendingAdmission;
   async function hold(run) {
@@ -345,6 +361,7 @@ function createRunSettlement({ session, queue, settle, message, onFatal, signal 
     resume = null;
     if (run.finishWrapper) await run.finishWrapper();
     await run.frames.finish();
+    run.releaseReservation?.();
   }
 
   async function releaseAdmission() {
@@ -379,7 +396,7 @@ function createRunSettlement({ session, queue, settle, message, onFatal, signal 
     // Unregistering can destroy runtime buffers. Neither it nor the host's
     // frame handback is safe while GPU work is outstanding.
     if (!errors.length) {
-      try { await handback(run); } catch (error) { errors.push(error); }
+      try { allocations.release(); await handback(run); } catch (error) { errors.push(error); }
     }
     if (errors.length) await hold(run);
   }

@@ -138,6 +138,32 @@ test('standalone preview failure keeps an unfenced upload reachable for retry',a
   const error=await createWebGpuLatentPreview({device,channels:2,weights:[1,0,0,0,1,0],bias:[0,0,0],maxPixels:4}).catch(e=>e);
   assert.equal(live.size,1);
   assert.equal(typeof error.retryCleanup,'function');
-  device.queue.onSubmittedWorkDone=async()=>{};
+  const original=device.queue;
+  device.queue={async onSubmittedWorkDone(){}};
+  await assert.rejects(error.retryCleanup(),/gpu still busy/);
+  assert.equal(live.size,1);
+  original.onSubmittedWorkDone=async()=>{};
   await error.retryCleanup();assert.equal(live.size,0);
+});
+
+test('a queue change during bundle fetch cannot redirect the upload or its retry fence', async () => {
+  const {device,live}=fakeDevice();
+  const queue=device.queue, writes=[];
+  const pipeline=new KleinPipeline(device);
+  const model=pipeline.createTransformer({config:{},bundles:{a:{file:'a',tensors:[]}}});
+  queue.writeBuffer=b=>{writes.push(b);throw Error('upload failed');};
+  const bytes=async()=>{
+    device.queue={writeBuffer(){assert.fail('replacement queue');},async onSubmittedWorkDone(){}};
+    return new ArrayBuffer(4);
+  };
+  await assert.rejects(model.loadBundles(bytes),/upload failed/);
+  assert.deepEqual(writes,[...live]);
+  queue.onSubmittedWorkDone=async()=>{throw Error('unsettled');};
+  await assert.rejects(model.loadBundles(bytes),/unsettled/);
+  assert.equal(live.size,1);
+  device.queue=queue;
+  queue.onSubmittedWorkDone=async()=>{};
+  pipeline.transformer=model;
+  await pipeline.destroy();
+  assert.equal(live.size,0);
 });

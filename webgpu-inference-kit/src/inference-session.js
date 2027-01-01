@@ -1,3 +1,4 @@
+import { bindAllocationScope } from './buffer-group.js';
 import {
   createWebGpuBackendIdentity,
   requestBrowserWebGpuDevice,
@@ -323,6 +324,13 @@ export async function createWebGpuInferenceSession(input = {}) {
         runtime,
         residency: routeResidency,
         acquireResource,
+        [bindAllocationScope](scope) {
+          assertAttached(route);
+          if (scope.queue !== runtime.queue || (route.allocations && route.allocations !== scope)) {
+            throw Error('route already belongs to a different allocation owner');
+          }
+          route.allocations = scope;
+        },
         loadModelResources(modelInput = {}) {
           assertAttached(route);
           assertActive();
@@ -330,7 +338,8 @@ export async function createWebGpuInferenceSession(input = {}) {
           if (Object.hasOwn(modelInput, 'route')) {
             throw new Error('session route owns route; loadModelResources cannot override it');
           }
-          return loadWebGpuModelResources({ ...modelInput, route: route.handle });
+          return loadWebGpuModelResources({ ...modelInput, route: route.handle,
+            retainPartial: route.allocations?.retain ?? modelInput.retainPartial });
         },
         loadResidentModelResources(modelInput = {}) {
           assertAttached(route);
@@ -383,7 +392,7 @@ export async function createWebGpuInferenceSession(input = {}) {
                 manifest,
                 bundle: acquired.bundle,
                 route: route.handle,
-                retainPartial: modelInput.retainPartial,
+                retainPartial: route.allocations?.retain ?? modelInput.retainPartial,
                 signal,
                 subtle,
               });
@@ -423,7 +432,8 @@ export async function createWebGpuInferenceSession(input = {}) {
           if (Object.hasOwn(chunkInput, 'route')) {
             throw new Error('session route owns route; loadModelResourceChunksFromSources cannot override it');
           }
-          return loadWebGpuModelResourceChunksFromSources({ ...chunkInput, route: route.handle });
+          return loadWebGpuModelResourceChunksFromSources({ ...chunkInput, route: route.handle,
+            retainPartial: route.allocations?.retain ?? chunkInput.retainPartial });
         },
         enqueue(jobInput = {}) {
           assertAttached(route);
@@ -490,7 +500,10 @@ export async function createWebGpuInferenceSession(input = {}) {
   }
 
   function close() {
-    if (state.status === 'closed') return deepFreeze(snapshot());
+    if (state.status === 'closed') {
+      residency.invalidateAll({ reason: 'session-closed', disposeManaged: true });
+      return deepFreeze(snapshot());
+    }
     if (state.registeringRoutes.size > 0) {
       throw new Error('route registrations must settle before session close');
     }

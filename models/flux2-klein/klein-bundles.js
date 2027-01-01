@@ -7,17 +7,17 @@ function layout(bundle) {
 // The text encoder and transformer use the same packed bundles. A partially
 // populated layout is not resident, even if the first upload succeeded.
 export class KleinBundledModel {
-  constructor(device, manifest) {
+  constructor(device, manifest, allocations) {
     this.device = device;
     this.manifest = manifest;
     this.weights = {};
-    this.weightBuffers = createWebGpuBufferGroup(device);
+    this.weightBuffers = createWebGpuBufferGroup(device, allocations);
     this.weightsResident = false;
   }
 
   async loadBundles(fetchBundle, onProgress) {
     if (this.weightBuffers.size) {
-      await captureWebGpuQueuePrefix(this.device.queue);
+      await captureWebGpuQueuePrefix(this.weightBuffers.queue);
       this.unloadWeights();
     }
     for (const [name, bundle] of Object.entries(this.manifest.bundles)) {
@@ -25,11 +25,12 @@ export class KleinBundledModel {
       const buf = this.weightBuffers.createBuffer({
         size: Math.ceil(bytes.byteLength / 4) * 4, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
       });
-      this.device.queue.writeBuffer(buf, 0, bytes);
+      this.weightBuffers.queue.writeBuffer(buf, 0, bytes);
       this.weights[name] = { buf, tensors: layout(bundle) };
       onProgress?.(name, bytes.byteLength);
     }
     this.weightsResident = this.weightBuffers.size > 0;
+    this.weightBuffers.publish();
   }
 
   // Lean residency frees the weights but keeps compiled pipelines.

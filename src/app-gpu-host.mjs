@@ -83,7 +83,15 @@ export function createAppGpuHost({sharedGpu,host,kit,frameOwner,install=null,ses
         await foreground.dispose();
         // Do not create a session during cleanup. Keep a failed close reachable
         // for explicit retry; borrowed sessions never destroy the shared device.
-        if(session){await (await session).close();session=null;}
+        if(session){
+          const closed=await (await session).close();
+          const disposal=closed?.residency?.invalidation?.managedDisposal;
+          if(disposal?.failedCount){
+            const reason=disposal.failures.map(row=>row.message).join(', ');
+            throw Object.assign(Error('managed GPU disposal failed: '+reason),{gpuRouteHeld:true});
+          }
+          session=null;
+        }
         installedOn=null;
       })();
       try{await retirement;}catch(error){retirement=null;throw error;}

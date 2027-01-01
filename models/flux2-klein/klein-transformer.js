@@ -41,8 +41,8 @@ export function ropeTable(ids, theta = 2000, axes = [32, 32, 32, 32]) {
 }
 
 export class KleinTransformer extends KleinBundledModel {
-  constructor(device, manifest) {
-    super(device, manifest);
+  constructor(device, manifest, allocations) {
+    super(device, manifest, allocations);
     this.cfg = manifest.config;
     this.D = this.cfg.num_attention_heads * this.cfg.attention_head_dim;
     this.H = this.cfg.num_attention_heads;
