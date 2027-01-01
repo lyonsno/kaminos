@@ -73,6 +73,8 @@ Three warnings are measured from the checkout itself, in every run that includes
 
 The page loads and passes the unresolved-names check with any of these. The test's log also has notes, which are no warnings: names main already had without a reader, names that one family's module alone reads, and a module that takes the stage as a whole object, which hides what it reads. `node tools/page-state-writes.mjs --repo-root .` prints the same. The check reads source text, so it does not see an assignment made from another file through an accessor, or an import whose path is computed.
 
+To test a module that reads this state, give the stage what the module reads before calling it. When one set of objects serves the whole file, import `publishStage` and the setters and hand them over once. When each case builds its own, use `pageModules` from `tests/helpers/page-modules.mjs`: `pageModules({workingScene}).load('src/page/shared.mjs')` returns the exports of a copy of the module whose stage holds that `workingScene`, and what the module keeps for itself starts afresh in each copy. A name that was not given reads as `undefined`.
+
 **Page debt.** `tests/page-debt-contracts.mjs` writes three lines to its log in every run, each a count and what the branch adds to it:
 
 - test files that read `index.html` text, split into those that extract code from it and run it and those that assert on its text;
