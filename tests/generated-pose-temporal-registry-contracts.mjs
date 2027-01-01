@@ -3,10 +3,12 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import {
+  DEFAULT_GENERATED_POSE_TEMPORAL_REGISTRY_URL,
   buildGeneratedPoseTemporalHarness,
   generatedPoseTemporalClipById,
   normalizeGeneratedPoseTemporalRegistry,
 } from '../src/motion-core.js';
+import { loadGeneratedPoseTemporalRegistry } from '../src/page/motion-panel.mjs';
 
 const root = new URL('..', import.meta.url).pathname;
 const registryPath = join(root, 'fixtures/generated-pose-temporal/kimodo-matrix.v0.json');
@@ -49,7 +51,19 @@ assert.notEqual(harness.sourceRoute, bow.sourceRoute, 'harness must consume the 
 
 const index = readFileSync(indexPath, 'utf8');
 assert.match(index, /kaminos_generated_pose_temporal_clip/, 'browser route accepts a generated-pose temporal clip id');
-assert.match(index, /loadGeneratedPoseTemporalRegistry/, 'browser loads the temporal clip registry seam');
+// The loader is run from the Motion tab's module. fetch is stood in for by one that serves the registry fixture
+// and writes down what was asked for.
+const fetched = [];
+globalThis.fetch = async (url, options) => {
+  fetched.push([url, options]);
+  return url === 'missing.json' ? { ok: false, status: 404 } : { ok: true, status: 200, json: async () => JSON.parse(readFileSync(registryPath, 'utf8')) };
+};
+const loadedRegistry = normalizeGeneratedPoseTemporalRegistry(await loadGeneratedPoseTemporalRegistry());
+assert.deepEqual(loadedRegistry.clips.map(clip => clip.id), registry.clips.map(clip => clip.id), 'browser loads the temporal clip registry seam');
+assert.deepEqual(fetched, [[DEFAULT_GENERATED_POSE_TEMPORAL_REGISTRY_URL, { cache: 'no-store' }]], 'from the default registry address, uncached');
+await loadGeneratedPoseTemporalRegistry();
+assert.equal(fetched.length, 1, 'the same registry address is fetched once');
+await assert.rejects(loadGeneratedPoseTemporalRegistry('missing.json'), /Generated pose temporal registry fetch failed 404: missing\.json/, 'a registry that cannot be fetched is an error, not an empty registry');
 assert.match(index, /generatedPoseTemporalClipById/, 'browser selects temporal clip by source-preserving id');
 assert.match(index, /kimodo_cautious_sneak_temporal_v0/, 'browser exposes non-bow temporal clips for operator experimentation');
 assert.match(index, /horizontalDisplayScale/, 'browser route auto-scales high-travel temporal clips for smokeable framing');

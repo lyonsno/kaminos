@@ -3215,7 +3215,6 @@ import {
   DEFAULT_GENERATED_POSE_TEMPORAL_REGISTRY_URL,
   MOTION_ROUTE_IDENTITY,
   adaptMotionServerResultToGeneratedPoseTemporalClip,
-  applyMotionPhraseControls,
   buildMotionActorFixture,
   buildMotionDecisionComparison,
   buildMotionPhraseControlHarness,
@@ -3228,12 +3227,12 @@ import {
   interpolateGeneratedPoseTemporalSample,
   motionClipById,
   motionPhraseBodyScale,
-  normalizeMotionPhraseControls,
   sampleGeneratedPoseTemporalMotion,
   sampleMotionClip,
   sampleMotionPlan,
   sampleMotionTrack,
 } from './src/motion-core.js';
+import { updateMotionAgencyReadout, makeMotionDecisionVisual, MOTION_PHRASE_CONTROL_KEYS, motionPhraseControlsFromInputs, setMotionPhraseControlInputs, updateMotionPhraseControlLabels, currentMotionPhraseControlledPlan, makeGeneratedPoseOutputMapVisual, loadGeneratedPoseTemporalRegistry, createWorldSpaceBehaviorReadout, updateWorldSpaceBehaviorReadout, motionPanelSourceGhostModeFromInputs, motionPanelSourceGhostOpacityFromInputs, motionPanelSpeedFromInputs, createMotionSourceGhostVisual, updateMotionSourceGhostFrame, setMotionPanelTemporalStatus, wireMotionPanelSlider, motionPromptValueForPreview, motionPreviewNumberFromInputs, motionPanelExportSettingsFromInputs, applyMotionPanelExportReferenceOverride, restoreMotionPanelExportReferenceOverride, motionPanelSafeExportFilename, loadMotionPanelExportImage } from './src/page/motion-panel.mjs';
 import {
   buildSceneDocument,
   isReloadableSceneObjectRecord,
@@ -3733,7 +3732,6 @@ let motionTrackState = null;
 let motionOutputMapState = null;
 let motionTemporalState = null;
 let forgeHostState = null;
-let generatedPoseTemporalRegistryPromise = null;
 let worldChambersRegistry = createDefaultWorldChambersRegistry();
 let lermsPreviewRouteState = {
   benchId: 'terrain-preview',
@@ -8082,31 +8080,6 @@ function frameMotionAgencyCamera() {
   window._kaminosDirty?.();
 }
 
-function updateMotionAgencyReadout() {
-  const temporalDebug = window.kaminosGeneratedPoseTemporalDebugState?.();
-  const outputMapDebug = window.kaminosGeneratedPoseOutputMapDebugState?.();
-  const trackDebug = window.kaminosMotionTrackDebugState?.();
-  const phraseControlDebug = window.kaminosMotionPhraseControlDebugState?.();
-  const decisionDebug = window.kaminosMotionDecisionDebugState?.();
-  const debug = temporalDebug?.active
-    ? temporalDebug
-    : (outputMapDebug?.active
-    ? outputMapDebug
-    : (trackDebug?.active
-    ? trackDebug
-    : (phraseControlDebug?.active
-    ? phraseControlDebug
-    : (decisionDebug?.active ? decisionDebug : window.kaminosMotionAgencyDebugState?.()))));
-  const setText = (id, value) => {
-    const el = document.getElementById(id);
-    if (el) el.textContent = String(value);
-  };
-  setText('motion-actor-count', debug?.actorCount ?? 0);
-  setText('motion-fallback-count', debug?.fallbackCount ?? 0);
-  setText('motion-frame-count', debug?.frameCount ?? 0);
-  setText('motion-max-effort', Number(debug?.maxEffort ?? debug?.maxOutputValue ?? 0).toFixed(2));
-}
-
 function createMotionAgencyFixtureScene({ force = false } = {}) {
   if (motionAgencyState?.active && !force) return motionAgencyState;
   disposeMotionTemporalScene();
@@ -8191,43 +8164,6 @@ function createMotionAgencyFixtureScene({ force = false } = {}) {
   return motionAgencyState;
 }
 
-function makeMotionDecisionVisual({ id, label, color, origin, plan }) {
-  const baseColor = new THREE.Color(color);
-  const group = new THREE.Group();
-  group.name = id;
-  const bodyMaterial = new THREE.MeshStandardMaterial({
-    color: baseColor,
-    emissive: baseColor.clone().multiplyScalar(0.16),
-    roughness: 0.3,
-    metalness: 0.16,
-  });
-  const body = new THREE.Mesh(new THREE.SphereGeometry(0.18, 36, 18), bodyMaterial);
-  body.name = `${id}-body`;
-  const eye = new THREE.Mesh(
-    new THREE.SphereGeometry(0.04, 16, 8),
-    new THREE.MeshBasicMaterial({ color: 0xffffff })
-  );
-  eye.name = `${id}-attention-dot`;
-  const target = new THREE.Mesh(
-    new THREE.IcosahedronGeometry(0.08, 1),
-    new THREE.MeshBasicMaterial({ color: 0xf0d28a, transparent: true, opacity: 0.85 })
-  );
-  target.name = `${id}-target`;
-  target.position.set(origin[0], origin[1] + 0.18, origin[2] + 1.24);
-  const trailMaterial = new THREE.MeshBasicMaterial({ color: baseColor, transparent: true, opacity: 0.28 });
-  const trail = [];
-  for (let i = 0; i < 8; i++) {
-    const dot = new THREE.Mesh(new THREE.SphereGeometry(0.024, 10, 6), trailMaterial.clone());
-    dot.name = `${id}-trail-${i}`;
-    dot.visible = false;
-    trail.push(dot);
-    group.add(dot);
-  }
-  group.add(body);
-  group.add(eye);
-  return { id, label, color, origin, plan, group, body, eye, target, trail, baseColor };
-}
-
 function createMotionDecisionComparisonScene({ force = false } = {}) {
   if (motionDecisionState?.active && !force) return motionDecisionState;
   disposeMotionTemporalScene();
@@ -8296,36 +8232,6 @@ function createMotionDecisionComparisonScene({ force = false } = {}) {
   return motionDecisionState;
 }
 
-const MOTION_PHRASE_CONTROL_KEYS = ['mass', 'commitment', 'anticipation', 'hold', 'effort', 'overshoot', 'recovery', 'tempo'];
-
-function motionPhraseControlsFromInputs(source = 'ui') {
-  const controls = { source };
-  for (const key of MOTION_PHRASE_CONTROL_KEYS) {
-    const input = document.getElementById(`motion-control-${key}`);
-    controls[key] = Number(input?.value ?? DEFAULT_MOTION_PHRASE_CONTROLS[key]);
-  }
-  return normalizeMotionPhraseControls(controls);
-}
-
-function setMotionPhraseControlInputs(controls) {
-  const effective = normalizeMotionPhraseControls(controls);
-  for (const key of MOTION_PHRASE_CONTROL_KEYS) {
-    const input = document.getElementById(`motion-control-${key}`);
-    const val = document.getElementById(`motion-control-${key}-val`);
-    if (input) input.value = String(effective[key]);
-    if (val) val.textContent = Number(effective[key]).toFixed(2);
-  }
-  return effective;
-}
-
-function updateMotionPhraseControlLabels() {
-  for (const key of MOTION_PHRASE_CONTROL_KEYS) {
-    const input = document.getElementById(`motion-control-${key}`);
-    const val = document.getElementById(`motion-control-${key}-val`);
-    if (input && val) val.textContent = Number(input.value).toFixed(2);
-  }
-}
-
 function renderMotionPhraseControlPresets() {
   const host = document.getElementById('motion-control-presets');
   if (!host) return;
@@ -8341,10 +8247,6 @@ function renderMotionPhraseControlPresets() {
     });
     host.appendChild(button);
   }
-}
-
-function currentMotionPhraseControlledPlan(controls = motionPhraseControlsFromInputs()) {
-  return applyMotionPhraseControls(DEFAULT_DECISION_MOTION_PLAN, controls);
 }
 
 function refreshMotionPhraseControlledPlan(controls = motionPhraseControlsFromInputs()) {
@@ -8567,87 +8469,6 @@ function createGeneratedMotionTrackHarnessScene({ force = false } = {}) {
   return motionTrackState;
 }
 
-function makeGeneratedPoseOutputMapVisual(harness) {
-  const root = new THREE.Group();
-  root.name = 'generated-pose-output-map-visual-root';
-
-  const floor = new THREE.Mesh(
-    new THREE.CircleGeometry(1.8, 96),
-    new THREE.MeshBasicMaterial({ color: 0x11161c, transparent: true, opacity: 0.42, side: THREE.DoubleSide })
-  );
-  floor.name = 'generated-pose-output-map-floor';
-  floor.rotation.x = -Math.PI / 2;
-  root.add(floor);
-
-  const bodyMaterial = new THREE.MeshStandardMaterial({
-    color: 0xf0b184,
-    emissive: 0x361409,
-    roughness: 0.31,
-    metalness: 0.1,
-  });
-  const body = new THREE.Mesh(new THREE.SphereGeometry(0.24, 48, 24), bodyMaterial);
-  body.name = 'generated-pose-output-map-body';
-
-  const eye = new THREE.Mesh(
-    new THREE.SphereGeometry(0.045, 18, 10),
-    new THREE.MeshBasicMaterial({ color: 0xffffff })
-  );
-  eye.name = 'generated-pose-output-map-face-cue';
-
-  const aura = new THREE.Mesh(
-    new THREE.SphereGeometry(0.58, 40, 20),
-    new THREE.MeshBasicMaterial({ color: 0xf4cf92, transparent: true, opacity: 0.16, wireframe: true })
-  );
-  aura.name = 'generated-pose-output-map-aura';
-
-  const footfall = new THREE.Mesh(
-    new THREE.TorusGeometry(0.22, 0.008, 8, 72),
-    new THREE.MeshBasicMaterial({ color: 0x9fe6bd, transparent: true, opacity: 0.48 })
-  );
-  footfall.name = 'generated-pose-output-map-footfall';
-  footfall.rotation.x = -Math.PI / 2;
-  footfall.position.y = -0.19;
-
-  const target = new THREE.Mesh(
-    new THREE.IcosahedronGeometry(0.08, 1),
-    new THREE.MeshBasicMaterial({ color: 0xf0d28a, transparent: true, opacity: 0.9 })
-  );
-  target.name = 'generated-pose-output-map-attention-target';
-
-  const trail = [];
-  for (let i = 0; i < 10; i++) {
-    const dot = new THREE.Mesh(
-      new THREE.SphereGeometry(0.025, 12, 8),
-      new THREE.MeshBasicMaterial({ color: 0xff7a66, transparent: true, opacity: 0.18 })
-    );
-    dot.name = `generated-pose-output-map-trail-${i}`;
-    trail.push(dot);
-    root.add(dot);
-  }
-
-  const group = new THREE.Group();
-  group.name = 'generated-pose-output-map-orb';
-  group.add(aura);
-  group.add(body);
-  group.add(eye);
-  group.add(footfall);
-  root.add(group);
-  root.add(target);
-
-  return {
-    root,
-    group,
-    body,
-    eye,
-    aura,
-    footfall,
-    target,
-    trail,
-    baseColor: new THREE.Color(0xf0b184),
-    harness,
-  };
-}
-
 function createGeneratedPoseOutputMapScene({ force = false } = {}) {
   if (motionOutputMapState?.active && !force) return motionOutputMapState;
   disposeMotionTemporalScene();
@@ -8689,454 +8510,6 @@ function createGeneratedPoseOutputMapScene({ force = false } = {}) {
   frameMotionAgencyCamera();
   setInfo('Generated pose output map harness spawned');
   return motionOutputMapState;
-}
-
-async function loadGeneratedPoseTemporalRegistry(url = DEFAULT_GENERATED_POSE_TEMPORAL_REGISTRY_URL) {
-  const registryUrl = String(url || DEFAULT_GENERATED_POSE_TEMPORAL_REGISTRY_URL);
-  if (!generatedPoseTemporalRegistryPromise || generatedPoseTemporalRegistryPromise.url !== registryUrl) {
-    const promise = fetch(registryUrl, { cache: 'no-store' }).then(async response => {
-      if (!response.ok) throw new Error(`Generated pose temporal registry fetch failed ${response.status}: ${registryUrl}`);
-      return response.json();
-    });
-    promise.url = registryUrl;
-    generatedPoseTemporalRegistryPromise = promise;
-  }
-  return generatedPoseTemporalRegistryPromise;
-}
-
-function createWorldSpaceBehaviorReadout({ color = '#f0d28a' } = {}) {
-  const group = new THREE.Group();
-  group.name = 'generated-pose-temporal-behavior-readout';
-  group.userData.kaminosBehaviorReadout = {
-    style: 'partial-ground-ring',
-    orientation: 'floor-facing-world-space',
-  };
-
-  const ring = new THREE.Mesh(
-    new THREE.TorusGeometry(0.46, 0.012, 8, 96, Math.PI * 1.55),
-    new THREE.MeshBasicMaterial({ color: 0xf0d28a, transparent: true, opacity: 0.68, depthWrite: false })
-  );
-  ring.name = 'generated-pose-temporal-behavior-ground-ring';
-  ring.rotation.set(Math.PI / 2, 0, -Math.PI * 0.78);
-  ring.renderOrder = 8;
-  group.add(ring);
-
-  const canvas = document.createElement('canvas');
-  canvas.width = 512;
-  canvas.height = 128;
-  const context = canvas.getContext('2d');
-  const texture = new THREE.CanvasTexture(canvas);
-  texture.colorSpace = THREE.SRGBColorSpace;
-  texture.generateMipmaps = false;
-  texture.minFilter = THREE.LinearFilter;
-  texture.magFilter = THREE.LinearFilter;
-  const label = new THREE.Mesh(
-    new THREE.PlaneGeometry(1.14, 0.285, 1, 1),
-    new THREE.MeshBasicMaterial({ map: texture, transparent: true, opacity: 0.92, depthWrite: false, side: THREE.DoubleSide })
-  );
-  label.name = 'generated-pose-temporal-behavior-ground-label';
-  label.position.set(0, 0.006, 0.61);
-  label.rotation.x = -Math.PI / 2;
-  label.renderOrder = 9;
-  group.add(label);
-
-  return {
-    group,
-    ring,
-    label,
-    canvas,
-    context,
-    texture,
-    color,
-    style: 'partial-ground-ring',
-    orientation: 'floor-facing-world-space',
-    lastText: null,
-    debug: null,
-  };
-}
-
-function updateBehaviorReadoutTexture(readout, text, phase) {
-  const label = String(text || 'observing').replace(/-/g, ' ').toUpperCase();
-  const sublabel = String(phase || '').replace(/-/g, ' ').toUpperCase();
-  const nextText = `${label}|${sublabel}`;
-  if (readout.lastText === nextText) return;
-  const ctx = readout.context;
-  ctx.clearRect(0, 0, readout.canvas.width, readout.canvas.height);
-  ctx.fillStyle = 'rgba(0, 0, 0, 0.34)';
-  ctx.fillRect(18, 20, 476, 88);
-  ctx.strokeStyle = 'rgba(240, 210, 138, 0.54)';
-  ctx.lineWidth = 4;
-  ctx.strokeRect(20, 22, 472, 84);
-  ctx.font = '700 34px ui-monospace, SFMono-Regular, Menlo, monospace';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillStyle = 'rgba(255, 239, 196, 0.96)';
-  ctx.fillText(label, 256, 54);
-  ctx.font = '600 18px ui-monospace, SFMono-Regular, Menlo, monospace';
-  ctx.fillStyle = 'rgba(240, 210, 138, 0.82)';
-  ctx.fillText(sublabel, 256, 84);
-  readout.texture.needsUpdate = true;
-  readout.lastText = nextText;
-}
-
-function updateWorldSpaceBehaviorReadout(readout, behaviorState, rootPosition, displayedFacing, effort = 0) {
-  if (!readout || !behaviorState || !rootPosition) return null;
-  const stateLabel = behaviorState.state || 'observing';
-  updateBehaviorReadoutTexture(readout, stateLabel, behaviorState.phase);
-  readout.group.visible = true;
-  readout.group.position.set(rootPosition.x, 0.012, rootPosition.z);
-  const yaw = Math.atan2(displayedFacing?.x || 0, displayedFacing?.z || 1);
-  readout.group.rotation.set(0, yaw, 0);
-  const pulse = 1 + Math.max(0, Math.min(1, Number(effort) || 0)) * 0.08;
-  readout.ring.scale.setScalar(pulse);
-  readout.ring.material.opacity = 0.48 + Math.max(0, Math.min(1, Number(effort) || 0)) * 0.28;
-  readout.label.material.opacity = 0.82 + Math.max(0, Math.min(1, Number(effort) || 0)) * 0.12;
-  readout.debug = {
-    schema: 'kaminos.generated-motion-world-readout.v0',
-    visible: true,
-    style: readout.style,
-    orientation: readout.orientation,
-    label: stateLabel,
-    phase: behaviorState.phase || null,
-    text: String(stateLabel).replace(/-/g, ' '),
-    worldPosition: readout.group.position.toArray().map(value => Number(value.toFixed(5))),
-    yaw: Number(yaw.toFixed(5)),
-    ringObjectName: readout.ring.name,
-    labelObjectName: readout.label.name,
-  };
-  return readout.debug;
-}
-
-function motionPanelSourceGhostModeFromInputs() {
-  const mode = String(document.getElementById('motion-panel-source-ghost-mode')?.value || 'sidecar');
-  return mode === 'overlay' || mode === 'hidden' ? mode : 'sidecar';
-}
-
-function motionPanelSourceGhostOpacityFromInputs() {
-  const opacity = Number(document.getElementById('motion-panel-source-opacity')?.value || 0.38);
-  return Math.max(0.02, Math.min(0.95, Number.isFinite(opacity) ? opacity : 0.38));
-}
-
-function motionPanelSpeedFromInputs() {
-  const speed = Number(document.getElementById('motion-panel-speed')?.value || 1);
-  return Math.max(0.05, Math.min(5, Number.isFinite(speed) ? speed : 1));
-}
-
-function motionServerSourceRoot(result) {
-  const root = result?.root_positions?.[0] || result?.joints?.[0]?.[0] || [0, 0, 0];
-  return [Number(root[0]) || 0, Number(root[1]) || 0, Number(root[2]) || 0];
-}
-
-function motionServerJointBounds(result) {
-  const joints = Array.isArray(result?.joints) ? result.joints : [];
-  const bounds = {
-    min: [Infinity, Infinity, Infinity],
-    max: [-Infinity, -Infinity, -Infinity],
-  };
-  for (const frame of joints) {
-    if (!Array.isArray(frame)) continue;
-    for (const joint of frame) {
-      if (!Array.isArray(joint)) continue;
-      for (let axis = 0; axis < 3; axis++) {
-        const value = Number(joint[axis]);
-        if (!Number.isFinite(value)) continue;
-        bounds.min[axis] = Math.min(bounds.min[axis], value);
-        bounds.max[axis] = Math.max(bounds.max[axis], value);
-      }
-    }
-  }
-  if (!Number.isFinite(bounds.min[1])) return { min: [0, 0, 0], max: [1, 1, 1] };
-  return bounds;
-}
-
-function inferMotionSourceGhostAxes(result, bounds = motionServerJointBounds(result)) {
-  const axisNames = ['x', 'y', 'z'];
-  const frame = Array.isArray(result?.joints?.[0]) ? result.joints[0] : [];
-  const head = frame[6] || null;
-  const leftFoot = frame[69] || null;
-  const rightFoot = frame[74] || null;
-  const avgFoot = leftFoot && rightFoot
-    ? [
-      ((Number(leftFoot[0]) || 0) + (Number(rightFoot[0]) || 0)) * 0.5,
-      ((Number(leftFoot[1]) || 0) + (Number(rightFoot[1]) || 0)) * 0.5,
-      ((Number(leftFoot[2]) || 0) + (Number(rightFoot[2]) || 0)) * 0.5,
-    ]
-    : null;
-  const spans = axisNames.map((_, axis) => Math.max(0, (Number(bounds.max[axis]) || 0) - (Number(bounds.min[axis]) || 0)));
-  const landmarkScores = axisNames.map((_, axis) => {
-    if (!head || !avgFoot) return spans[axis];
-    return Math.abs((Number(head[axis]) || 0) - avgFoot[axis]) + spans[axis] * 0.04;
-  });
-  const upAxis = landmarkScores
-    .map((score, axis) => ({ score, axis }))
-    .sort((a, b) => b.score - a.score)[0]?.axis ?? 1;
-  const remainingAxes = [0, 1, 2]
-    .filter(axis => axis !== upAxis)
-    .sort((a, b) => spans[b] - spans[a]);
-  const rightAxis = remainingAxes[0] ?? (upAxis === 0 ? 1 : 0);
-  const depthAxis = remainingAxes[1] ?? [0, 1, 2].find(axis => axis !== upAxis && axis !== rightAxis) ?? 2;
-  return {
-    schema: 'kaminos.motion-source-ghost-display-basis.v0',
-    upAxis,
-    rightAxis,
-    depthAxis,
-    upAxisName: axisNames[upAxis],
-    rightAxisName: axisNames[rightAxis],
-    depthAxisName: axisNames[depthAxis],
-    spans: spans.map(value => Number(value.toFixed(5))),
-    landmarkScores: landmarkScores.map(value => Number(value.toFixed(5))),
-    sourceConvention: upAxis === 2 ? 'z-up-inferred' : (upAxis === 1 ? 'y-up-inferred' : 'x-up-inferred'),
-    displayMapping: {
-      x: axisNames[rightAxis],
-      y: axisNames[upAxis],
-      z: axisNames[depthAxis],
-    },
-  };
-}
-
-function motionServerSourceBones(result) {
-  const jointCount = Math.max(0, Number(result?.num_joints) || result?.joints?.[0]?.length || 0);
-  const parents = Array.isArray(result?.parents) ? result.parents : [];
-  const bones = [];
-  const addBone = (parent, child) => {
-    if (parent >= 0 && child >= 0 && parent < jointCount && child < jointCount && parent !== child) bones.push([parent, child]);
-  };
-  for (let child = 0; child < jointCount; child++) {
-    const parent = Number(parents[child]);
-    if (Number.isInteger(parent)) addBone(parent, child);
-  }
-  if (!bones.length) {
-    for (let child = 1; child < jointCount; child++) addBone(child - 1, child);
-  }
-  const landmarkBones = [
-    [0, 3],
-    [3, 6],
-    [3, 14],
-    [3, 42],
-    [0, 69],
-    [0, 74],
-  ];
-  for (const [parent, child] of landmarkBones) {
-    if (!bones.some(([a, b]) => a === parent && b === child)) addBone(parent, child);
-  }
-  return bones;
-}
-
-function motionSourceGhostReadableBones(result) {
-  const jointCount = Math.max(0, Number(result?.num_joints) || result?.joints?.[0]?.length || 0);
-  const readable = [
-    [0, 1], [1, 2], [2, 3], [3, 4], [4, 5], [5, 6],
-    [3, 11], [11, 12], [12, 13], [13, 14],
-    [3, 39], [39, 40], [40, 41], [41, 42],
-    [0, 67], [67, 68], [68, 69], [69, 70],
-    [0, 72], [72, 73], [73, 74], [74, 75],
-  ];
-  const filtered = readable.filter(([parent, child]) => parent < jointCount && child < jointCount);
-  return filtered.length >= 12 ? filtered : motionServerSourceBones(result);
-}
-
-function targetSourceGhostHeight(displayBasis, bounds) {
-  const upSpan = Math.max(
-    0.25,
-    (Number(bounds.max[displayBasis.upAxis]) || 0) - (Number(bounds.min[displayBasis.upAxis]) || 0),
-  );
-  const targetHeight = 0.92;
-  return Math.max(0.28, Math.min(0.72, targetHeight / upSpan));
-}
-
-function sampleMotionServerJointFrame(result, sourceFrame = 0) {
-  const joints = Array.isArray(result?.joints) ? result.joints : [];
-  if (!joints.length) return [];
-  const clampedFrame = Math.max(0, Math.min(joints.length - 1, Number(sourceFrame) || 0));
-  const from = Math.floor(clampedFrame);
-  const to = Math.min(joints.length - 1, Math.ceil(clampedFrame));
-  const mix = clampedFrame - from;
-  if (from === to || mix <= 0) return joints[from] || [];
-  const a = joints[from] || [];
-  const b = joints[to] || a;
-  const count = Math.min(a.length, b.length);
-  return Array.from({ length: count }, (_, index) => {
-    const aj = a[index] || [0, 0, 0];
-    const bj = b[index] || aj;
-    return [
-      (Number(aj[0]) || 0) + ((Number(bj[0]) || 0) - (Number(aj[0]) || 0)) * mix,
-      (Number(aj[1]) || 0) + ((Number(bj[1]) || 0) - (Number(aj[1]) || 0)) * mix,
-      (Number(aj[2]) || 0) + ((Number(bj[2]) || 0) - (Number(aj[2]) || 0)) * mix,
-    ];
-  });
-}
-
-function transformSourceGhostJoint(joint, sourceGhost, mode, rootPosition = null) {
-  const sourceRoot = sourceGhost.sourceRoot;
-  const basis = sourceGhost.displayBasis;
-  const scale = mode === 'overlay' ? sourceGhost.overlayScale : sourceGhost.sidecarScale;
-  const base = mode === 'overlay'
-    ? [
-      Number(rootPosition?.x || 0),
-      Math.max(0.04, Number(rootPosition?.y || 0) - 0.18),
-      Number(rootPosition?.z || 0),
-    ]
-    : sourceGhost.sidecarOffset;
-  return [
-    base[0] + ((Number(joint?.[basis.rightAxis]) || 0) - sourceRoot[basis.rightAxis]) * scale,
-    base[1] + ((Number(joint?.[basis.upAxis]) || 0) - sourceGhost.bounds.min[basis.upAxis]) * scale,
-    base[2] + ((Number(joint?.[basis.depthAxis]) || 0) - sourceRoot[basis.depthAxis]) * scale,
-  ];
-}
-
-function createMotionSourceGhostVisual(result, options = {}) {
-  const joints = Array.isArray(result?.joints) ? result.joints : [];
-  const jointCount = Math.max(0, Number(result?.num_joints) || joints[0]?.length || 0);
-  const rawBones = motionServerSourceBones(result);
-  const bones = motionSourceGhostReadableBones(result);
-  const group = new THREE.Group();
-  group.name = 'motion-source-ghost-root';
-  group.userData.kaminosMotionSourceGhost = {
-    schema: 'kaminos.motion-source-ghost.v0',
-    sourceFormat: 'motion-server-soma77-json',
-  };
-
-  const lineGeometry = new THREE.BufferGeometry();
-  lineGeometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(Math.max(1, bones.length * 2 * 3)), 3));
-  const lineMaterial = new THREE.LineBasicMaterial({
-    color: 0xf0d28a,
-    transparent: true,
-    opacity: motionPanelSourceGhostOpacityFromInputs(),
-    depthWrite: false,
-  });
-  const lines = new THREE.LineSegments(lineGeometry, lineMaterial);
-  lines.name = 'motion-source-ghost-soma77-bones';
-  lines.renderOrder = 12;
-  group.add(lines);
-
-  const pointGeometry = new THREE.BufferGeometry();
-  pointGeometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(Math.max(1, jointCount * 3)), 3));
-  const pointMaterial = new THREE.PointsMaterial({
-    color: 0xffffff,
-    size: 0.052,
-    transparent: true,
-    opacity: Math.min(0.72, motionPanelSourceGhostOpacityFromInputs() * 1.2),
-    depthWrite: false,
-  });
-  const points = new THREE.Points(pointGeometry, pointMaterial);
-  points.name = 'motion-source-ghost-soma77-joints';
-  points.renderOrder = 13;
-  group.add(points);
-
-  const bounds = motionServerJointBounds(result);
-  const displayBasis = inferMotionSourceGhostAxes(result, bounds);
-  const sourceRoot = motionServerSourceRoot(result);
-  const sidecarScale = targetSourceGhostHeight(displayBasis, bounds);
-  const sourceGhost = {
-    schema: 'kaminos.motion-source-ghost.v0',
-    group,
-    lines,
-    points,
-    result,
-    bones,
-    rawBoneCount: rawBones.length,
-    jointCount,
-    bounds,
-    displayBasis,
-    sourceRoot,
-    sidecarScale,
-    overlayScale: sidecarScale * 0.48,
-    sidecarOffset: [-1.18, 0.015, 0.05],
-    mode: options.mode || motionPanelSourceGhostModeFromInputs(),
-    opacity: options.opacity ?? motionPanelSourceGhostOpacityFromInputs(),
-    lastDebug: null,
-  };
-  updateMotionSourceGhostFrame(sourceGhost, result, 0, { mode: sourceGhost.mode, opacity: sourceGhost.opacity });
-  return sourceGhost;
-}
-
-function updateMotionSourceGhostFrame(sourceGhost, result, sourceFrame = 0, options = {}) {
-  const mode = options.mode || sourceGhost?.mode || 'sidecar';
-  const opacity = Math.max(0.02, Math.min(0.95, Number(options.opacity ?? sourceGhost?.opacity ?? 0.38)));
-  if (!sourceGhost || !result || mode === 'hidden') {
-    if (sourceGhost?.group) sourceGhost.group.visible = false;
-    const hiddenDebug = {
-      schema: 'kaminos.motion-source-ghost.v0',
-      available: !!sourceGhost,
-      visible: false,
-      mode,
-      opacity,
-      sourceFrame: Number((Number(sourceFrame) || 0).toFixed(5)),
-      sourceFrameSharedWithOrb: false,
-    };
-    if (sourceGhost) sourceGhost.lastDebug = hiddenDebug;
-    return hiddenDebug;
-  }
-  const frame = sampleMotionServerJointFrame(result, sourceFrame);
-  const jointCount = Math.min(sourceGhost.jointCount, frame.length);
-  const rootPosition = options.rootPosition || null;
-  sourceGhost.mode = mode;
-  sourceGhost.opacity = opacity;
-  sourceGhost.group.visible = jointCount > 0;
-  sourceGhost.lines.material.opacity = opacity;
-  sourceGhost.points.material.opacity = Math.min(0.72, opacity * 1.2);
-  const displayMin = [Infinity, Infinity, Infinity];
-  const displayMax = [-Infinity, -Infinity, -Infinity];
-  const noteDisplayPoint = point => {
-    for (let axis = 0; axis < 3; axis++) {
-      displayMin[axis] = Math.min(displayMin[axis], point[axis]);
-      displayMax[axis] = Math.max(displayMax[axis], point[axis]);
-    }
-  };
-  const linePositions = sourceGhost.lines.geometry.getAttribute('position');
-  for (let boneIndex = 0; boneIndex < sourceGhost.bones.length; boneIndex++) {
-    const [parent, child] = sourceGhost.bones[boneIndex];
-    const a = transformSourceGhostJoint(frame[parent], sourceGhost, mode, rootPosition);
-    const b = transformSourceGhostJoint(frame[child], sourceGhost, mode, rootPosition);
-    linePositions.setXYZ(boneIndex * 2, a[0], a[1], a[2]);
-    linePositions.setXYZ(boneIndex * 2 + 1, b[0], b[1], b[2]);
-  }
-  linePositions.needsUpdate = true;
-  sourceGhost.lines.geometry.computeBoundingSphere();
-  const pointPositions = sourceGhost.points.geometry.getAttribute('position');
-  for (let i = 0; i < jointCount; i++) {
-    const p = transformSourceGhostJoint(frame[i], sourceGhost, mode, rootPosition);
-    noteDisplayPoint(p);
-    pointPositions.setXYZ(i, p[0], p[1], p[2]);
-  }
-  pointPositions.needsUpdate = true;
-  sourceGhost.points.geometry.computeBoundingSphere();
-  const orbSourceFrame = Number(options.orbSourceFrame);
-  const frameNumber = Number(sourceFrame) || 0;
-  const sourceFrameSharedWithOrb = Number.isFinite(orbSourceFrame) && Math.abs(frameNumber - orbSourceFrame) < 0.0001;
-  const debug = {
-    schema: 'kaminos.motion-source-ghost.v0',
-    available: true,
-    visible: sourceGhost.group.visible,
-    mode,
-    opacity: Number(opacity.toFixed(5)),
-    sourceFormat: 'motion-server-soma77-json',
-    skeletonType: result.skeleton_type || null,
-    upAxis: sourceGhost.displayBasis.upAxis,
-    rightAxis: sourceGhost.displayBasis.rightAxis,
-    depthAxis: sourceGhost.displayBasis.depthAxis,
-    displayBasis: sourceGhost.displayBasis,
-    sourceFrame: Number(frameNumber.toFixed(5)),
-    orbSourceFrame: Number.isFinite(orbSourceFrame) ? Number(orbSourceFrame.toFixed(5)) : null,
-    sourceFrameSharedWithOrb,
-    sourceTime: Number((frameNumber / Math.max(1, Number(result.fps) || 30)).toFixed(5)),
-    jointCount,
-    boneCount: sourceGhost.bones.length,
-    rawBoneCount: sourceGhost.rawBoneCount,
-    renderedBoneCount: sourceGhost.bones.length,
-    rootObjectName: sourceGhost.group.name,
-    lineObjectName: sourceGhost.lines.name,
-    pointsObjectName: sourceGhost.points.name,
-    sidecarScale: Number(sourceGhost.sidecarScale.toFixed(5)),
-    overlayScale: Number(sourceGhost.overlayScale.toFixed(5)),
-    displayBounds: {
-      min: displayMin.map(value => Number((Number.isFinite(value) ? value : 0).toFixed(5))),
-      max: displayMax.map(value => Number((Number.isFinite(value) ? value : 0).toFixed(5))),
-      span: displayMax.map((value, axis) => Number(((Number.isFinite(value) ? value : 0) - (Number.isFinite(displayMin[axis]) ? displayMin[axis] : 0)).toFixed(5))),
-    },
-  };
-  sourceGhost.lastDebug = debug;
-  return debug;
 }
 
 async function createGeneratedPoseTemporalScene({ force = false, clipId = null, registryUrl = null, generatedInput = null, sourceResult = null } = {}) {
@@ -9662,47 +9035,6 @@ function updateMotionTrackFrame(nowSeconds = performance.now() / 1000) {
   return true;
 }
 
-function setMotionPanelTemporalStatus(message, color = '#777') {
-  const status = document.getElementById('motion-panel-temporal-status');
-  if (!status) return;
-  status.textContent = message;
-  status.style.color = color;
-  const legacyStatus = document.getElementById('motion-status');
-  if (legacyStatus && legacyStatus !== status) {
-    legacyStatus.textContent = message;
-    legacyStatus.style.color = color;
-  }
-}
-
-function wireMotionPanelSlider(id, suffix = '') {
-  const input = document.getElementById(id);
-  const label = document.getElementById(`${id}-val`);
-  if (!input || !label) return;
-  const update = () => {
-    if (typeof suffix === 'function') label.textContent = suffix(Number(input.value));
-    else label.textContent = `${input.value}${suffix}`;
-  };
-  input.addEventListener('input', update);
-  update();
-}
-
-function motionPromptValueForPreview() {
-  return String(
-    document.getElementById('motion-panel-prompt')?.value
-    || document.getElementById('motion-prompt')?.value
-    || ''
-  ).trim();
-}
-
-function motionPreviewNumberFromInputs(panelId, legacyId, fallback) {
-  const value = Number(
-    document.getElementById(panelId)?.value
-    ?? document.getElementById(legacyId)?.value
-    ?? fallback
-  );
-  return Number.isFinite(value) ? value : fallback;
-}
-
 window.kaminosPreviewMotionServerResult = async function(result, options = {}) {
   const clip = adaptMotionServerResultToGeneratedPoseTemporalClip(result, {
     id: options.id,
@@ -9774,54 +9106,6 @@ async function generateMotionPanelTemporalPreview() {
 }
 window.generateMotion = generateMotionPanelTemporalPreview;
 
-function motionPanelExportSettingsFromInputs() {
-  const tileWidth = Math.max(160, Math.min(1440, Number(document.getElementById('motion-panel-export-resolution')?.value) || 560));
-  const frames = Math.max(1, Number(document.getElementById('motion-panel-export-frames')?.value) || 12);
-  const columns = Math.max(1, Number(document.getElementById('motion-panel-export-columns')?.value) || 4);
-  const intervalMs = Math.max(60, Math.min(1200, Math.round(1000 / 6)));
-  return {
-    schema: 'kaminos.motion-panel-current-view-export-settings.v0',
-    tileWidth,
-    frames,
-    columns,
-    intervalMs,
-  };
-}
-
-function motionPanelExportReferenceModeFromInputs() {
-  const mode = String(document.getElementById('motion-panel-export-reference')?.value || 'current');
-  return mode === 'hidden' || mode === 'overlay' || mode === 'sidecar' ? mode : 'current';
-}
-
-function setMotionPanelSourceGhostModeValue(mode) {
-  const select = document.getElementById('motion-panel-source-ghost-mode');
-  if (!select) return null;
-  select.value = mode === 'overlay' || mode === 'hidden' ? mode : 'sidecar';
-  select.dispatchEvent(new Event('input', { bubbles: true }));
-  select.dispatchEvent(new Event('change', { bubbles: true }));
-  return select.value;
-}
-
-function applyMotionPanelExportReferenceOverride() {
-  const requestedMode = motionPanelExportReferenceModeFromInputs();
-  const previousMode = motionPanelSourceGhostModeFromInputs();
-  const effectiveMode = requestedMode === 'current'
-    ? previousMode
-    : setMotionPanelSourceGhostModeValue(requestedMode);
-  return {
-    schema: 'kaminos.motion-panel-export-reference-override.v0',
-    requestedMode,
-    previousMode,
-    effectiveMode: effectiveMode || previousMode,
-    applied: requestedMode !== 'current' && !!effectiveMode,
-  };
-}
-
-function restoreMotionPanelExportReferenceOverride(referenceRestore) {
-  if (!referenceRestore?.applied) return motionPanelSourceGhostModeFromInputs();
-  return setMotionPanelSourceGhostModeValue(referenceRestore.previousMode) || motionPanelSourceGhostModeFromInputs();
-}
-
 function motionPanelCurrentViewCameraEvidence() {
   camera?.updateMatrixWorld?.();
   return {
@@ -9833,15 +9117,6 @@ function motionPanelCurrentViewCameraEvidence() {
   };
 }
 window.motionPanelCurrentViewCameraEvidence = motionPanelCurrentViewCameraEvidence;
-
-function motionPanelSafeExportFilename(prompt = '') {
-  const slug = String(prompt || 'motion')
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-|-$/g, '')
-    .slice(0, 48) || 'motion';
-  return `kaminos-motion-current-view-${slug}.png`;
-}
 
 async function captureMotionPanelRendererFrame(label, index) {
   if (!renderer?.domElement || !camera || !scene) throw new Error('Renderer/camera scene unavailable');
@@ -9862,15 +9137,6 @@ async function captureMotionPanelRendererFrame(label, index) {
     behaviorPhase: motionTemporalState?.lastBehaviorState?.phase || null,
     sourceFrame: motionTemporalState?.lastActors?.[0]?.sourceFrame ?? null,
   };
-}
-
-function loadMotionPanelExportImage(dataUrl) {
-  return new Promise((resolve, reject) => {
-    const image = new Image();
-    image.onload = () => resolve(image);
-    image.onerror = () => reject(new Error('Failed to load captured current-view frame'));
-    image.src = dataUrl;
-  });
 }
 
 async function exportMotionPanelCurrentViewFilmstrip() {

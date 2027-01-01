@@ -3,6 +3,8 @@ import { readFileSync } from 'node:fs';
 
 const index = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
 
+import * as motionPanel from '../src/page/motion-panel.mjs';
+
 assert.match(index, /id="motion-panel-export-view"/, 'motion panel exposes a current-view export button');
 assert.match(index, /id="motion-panel-export-resolution"/, 'motion panel exposes an export resolution selector');
 assert.match(index, /id="motion-panel-export-frames"/, 'motion panel exposes an export frame-count selector');
@@ -12,10 +14,37 @@ assert.match(index, /<option value="current" selected>Current<\/option>/, 'expor
 assert.match(index, /<option value="hidden">Hidden<\/option>/, 'export reference selector can hide the source skeleton during export');
 assert.match(index, /<option value="overlay">Overlay<\/option>/, 'export reference selector can force overlay source skeleton during export');
 assert.match(index, /<option value="sidecar">Sidecar<\/option>/, 'export reference selector can force sidecar source skeleton during export');
-assert.match(index, /function motionPanelExportSettingsFromInputs/, 'motion panel reads export controls through a stable settings helper');
-assert.match(index, /function motionPanelExportReferenceModeFromInputs/, 'motion panel reads export reference mode through a stable helper');
-assert.match(index, /function applyMotionPanelExportReferenceOverride/, 'motion panel has an export-only reference override helper');
-assert.match(index, /function restoreMotionPanelExportReferenceOverride/, 'motion panel restores the live source-ghost mode after export');
+// The export helpers are run from the Motion tab's module. `controls` stands in for the tab's inputs, by id.
+const controls = {};
+globalThis.document = { getElementById: id => controls[id] || null };
+assert.deepEqual(motionPanel.motionPanelExportSettingsFromInputs(),
+  { schema: 'kaminos.motion-panel-current-view-export-settings.v0', tileWidth: 560, frames: 12, columns: 4, intervalMs: 167 },
+  'export settings have defaults when the controls are absent');
+controls['motion-panel-export-resolution'] = { value: '720' };
+controls['motion-panel-export-frames'] = { value: '8' };
+controls['motion-panel-export-columns'] = { value: '2' };
+assert.deepEqual(motionPanel.motionPanelExportSettingsFromInputs(),
+  { schema: 'kaminos.motion-panel-current-view-export-settings.v0', tileWidth: 720, frames: 8, columns: 2, intervalMs: 167 },
+  'motion panel reads export controls through a stable settings helper');
+assert.equal(motionPanel.motionPanelExportReferenceModeFromInputs(), 'current', 'export reference mode is the current viewport mode when the selector is absent');
+controls['motion-panel-export-reference'] = { value: 'overlay' };
+assert.equal(motionPanel.motionPanelExportReferenceModeFromInputs(), 'overlay', 'motion panel reads export reference mode through a stable helper');
+controls['motion-panel-export-reference'] = { value: 'sideways' };
+assert.equal(motionPanel.motionPanelExportReferenceModeFromInputs(), 'current', 'an unknown export reference mode reads as current');
+const ghostModeSelect = { value: 'sidecar', heard: [], dispatchEvent(event) { this.heard.push(event.type); return true; } };
+controls['motion-panel-source-ghost-mode'] = ghostModeSelect;
+controls['motion-panel-export-reference'] = { value: 'hidden' };
+const referenceOverride = motionPanel.applyMotionPanelExportReferenceOverride();
+assert.deepEqual(referenceOverride,
+  { schema: 'kaminos.motion-panel-export-reference-override.v0', requestedMode: 'hidden', previousMode: 'sidecar', effectiveMode: 'hidden', applied: true },
+  'motion panel has an export-only reference override helper');
+assert.equal(ghostModeSelect.value, 'hidden', 'the override sets the live source-ghost selector for the export');
+assert.deepEqual(ghostModeSelect.heard, ['input', 'change'], 'and tells the panel that the selector changed');
+assert.equal(motionPanel.restoreMotionPanelExportReferenceOverride(referenceOverride), 'sidecar', 'motion panel restores the live source-ghost mode after export');
+assert.equal(ghostModeSelect.value, 'sidecar', 'the live source-ghost selector is back where the operator left it');
+controls['motion-panel-export-reference'] = { value: 'current' };
+assert.equal(motionPanel.applyMotionPanelExportReferenceOverride().applied, false, 'exporting in the current mode overrides nothing');
+assert.equal(ghostModeSelect.value, 'sidecar', 'and leaves the live selector alone');
 assert.match(index, /async function exportMotionPanelCurrentViewFilmstrip/, 'motion panel implements current-view filmstrip export');
 assert.match(index, /window\.exportMotionPanelCurrentViewFilmstrip = exportMotionPanelCurrentViewFilmstrip/, 'current-view export is scriptable for smoke automation');
 assert.match(index, /renderer\.domElement/, 'current-view export captures the existing renderer canvas');

@@ -9,6 +9,7 @@ import {
   normalizeGeneratedPoseTemporalRegistry,
   sampleGeneratedPoseTemporalMotion,
 } from '../src/motion-core.js';
+import { createWorldSpaceBehaviorReadout, updateWorldSpaceBehaviorReadout } from '../src/page/motion-panel.mjs';
 
 const root = new URL('..', import.meta.url).pathname;
 const registryPath = join(root, 'fixtures/generated-pose-temporal/kimodo-matrix.v0.json');
@@ -33,10 +34,22 @@ for (const t of [0.1, 1.2, 2.4, 4.8]) {
 
 const index = readFileSync(indexPath, 'utf8');
 assert.match(index, /createWorldSpaceBehaviorReadout/, 'browser creates a world-space behavior readout visual');
-assert.match(index, /generated-pose-temporal-behavior-ground-ring/, 'readout includes a named ground ring');
-assert.match(index, /generated-pose-temporal-behavior-ground-label/, 'readout includes a named ground label');
-assert.match(index, /floor-facing-world-space/, 'readout debug exposes floor-facing world-space orientation');
-assert.match(index, /partial-ground-ring/, 'readout debug exposes the partial ring style');
+// The readout is built and driven from the Motion tab's module. The label's canvas is stood in for by an object
+// that writes down the text drawn on it.
+const labelText = [];
+const labelContext = { clearRect() {}, fillRect() {}, strokeRect() {}, fillText: text => labelText.push(text) };
+globalThis.document = { createElement: () => ({ getContext: () => labelContext }) };
+const readout = createWorldSpaceBehaviorReadout();
+assert.equal(readout.group.getObjectByName('generated-pose-temporal-behavior-ground-ring'), readout.ring, 'readout includes a named ground ring');
+assert.equal(readout.group.getObjectByName('generated-pose-temporal-behavior-ground-label'), readout.label, 'readout includes a named ground label');
+const readoutDebug = updateWorldSpaceBehaviorReadout(readout, { state: 'cautious-approach', phase: 'commit' }, { x: 0.4, y: 0.9, z: -0.2 }, { x: 1, z: -1 }, 0.5);
+assert.equal(readoutDebug.orientation, 'floor-facing-world-space', 'readout debug exposes floor-facing world-space orientation');
+assert.equal(readoutDebug.style, 'partial-ground-ring', 'readout debug exposes the partial ring style');
+assert.equal(readoutDebug.label, 'cautious-approach', 'the readout names the behavior state it was given');
+assert.deepEqual(labelText, ['CAUTIOUS APPROACH', 'COMMIT'], 'and draws the state and its phase on the ground label');
+assert.deepEqual(readoutDebug.worldPosition, [0.4, 0.012, -0.2], 'the readout lies on the floor under the actor');
+assert.equal(readoutDebug.yaw, Number((Math.PI * 0.75).toFixed(5)), 'and turns with the displayed facing');
+assert.equal(updateWorldSpaceBehaviorReadout(readout, null, { x: 0, y: 0, z: 0 }), null, 'without a behavior state there is nothing to read out');
 assert.match(index, /updateWorldSpaceBehaviorReadout/, 'temporal route updates readout from behavior state');
 assert.match(index, /behaviorReadout/, 'browser debug reports the behavior readout payload');
 
