@@ -34,7 +34,9 @@ function fixture(t) {
   const edit = (path, from, to) => { const was = text(path); assert.equal(was.split(from).length, 2, `${from} is in ${path} once`); put(path, was.replace(from, to)); };
   const build = () => execFileSync(process.execPath, ['tools/build-scene-worker.mjs', '--repo-root', root, '--report', '.git/build.json'], options);
   const commit = message => { git('add', '-A', '--', '.', ':(exclude)node_modules'); git('commit', '-qm', message); };
-  const carry = (...args) => spawnSync(process.execPath, [join(project, 'tools/page-module-carry.mjs'), '--repo-root', root, ...args], options);
+  // The tool is this checkout's, so the lanes here are in the position of a real one: cut before the move, without the tool.
+  const carry = (...args) => spawnSync(process.execPath, [join(project, 'tools/page-module-carry.mjs'), '--repo-root', root, ...(args.length ? args : ['--continue'])], options);
+  const integrate = (...args) => spawnSync(process.execPath, [join(project, 'tools/integrate-scene-worker.mjs'), '--repo-root', root, ...args], options);
   git('init', '-q', '-b', 'main');
   git('config', 'user.name', 'Carry Test'); git('config', 'user.email', 'carry@example.invalid');
   mkdirSync(join(root, 'tools')); mkdirSync(join(root, 'src'));
@@ -51,7 +53,7 @@ function fixture(t) {
   const files = () => ({ [PAGE]: text(PAGE), [MODULE]: text(MODULE) });
   const wanted = () => { const own = moved(); return { [PAGE]: own[PAGE], [MODULE]: own[MODULE] }; };
   const tree = () => git('ls-files', '-s', '--', PAGE, MODULE) + [PAGE, MODULE].map(path => (existsSync(join(root, path)) ? git('hash-object', '--', path) : 'none'));
-  return { root, git, tryGit, put, text, edit, build, commit, carry, movePageHere, files, wanted, tree };
+  return { root, git, tryGit, put, text, edit, build, commit, carry, integrate, movePageHere, files, wanted, tree };
 }
 
 // main, after the lanes were cut: a change of its own to the page and the
@@ -81,7 +83,8 @@ test('one run carries every commit of a rebase, to the files the lane would have
   assert.equal(git('log', '--format=%s', 'main..'), 'the module again\nthe module, the page and the worker\nneither\nthe page alone\nthe module');
   assert.equal(git('status', '--porcelain'), '?? node_modules');
   assert.equal(git('branch', '--show-current'), 'lane');
-  assert.match(run.stdout, /carried 3 commits' page changes; the rebase is finished at [0-9a-f]{40}/);
+  assert.equal(run.stdout.match(/^page change carried across: [0-9a-f]+ .*: \d+ in legacy-page-remainder\.mjs, \d+ in index\.html$/gm).length, 3, run.stdout);
+  assert.match(run.stdout, /stopped 3 times, 0 of them for you; the rebase is finished at [0-9a-f]{40}/);
   // Nothing is left for a second run.
   const again = carry();
   assert.equal(again.status, 1); assert.match(again.stderr, /no merge or rebase is in progress/i);
@@ -97,7 +100,8 @@ test('a conflict the lane had with main before the move stops the run in the fil
   assert.notEqual(tryGit('rebase', 'main'), 0);
   const stopped = carry();
   assert.equal(stopped.status, 1, stopped.stdout);
-  assert.match(stopped.stderr, new RegExp(`${MODULE}`)); assert.doesNotMatch(stopped.stderr, /index\.html/);
+  assert.match(stopped.stderr, /conflicts to resolve by hand: 0 in index\.html, 1 in legacy-page-remainder\.mjs\nResolve and git add:\n {2}legacy-page-remainder\.mjs\nThen run [^\n]* --continue\n/);
+  assert.doesNotMatch(stopped.stdout, /carried across: [0-9a-f]+ collides/);
   // Git itself lists the file, so staging index.html alone cannot finish the commit.
   assert.equal(git('diff', '--name-only', '--diff-filter=U'), MODULE);
   assert.match(text(MODULE), /<<<<<<< [^\n]*\nconst a0 = "main";\n[^]*=======\nconst a0 = "lane";\n>>>>>>> /);
@@ -114,6 +118,7 @@ test('a conflict the lane had with main before the move stops the run in the fil
   const run = carry();
   assert.equal(run.status, 0, run.stderr + run.stdout);
   for (const line of ['const a0 = "both";', 'const b5 = "lane";', 'const c4 = "lane";', 'const c8 = "lane";']) assert.ok(text(MODULE).includes(line), line);
+  assert.match(run.stdout, /stopped 3 times, 1 of them for you; the rebase is finished/);
   assert.equal(git('log', '--format=%s', 'main..'), 'last\ncollides\nfirst');
   assert.equal(git('status', '--porcelain'), '?? node_modules');
 });
@@ -130,7 +135,7 @@ test('a stop whose conflict is put back as Git made it is carried again, not han
   repo.put(MODULE, 'a mess\n'); git('checkout', 'HEAD', '--', MODULE); git('checkout', '-m', '--', PAGE);
   assert.equal(git('diff', '--name-only', '--diff-filter=U'), PAGE);
   const second = carry();
-  assert.equal(second.status, 1); assert.doesNotMatch(second.stderr, /index\.html/);
+  assert.equal(second.status, 1); assert.match(second.stderr, /by hand: 0 in index\.html, 1 in legacy-page-remainder\.mjs\n/);
   assert.equal(text(MODULE), carried);
   assert.equal(git('diff', '--name-only', '--diff-filter=U'), MODULE);
 });
@@ -142,7 +147,7 @@ test('a conflict in the page\'s own markup is left in index.html with the module
   git('switch', '-q', 'main'); moveMain(repo); git('switch', '-q', 'lane');
   assert.notEqual(tryGit('rebase', 'main'), 0);
   for (const run of [carry(), carry()]) {
-    assert.equal(run.status, 1); assert.match(run.stderr, /Resolve and git add:\n {2}index\.html\n/);
+    assert.equal(run.status, 1); assert.match(run.stderr, /by hand: 1 in index\.html, 0 in legacy-page-remainder\.mjs\nResolve and git add:\n {2}index\.html\n/);
     assert.equal(git('diff', '--name-only', '--diff-filter=U'), PAGE);
     assert.match(text(PAGE), /<<<<<<< [^\n]*\n<p>three, by main<\/p>\n[^]*=======\n<p>three, by the lane<\/p>\n>>>>>>> /);
     assert.equal(text(PAGE).includes('const '), false); assert.ok(text(MODULE).includes('const c4 = "lane";'));
@@ -161,7 +166,7 @@ test('another file in conflict at the same commit stays with the author; the pag
   git('switch', '-q', 'main'); put('notes.txt', 'first\nmain\nthird\n'); moveMain(repo); git('switch', '-q', 'lane');
   assert.notEqual(tryGit('rebase', 'main'), 0);
   const stopped = carry();
-  assert.equal(stopped.status, 1); assert.match(stopped.stderr, /notes\.txt/);
+  assert.equal(stopped.status, 1); assert.match(stopped.stdout, /^page change carried across: /m); assert.match(stopped.stderr, /Resolve and git add:\n {2}notes\.txt\n/); assert.doesNotMatch(stopped.stderr, /index\.html/);
   assert.equal(git('diff', '--name-only', '--diff-filter=U'), 'notes.txt');
   // The author may go on working in the module while it is open.
   edit(MODULE, 'const b6 = 6;', 'const b6 = "by hand";'); put('notes.txt', 'first\nboth\nthird\n'); git('add', MODULE, 'notes.txt');
@@ -248,7 +253,7 @@ test('a change that cannot be carried is refused by name, with the conflict left
   assert.notEqual(tryGit('rebase', 'main'), 0);
   const before = repo.tree();
   const refused = carry();
-  assert.equal(refused.status, 1); assert.match(refused.stderr, /into the template was not carried \(wrapper-edited\)/);
+  assert.equal(refused.status, 1); assert.match(refused.stderr, /^page change not carried: [0-9a-f]+ into the template \(wrapper-edited\): /);
   assert.equal(repo.tree(), before); assert.equal(git('diff', '--name-only', '--diff-filter=U'), PAGE);
 });
 
@@ -260,7 +265,103 @@ test('with nothing in progress, on a main that has not moved, or with bad argume
   assert.notEqual(tryGit('rebase', 'main'), 0);
   const before = repo.tree(), ordinary = carry();
   assert.equal(ordinary.status, 1); assert.match(ordinary.stderr, /index\.html/); assert.equal(repo.tree(), before);
+  for (const args of [['--rebase'], ['--rebase', 'main', '--continue'], ['--merge', 'main', '--rebase', 'main'], ['--continue', 'main']]) {
+    const mixed = carry(...args); assert.equal(mixed.status, 2, args.join(' ')); assert.match(mixed.stderr, /usage: /);
+  }
   const wrong = carry('--no-such-flag'); assert.equal(wrong.status, 2); assert.match(wrong.stderr, /usage: node tools\/page-module-carry\.mjs /);
   const unnamed = spawnSync(process.execPath, [join(project, 'tools/page-module-carry.mjs')], { cwd: repo.root, encoding: 'utf8' });
   assert.equal(unnamed.status, 2);
+  const noMode = spawnSync(process.execPath, [join(project, 'tools/page-module-carry.mjs'), '--repo-root', repo.root], { encoding: 'utf8' });
+  assert.equal(noMode.status, 2); assert.equal(repo.tree(), before);
+});
+
+// A lane whose commits change the page, the module and the worker's sources, and a main that changed each of them too.
+function pageAndWorker(t) {
+  const repo = fixture(t), { git, put, edit, build, commit } = repo;
+  git('switch', '-q', 'lane');
+  put(RUNTIME, 'globalThis.worker = 1;\nglobalThis.lane = 1;\n'); build(); commit('the worker');
+  edit(PAGE, 'const b3 = 3;', 'const b3 = "lane";'); edit(PAGE, 'value="base"', 'value="lane"'); build(); commit('the page and the worker');
+  put(RUNTIME, 'globalThis.worker = 1;\nglobalThis.lane = 2;\n'); build(); commit('the worker again');
+  edit(PAGE, 'const c3 = 3;', 'const c3 = "lane";'); commit('the module');
+  git('branch', 'control');
+  git('switch', '-q', 'main'); put('src/scene-worker-fire-resources.mjs', 'globalThis.main = 1;\n'); build(); commit('main changes the worker'); moveMain(repo);
+  git('switch', '-q', 'control'); assert.equal(repo.integrate('--rebase', 'unmoved').status, 0);
+  const wanted = repo.wanted(), others = git('ls-tree', '-r', 'HEAD', '--', BUNDLE, RUNTIME);
+  assert.match(repo.text(BUNDLE), /lane=2;[^]*main=1;/);
+  git('switch', '-q', 'lane');
+  return { ...repo, arrived() {
+    assert.deepEqual(repo.files(), wanted); assert.equal(git('ls-tree', '-r', 'HEAD', '--', BUNDLE, RUNTIME), others);
+    assert.equal(git('log', '--format=%s', 'main..'), 'the module\nthe worker again\nthe page and the worker\nthe worker');
+    assert.equal(git('status', '--porcelain'), '?? node_modules'); assert.equal(git('branch', '--show-current'), 'lane');
+  } };
+}
+
+test('--rebase starts the rebase itself and takes a lane that changes the page and the worker to its end', t => {
+  const repo = pageAndWorker(t);
+  const run = repo.carry('--rebase', 'main');
+  assert.equal(run.status, 0, run.stderr + run.stdout);
+  assert.match(run.stdout, /the rebase is finished at [0-9a-f]{40}/); assert.doesNotMatch(run.stdout + run.stderr, /Stage the resolved source files/);
+  repo.arrived();
+  // Nothing to replay, and nothing in conflict.
+  const again = repo.carry('--rebase', 'main'); assert.equal(again.status, 0, again.stderr); repo.arrived();
+});
+
+test('the worker helper and this command finish each other\'s rebase, and neither undoes the other', t => {
+  const repo = pageAndWorker(t), { git, carry, integrate } = repo;
+  // Started by the worker helper, which stops on the page; finished by this command.
+  git('branch', 'second');
+  const helper = integrate('--rebase', 'main');
+  assert.equal(helper.status, 1); assert.match(helper.stderr, /index\.html/); assert.equal(git('diff', '--name-only', '--diff-filter=U').split('\n').includes(PAGE), true);
+  const run = carry(); assert.equal(run.status, 0, run.stderr + run.stdout); repo.arrived();
+  // Started by this command and stopped for its author; the author goes on with the helper, which reaches the next page change and stops there again.
+  git('switch', '-q', 'second'); git('branch', '-D', 'lane'); git('branch', '-m', 'lane');
+  repo.edit(PAGE, 'const a0 = 0;', 'const a0 = "lane";'); repo.commit('collides'); repo.edit(PAGE, 'const c8 = 8;', 'const c8 = "lane";'); repo.put(RUNTIME, 'globalThis.worker = 1;\nglobalThis.lane = 3;\n'); repo.build(); repo.commit('after it');
+  const stopped = carry('--rebase', 'main'); assert.equal(stopped.status, 1, stopped.stdout + stopped.stderr); assert.match(stopped.stderr, /collides/);
+  repo.put(MODULE, repo.text(MODULE).replace(/<<<<<<< [^]*?>>>>>>> [^\n]*\n/, 'const a0 = "both";\n')); git('add', MODULE);
+  const onward = integrate('--continue'); assert.equal(onward.status, 1); assert.match(onward.stderr, /index\.html/);
+  const last = carry(); assert.equal(last.status, 0, last.stderr + last.stdout);
+  for (const line of ['const a0 = "both";', 'const b3 = "lane";', 'const c3 = "lane";', 'const c8 = "lane";']) assert.ok(repo.text(MODULE).includes(line), line);
+  assert.match(repo.text(BUNDLE), /lane=3;/); assert.match(repo.text(BUNDLE), /main=1;/);
+  assert.equal(integrate('--stage').status, 0); assert.equal(git('status', '--porcelain'), '?? node_modules');
+});
+
+test('--merge starts the merge itself and leaves it staged, also where nothing is in conflict; a second one has nothing to do', t => {
+  const repo = fixture(t), { git, put, edit, commit, carry } = repo;
+  git('switch', '-q', 'lane'); edit(PAGE, 'const b5 = 5;', 'const b5 = "lane";'); commit('lane');
+  git('switch', '-qc', 'quiet', 'lane~1'); put('notes.txt', 'first\nsecond, by the lane\nthird\n'); commit('quiet');
+  git('switch', '-q', 'main'); moveMain(repo);
+  git('switch', '-qc', 'control', 'lane'); git('merge', '-q', '--no-edit', 'unmoved'); const wanted = repo.wanted();
+  git('switch', '-q', 'lane');
+  const run = carry('--merge', 'main');
+  assert.equal(run.status, 0, run.stderr + run.stdout); assert.match(run.stdout, /^page change carried across: /m); assert.match(run.stdout, /git commit/);
+  git('commit', '-q', '--no-edit'); assert.deepEqual(repo.files(), wanted); assert.equal(git('rev-list', '--count', '--merges', 'main..'), '1');
+  const again = carry('--merge', 'main'); assert.equal(again.status, 0, again.stderr); assert.match(again.stdout, /already has main/); assert.equal(git('status', '--porcelain'), '?? node_modules');
+  git('switch', '-q', 'quiet');
+  const clean = carry('--merge', 'main'); assert.equal(clean.status, 0, clean.stderr + clean.stdout); assert.match(clean.stdout, /no page change to carry/);
+  assert.equal(git('rev-parse', 'MERGE_HEAD'), git('rev-parse', 'main'));
+});
+
+test('a start that is not safe is refused before anything changes', t => {
+  const repo = fixture(t), { git, put, edit, commit, carry } = repo;
+  git('switch', '-q', 'lane'); edit(PAGE, 'const b5 = 5;', 'const b5 = "lane";'); commit('lane');
+  git('switch', '-qc', 'merged', 'lane'); git('switch', '-qc', 'side', 'lane~1'); put('notes.txt', 'side\n'); commit('side'); git('switch', '-q', 'merged'); git('merge', '-q', '--no-edit', 'side');
+  git('switch', '-q', 'main'); moveMain(repo);
+  const refused = (branch, args, message, prepare = () => {}) => {
+    git('switch', '-q', branch); prepare();
+    const state = () => [git('rev-parse', 'HEAD'), git('status', '--porcelain'), repo.tree(), existsSync(join(repo.root, '.git/rebase-merge')), existsSync(join(repo.root, '.git/MERGE_HEAD'))].join('\n'), before = state();
+    const run = carry(...args); assert.equal(run.status, 1, run.stdout); assert.match(run.stderr, message); assert.equal(state(), before);
+  };
+  for (const how of ['--rebase', '--merge']) {
+    refused('main', [how, 'lane'], /feature branch/);
+    refused('lane', [how, 'no-such-branch'], /no-such-branch/);
+    refused('lane', [how, 'main'], /uncommitted changes/, () => put('notes.txt', 'not committed\n'));
+    git('checkout', '--', 'notes.txt');
+    // A file of the author's own that main tracks.
+    refused('lane', [how, 'main'], new RegExp(MODULE.replace('.', '\\.')), () => put(MODULE, 'mine\n'));
+    assert.equal(repo.text(MODULE), 'mine\n'); rmSync(join(repo.root, MODULE));
+  }
+  refused('merged', ['--rebase', 'main'], /contains merges[^]*--merge main/);
+  // One is already in progress.
+  git('switch', '-q', 'lane'); assert.notEqual(repo.tryGit('rebase', 'main'), 0);
+  for (const how of ['--rebase', '--merge']) { const busy = carry(how, 'main'); assert.equal(busy.status, 1); assert.match(busy.stderr, /already in progress[^]*--continue/); }
 });

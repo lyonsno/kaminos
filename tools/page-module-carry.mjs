@@ -1,9 +1,15 @@
 #!/usr/bin/env node
 // Carries a branch's page changes across the page-module move while the branch
-// takes main. Start the merge or the rebase as usual; when it stops on
-// index.html, run this once:
+// takes main, through a whole rebase or a merge:
 //
-//   node tools/page-module-carry.mjs --repo-root "$PWD"
+//   node tools/page-module-carry.mjs --repo-root "$PWD" --rebase origin/main
+//   node tools/page-module-carry.mjs --repo-root "$PWD" --merge origin/main
+//   node tools/page-module-carry.mjs --repo-root "$PWD" --continue
+//
+// --continue goes on with a merge or rebase that has stopped, whoever started
+// it. A branch cut before the move has this file only once it has stopped
+// there, so its own checkout starts with git and goes on with --continue;
+// another checkout's copy can start it.
 //
 // In a rebase it carries the stopped commit's page change to index.html and
 // legacy-page-remainder.mjs, continues, and does the same at every later
@@ -14,12 +20,13 @@
 //
 // It stops when a file needs its author: a conflict the branch would have had
 // with main without the move, marked in the file its text is in and listed by
-// git status. Resolve it, git add it, and run the same command again.
+// git status. Resolve it, git add it, and go on with --continue.
 //
 // Exit 0 when the rebase is finished or the merge is staged, 1 when it stopped
 // for the author or refused (and changed nothing it refused), 2 for a usage
 // error, 3 when it failed. What it did is in page-module-carry.json in the
-// checkout's Git directory, with the blob of each index.html it replaced.
+// checkout's Git directory: every stop with its files, and for each carried
+// change the blob of the index.html it replaced.
 
 import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
@@ -31,20 +38,20 @@ import { compareMoves, moveRevision, portRevision } from './page-module-port.mjs
 
 export const SCHEMA = 'kaminos.page-module-carry.v1';
 const PAGE = 'index.html';
-const COMMAND = 'node tools/page-module-carry.mjs --repo-root "$PWD"';
+const COMMAND = 'node tools/page-module-carry.mjs --repo-root "$PWD" --continue';
 const INTEGRATE = join(dirname(fileURLToPath(import.meta.url)), 'integrate-scene-worker.mjs');
 // Generated, and resolved by the tool above.
 const WORKER = ['src/scene-worker.entry.bundle.mjs', 'scene-worker.entry.bundle.mjs'];
 
 class Stop extends Error {}
 
-async function carry(root) {
+async function carry(root, start) {
   for (const key of ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_COMMON_DIR', 'GIT_OBJECT_DIRECTORY', 'GIT_ALTERNATE_OBJECT_DIRECTORIES']) delete process.env[key];
   const git = (args, options) => gitAt(root, args, options).stdout;
   const line = (...args) => git(args).trim();
   if (realpathSync(line('rev-parse', '--show-toplevel')) !== root) throw new Stop(`${root} is not the root of its checkout`);
   const gitDir = line('rev-parse', '--absolute-git-dir'), recordPath = join(gitDir, 'page-module-carry.json');
-  const commitOf = rev => gitAt(root, ['rev-parse', '--verify', '-q', `${rev}^{commit}`], { accept: [0, 1] }).stdout.trim() || null;
+  const commitOf = rev => gitAt(root, ['rev-parse', '--verify', '-q', '--end-of-options', `${rev}^{commit}`], { accept: [0, 1] }).stdout.trim() || null;
   const unmerged = () => git(['diff', '--no-color', '--diff-filter=U', '--name-only', '-z']).split('\0').filter(Boolean);
   const forAuthor = () => unmerged().filter(path => !WORKER.includes(path));
   const staged = path => { const entry = /^(\d{6}) (\w+) 0\t/.exec(git(['ls-files', '-s', '--', path])); return entry ? entry[2] : null; };
@@ -55,12 +62,29 @@ async function carry(root) {
   }
   const describe = commit => line('log', '-1', '--format=%h %s', commit);
 
+  // Starts the rebase or the merge. False when there is nothing in progress afterwards.
+  function begin({ how, main }) {
+    if (['rebase-merge', 'rebase-apply', 'MERGE_HEAD'].some(name => existsSync(join(gitDir, name)))) throw new Stop(`A merge or rebase is already in progress in ${root}. Go on with it: ${COMMAND}`);
+    const branch = line('branch', '--show-current');
+    if (!branch || branch === 'main' || git(['status', '--porcelain', '--untracked-files=no'])) throw new Stop('Start on a feature branch with no uncommitted changes. Untracked files may stay.');
+    const target = commitOf(main);
+    if (!target) throw new Stop(`${main} is not a commit in this repository.`);
+    if (how === 'rebase' && line('rev-list', '--merges', `${target}..HEAD`)) throw new Stop(`${branch} contains merges, which a rebase would flatten. Use --merge ${main} instead.`);
+    const run = spawnSync('git', how === 'rebase' ? ['rebase', '--merge', '--no-autostash', '--no-update-refs', target] : ['merge', '--no-commit', '--no-ff', '--no-autostash', target],
+      { cwd: root, encoding: 'utf8', maxBuffer: Infinity, env: { ...process.env, GIT_EDITOR: 'true' } });
+    if (run.error) throw run.error;
+    if (existsSync(join(gitDir, how === 'rebase' ? 'rebase-merge' : 'MERGE_HEAD'))) return true;
+    if (run.status) throw new Stop(`Git did not start the ${how}:\n${run.stdout}${run.stderr}`.trim());
+    if (how === 'rebase') finish(); else process.stdout.write(`${branch} already has ${main}\n`);
+    return false;
+  }
+
   // What is in progress, and which side still has the module in the page.
   function stopped() {
     const rebasing = existsSync(join(gitDir, 'rebase-merge')), merging = existsSync(join(gitDir, 'MERGE_HEAD'));
     if (existsSync(join(gitDir, 'rebase-apply'))) throw new Stop('This rebase uses the apply backend, which keeps no conflict to work from. Abort it and run git rebase --merge.');
     if (rebasing && merging) throw new Stop('This rebase is replaying a merge. Carry it by merging main into the branch instead.');
-    if (!rebasing && !merging) throw new Stop(`No merge or rebase is in progress in ${root}. Start it with git, and run this when it stops on ${PAGE}.`);
+    if (!rebasing && !merging) throw new Stop(`No merge or rebase is in progress in ${root}. Start one with --rebase <main> or --merge <main>, or with git.`);
     const mark = statSync(join(gitDir, rebasing ? 'rebase-merge' : 'MERGE_HEAD'));
     const at = { kind: rebasing ? 'rebase' : 'merge', id: `${mark.ino}:${Math.trunc(mark.birthtimeMs)}`, across: null };
     if (rebasing) {
@@ -80,15 +104,15 @@ async function carry(root) {
     return at;
   }
 
-  const report = { schema: SCHEMA, root, status: 'stopped', operation: null, carried: [] };
+  const report = { schema: SCHEMA, root, status: 'stopped', operation: null, stops: [], carried: [] };
   const save = () => writeFileSync(recordPath, JSON.stringify(report, null, 1) + '\n');
-  // Each carried commit is kept with the operation it belongs to, so that a
-  // later run of the same merge or rebase knows what is done.
+  // Each stop and carried commit is kept with the operation it belongs to, so
+  // that a later run of the same merge or rebase knows what is done.
   function resume(at) {
     const operation = `${at.kind}:${at.id}`;
     if (report.operation === operation) return;
     report.operation = operation;
-    try { const was = JSON.parse(readFileSync(recordPath, 'utf8')); if (was.schema === SCHEMA && was.operation === operation) report.carried = was.carried; } catch { /* no record of this operation */ }
+    try { const was = JSON.parse(readFileSync(recordPath, 'utf8')); if (was.schema === SCHEMA && was.operation === operation) Object.assign(report, { stops: was.stops, carried: was.carried }); } catch { /* no record of this operation */ }
   }
 
   let esbuild = null;
@@ -143,7 +167,7 @@ async function carry(root) {
       git(['update-index', '--index-info'], { input: [`0 ${'0'.repeat(mainModule.length)}\t${path}`, ...texts.map((text, index) => `100644 ${writeBlob(text)} ${index + 1}\t${path}`)].join('\n') + '\n' });
     }
     save();
-    process.stdout.write(`${describe(at.sides.branch)}: ${ported.moduleHunks} changes to ${MODULE}, ${ported.pageHunks} to ${PAGE}\n`);
+    if (!results.some(({ merged }) => merged.conflicts)) process.stdout.write(`page change carried across: ${describe(at.sides.branch)}: ${ported.moduleHunks} in ${MODULE}, ${ported.pageHunks} in ${PAGE}\n`);
   }
 
   // The worker helper builds the generated worker from what is staged, and stages it.
@@ -153,30 +177,48 @@ async function carry(root) {
     return { status: run.status ?? 1, said: `${run.stderr}`.trim().split('\n').slice(-12).join('\n') };
   }
 
+  // The rebase is over. Git can merge the generated worker cleanly into a wrong one, so the tip itself is checked.
+  function finish() {
+    const times = count => `${count} ${count === 1 ? 'time' : 'times'}`, at = line('rev-parse', 'HEAD');
+    const done = `stopped ${times(report.stops.length)}, ${report.stops.filter(stop => stop.forYou).length} of them for you; the rebase is finished at`;
+    report.status = 'finished'; save();
+    const worker = stageWorker();
+    if (worker.status) throw new Stop(`${done} ${at}, but its scene worker could not be built:\n${worker.said}\nRepair the sources and commit, then run node tools/integrate-scene-worker.mjs --repo-root "$PWD" --stage and commit what it stages.`);
+    if (gitAt(root, ['diff', '--cached', '--quiet'], { accept: [0, 1] }).status) git(['commit', '-q', '-m', 'Refresh the scene worker from the rebased sources']);
+    process.stdout.write(`${done} ${line('rev-parse', 'HEAD')}\n`);
+  }
+
+  if (start && !begin(start)) return;
   for (;;) {
     const at = stopped();
     resume(at);
+    let stop = report.stops.find(({ commit }) => commit === at.commit);
+    if (!stop && unmerged().length) { report.stops.push(stop = { commit: at.commit, files: unmerged(), forYou: null }); save(); }
+    const forYou = (why, message) => { if (stop) { stop.forYou ??= why; save(); } return new Stop(message); };
     try { await carryStop(at); } catch (error) {
       if (!(error instanceof MoveRefusal || error instanceof PortRefusal)) throw error;
-      throw new Stop(`The page change of ${describe(at.sides.branch)} was not carried (${error.code}): ${error.message}\n${PAGE} is still in conflict. Ask before resolving it by hand: that is how a page change gets lost.`);
+      throw forYou(error.code, `page change not carried: ${describe(at.sides.branch)} (${error.code}): ${error.message}\nNothing was staged, and ${PAGE} is still in conflict. Ask before resolving it by hand: that is how a page change gets lost.`);
     }
     const left = forAuthor();
-    if (left.length) throw new Stop(`Stopped at ${describe(at.sides.branch)}. Resolve and git add:\n${left.map(path => `  ${path}`).join('\n')}\nThen run the same command again: ${COMMAND}`);
+    if (left.length) {
+      const hunks = path => (readFileSync(join(root, path), 'utf8').match(/^<{7} /gm) ?? []).length;
+      const inPage = report.carried.some(({ commit }) => commit === at.commit) && left.some(path => path === PAGE || path === MODULE);
+      throw forYou(left, `Stopped at ${describe(at.sides.branch)}.\n${inPage ? `conflicts to resolve by hand: ${hunks(PAGE)} in ${PAGE}, ${hunks(MODULE)} in ${MODULE}\n` : ''}Resolve and git add:\n${left.map(path => `  ${path}`).join('\n')}\nThen run ${COMMAND}`);
+    }
     const marked = [PAGE, MODULE].filter(path => staged(path) && /^(<{7}|>{7}) /m.test(readBlob(root, staged(path))));
-    if (marked.length) throw new Stop(`${marked.join(' and ')} ${marked.length === 1 ? 'is' : 'are'} staged with conflict markers in the text. Resolve them, git add, and run the same command again.`);
+    if (marked.length) throw new Stop(`${marked.join(' and ')} ${marked.length === 1 ? 'is' : 'are'} staged with conflict markers in the text. Resolve them, git add, and run ${COMMAND}`);
     // The worker is built where it is itself in conflict, and once at the end. A
     // commit on the way whose sources do not build yet is Git's to replay.
-    const count = report.carried.length, done = `carried ${count} ${count === 1 ? "commit's" : "commits'"} page changes`;
     if (at.kind === 'merge') {
-      const worker = stageWorker();
-      if (worker.status) throw new Stop(`${worker.said}\n${count ? 'The page change is carried and staged. ' : ''}The merge is still open: repair what stopped the worker, git add it, and run the same command again.`);
+      const worker = stageWorker(), count = report.carried.length;
+      if (worker.status) throw forYou('the worker', `${worker.said}\n${count ? 'The page change is carried and staged. ' : ''}The merge is still open: repair what stopped the worker, git add it, and run ${COMMAND}`);
       report.status = 'staged'; save();
-      process.stdout.write(`${count ? 'carried the page change' : 'no page change to carry'}; everything is staged. Finish the merge with git commit.\n`);
+      process.stdout.write(`${count ? '' : 'no page change to carry; '}everything is staged. Finish the merge with git commit.\n`);
       return;
     }
     if (unmerged().length) {
       const worker = stageWorker();
-      if (worker.status) throw new Stop(`${worker.said}\nStopped at ${describe(at.commit)}. Repair what stopped the worker, git add it, and run the same command again: ${COMMAND}`);
+      if (worker.status) throw forYou('the worker', `${worker.said}\nStopped at ${describe(at.commit)}. Repair what stopped the worker, git add it, and run ${COMMAND}`);
     }
     const run = spawnSync('git', ['rebase', '--continue'], { cwd: root, encoding: 'utf8', maxBuffer: Infinity, env: { ...process.env, GIT_EDITOR: 'true' } });
     if (run.error) throw run.error;
@@ -185,32 +227,32 @@ async function carry(root) {
       continue;
     }
     if (run.status) throw new Stop(`${run.stdout}${run.stderr}`.trim());
-    report.status = 'finished'; save();
-    const worker = stageWorker();
-    if (worker.status) throw new Stop(`${done}; the rebase is finished at ${line('rev-parse', 'HEAD')}, but its scene worker could not be built:\n${worker.said}\nRepair the sources and commit, then run node tools/integrate-scene-worker.mjs --repo-root "$PWD" --stage and commit what it stages.`);
-    if (gitAt(root, ['diff', '--cached', '--quiet'], { accept: [0, 1] }).status) git(['commit', '-q', '-m', 'Refresh the scene worker from the rebased sources']);
-    process.stdout.write(`${done}; the rebase is finished at ${line('rev-parse', 'HEAD')}\n`);
-    return;
+    return finish();
   }
 }
 
 function usage(message) {
   if (message) process.stderr.write(`${message}\n`);
-  process.stderr.write('usage: node tools/page-module-carry.mjs --repo-root <checkout>\n');
+  process.stderr.write('usage: node tools/page-module-carry.mjs --repo-root <checkout> (--rebase <main> | --merge <main> | --continue)\n');
   process.exit(2);
 }
 
 async function main(argv) {
   let root = null;
+  const modes = [];
   for (let index = 0; index < argv.length; index++) {
-    if (argv[index] !== '--repo-root') usage(`unknown argument ${argv[index]}`);
-    root = argv[++index];
-    if (!root) usage('--repo-root needs a value');
+    const flag = argv[index];
+    if (flag === '--continue') { modes.push(null); continue; }
+    if (!['--repo-root', '--rebase', '--merge'].includes(flag)) usage(`unknown argument ${flag}`);
+    const value = argv[++index];
+    if (!value || value.startsWith('--')) usage(`${flag} needs a value`);
+    if (flag === '--repo-root') root = value; else modes.push({ how: flag.slice(2), main: value });
   }
   if (!root) usage('--repo-root is required');
+  if (modes.length !== 1) usage('name one of --rebase, --merge and --continue');
   if (!existsSync(root)) usage(`${root} does not exist`);
   try {
-    await carry(realpathSync(root));
+    await carry(realpathSync(root), modes[0]);
   } catch (error) {
     process.stderr.write(`${error.message}\n`);
     process.exit(error instanceof Stop ? 1 : 3);
