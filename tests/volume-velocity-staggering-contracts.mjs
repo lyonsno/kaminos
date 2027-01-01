@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import * as core from '../src/volume-core.js';
 import { effectiveMismatches } from '../tools/volume-arm-capture-checks.mjs';
+import { volumeControlLabels } from './fixtures/volume-runtime-controls/cockpit.mjs';
 
 const source = readFileSync(new URL('../src/volume-core.js', import.meta.url), 'utf8');
 const index = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
@@ -45,7 +46,7 @@ test('cockpit: the staggering select with help, snapshot, listener, route restor
   assert.match(index, /<select id="volume-velocity-staggering" class="select-input" data-volume-settings-param="volume_velocity_staggering">\s*<option value="collocated" selected>/);
   assert.match(index, /<option value="staggered">/);
   assert.equal(mapVolumeControlValues({'volume-velocity-staggering': 'staggered'}).velocityStaggering, 'staggered');
-  assert.match(index, /getElementById\('volume-velocity-staggering-val'\)\.textContent = /);
+  assert.equal(volumeControlLabels({ 'volume-velocity-staggering': 'staggered' })('volume-velocity-staggering'), 'staggered');
   const listenerList = index.slice(index.indexOf("'volume-emitter-source-law',"), index.indexOf("'volume-wind-gust-veer',") + 600);
   assert.ok(listenerList.includes("'volume-velocity-staggering',"), 'change listener');
   const init = index.slice(index.indexOf('async function initKaminosVolumeRoute()'), index.indexOf('\n}\n', index.indexOf('async function initKaminosVolumeRoute()')));

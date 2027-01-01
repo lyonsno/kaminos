@@ -2,7 +2,8 @@ import {mapVolumeControlValues} from './helpers/volume-control-values.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { readVolumeDomControlValue, VOLUME_RETIRED_APERTURE_PATTERNS } from '../src/page/volume.mjs';
+import { volumeControlLabels, withVolumeCockpit } from './fixtures/volume-runtime-controls/cockpit.mjs';
+import { readVolumeDomControlValue, setVolumeControlValue, updateVolumeControlLabels, VOLUME_RETIRED_APERTURE_PATTERNS } from '../src/page/volume.mjs';
 
 const index = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
 const schema = JSON.parse(readFileSync(new URL('../schemas/volume-settings-preset-schema-v2.json', import.meta.url), 'utf8'));
@@ -14,7 +15,7 @@ test('the six slice-3 inlet controls exist, are read, displayed, listened to, he
   for (const id of NEW) {
     assert.match(index, new RegExp(`<input type="range" id="${id}" data-volume-settings-param="${id.replace(/-/g, '_')}"`), `${id} row`);
     assert.equal(mapVolumeControlValues({[id]:'.31'})[SNAPSHOT[id]],.31,`${id} reaches the actual controls snapshot`);
-    assert.match(index, new RegExp(`getElementById\\('${id}-val'\\)\\.textContent = `), `${id} value display`);
+    assert.equal(Number(volumeControlLabels({ [id]: 2 })(id)), 2, `${id} value display`);
     assert.ok(listenerList.includes(`'${id}',`), `${id} has a change listener`);
     // The help span follows its row as a sibling: that is what the hover-help
     // installer (previousElementSibling must be the row) and the layout
@@ -84,7 +85,9 @@ test('a retired pattern in a saved route loads as the family shape with its requ
   assert.match(init, /if \(id === 'volume-emitter-aperture-pattern' && VOLUME_RETIRED_APERTURE_PATTERNS\.includes\(value\)\) \{\s*\n\s*patternSelect\.value = 'shape';\s*\n\s*patternSelect\.dataset\.volumeRetiredPatternRequest = value;/, 'the loader keeps the retired request beside a valid selection');
   assert.equal(mapVolumeControlValues().emitterAperturePattern,'spiral','the actual snapshot sends the kept request so the resolver names the fallback');
   assert.match(index, /delete document\.getElementById\('volume-emitter-aperture-pattern'\)\.dataset\.volumeRetiredPatternRequest/, 'authoring a pattern clears the kept request');
-  assert.match(index, /volume-emitter-aperture-pattern-val'\)\.textContent = [^;]*retired/, 'the label says a retired request is standing in');
+  const label = pattern => withVolumeCockpit({}, find => { setVolumeControlValue('volume-emitter-aperture-pattern', pattern); updateVolumeControlLabels(); return find('volume-emitter-aperture-pattern-val').textContent; });
+  assert.equal(label('spiral'), 'shape (spiral retired)', 'the label says a retired request is standing in');
+  assert.equal(label('jets'), 'jets');
 });
 
 // Saving must not migrate a retired request: the canonical DOM-control reader

@@ -2,6 +2,8 @@ import {mapVolumeControlValues} from './helpers/volume-control-values.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
+import { volumeControlLabels } from './fixtures/volume-runtime-controls/cockpit.mjs';
+import { VOLUME_BASIN_ROUTE_FIELDS } from '../src/page/volume.mjs';
 
 // Confinement mode (flame-doctor slice 3): retire the Curl slider as the driver
 // of vorticity confinement and thermal expansion under an opt-in mode, keep the
@@ -96,10 +98,13 @@ test('receipt, cockpit, schema and layout carry the confinement mode', () => {
   assert.match(source, /state\.confinement = \{\s*\.\.\.confinementConfig,\s*uniform: \{ mode: uniforms\[345\], confinementAmount: uniforms\[346\], thermalExpansionAmount: uniforms\[347\] \},/, 'runtime receipt records the packed values');
   assert.equal((source.match(/^\s*confinement: state\.confinement,$/gm) || []).length, 2, 'debugState exports the receipt on both routes');
   assert.match(index, /<select id="volume-confinement"[^>]*data-volume-settings-param="volume_confinement"[^>]*>[^]*?<option value="curl-slider" selected>[^]*?<option value="calibrated">[^]*?<option value="off">/, 'Confinement select with the three modes, default curl-slider');
-  assert.match(index, /\['confinement', 'volume_confinement'\]/, 'route field');
+  assert.equal(new Map(VOLUME_BASIN_ROUTE_FIELDS).get('confinement'), 'volume_confinement', 'route field');
   assert.equal(mapVolumeControlValues({'volume-confinement': 'off'}).confinement, 'off', 'controls read the mode');
-  assert.match(index, /document\.getElementById\('volume-confinement-val'\)\.textContent = /, 'label renders the effective mode');
-  assert.match(index, /document\.getElementById\('volume-curl-val'\)\.textContent = confinementConfig\.effective\.curlDrives/, 'the Curl label says when Curl no longer drives confinement');
+  const driven = volumeControlLabels({ 'volume-curl': 2, 'volume-confinement': 'curl-slider' }), off = volumeControlLabels({ 'volume-curl': 2, 'volume-confinement': 'off' });
+  assert.match(driven('volume-confinement'), /^Curl slider · ε /, 'label renders the effective mode');
+  assert.match(off('volume-confinement'), /^off · expansion /, 'label renders the effective mode');
+  assert.equal(driven('volume-curl'), '2.00');
+  assert.equal(off('volume-curl'), '2.00 · not driving confinement/expansion (off)', 'the Curl label says when Curl no longer drives confinement');
   assert.match(index, /\['volume-confinement', 'volume_confinement'\],/, 'route param applies the mode');
   assert.match(index, /'volume-advection-scheme',\s*\n\s*'volume-confinement',/, 'live listener registered next to the scheme');
   assert.match(layout, /advection-scheme\|confinement\|/, 'Simulation dynamics layout group owns the control');

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import {migrateRetiredVolumeSettingsPresetDocument} from '../src/volume-retired-control-migration.mjs';
+import { activeCanonicalVolumeMacroPreset, setActiveCanonicalVolumeMacroPreset } from '../src/page/volume.mjs';
 
 // Bare kaminos_volume_smoke routes boot into the committed default basin
 // (Noah's cheap-blast-furnace export), applied with its exact saved values.
@@ -51,9 +52,11 @@ const context = vm.createContext({
   setVolumeControlValue: (id, value) => setCalls.set(id, value),
   applyVolumeScenePreset: (scene, options) => { sceneApplied = { scene, options }; },
   window: {},
-  activeCanonicalVolumeMacroPreset: 'something',
+  setActiveCanonicalVolumeMacroPreset,
   Object, JSON, Error, RegExp, Array, String, URL, URLSearchParams,
 });
+setActiveCanonicalVolumeMacroPreset('something');
+assert.equal(activeCanonicalVolumeMacroPreset, 'something');
 vm.runInContext(`${fnSource}; this.applyDefaultVolumeSmokeBasin = applyDefaultVolumeSmokeBasin;`, context);
 const routeParams = new URLSearchParams('kaminos_volume_smoke=1&volume_steps=90');
 const receipt = await context.applyDefaultVolumeSmokeBasin(routeParams);
@@ -74,6 +77,7 @@ for (const [id, descriptor] of Object.entries(projected.domControls)) {
 for (const [id, descriptor] of Object.entries(artifact.preset.rendererControls)) {
   assert.deepEqual(setCalls.get(id), descriptor.value, `renderer control ${id}`);
 }
+assert.equal(activeCanonicalVolumeMacroPreset, '', 'the default basin clears the macro preset');
 assert.equal(receipt.presetId, artifact.presetId);
 assert.equal(context.window.__kaminosDefaultVolumeSmokeBasin, receipt);
 await assert.rejects(vm.runInContext(`(async () => { const saved = fetch; fetch = async () => ({ ok: false, status: 404 });
