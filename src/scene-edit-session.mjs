@@ -13,6 +13,22 @@ export function checkedPose(pose) {
   return result;
 }
 
+// A placement inside an insertion contributes its final pose to that edit.
+// Release the gesture before the owner updates selection or removes a copy.
+export function settleScenePlacement(edits, commit, complete, release) {
+  let accepted = false;
+  try {
+    if (commit) {
+      edits.commit({record: !complete});
+      accepted = true;
+    }
+  } finally {
+    if (!accepted) edits.cancel();
+    release();
+    complete?.({commit: accepted});
+  }
+}
+
 export function createSceneEdits({ read, write, changed = () => {}, settled = () => {},
   captureContext = () => null, admit = () => {}, history = () => null }) {
   let active = null;
@@ -23,7 +39,7 @@ export function createSceneEdits({ read, write, changed = () => {}, settled = ()
   const targets = new Map();
   const captureHistory=(id,value)=>clone(history(id)?.capture(clone(value))??value);
   const restoreHistory=(id,value)=>clone(history(id)?.restore(clone(value))??value);
-  const listeners = new Set();
+  const listeners = new Set(), replayObservers = new Set();
   const check = (id, value) => {
     const target = targets.get(id);
     if (target?.check) return target.check(clone(value));
@@ -71,7 +87,7 @@ export function createSceneEdits({ read, write, changed = () => {}, settled = ()
   }
 
   function preview(patch) {
-    admit();
+    admit(active?.id);
     assertAvailable();
     if (!active) throw new Error('No scene edit is active');
     const pose = check(active.id, { ...get(active.id), ...patch });
@@ -80,10 +96,10 @@ export function createSceneEdits({ read, write, changed = () => {}, settled = ()
     return clone(pose);
   }
 
-  function commit() {
+  function commit({record = true} = {}) {
     if (!active) return false;
     if (active === settling) throw new Error('Wait for the scene operation to settle');
-    admit();
+    admit(active.id);
     assertAvailable();
     const after = get(active.id);
     const entry = { ...active, after, historyAfter:captureHistory(active.id,after) };
@@ -91,8 +107,10 @@ export function createSceneEdits({ read, write, changed = () => {}, settled = ()
       settled({ operation: 'commit', id: entry.id, before: clone(entry.before), after: clone(after),
         beforeContext: clone(entry.beforeContext) });
       entry.afterContext = clone(captureContext(entry.id));
-      past.push(entry);
-      future = [];
+      if (record) {
+        past.push(entry);
+        future = [];
+      }
     }
     active = null;
     notify();
@@ -153,6 +171,9 @@ export function createSceneEdits({ read, write, changed = () => {}, settled = ()
     if (!entry) return false;
     const previous = get(entry.id,entry[key]);
     const next=restoreHistory(entry.id,entry[key==='before'?'historyBefore':'historyAfter']??entry[key]);
+    // Observe each actual history step, including synchronous and compound
+    // edits. A failed write or rollback cannot settle a new target.
+    const completions = [...replayObservers].map(start => start());
     const result = put(entry.id, next);
     const finish = () => {
       try {
@@ -169,6 +190,7 @@ export function createSceneEdits({ read, write, changed = () => {}, settled = ()
       }
       from.pop();
       to.push(entry);
+      for (const complete of completions) complete?.();
       return true;
     };
     if (!result || typeof result.then !== 'function') {
@@ -193,7 +215,7 @@ export function createSceneEdits({ read, write, changed = () => {}, settled = ()
   }
 
   function recordApplied(id, before, after, label = 'Change') {
-    assertCanRecordApplied(id);
+    assertCanRecordApplied(id, 'record');
     const checkedBefore = check(id, before);
     const checkedAfter = check(id, after);
     if (JSON.stringify(get(id)) !== JSON.stringify(checkedAfter)) {
@@ -212,8 +234,8 @@ export function createSceneEdits({ read, write, changed = () => {}, settled = ()
     return waitForReplay().then(() => recordApplied(id, before, after, label));
   }
 
-  function assertCanRecordApplied(id) {
-    admit();
+  function assertCanRecordApplied(id, phase = 'preflight') {
+    admit(id, phase);
     assertAvailable();
     if (active?.id === id) throw new Error('Finish the active edit on this target first');
     if (!targets.has(id)) throw new Error(`Scene edit target "${id}" is not registered`);
@@ -260,6 +282,7 @@ export function createSceneEdits({ read, write, changed = () => {}, settled = ()
       }
       targets.set(id, target);
     },
+    observeReplay(start){replayObservers.add(start);return ()=>replayObservers.delete(start);},
     undo: () => replay(past, future, 'before'),
     redo: () => replay(future, past, 'after'),
     recordApplied, recordAppliedWhenAvailable,

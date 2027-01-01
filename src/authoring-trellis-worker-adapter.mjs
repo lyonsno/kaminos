@@ -1,5 +1,5 @@
 import {createTrellisPageAuthoringGeneration} from './authoring-trellis-page.mjs';
-import {createTrellisAuthoringOperation} from './authoring-trellis-operation.mjs';
+import {createTrellisAuthoringOperation,trellisPageAvailability} from './authoring-trellis-operation.mjs';
 import {createTrellisAuthoringPersistence} from './authoring-trellis-persistence.mjs';
 import {withGreenroomLease} from './greenroom-lease.mjs';
 
@@ -13,7 +13,7 @@ export function createTrellisSceneWorkerAdapter({appHost,request=globalThis.fetc
  async function refresh(){
   if(availability)available=await availability();
   else{const response=await request('/api/runtime-config',{cache:'no-store'});if(!response.ok)throw Error(`TRELLIS configuration HTTP ${response.status}`);
-   const config=await response.json();available=config.trellisPage?.mounted?{status:'available'}:{status:'unavailable',message:config.modelAvailability?.trellisPage?.reason||'This server mounts no TRELLIS checkpoint package'};}
+   available=trellisPageAvailability(await response.json());}
  }
  const service=createTrellisPageAuthoringGeneration({availability:()=>available,blocked:()=>held?.message??null,
   changed(state){
@@ -24,6 +24,7 @@ export function createTrellisSceneWorkerAdapter({appHost,request=globalThis.fetc
    const ticket=active,ctx=ticket.context;ctx.assertCurrent();const app=await appHost();ctx.assertCurrent();
    const post=async body=>{const response=await request('/api/gpu-lease',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
     const value=await response.json();if(!response.ok)throw Error(value.error||`GPU lease HTTP ${response.status}`);return value;};
+   await operation.prepare(options);ctx.assertCurrent();
    let outcome;
    try{outcome=await lease({post,runId:crypto.randomUUID(),route:'trellis2.image-generation.webgpu.v0',signal:options.signal,admission:'queue',
     unsettledWork:()=>app.unsettledRuns(),onWait:wait=>options.onPhase?.({phase:'waiting-for-gpu',heldBy:wait.heldBy})},

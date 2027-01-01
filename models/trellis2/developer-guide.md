@@ -1,156 +1,255 @@
-# TRELLIS 2 developer setup
+# TRELLIS.2 WebGPU: developer guide
 
-This guide covers the local tools for converting an image into a textured GLB
-and the JavaScript interfaces for embedding the model in an application.
-For a capability overview, see the [model README](README.md).
+**To generate a model, you do not need this guide.** [Open the page](https://lyonsno.github.io/kaminos/inference-kit/trellis2/)
+or call [`createTrellisApp()`](README.md#use-it-in-your-app): both download
+[ready-made weights](https://huggingface.co/BasinShapers/trellis2-webgpu).
 
-## Before you start
+This guide is for preparing your own checkpoint package, which the 1024 profile
+needs, and for working on the port. Prepare the original checkpoints once, register
+the package, and generate from an image in Kaminos. The image encoder, shape and
+material models run on WebGPU beside the application renderer. The browser
+also prepares the image and finishes the mesh, UVs and textures.
 
-The current generation tools require a **prepared weight package**: a directory
-containing `manifest.json` and the float32 tensor files named by that manifest.
-This is different from the original Hugging Face safetensors download.
+Start with the **512 profile and eight sampling steps**. The larger
+`1024_cascade` profile needs additional weights and a second shape pass. These
+are 3D grid sizes; exported textures default to 1024 × 1024.
 
-For the examples below, use the **full base package** assembled by
-`pack-generation.py`, including the high-resolution shape model. It combines
-the TRELLIS shape/material models and the DINOv3 image encoder and can be reused
-for different images. This base is separate from the per-image preview package
-written later under `TRELLIS_OUTPUT/input`. The conversion tools currently
-assemble it from exported model stages; the repository does not yet provide
-a standalone converter for every stage, including the DINOv3 export.
-If you only have the original checkpoints, preparation of this package is
-still a development step. The commands below start after that step.
+## Requirements
 
-You will also need:
+You need [uv](https://docs.astral.sh/uv/getting-started/installation/) for the
+Python environment, a POSIX host (Linux or macOS) for the Python server,
+Python 3.12, Node.js 22+, and a WebGPU-capable Chromium
+browser with `shader-f16` and sufficient buffer limits/memory. Preparation is
+CPU-only and does not require MLX, a GPU, or a second repository. The package
+retains the verified deterministic mathematical tables used by this port;
+those tables contain no learned weights.
 
-- An Apple Silicon Mac running macOS, with enough memory for the model.
-- Node.js 22 or newer. The browser runner uses Node's built-in WebSocket client.
-- A WebGPU-enabled **Chrome for Testing** executable. Use a separate browser
-  installation rather than your normal Chrome application; the runner creates
-  and removes its own temporary browser profile.
-- A clean [TRELLIS2MLX checkout](https://github.com/lyonsno/trellis2mlx) and its
-  Python environment. The workflow imports `trellmlx.preprocess` for image
-  preparation and mesh-cleanup utilities for finishing.
-- Python packages NumPy, Pillow, rembg, ONNX Runtime, SciPy, trimesh and
-  fast-simplification in that environment. Follow TRELLIS2MLX's setup guide,
-  then install any missing packages there.
+The exercised inference target is high-memory Apple Silicon. Other adapters
+are experimental until witnessed on physical hardware. This is not a memory-fit
+claim for 16–18 GB machines. The ordinary browser generation and finisher do
+not require an MLX process. Native Windows server startup is not supported:
+`serve.py` and model registration currently use POSIX `fcntl`. This setup guide
+does not establish a Windows server or WSL configuration.
 
-The original checkpoints are available from
-[Microsoft's TRELLIS 2 model page](https://huggingface.co/microsoft/TRELLIS.2-4B)
-and [Meta's DINOv3 model page](https://huggingface.co/facebook/dinov3-vitl16-pretrain-lvd1689m).
-Check the model pages for access and license requirements.
+To reproduce the observed first-run chain, use Chrome for Testing
+152.0.7977.65. Two attempts using Playwright Chromium build 1248 lost the page's
+GPU device before model execution; changing browser builds did not diagnose or
+repair that failure. The passing build also logged an initial history-view
+host warning without preventing generation and export. For automation, use an
+independent browser executable and a disposable profile.
 
-## Set up the checkout and paths
+You obtain weights under their own terms: [Microsoft TRELLIS.2](https://huggingface.co/microsoft/TRELLIS.2-4B),
+[the TRELLIS occupancy decoder](https://huggingface.co/microsoft/TRELLIS-image-large),
+and [Meta DINOv3 ViT-L/16](https://huggingface.co/facebook/dinov3-vitl16-pretrain-lvd1689m).
+DINOv3 has its own license and gated access. Obtain access with your Hugging Face
+account before downloading it. The [published browser package](https://huggingface.co/BasinShapers/trellis2-webgpu)
+contains converted copies for the 512 profile, with each license included.
+
+## 1. Check out the code and obtain checkpoints
+
+These examples use a POSIX shell. Choose durable, writable directories outside
+the source checkout. In a fresh checkout `npm ci` installs the tooling;
+worktrees sharing another install must keep that shared install intact.
 
 ~~~sh
 git clone https://github.com/lyonsno/kaminos.git
 cd kaminos
 npm ci
-~~~
-
-The following examples use a POSIX shell. Set these four paths for your machine:
-
-~~~sh
-TRELLIS_WEIGHTS="/absolute/path/to/prepared-weight-package"
-TRELLIS_MLX="/absolute/path/to/trellis2mlx"
-TRELLIS_CHROME="/absolute/path/to/Chrome-for-Testing-executable"
-TRELLIS_IMAGE="/absolute/path/to/object.png"
-~~~
-
-`TRELLIS_WEIGHTS` contains the prepared package's `manifest.json`.
-Store that package outside the two source checkouts.
-`TRELLIS_MLX` contains `trellmlx/preprocess.py` and a configured `.venv`.
-`TRELLIS_CHROME` names the executable itself, not the application directory.
-`TRELLIS_IMAGE` is the original image.
-
-Set the remaining values from those paths:
-
-~~~sh
 TRELLIS_KAMINOS_ROOT="$(pwd)"
 TRELLIS_KAMINOS_REV="$(git rev-parse HEAD)"
-TRELLIS_MLX_REV="$(git -C "$TRELLIS_MLX" rev-parse HEAD)"
-TRELLIS_PYTHON="$TRELLIS_MLX/.venv/bin/python"
-TRELLIS_IMAGE_SHA="$(shasum -a 256 "$TRELLIS_IMAGE" | cut -d ' ' -f 1)"
-TRELLIS_WEIGHTS="$(node -p 'require("node:fs").realpathSync(process.argv[1])' "$TRELLIS_WEIGHTS")"
-TRELLIS_OUTPUT="$(dirname "$TRELLIS_WEIGHTS")/trellis-output/object"
-mkdir -p "$TRELLIS_OUTPUT"
+TRELLIS_SETUP="$HOME/trellis-webgpu"
+TRELLIS_DOWNLOADS="$TRELLIS_SETUP/original-checkpoints"
+TRELLIS_WEIGHTS="$TRELLIS_SETUP/checkpoints-512-8"
+mkdir -p "$TRELLIS_SETUP"
+uv venv --python 3.12 .venv
+TRELLIS_PYTHON="$TRELLIS_KAMINOS_ROOT/.venv/bin/python"
+uv pip install --python "$TRELLIS_PYTHON" -r requirements.txt huggingface_hub
+# If your account is not already authenticated:
+"$TRELLIS_KAMINOS_ROOT/.venv/bin/hf" auth login
 ~~~
 
-The image packer uses hard links to share weight files without copying them,
-so its input-package output must be on the **same filesystem as the weights**.
-The example resolves the weights' actual path and places the output beside
-that directory; this also works when the weights are on an external drive.
-You can choose another writable output directory on that filesystem. Keep generated
-files outside the Kaminos and TRELLIS2MLX source checkouts: these tools require
-clean source trees. Revisions and the image hash are computed above.
-
-## 1. Prepare the image
-
-This command removes the background when needed, crops the object and creates
-the generation inputs. It reuses the existing model weights.
+Download the files for the 512 profile. Revisions are pinned so the commands
+remain reproducible; the converter checks parameter coverage, shapes and
+configurations before admitting a package. Keep the originals if you want to
+rebuild or investigate a result.
 
 ~~~sh
-"$TRELLIS_PYTHON" models/trellis2/pack-prepared-generation.py \
-  --repo-root "$TRELLIS_KAMINOS_ROOT" --expected-commit "$TRELLIS_KAMINOS_REV" \
-  --base "$TRELLIS_WEIGHTS" --image "$TRELLIS_IMAGE" \
-  --expected-image-sha256 "$TRELLIS_IMAGE_SHA" \
-  --preprocess-source-root "$TRELLIS_MLX" \
-  --expected-preprocess-source-commit "$TRELLIS_MLX_REV" \
-  --pipeline-type 512 --steps 8 --out "$TRELLIS_OUTPUT/input"
+"$TRELLIS_PYTHON" - "$TRELLIS_DOWNLOADS" <<'DOWNLOAD'
+from pathlib import Path
+import sys
+from huggingface_hub import snapshot_download
+root = Path(sys.argv[1])
+stems = ['ss_flow_img_dit_1_3B_64_bf16',
+         'slat_flow_img2shape_dit_1_3B_512_bf16',
+         'slat_flow_imgshape2tex_dit_1_3B_512_bf16',
+         'shape_dec_next_dc_f16c32_fp16', 'tex_dec_next_dc_f16c32_fp16']
+snapshot_download('microsoft/TRELLIS.2-4B',
+    revision='af44b45f2e35a493886929c6d786e563ec68364d',
+    allow_patterns=['pipeline.json'] + ['ckpts/' + s + ext for s in stems for ext in ['.json', '.safetensors']],
+    local_dir=root / 'trellis2')
+snapshot_download('microsoft/TRELLIS-image-large',
+    revision='25e0d31ffbebe4b5a97464dd851910efc3002d96',
+    allow_patterns=['ckpts/ss_dec_conv3d_16l8_fp16.*'], local_dir=root / 'occupancy')
+snapshot_download('facebook/dinov3-vitl16-pretrain-lvd1689m',
+    revision='ea8dc2863c51be0a264bab82070e3e8836b02d51',
+    allow_patterns=['model.safetensors', 'config.json', 'preprocessor_config.json'],
+    local_dir=root / 'dinov3')
+DOWNLOAD
 ~~~
 
-Inspect `$TRELLIS_OUTPUT/input/foreground/prepared-shoe.png` before generating.
-The current tool uses that filename for every object; it does not require a
-shoe image. Transparent images use their existing alpha channel.
+A denied DINO download is an access failure; resolve it on the model page and
+retry. No replacement encoder is silently selected.
 
-For the higher-resolution route, change `--pipeline-type 512` to
-`--pipeline-type 1024_cascade`. This adds a second shape-sampling pass.
-Keep `TRELLIS_WEIGHTS` pointing to the full base package. A reduced 512 package
-omits the high-resolution model and cannot enable the cascade merely by
-changing this argument.
-`--steps` chooses the sampling-step count; eight is a useful preview starting
-point, while the original full configuration uses twelve.
+## 2. Prepare and register the browser package
 
-## 2. Generate the geometry and materials
+~~~sh
+"$TRELLIS_PYTHON" models/trellis2/pack-generation.py --from-checkpoints \
+  --repo-root "$TRELLIS_KAMINOS_ROOT" --expected-commit "$TRELLIS_KAMINOS_REV" \
+  --trellis-snapshot "$TRELLIS_DOWNLOADS/trellis2" \
+  --dino-snapshot "$TRELLIS_DOWNLOADS/dinov3" \
+  --occupancy-checkpoint "$TRELLIS_DOWNLOADS/occupancy/ckpts/ss_dec_conv3d_16l8_fp16.safetensors" \
+  --pipeline-type 512 --steps 8 --out "$TRELLIS_WEIGHTS"
+node --input-type=module - "$TRELLIS_WEIGHTS/manifest.json" <<'VALIDATE'
+import fs from 'node:fs';
+import {validateGenerationCheckpoints} from './models/trellis2/generation-inputs.js';
+const result = validateGenerationCheckpoints(JSON.parse(fs.readFileSync(process.argv[2])));
+console.log({tensorCount: result.tensorCount});
+VALIDATE
+python3 server/model_installations.py register trellisPage --root "$TRELLIS_WEIGHTS"
+python3 server/model_installations.py status
+python3 serve.py 8090
+~~~
+
+Preparation reads one checkpoint tensor at a time. BF16/F16 files retain compact
+storage and the runtime reconstructs the original logical float32 values; this
+is lossless storage, not model quantization. The package includes the image
+encoder, all shape/material stages and mathematical tables. It contains no
+stand-in image. Source revisions, checkpoint digests and the first failure
+phase are written to `manifest.json`. A package with `status: failed` cannot
+run. Output must be outside the checkpoint and source directories; use another
+output directory when changing the requested profile or source revisions.
+
+Registration records the location without copying weights. Restart an already
+running server after changing it. See [shared model installations](../../docs/local-model-installations.md)
+for per-invocation overrides and availability diagnostics.
+
+## 3. Generate and inspect the asset
+
+Open [Kaminos on port 8090](http://127.0.0.1:8090/), choose **Generate**, select
+an image, select **TRELLIS 2** as the mesh model, and start mesh generation. Use
+a clear view of one whole object. Existing transparency is respected; opaque
+photos use the browser's U2Net foreground remover on the application device.
+That remover downloads its own browser package on first use.
+
+The current Generate controls use the profile and sampling settings from your
+registered package. The application shares its GPU with generation, retains
+coarse voxel history, and finishes the output using its browser remesher,
+simplifier, UV unwrapper and material baker. A successful result is saved in
+the asset library and can be placed in the scene. Export/download the GLB to
+keep a single file containing geometry, color and metallic/roughness textures.
+Reopen that saved GLB to inspect the actual export. Switching the viewer to a
+neutral material helps inspect geometry separately from textures.
+
+If **TRELLIS 2** is unavailable, open
+[/api/runtime-config](http://127.0.0.1:8090/api/runtime-config) and inspect
+`trellisPage` and `modelAvailability.trellisPage`. The response distinguishes a
+missing installation from an invalid/unavailable manifest and identifies the
+selected package. Availability here establishes a mounted manifest; it does
+not certify conversion or model execution. Check `manifest.json` has
+`status: succeeded` and run the package validator in Step 2 before registering
+it. Browser admission rejects a failed package. An app-GPU-host error concerns the running page/worker host;
+a weight package alone cannot supply that host. Reload the ordinary Kaminos
+page rather than using an obsolete standalone model shell.
+
+For 1024 generation, download the two additional 1024 flow checkpoints and
+prepare a **separate** package with `--pipeline-type 1024_cascade` (normally
+`--steps 12`). It needs `slat_flow_img2shape_dit_1_3B_1024_bf16` and
+`slat_flow_imgshape2tex_dit_1_3B_1024_bf16`, including each `.json` and
+`.safetensors`. Register that package instead. A 512 package cannot become a
+1024 package just by changing the image size.
+
+## Experimental non-Apple hardware handoff
+
+The established reference evidence is from Apple hardware. Other physical
+WebGPU adapters are an experimental test target, not an established support
+claim. A package can be prepared from the recipient's authorized checkpoint downloads
+on the test machine itself, using CPU NumPy and Node. No Mac or transferred
+weight package is required. Keep the manifest and checkpoint provenance.
+
+The diagnostic's process-footprint collector uses Darwin `libproc`. On an
+experimental non-Darwin host without `--process-memory-budget-mib`, it records
+`memory.processes.status: unavailable`, no samples, and a null peak, then
+continues to browser/GPU observation. Its WebGPU buffer ledger remains active.
+A requested process allowance still refuses before browser launch when that
+measurement is unavailable; it is never silently ignored. The Apple-reference
+route and failed macOS probes retain their required observation contract.
+
+The ordinary application supplies the real shared-device consumer. For a
+controlled developer diagnostic, the generation witness additionally accepts
+`--hardware-policy experimental-native-webgpu`. Its default remains
+`apple-reference`; other numerical reference witnesses keep their original
+Apple hardware contract. The experimental path still refuses software/fallback
+adapters and requires the actual model features and buffer limits. Its report
+records the observed adapter, all adapter limits/features, requested policy,
+and the first failing phase, including failure before a GLB. A successful
+experimental result retains that evidence class; it does not become an Apple
+numerical-reference result.
+
+The ordinary app path above already accepts native non-Apple adapters without
+an Apple vendor gate. Start there. This explicit witness policy is for collecting
+a controlled diagnostic, not a substitute for that application consumer.
+
+The diagnostic runner consumes a **per-image** generation-input package, not
+the checkpoint-only package above. `pack-prepared-generation.py` accepts both checkpoint-only and older per-image
+bases. It prepares that input using the CPU `trellmlx.preprocess` helper from
+a separate reference checkout; its `--help` lists the exact image digest and
+preprocessing source arguments. This optional reference-image diagnostic has
+additional dependencies; the ordinary browser preparation above does not. A receiver with an already prepared input can run:
 
 ~~~sh
 node models/trellis2/run-sparse-prefix-witness.mjs \
   --repo-root "$TRELLIS_KAMINOS_ROOT" --expected-commit "$TRELLIS_KAMINOS_REV" \
-  --witness generation --fields-only --fixture "$TRELLIS_OUTPUT/input" \
-  --chrome "$TRELLIS_CHROME" --memory-python "$TRELLIS_PYTHON" \
-  --receiver local-user --report "$TRELLIS_OUTPUT/generated/report.json"
+  --witness generation --fields-only --fixture /path/to/prepared-image-input \
+  --hardware-policy experimental-native-webgpu \
+  --chrome /path/to/independent/chromium-executable \
+  --receiver local-user --report /path/to/hardware-trial/report.json
 ~~~
 
-Despite its historical filename, this command runs the complete image-to-3D
-model when given `--witness generation`. It opens its own browser, executes
-WebGPU inference and saves the geometry, material data and run report.
+Use an independent Chrome for Testing/Playwright Chromium executable, with the
+runner's disposable profile. This witness captures detailed model evidence and
+is not the routine interactive generation path. Preserve the whole report,
+input package identity and raw output directory when reporting a failure. A
+missing `shader-f16`, insufficient buffer limit, driver validation error and
+model numerical failure are different observations. No non-Apple inference run
+has yet been established by this guide.
 
-`--fields-only` saves the model output without first exporting the unsimplified
-mesh. This lets you release model resources and finish the mesh separately.
-The `--fixture` argument names the prepared input directory; it is not a
-pre-generated output. `--receiver` is a label stored in the report.
+## Existing stage-reference tooling
 
-## 3. Finish and export the mesh
+`pack-generation.py` without `--from-checkpoints` retains its original mode:
+assemble previously exported DINO, sparse-flow, shape, occupancy and decoder
+references. Those exporters execute reference stages and require captured
+inputs; they are for numerical investigation. `pack-compact-generation.mjs`
+can compact an existing expanded per-image package. Retained-field finishing
+can still use `finalize-retained-generation.mjs`, but the ordinary application
+finishes in the browser and does not call that MLX command.
+
+## Publishing a browser package
+
+To host weights for `createTrellisApp()`, pack a prepared 512 checkpoint package:
 
 ~~~sh
-node models/trellis2/finalize-retained-generation.mjs \
-  --repo-root "$TRELLIS_KAMINOS_ROOT" --expected-commit "$TRELLIS_KAMINOS_REV" \
-  --input-root "$TRELLIS_OUTPUT/generated" \
-  --expected-native-commit "$TRELLIS_KAMINOS_REV" \
-  --python "$TRELLIS_PYTHON" --source-root "$TRELLIS_MLX" \
-  --expected-source-commit "$TRELLIS_MLX_REV" --target-faces 200000 \
-  --receiver local-user --output "$TRELLIS_OUTPUT/finished/asset.glb"
+node models/trellis2/build-hosted-checkpoints.mjs --package "$TRELLIS_WEIGHTS" --out /path/to/hosted
 ~~~
 
-This extracts and cleans the surface, simplifies it toward 200,000 triangles,
-unwraps texture coordinates and bakes 1K color and metallic/roughness textures.
-Open the resulting `asset.glb` in Blender or import it into Kaminos.
-
-Finishing does not rerun the model. You can choose another `--target-faces`
-value and output directory to try a different mesh size from the same
-generation. If generation fails, inspect `generated/report.json` before
-attempting export; it names the failing stage.
+It writes an index and files of about 64 MB in the order generation reads them. Any
+static host works if it allows cross-origin requests. Pass its address and the index's
+SHA-256 as `weights: { baseUrl, indexFile, indexSha256 }`. The model licenses apply to
+your copy.
 
 ## Embedding generation in a browser application
+
+Most applications want [`createTrellisApp()`](README.md#use-it-in-your-app). Use the
+parts below when your application already runs its own inference-kit route.
 
 The model uses a registered inference-kit **route**, which groups model work
 on an existing WebGPU device. Queue one invocation through that route, then
@@ -160,7 +259,8 @@ consume the returned GPU tensors before disposing the generator:
 import { createTrellisImageGenerationAdapter } from "./models/trellis2/trellis-generation.js";
 import { loadGenerationInputs } from "./models/trellis2/generation-inputs.js";
 
-// manifest: the prepared package's manifest.json.
+// manifest: a per-image generation-input package's manifest.json (see the
+// diagnostic preparation section), including its normalized pixel tensor.
 // fetchTensor: loads a named tensor from that package as a Float32Array.
 // route: a registered route from the application's inference-kit session.
 const inputs = await loadGenerationInputs(manifest, fetchTensor);
@@ -268,15 +368,20 @@ on local storage and start with the 512 profile before spending on 1024.
 Generation time and memory grow with settings and the complexity of the
 generated surface; simultaneous rendering also consumes GPU time.
 
-A recorded 512 sneaker run peaked at about 6.27 GiB of WebGPU buffers. The
+On December 31, 2026, the public page's 512 run of the helmet sample peaked at
+about 9.6 GB across Chrome's processes on an M4 Max, sampled every 10 seconds.
+Its live WebGPU buffers peaked at 6.95 GB, part of that total, and the largest
+single buffer was 553 MB. Buffers grow with the object's surface.
+
+An earlier 512 sneaker run peaked at about 6.27 GiB of WebGPU buffers. The
 sampled sum of browser/runner process footprints reached about 16.4 GiB.
 Those counters measure different allocations and must not be added together;
-the process sum is not unique physical RAM usage. Measurements for smaller
-16–18 GB machines are still pending.
+the process sum is not unique physical RAM usage. This historical sample does
+not establish capacity for another device or the current first-run route.
 
 ### Setting a memory allowance
 
-The generation command accepts `--gpu-buffer-budget-mib` and
+The isolated diagnostic witness accepts `--gpu-buffer-budget-mib` and
 `--process-memory-budget-mib`. Both are optional; they stop a run that exceeds
 your allowance rather than changing its precision, image, steps or model.
 
@@ -286,7 +391,7 @@ runner and its browser's process footprints once per second on macOS. If the
 allowance is exceeded or observation fails, the command stops its own
 independent browser and retains the failure report and any reached outputs.
 
-For a quick refusal check, add these options to the generation command:
+For a quick refusal check, add these options to the isolated diagnostic witness:
 
 ~~~sh
 --gpu-buffer-budget-mib 4096 --process-memory-budget-mib 8192
@@ -308,9 +413,10 @@ operator's ordinary browser.
 
 ## Weight conversion and model development
 
-[`pack-generation.py`](pack-generation.py) assembles the prepared weight
-package used above. Its inputs are the original TRELLIS checkpoint snapshot
-and five exported-stage directories:
+[`pack-generation.py`](pack-generation.py) defaults to its historical
+exported-reference assembly mode. This is separate from the
+`--from-checkpoints` first-run path above. The historical mode takes the
+original TRELLIS checkpoint snapshot and five exported-stage directories:
 
 | Input | Contents |
 | --- | --- |
@@ -321,9 +427,9 @@ and five exported-stage directories:
 | `--occupancy-reference` | Occupancy-decoder weights |
 
 The last four directories use `manifest.json`. The exporter scripts in this
-directory produce individual stages for model development. The DINOv3 export
-step is not packaged here yet, so `pack-generation.py` is an assembly tool for
-existing exports, not a direct safetensors importer.
+directory produce individual stages for model development. New installations
+can extract DINOv3 and all other weights directly with `--from-checkpoints`,
+without first producing those numerical reference captures.
 
 Tests live under [`tests/`](tests/). Numerical development uses the individual
 sparse, shape and decoder exporters plus their browser runners; the ordinary

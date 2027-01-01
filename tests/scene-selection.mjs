@@ -23,6 +23,39 @@ test('Shift hierarchy selection forwards extension, including an already selecte
   assert.deepEqual(selected,{id:'mesh',options:{extend:true}});
 });
 
+for (const [kind, id] of [['Object','cube'], ['Group','pair'], ['Field','water-field']]) {
+ test(kind+' outliner activation keeps Shift for Enter and Space and ignores nested controls',()=>{
+  const row=new EventTarget(),input=new EventTarget(),choices=[];
+  row.dataset={['scene'+kind+'Id']:id};row.closest=()=>null;row.querySelector=()=>input;
+  const list={querySelectorAll:selector=>selector.includes('[data-scene-'+kind.toLowerCase()+'-id]')?[row]:[]};
+  bindSceneHierarchyRows(list,{['select'+kind]:(target,options)=>choices.push([target,options?.extend])});
+  for(const key of ['Enter',' ']){
+   for(const shiftKey of [true,false]){
+    const event=Object.assign(new Event('keydown',{cancelable:true}),{key,shiftKey});
+    row.dispatchEvent(event);
+    assert.equal(event.defaultPrevented,true);
+    assert.deepEqual(choices,[[id,shiftKey]]);
+    choices.length=0;
+   }
+   const nested=Object.assign(new Event('keydown',{cancelable:true}),{key});
+   Object.defineProperty(nested,'target',{value:input});
+   row.dispatchEvent(nested);
+   assert.equal(nested.defaultPrevented,false);
+   assert.deepEqual(choices,[]);
+  }
+ });
+}
+test('outliner rename owns Enter and Escape without also selecting the row',()=>{
+ const row=new EventTarget(),input=Object.assign(new EventTarget(),{value:'Cube',focus(){},select(){},blur(){this.dispatchEvent(new Event('blur'));}});
+ row.dataset={sceneObjectId:'cube'};row.querySelector=()=>input;row.closest=()=>null;
+ const edits=[],key=key=>row.dispatchEvent(Object.assign(new Event('keydown',{cancelable:true}),{key}));
+ bindSceneHierarchyRows({querySelectorAll:()=>[row]},{selectObject:()=>edits.push('select'),renameObject:(id,name)=>edits.push([id,name])});
+ key('F2');input.value='Box';key('Enter');
+ assert.deepEqual(edits,[['cube','Box']]);assert.equal(input.readOnly,true);
+ key('F2');input.value='Other';key('Escape');
+ assert.deepEqual(edits,[['cube','Box']]);assert.equal(input.value,'Box');
+});
+
 const {checkedSelection,changeSelection,selectionTransformRoots,selectionFrame,mixedSelectionValue,createSelectionTransformTarget}=await import('../src/scene-selection.mjs');
 const {createSceneEdits}=await import('../src/scene-edit-session.mjs');
 test('selection retains a distinct active member and Shift toggles without writing poses',()=>{

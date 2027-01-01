@@ -1,5 +1,6 @@
 import { Box3, Vector3 } from '../lib/three.core.js';
 import { checkedPose } from './scene-edit-session.mjs';
+import { assemblySelection } from './scene-assembly.mjs';
 import { moveGroupMembers } from './scene-group.mjs';
 
 export function checkedSelection(ids, activeId = ids.at(-1) ?? null) {
@@ -8,9 +9,88 @@ export function checkedSelection(ids, activeId = ids.at(-1) ?? null) {
   if(activeId!==null&&!ids.includes(activeId))throw Error('Active item must be selected');
   return {ids,activeId:ids.length?activeId??ids.at(-1):null};
 }
-export function changeSelection(previous,id,{extend=false}={}) {
+export function survivingSelection(selection,valid) {
+  const ids=selection.ids.filter(id=>valid.has(id));
+  return {ids,activeId:ids.includes(selection.activeId)?selection.activeId:ids.at(-1)??null};
+}
+
+const sameSelection=(a,b)=>a.activeId===b.activeId&&a.ids.length===b.ids.length&&a.ids.every((id,i)=>b.ids[i]===id);
+
+// Automatic selection changes (including a saved selection on load) never
+// answer a press. Keep its outcome for commands already bound to that press.
+export function createSelectionChoices(){
+  let current=null;
+  const available=choice=>!choice||choice.accepted;
+  function begin(){return current={accepted:false};}
+  function finish(choice,accepted){
+    choice.accepted=accepted;
+    if(current===choice&&accepted)current=null;
+  }
+  function replay(choice,before,after){
+    if(choice&&before&&after&&!sameSelection(before,after))finish(choice,true);
+  }
+  return {begin,finish,replay,available,get current(){return current;}};
+}
+
+// Only deliberate choices enter the edit stream. Admission, removal and replay
+// write the selection directly as part of the edit that owns them.
+export function createSceneSelectionHistory({
+  scene, edits, fields, write, scope=()=>null, prepare=()=>{}, pendingCopy=()=>null, canChoose=()=>true,
+}) {
+  const id='@scene-selection';
+  const check=value=>checkedSelection(value.ids,value.activeId);
+  const read=()=>check(scene.selection);
+  const available=()=>scene.selectableIds(fields());
+  const choices=createSelectionChoices();
+  function refuse(){choices.begin();}
+  function beginPick(){
+    const previous=choices.current,choice=choices.begin(),generation=scene.generation;
+    if(!canChoose())return null;
+    return {
+      current:()=>choices.current===choice&&generation===scene.generation&&canChoose(),
+      additiveMiss:()=>choices.finish(choice,choices.available(previous)),
+    };
+  }
+  edits.observeReplay(()=>{
+    const choice=choices.current;
+    if(!choice)return;
+    const before=read(),generation=scene.generation;
+    return ()=>{if(generation===scene.generation)choices.replay(choice,before,read());};
+  });
+  const restore=value=>write(survivingSelection(value,available()));
+  edits.register(id,{read,check,write:restore});
+
+  function set(ids,activeId=ids.at(-1)??null) {
+    const choice=choices.begin();
+    if(!canChoose())throw Error('Scene is loading · select an object when it finishes');
+    const next=assemblySelection(checkedSelection(ids,activeId),scene.groups,scope());
+    const valid=available();
+    if(next.ids.some(item=>!valid.has(item)))throw Error('Selection contains an absent scene item');
+    const current=read();
+    if(sameSelection(next,current)){choices.finish(choice,true);return current;}
+
+    // The page detaches the copy in prepare. A worker can still be waiting
+    // for cancellation. In both cases record the choice between live targets.
+    prepare(next);
+    const copy=pendingCopy(), live=available();
+    if(copy)live.delete(copy.id);
+    const prior=read();
+    const before=copy && prior.activeId===copy.id ? copy.previousSelection : prior;
+    const after=survivingSelection(next,live);
+    edits.assertCanRecordApplied(id);
+    write(after);
+    edits.recordApplied(id,survivingSelection(before,live),after,after.ids.length?'Change selection':'Clear selection');
+    choices.finish(choice,true);return after;
+  }
+  return {set,refuse,beginPick,get refused(){return !!choices.current;},
+    assertTarget(){if(choices.current)throw Error('Select an object in the current scene before editing');}};
+}
+
+export function changeSelection(previous,id,{extend=false,groups=[],scope=null}={}) {
   previous=checkedSelection(previous.ids,previous.activeId);
   if(!id)return checkedSelection([]);
+  // A click on a member toggles its assembly outside assembly editing.
+  id=assemblySelection({ids:[id],activeId:id},groups,scope).activeId;
   if(!extend)return checkedSelection([id],id);
   if(previous.ids.includes(id)){
     const ids=previous.ids.filter(item=>item!==id);

@@ -87,3 +87,28 @@ test('a live U2Net runner stays owned when queue settlement fails and is dispose
  await h.operation.retire();assert.equal(disposed,1);assert.equal(settled,2);
  await h.operation.retire();assert.equal(disposed,1);
 });
+
+test('a server without a checkpoint package uses the hosted weights, downloaded before the GPU is asked for',async()=>{
+ const order=[],phases=[];let loads=0;
+ const pack={manifest:{pipelineType:'512'},manifestSha256:'hosted',fetchTensor:async()=>pixels,
+  download:async({onProgress})=>{order.push('download');onProgress({doneBytes:5,totalBytes:10});}};
+ const h=fixture({request:async()=>({ok:true,json:async()=>({})}),appGpuHost:async()=>{order.push('gpu');return {device:{}};},
+  loadHostedWeights:async()=>{loads++;if(loads===1)throw Error('offline');return pack;}});
+ h.deps['./authoring-trellis-page.mjs'].createTrellisPageCheckpoints=()=>assert.fail('this server mounts nothing');
+ await assert.rejects(h.operation.prepare({}),/offline/);
+ await h.operation.prepare({onPhase:e=>phases.push(e)});assert.deepEqual(order,['download']);
+ assert.deepEqual(phases,[{phase:'weight-download',doneBytes:5,totalBytes:10}]);
+ const out=await h.operation.run({pixels});assert.deepEqual(order,['download','download','gpu']);assert.equal(loads,2,'a failed load is retried, a good one is kept');
+ assert.equal(h.calls.find(x=>x[0]==='run')[1].provenance.checkpointManifestSha256,'hosted');assert.equal(out.glb,glb);
+ await assert.rejects(h.operation.run({pixels:'package'}),/no prepared image/);
+});
+
+test('a server error is reported, never answered with an 11 GB download',async()=>{
+ const h=fixture({request:async()=>({ok:false,status:503,json:async()=>({})}),loadHostedWeights:()=>assert.fail('hosted weights are for a server that says it has none')});
+ await assert.rejects(h.operation.prepare({}),/configuration HTTP 503/);
+});
+test('Stop reaches weight reads that have to go to the network',async()=>{
+ const stop=new AbortController(),seen=[];const pack={manifest:{pipelineType:'512'},manifestSha256:'hosted',download:async()=>{},fetchTensor:async(name,options)=>{seen.push(options?.signal);return pixels;}};
+ const h=fixture({request:async()=>({ok:true,json:async()=>({})}),loadHostedWeights:async({signal})=>{assert.equal(signal,stop.signal);return pack;}});
+ await h.operation.run({pixels,signal:stop.signal});await h.calls.find(x=>x[0]==='run')[1].fetchTensor('a');assert.deepEqual(seen,[stop.signal]);
+});

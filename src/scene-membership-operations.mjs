@@ -1,3 +1,4 @@
+import {checkedSelection,survivingSelection} from './scene-selection.mjs';
 import {restoreSceneObjectGroups} from './scene-membership-history.mjs';
 
 export const membershipEditTargetId = id => `@scene-membership:${encodeURIComponent(id)}`;
@@ -58,7 +59,8 @@ function retireMember(id,groups){
 // Presentation callbacks are optional. No DOM, window, or page state is read.
 export function createSceneMembershipOperations({
   scene, records, roots, domains = {},
-  select = (ids, activeId) => scene.select(ids, activeId),
+  selectionFields = () => [],
+  select = (ids, activeId) => scene.select(ids, activeId, selectionFields()),
   createGroup = () => {},
   finishInteraction = () => {}, captureContext = () => ({}), selectionScope = () => null,
   changed = () => {}, status = () => {},
@@ -66,6 +68,9 @@ export function createSceneMembershipOperations({
 }) {
   let edits = null, unsubscribe = null;
   const targets = new Set(), compoundTargets = new Map();
+  // Activation can happen inside admit or after the owner mounts its roots.
+  // Keep the immutable prior choice with that entry until the Add is recorded.
+  const selectionBeforeAdmission = new WeakMap();
   const adapters = new Map(Object.entries(domains));
   const domain = entry => adapters.get(entry.type) ?? {};
   const hasHistory = id => Boolean(edits?.hasHistoryEntry(membershipEditTargetId(id))
@@ -77,7 +82,9 @@ export function createSceneMembershipOperations({
   };
 
   function admit(entry, {index = null, activate = false, group = null, prepare = true} = {}) {
+    const previousSelection = scene.selection;
     scene.put(entry, {index});
+    selectionBeforeAdmission.set(entry, previousSelection);
     if (prepare) roots.prepare?.(entry);
     if (group) createGroup([entry.id], group.label, group);
     if (activate) select([entry.id], entry.id);
@@ -98,7 +105,7 @@ export function createSceneMembershipOperations({
       record, index,
       groups: scene.groups.flatMap((group, groupIndex) => group.objectIds.includes(id)
         ? [{...group, groupIndex, objectIds:[...group.objectIds]}] : []),
-      selection: {objectId:scene.activeObjectId, groupId:scene.activeGroupId},
+      selection: scene.selection,
       ...captureContext(),
     };
   }
@@ -111,12 +118,10 @@ export function createSceneMembershipOperations({
       || value.groups.some(group => !group || typeof group.id !== 'string'
         || !Number.isInteger(group.groupIndex) || group.groupIndex < 0
         || !Array.isArray(group.objectIds) || !group.objectIds.includes(id))
-      || !value.selection
-      || !(value.selection.objectId === null || typeof value.selection.objectId === 'string')
-      || !(value.selection.groupId === null || typeof value.selection.groupId === 'string')) {
+      || !Array.isArray(value.selection?.ids)) {
       throw Error(`Scene object "${id}" cannot be restored from its retained source`);
     }
-    return structuredClone(value);
+    return {...structuredClone(value),selection:checkedSelection(value.selection.ids,value.selection.activeId)};
   }
 
   function restoreGroups(entry, groups) {
@@ -177,13 +182,8 @@ export function createSceneMembershipOperations({
     const {index, groups, selection} = value;
     scene.move(entry.id, index);
     restoreGroups(entry, groups);
-    if (selection.groupId && scene.groups.some(group => group.id === selection.groupId)) {
-      select(['@group:' + selection.groupId], '@group:' + selection.groupId);
-    } else if (selection.objectId && scene.find(selection.objectId)) {
-      select([selection.objectId], selection.objectId);
-    } else {
-      select([], null);
-    }
+    const next = survivingSelection(selection,scene.selectableIds(selectionFields()));
+    select(next.ids, next.activeId);
     changed({operation:'restore', entry});
     return true;
   }
@@ -197,15 +197,19 @@ export function createSceneMembershipOperations({
     } finally { prepared?.dispose(); }
   }
 
-  function ensureTarget(id) {
+  function ensureTarget(id, insertionContext) {
     if (!edits) throw Error('Scene edit history is not installed');
     const editId = membershipEditTargetId(id);
     if (!targets.has(editId)) {
       edits.register(editId, {
         allowMissing:true,
-        read:() => snapshot(id), check:value => check(value, id),
-        write:value => value == null
-          ? commitMutation(() => remove(id, {recordHistory:false, preserveForMembershipHistory:true}))
+        read:() => snapshot(id),
+        check:value => value?.absent === true
+          ? {absent:true, selection:checkedSelection(value.selection.ids, value.selection.activeId)}
+          : check(value, id),
+        write:value => value == null || value.absent
+          ? commitMutation(() => remove(id, {recordHistory:false, preserveForMembershipHistory:true,
+            insertionContext, restoreSelection:value?.selection}))
           : restore(value),
       });
       targets.add(editId);
@@ -213,18 +217,25 @@ export function createSceneMembershipOperations({
     return editId;
   }
 
-  function recordInsertion(id) {
+  function recordInsertion(id, {previousSelection} = {}) {
     const after = snapshot(id);
     if (!after) return false;
     const editId = ensureTarget(id);
-    return edits.recordAppliedWhenAvailable(editId, null, after,
+    // Only the insertion owns this selection. Redo of a later Delete on
+    // the same history target must still use the normal neighbor fallback.
+    const entry = scene.find(id);
+    const selection = previousSelection ?? selectionBeforeAdmission.get(entry);
+    selectionBeforeAdmission.delete(entry);
+    const before = selection ? {absent:true, selection} : null;
+    return edits.recordAppliedWhenAvailable(editId, before, after,
       `Add ${after.record.label || after.record.fileName || id}`);
   }
 
-  function remove(id, {recordHistory = true, preserveForMembershipHistory = false, disposeTree} = {}) {
+  function remove(id, {recordHistory = true, preserveForMembershipHistory = false, disposeTree, insertionContext, restoreSelection} = {}) {
     const existing = scene.find(id);
-    // Some domains own a compound authored operation, including their history.
-    if (existing && domain(existing).remove) return domain(existing).remove(id);
+    // A user deletion can be a compound domain edit. Rollback and replay
+    // only detach the member and synchronize its resources.
+    if (recordHistory && existing && domain(existing).remove) return domain(existing).remove(id);
     if (recordHistory && edits?.state().replaying) {
       status('Wait for the current scene history action to finish');
       return false;
@@ -242,19 +253,24 @@ export function createSceneMembershipOperations({
     const previousGroup = scene.activeGroupId, wasActive = scene.activeObjectId === id;
     const entry = scene.forget(id);
     scene.pruneGroups();
-    scene.pruneSelection();
     domain(entry).detached?.(entry);
     roots.detach(entry);
-    domain(entry).removed?.(entry);
+    domain(entry).removed?.(entry, insertionContext);
     const retain = domain(entry).retainRoot === true && (Boolean(editId) || preserveForMembershipHistory
       || (!recordHistory && hasHistory(id) && edits.state().replaying));
     if (retain) scene.retain(entry, disposeTree);
     else if (disposeTree && !domain(entry).dispose) disposeTree(entry.object);
     else dispose(entry);
-    const scope=selectionScope();
+    // A retained field can be selected even when the last object in the
+    // list is its emitter. Ask the owner which fields survived detachment.
+    const fields = selectionFields(), scope = selectionScope();
+    scene.pruneSelection({fields});
+    const valid = restoreSelection && scene.selectableIds(fields);
     const fallback = wasActive ? (scope ? scope.map(id=>scene.find(id)).find(Boolean)
       : scene.objects[index] || scene.objects[index - 1]) : scene.find(scene.activeObjectId);
-    if (scene.selection.ids.length) {
+    if (restoreSelection && restoreSelection.ids.every(id => valid.has(id) && (!scope || scope.includes(id)))) {
+      select(restoreSelection.ids, restoreSelection.activeId);
+    } else if (scene.selection.ids.length) {
       select(scene.selection.ids, scene.selection.activeId);
     } else if (!wasActive && previousGroup && scene.groups.some(group => group.id === previousGroup)) {
       select(['@group:' + previousGroup], '@group:' + previousGroup);

@@ -2,6 +2,15 @@
 // aperture, not Three's default one-world-unit invisible selection tube.
 import {BufferGeometry,Float32BufferAttribute,LineSegments,LineBasicMaterial,Vector3} from '../lib/three.core.js';
 import {presentedSurface} from './scene-presented-surface.mjs';
+
+// Both navigation and selection cast from the camera plane. The lens clips
+// at a depth along the view axis, but Three measures distance along the ray.
+export function clipCameraRay(raycaster,camera){
+ const cosine=raycaster.ray.direction.dot(camera.getWorldDirection(new Vector3()));
+ raycaster.near=Math.max(raycaster.near,camera.near/cosine);
+ raycaster.far=Math.min(raycaster.far,camera.far/cosine);
+}
+
 export function visibleSceneIntersections({raycaster,roots,camera,viewport,linePixels=6}) {
  if(!(viewport?.width>0&&viewport?.height>0)||!(linePixels>0))throw Error('Picking requires an actual viewport');
  const hits=[],pending=[],seen=new Set(),prior=raycaster.params.Line.threshold;
@@ -41,8 +50,10 @@ export function visibleSceneIntersections({raycaster,roots,camera,viewport,lineP
     if(p.z>=-1&&p.z<=1&&Math.hypot((p.x-q.x)*viewport.width/2,(p.y-q.y)*viewport.height/2)<=pixels)hits.push({...hit,object:owner});
    }
  }
+ const {near,far}=raycaster;
+ clipCameraRay(raycaster,camera);
  try{for(const root of roots){let visible=true;for(let parent=root;parent;parent=parent.parent)if(!parent.visible){visible=false;break;}if(visible)visit(root);}}
- finally{raycaster.params.Line.threshold=prior;}
+ finally{raycaster.near=near;raycaster.far=far;raycaster.params.Line.threshold=prior;}
  const sorted=()=>hits.sort((a,b)=>a.distance-b.distance);
  return pending.length?Promise.all(pending).then(sorted):sorted();
 }

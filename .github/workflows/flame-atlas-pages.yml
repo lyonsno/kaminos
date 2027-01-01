@@ -21,6 +21,12 @@ on:
       - models/flux2-klein/klein-*.js
       - models/flux2-klein/qwen-tokenizer.js
       - models/flux2-klein/assets/**
+      - models/trellis2/index.html
+      - models/trellis2/**/*.js
+      - models/trellis2/vendor/**
+      - models/trellis2/assets/**
+      - models/u2net/*.js
+      - src/trellis-surfels.mjs
       - models/unimate/index.html
       - models/unimate/unimate-*.js
       - models/unimate/clips/**

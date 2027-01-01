@@ -40,12 +40,37 @@ test('viewport drawing restores authored visibility even if drawing throws',()=>
  assert.throws(()=>withViewportVisibility(objects,()=>false,()=>{assert.equal(objects[0].object.visible,false);throw Error('GPU failure');}),/GPU failure/);
  assert.equal(objects[0].object.visible,true);assert.equal(objects[1].object.visible,false);
 });
-function service(){
+function service(assertTarget){
  let hidden=[],selected={ids:['mesh'],activeId:'mesh'};const document=new EventTarget();document.body={};document.activeElement=document.body;
  const edits=createSceneEdits({read(){},write(){}}),viewport={contains:()=>false,ownerDocument:document};
- const api=installSceneVisibility({document,viewport,edits,scene:()=>context,readHidden:()=>hidden,writeHidden:value=>{hidden=value;},selection:()=>selected,setSelection:(ids,activeId)=>{selected={ids,activeId};}});
+ const api=installSceneVisibility({document,viewport,edits,assertTarget,scene:()=>context,readHidden:()=>hidden,writeHidden:value=>{hidden=value;},selection:()=>selected,setSelection:(ids,activeId)=>{selected={ids,activeId};}});
  return {api,edits,select:value=>{selected=value;}};
 }
+test('a refused choice blocks selection visibility but leaves the eye and Show All independent',()=>{
+ let refused=true;
+ const {api,edits}=service(()=>{if(refused)throw Error('Choose again');});
+ for(const action of ['hideSelected','hideUnselected']){
+  assert.throws(()=>api[action](),/Choose again/);
+  assert.deepEqual(api.read().hiddenIds,[]);assert.equal(edits.state().undoCount,0);
+ }
+ api.set('fire',false);assert.equal(api.visible('fire'),false);
+ api.showAll();assert.equal(api.visible('fire'),true);
+ refused=false;api.hideUnselected();
+ assert.equal(api.visible('fire'),false);assert.equal(api.visible('mesh'),true);
+});
+
+import {createSceneSelectionHistory} from '../src/scene-selection.mjs';
+test('visibility Undo restores eligibility only if it changes the selection',()=>{
+ const {api,edits,select}=service();
+ const scene={get selection(){return api.read().selection;}};
+ const choices=createSceneSelectionHistory({scene,edits,fields:()=>[],write:select});
+ api.hideSelected();choices.refuse();
+ edits.undo();assert.equal(scene.selection.activeId,'mesh');
+ assert.doesNotThrow(()=>choices.assertTarget());
+ api.set('fire',false);choices.refuse();edits.undo();
+ assert.equal(scene.selection.activeId,'mesh');assert.throws(()=>choices.assertTarget(),/Select/);
+});
+
 test('Hide, Reveal, isolate and per-row eyes use the shared history including selection restoration',()=>{
  const {api,edits,select}=service();api.hideSelected();assert.equal(api.visible('mesh'),false);assert.deepEqual(api.read().selection.ids,[]);
  edits.undo();assert.equal(api.visible('mesh'),true);assert.deepEqual(api.read().selection.ids,['mesh']);edits.redo();assert.equal(api.visible('mesh'),false);
@@ -58,6 +83,9 @@ test('visibility shortcuts yield to typing, modifiers, consumed events and outsi
  const state={viewport,activeElement:document.body,hover:true};
  assert.equal(visibilityShortcut({code:'KeyH'},state),'hideSelected');assert.equal(visibilityShortcut({code:'KeyH',shiftKey:true},state),'hideUnselected');assert.equal(visibilityShortcut({code:'KeyH',altKey:true},state),'showAll');
  for(const event of [{code:'KeyH',repeat:true},{code:'KeyH',ctrlKey:true},{code:'KeyH',defaultPrevented:true},{code:'KeyH',target:text},{code:'KeyH',altKey:true,shiftKey:true}])assert.equal(visibilityShortcut(event,state),null);
+ const grid={closest:selector=>selector.includes('.grid-editor')?grid:null};
+ assert.equal(visibilityShortcut({code:'KeyH',target:grid},state),null);
+ assert.equal(visibilityShortcut({code:'KeyH'},{...state,activeElement:grid}),null);
  assert.equal(visibilityShortcut({code:'KeyH'},{...state,hover:false}),null);
  assert.equal(visibilityShortcut({code:'KeyH'},{...state,activeElement:inside,hover:false}),'hideSelected');
 });

@@ -8,7 +8,7 @@ const start=source.indexOf('async function collectSceneComposition()');
 const collect=source.slice(start,source.indexOf('async function withAuthoringAction(',start));
 let phase='failed',checkpoints=0;
 const context=sceneContext({deviceRecovery:{state:()=>({phase})},window:{kaminosDeviceRecovery:{authoredFlameRoute:()=>({workspace:"workbench",volume_light_field_hybrid_shadow_resolution:"64"})}},
- volumePrototype:{debugState:()=>({active:false})},activeSceneComposition:{flame:{presetId:'old'}},
+ volumePrototype:{debugState:()=>({active:false})},activeSceneComposition:{flame:{presetId:'old'}},setActiveSceneComposition:value=>{context.activeSceneComposition=value;},
  isAuthoredKilnCollisionRoute:()=>false,isSceneItemVisible:()=>true,isFireLightFieldRoute:()=>true,volumeCockpitLayoutReady:Promise.resolve(),
  buildVolumeSettingsPreset:()=>({domControls:{},rendererControls:{},presentationControls:{}}),
  saveVolumeSettingsPreset:async()=>({effective:{presetId:'current-authored',label:'Retained'}}),

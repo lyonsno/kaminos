@@ -661,6 +661,8 @@ test('low-LOD proxy stand-in helpers stage, adopt, frame, and dispose stand-ins 
       };
     },
     window: { _kaminosDirty() {} },
+    coarseSceneGroups: [],
+    setCoarseSceneGroups(value) { context.coarseSceneGroups = value; },
   };
   vm.createContext(context);
   vm.runInContext(html.slice(sliceStart, sliceEnd), context);

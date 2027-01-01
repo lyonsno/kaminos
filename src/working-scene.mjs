@@ -1,6 +1,6 @@
 import { createSceneLoadRequests } from './scene-load-generation.mjs';
 import {checkedAssembly} from './scene-assembly.mjs';
-import { checkedSelection } from './scene-selection.mjs';
+import { checkedSelection, survivingSelection } from './scene-selection.mjs';
 
 // The authored registry and its live roots share one lifetime. Domain records
 // remain domain-owned; membership, group topology, selection and admission do
@@ -8,6 +8,9 @@ import { checkedSelection } from './scene-selection.mjs';
 export function createWorkingScene() {
   let objects = Object.freeze([]), groups = Object.freeze([]);
   let selection = freezeSelection(checkedSelection([]));
+  // Remember which selected IDs the owner admitted as fields. This lets an
+  // object detach without retiring fields before the owner's next live check.
+  let selectedFields = Object.freeze([]);
   let generation = 0, suspended = null;
   const loads = createSceneLoadRequests();
   const retained = new Map(), disposers = new WeakMap();
@@ -59,20 +62,23 @@ export function createWorkingScene() {
     const present = new Set(objects.map(row=>row.id));
     return setGroups(groups.map(group=>({...group,objectIds:group.objectIds.filter(id=>present.has(id))})));
   }
+  function selectableIds(fields=[]) {
+    return new Set([...objects.map(row=>row.id),...groups.map(group=>'@group:'+group.id),...fields]);
+  }
   function select(ids,activeId=ids.at(-1)??null,fields=[]) {
-    const valid=new Set([...objects.map(row=>row.id),...groups.map(group=>'@group:'+group.id),...fields]);
+    const valid=selectableIds(fields);
     if(ids.some(id=>!valid.has(id)))throw Error('Selection contains an absent scene item');
     selection=freezeSelection(checkedSelection(ids,activeId));
+    selectedFields=Object.freeze([...fields].filter(id=>selection.ids.includes(id)));
     return selection;
   }
   function pruneSelection({fields=[]}={}) {
-    const valid=new Set([...objects.map(row=>row.id),...groups.map(group=>'@group:'+group.id),...fields]);
-    const ids=selection.ids.filter(id=>valid.has(id));
-    return select(ids,ids.includes(selection.activeId)?selection.activeId:ids.at(-1)??null,fields);
+    const next=survivingSelection(selection,selectableIds(fields));
+    return select(next.ids,next.activeId,fields);
   }
   const api = {
     get objects(){return objects;}, get groups(){return groups;}, get selection(){return selection;},
-    get activeFieldId(){return ['flame-field','water-field'].includes(selection.activeId)?selection.activeId:null;},
+    get activeFieldId(){return selectedFields.includes(selection.activeId)?selection.activeId:null;},
     get activeGroupId(){return selection.activeId?.startsWith('@group:')?selection.activeId.slice(7):null;},
     get activeObjectId(){return api.activeFieldId||api.activeGroupId?null:selection.activeId;},
     get generation(){return generation;}, loads,
@@ -86,7 +92,7 @@ export function createWorkingScene() {
     forget(id) {
       const record=api.find(id);if(!record)return undefined;
       objects=Object.freeze(objects.filter(row=>row!==record));
-      pruneGroups();pruneSelection({fields:['flame-field','water-field']});return record;
+      pruneGroups();pruneSelection({fields:selectedFields});return record;
     },
     replaceObjects(rows){objects=checkedObjects(rows);return objects;},
     reorder(ids){
@@ -94,9 +100,9 @@ export function createWorkingScene() {
       objects=Object.freeze(ids.map(id=>api.find(id)));return objects;
     },
     move(id,index){const record=api.find(id);if(!record)throw Error('Scene member is absent');return api.put(record,{index});},
-    setGroups,pruneGroups,select,pruneSelection,
+    setGroups,pruneGroups,selectableIds,select,pruneSelection,
     updateGroup(id,patch){const group=groups.find(row=>row.id===id);if(!group)throw Error('Scene group is absent');setGroups(groups.map(row=>row.id===id?{...row,...patch,id}:row));return groups.find(row=>row.id===id);},
-    clearSelection(){selection=freezeSelection(checkedSelection([]));},
+    clearSelection(){select([],null);},
     invalidateArrivals(){return ++generation;},
     arrival(){
       const expected=generation;
@@ -117,21 +123,21 @@ export function createWorkingScene() {
     suspendedObjects:()=>suspended?.objects??Object.freeze([]),
     suspendMembership(){
       if(suspended)throw Error('Scene membership is already suspended');
-      suspended=Object.freeze({objects,groups,selection});api.clearMembership();return suspended;
+      suspended=Object.freeze({objects,groups,selection,fields:selectedFields});api.clearMembership();return suspended;
     },
     forgetSuspended(id,root){
       const entry=suspended?.objects.find(row=>row.id===id&&row.object===root);if(!entry)return undefined;
       const remaining=suspended.objects.filter(row=>row!==entry),present=new Set(remaining.map(row=>row.id));
       const nextGroups=suspended.groups.map(group=>freezeData({...structuredClone(group),objectIds:group.objectIds.filter(id=>present.has(id))})).filter(group=>group.objectIds.length);
-      const valid=new Set([...present,...nextGroups.map(group=>'@group:'+group.id),'flame-field','water-field']);
-      const ids=suspended.selection.ids.filter(id=>valid.has(id)),activeId=ids.includes(suspended.selection.activeId)?suspended.selection.activeId:ids.at(-1)??null;
-      suspended=Object.freeze({objects:Object.freeze(remaining),groups:Object.freeze(nextGroups),selection:freezeSelection(checkedSelection(ids,activeId))});return entry;
+      const valid=new Set([...present,...nextGroups.map(group=>'@group:'+group.id),...suspended.fields]);
+      const next=survivingSelection(suspended.selection,valid);
+      suspended=Object.freeze({...suspended,objects:Object.freeze(remaining),groups:Object.freeze(nextGroups),selection:freezeSelection(next)});return entry;
     },
     resumeMembership(){
       if(!suspended)throw Error('Scene membership is not suspended');
       if(objects.length)throw Error('Cannot resume over current scene membership');
       const snapshot=suspended;suspended=null;objects=snapshot.objects;api.setGroups(snapshot.groups);
-      api.select(snapshot.selection.ids,snapshot.selection.activeId,['flame-field','water-field']);return snapshot;
+      api.select(snapshot.selection.ids,snapshot.selection.activeId,snapshot.fields);return snapshot;
     },
     discardSuspendedMembership(){const snapshot=suspended;suspended=null;return snapshot;},
     clearMembership(){objects=Object.freeze([]);groups=Object.freeze([]);api.clearSelection();},

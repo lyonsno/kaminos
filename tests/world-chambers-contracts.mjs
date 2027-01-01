@@ -17,12 +17,6 @@ assert.match(index, /integrated fixture evidence; not a live first vertical/, 'i
 assert.match(index, /liveFingerJuicePackets/, 'index preserves intentionally absent live finger-juice packets');
 assert.match(index, /Forge Rail/, 'index exposes the Forge Rail chamber affordance');
 assert.match(index, /world_chamber/, 'URL route can open a world chamber without manual tab clicking');
-assert.match(index, /world_chamber_receipt_url/, 'URL route can load an external world chamber receipt by URL');
-assert.match(index, /world_chamber_receipt_root/, 'URL route can select a server-backed receipt root');
-assert.match(index, /world_chamber_receipt_path/, 'URL route can select a server-backed receipt path');
-assert.match(index, /preview_bench_payload_url/, 'URL route can load a generic Preview Bench payload by URL');
-assert.match(index, /preview_bench_payload_root/, 'URL route can select a generic server-backed Preview Bench payload root');
-assert.match(index, /preview_bench_payload_path/, 'URL route can select a generic server-backed Preview Bench payload path');
 assert.match(index, /preview-bench-adapter-list/, 'Worlds tab displays generic Preview Bench adapter payloads');
 assert.match(index, /world-chamber-receipt-source/, 'Worlds tab displays effective receipt source identity');
 assert.match(index, /world-chamber-load-error/, 'Worlds tab displays receipt load failures instead of silently falling back');

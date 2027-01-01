@@ -45,3 +45,26 @@ test('close queued during lazy activation disposes the mounted instance before n
   await entry.open('slow');assert.deepEqual(events,['create','mount','dispose','create','mount']);
  }finally{release();await entry?.close();globalThis.Option=oldOption;delete globalThis.__activationWait;delete globalThis.__activationStarted;delete globalThis.__activationEvents;}
 });
+
+// Once it is let go the experiment is not open, however its disposal ends. Everything that names it has to agree:
+// its panel, the chooser, and whoever keeps the address.
+for(const [what,{act,message,status,onChange=()=>{}}] of Object.entries({
+ 'closed':{act:entry=>entry.close(),message:'cannot let go',status:''},
+ 'replaced by another':{act:entry=>entry.open('other'),message:'cannot let go',status:'cannot let go'},
+ 'closed, and announcing it throws too':{act:entry=>entry.close(),message:'cannot let go',status:'',onChange:change=>{if(!change.id)throw Error('two files set one key');}},
+}))test('an experiment that throws while it is disposed is gone from the page when it is '+what,async()=>{
+ const f=fixture(),oldOption=globalThis.Option,oldError=console.error,changes=[],reported=[];globalThis.Option=class{};console.error=(...args)=>reported.push(args);
+ const shown=[],content=f.document.createElement().querySelector('.owner-experiment-content');content.replaceChildren=(...nodes)=>{shown.length=0;shown.push(...nodes);};
+ const module=(id,dispose)=>({id,title:id,moduleUrl:'data:text/javascript,'+encodeURIComponent(`export default {id:'${id}',title:'${id}',create(){return {read:()=>({}),operations:{},mount({root}){root.replaceChildren('panel');},dispose(){${dispose}}};}}`)});
+ try{
+  const entry=await installOwnerExperimentEntry({...f,host:{},discover:async()=>[module('stuck',"throw Error('cannot let go');"),module('other','')],onChange(change){changes.push({id:change.id,panel:[...shown]});onChange(change);}});
+  const select=f.nodes.get('select');await entry.open('stuck');assert.deepEqual(shown,['panel']);assert.equal(select.value,'stuck');
+  await assert.rejects(act(entry),error=>error.message===message,'the reason still reaches whoever asked');
+  assert.equal(entry.state().id,null);assert.deepEqual(shown,[],'its panel is gone');
+  assert.equal(select.value,'','the chooser does not name it');
+  assert.equal(f.nodes.get('[role=status]').textContent,status,'the status line does not say it is open');
+  assert.deepEqual(changes,[{id:'stuck',panel:['panel']},{id:null,panel:[]}],'the address is told once, after the panel is gone');
+  assert.equal(reported.length,what.includes('throws too')?1:0,'what the announcement threw is reported and not lost');
+  await entry.open('other');assert.equal(entry.state().id,'other','another can be opened afterwards');
+ }finally{globalThis.Option=oldOption;console.error=oldError;}
+});

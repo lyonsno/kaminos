@@ -54,34 +54,18 @@ const assertNoSamOverclaim = (name, copy) => {
   }
 };
 
-const assertSamPublicClaims = ({ rootReadme: root, packageReadme, samDemoGuide: guide }) => {
-  const rootSection = section(root, '## WebGPU Inference Kit');
+const assertSamPublicClaims = ({ packageReadme, samDemoGuide: guide }) => {
   const packageSection = section(packageReadme, '## One Runtime, Different Models');
   const surfaces = {
-    'root README': passage(rootSection, '| [SAM 3]', '\n\nThe package includes'),
     'package README': passage(packageSection, '| [SAM 3]', '\n\n```text'),
     'SAM demo guide': guide,
   };
 
-  // The READMEs are reader-facing summaries; the witness detail (bit-exact cold/warm outputs, the
-  // empty negative control, boundary semantics) is held on the SAM guide below. Every surface must
-  // present the image detector, never a SAM 3.1 or video result.
+  // SAM video has its own guide. The image detector entry must not claim its results.
   assert.match(packageReadme, /SAM 3 image detector/i, 'package README must identify the image detector');
   assert.match(guide, /SAM 3 image detector/i, 'SAM demo guide must identify the image detector');
-  assert.match(surfaces['root README'], /object instances in an uploaded image from a text prompt/i, 'root README must describe the image detector');
-  for (const name of ['root README', 'package README']) {
-    assert.doesNotMatch(surfaces[name], /SAM 3\.1|\bvideo\b/i, `${name} must not imply a SAM 3.1 video result`);
-  }
+  assert.doesNotMatch(surfaces['package README'], /SAM 3\.1|\bvideo\b/i, 'image detector must not imply a SAM 3.1 video result');
   assert.match(guide, /SAM 3\.1 tracking primitives[\s\S]*do not exercise a video/i, 'image evidence must remain distinct from tracking primitives');
-
-  assertSurfaceSemantics('root README', surfaces['root README'], [
-    ['an image-plus-text mask result', /masks from an image and text prompt/i],
-    ['a complete browser WebGPU route', /complete browser WebGPU route/i],
-    ['persistent model resources', /persistent model package/i],
-    ['cached image features', /cached image features/i],
-    ['queued prompts', /queued prompts/i],
-    ['same-device foreground submissions', /same-device foreground submissions/i],
-  ]);
   assertSurfaceSemantics('package README', surfaces['package README'], [
     ['an image-plus-text mask result', /masks from an image and text prompt/i],
     ['a complete browser WebGPU route', /complete browser WebGPU route/i],
@@ -108,7 +92,7 @@ const assertSamPublicClaims = ({ rootReadme: root, packageReadme, samDemoGuide: 
 
 assert.equal(typeof kit.createWebGpuInferenceSession, 'function');
 assert.match(
-  section(readme, '## Quick Look'),
+  section(readme, '## Compose Routes Directly'),
   /from ["']@kaminos\/webgpu-inference-kit\/core["']/,
   'the first model-neutral example must use the core entrypoint',
 );
@@ -127,32 +111,32 @@ for (const repo of ['moge-webgpu', 'sf3d-webgpu', 'sharp-webgpu', 'kimodo-webgpu
   assert.ok(columns.every(Boolean), `${repo} must populate every column`);
 }
 assert.match(modelRows.find(line => line.includes('/kimodo-webgpu)')), /text embeddings.*external server/i);
-assertSamPublicClaims({ rootReadme, packageReadme: readme, samDemoGuide });
+assertSamPublicClaims({ packageReadme: readme, samDemoGuide });
 const contradictoryClaims = [
   {
     name: 'same-sentence while-clause frame guarantee',
-    field: 'rootReadme',
-    value: rootReadme.replace(
-      'usage and performance measurements.',
-      'usage and performance measurements, while SAM guarantees 60 FPS during inference.',
+    field: 'packageReadme',
+    value: readme.replace(
+      'exports and performance measurements.',
+      'exports and performance measurements, while SAM guarantees 60 FPS during inference.',
     ),
     expected: /presentation|frame|latency/i,
   },
   {
     name: 'same-sentence comma-less frame guarantee',
-    field: 'rootReadme',
-    value: rootReadme.replace(
-      'usage and performance measurements.',
-      'usage and performance measurements but SAM guarantees 60 FPS during inference.',
+    field: 'packageReadme',
+    value: readme.replace(
+      'exports and performance measurements.',
+      'exports and performance measurements but SAM guarantees 60 FPS during inference.',
     ),
     expected: /presentation|frame|latency/i,
   },
   {
     name: 'same-sentence frame guarantee',
-    field: 'rootReadme',
-    value: rootReadme.replace(
-      'usage and performance measurements.',
-      'usage and performance measurements, and SAM guarantees 60 FPS during inference.',
+    field: 'packageReadme',
+    value: readme.replace(
+      'exports and performance measurements.',
+      'exports and performance measurements, and SAM guarantees 60 FPS during inference.',
     ),
     expected: /presentation|frame|latency/i,
   },
@@ -166,9 +150,9 @@ const contradictoryClaims = [
     expected: /video|tracking/i,
   },
   {
-    name: 'root-README frame guarantee',
-    field: 'rootReadme',
-    value: withClaim(rootReadme, 'See its guide for model setup, usage and performance measurements.', 'SAM guarantees 60 FPS during inference.'),
+    name: 'package frame guarantee',
+    field: 'packageReadme',
+    value: withClaim(readme, 'caches image features across prompts.', 'SAM guarantees 60 FPS during inference.'),
     expected: /presentation|frame|latency/i,
   },
   {
@@ -184,9 +168,9 @@ const contradictoryClaims = [
     expected: /video|tracking/i,
   },
   {
-    name: 'root broad semantic/native-resolution claim',
-    field: 'rootReadme',
-    value: withClaim(rootReadme, 'See its guide for model setup, usage and performance measurements.', 'SAM is semantically accurate across arbitrary images and prompts at native resolution.'),
+    name: 'package broad semantic/native-resolution claim',
+    field: 'packageReadme',
+    value: withClaim(readme, 'caches image features across prompts.', 'SAM is semantically accurate across arbitrary images and prompts at native resolution.'),
     expected: /semantic|native-resolution/i,
   },
   {
@@ -197,7 +181,7 @@ const contradictoryClaims = [
   },
 ];
 for (const fixture of contradictoryClaims) {
-  const surfaces = { rootReadme, packageReadme: readme, samDemoGuide };
+  const surfaces = { packageReadme: readme, samDemoGuide };
   surfaces[fixture.field] = fixture.value;
   assert.throws(
     () => assertSamPublicClaims(surfaces),
@@ -211,22 +195,21 @@ assert.doesNotMatch(readme, /That firing exercises the architecture.*persistent 
 assert.doesNotMatch(readme, /\b(?:loadModelPort|LoadedModel|ModelRun)\b/);
 assert.doesNotMatch(readme, /^## Receipt And Evidence Layer$/m);
 
-assert.equal(packageJson.version, '0.1.60');
+assert.equal(packageJson.version, '0.1.61');
 assert.ok(packageJson.files.includes('docs'), 'published package must include linked documentation');
 assert.ok(packageJson.files.includes('examples'), 'published package must include the runnable example');
 
 const demoIndex = 'https://lyonsno.github.io/kaminos/inference-kit/';
 for (const [name, copy] of [['root README', rootReadme], ['package README', readme]]) {
-  for (const url of [demoIndex, 'https://lyonsno.github.io/moge-webgpu/', `${demoIndex}klein/`, `${demoIndex}material-photo/`]) {
+  for (const url of [demoIndex, `${demoIndex}klein/`, `${demoIndex}material-photo/`]) {
     assert.ok(copy.includes(`](${url})`), `${name} must link to ${url}`);
   }
-  const family = copy.split('\n').filter(line => line.startsWith('| ['));
-  for (const model of ['MoGe', 'SHARP', 'Stable Fast 3D', 'Kimodo', 'SAM 3', 'TRELLIS 2', 'FLUX.2', 'SuperMat', 'UniMate']) {
-    assert.equal(family.filter(row => row.startsWith(`| [${model}`)).length, 1, `${name} must include one ${model} entry`);
-  }
-  const supermat = family.find(row => row.startsWith('| [SuperMat'));
-  assert.doesNotMatch(supermat, /development/i);
 }
+assert.ok(rootReadme.includes('](webgpu-inference-kit/README.md)'), 'root README must link to the model catalog');
+for (const model of ['MoGe', 'SHARP', 'Stable Fast 3D', 'Kimodo', 'SAM 3', 'TRELLIS 2', 'FLUX.2', 'SuperMat', 'UniMate']) {
+  assert.equal(modelRows.filter(row => row.startsWith(`| [${model}`)).length, 1, `model catalog must include one ${model} entry`);
+}
+assert.doesNotMatch(modelRows.find(row => row.startsWith('| [SuperMat')), /development/i);
 assert.match(packageJson.description, /WebGPU inference runtime/);
 assert.match(packageJson.description, /image, 3D, segmentation, and motion/);
 assert.equal(packageJson.homepage, demoIndex);

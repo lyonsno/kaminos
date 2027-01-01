@@ -22,7 +22,7 @@ print(json.dumps(artifact))`],{cwd:new URL('..',import.meta.url),input:JSON.stri
 const observed=JSON.parse(readFileSync(new URL('./fixtures/fire-scene-816e82aa1.json',import.meta.url))).settings;
 const values=JSON.parse(readFileSync(new URL('./fixtures/volume-runtime-controls/page-b99.json',import.meta.url)))[0].expected;
 const pose={position:[.2,.3,.4],rotation:[0,0,0],scale:[.5,.5,.5]};
-function fixture({route={},realLoader=false,waterHost=null}={}){
+function fixture({route={},realLoader=false,waterHost=null,onDispose}={}){
  assert.equal(typeof api.createSceneWorkerFireResources,'function','common worker needs actual fire/source/domain construction');
  const calls=[],scene=new THREE.Scene(),camera=new THREE.PerspectiveCamera(),objects=[],device={queue:{onSubmittedWorkDone:async()=>{}}};let controls={...values,emitterSourceLaw:'immersed-source',worldSmoke:'on'},active=false;
  const document=buildSceneDocument({objects:[{id:'source',type:'flame-emitter',source:FLAME_EMITTER_SOURCE,transform:pose}],fireSettings:observed,
@@ -38,12 +38,41 @@ function fixture({route={},realLoader=false,waterHost=null}={}){
   setSceneTransportConsumer:value=>calls.push(['transport',value]),emissiveCameraState:()=>null};
  const input={THREE,scene,camera,sharedGpu:{device},renderResources:{renderer:{}},ordinary,payload:{location:{href:'http://localhost/?scene_worker=1'},admission:{data:document}},
   readFlameControls:()=>controls,applyFlameControls(next){calls.push(['accepted',next]);controls={...controls,...next};}};
- const options={settingsLoader:{prepare:async()=>prepared},mountRadiance:async mount=>{calls.push(['mount-device',mount.readResources().device],['registry',mount.readResources().giProxies]);mount.readResources().onStatus({status:'mounted'});return ({prepareSurfaceMaterials(){calls.push('stage surfaces');},configureLiveLighting(patch){calls.push(['configure lighting',patch]);},liveLightingState(){return {};},debugState(){throw Error('Resource-bearing debug is worker-local');},canRender:()=>true,dispose(){calls.push('radiance.dispose');},setGain(){},setSurfaceGain(){},setSurfaceScattering(){},setSmokeMode(){},setSourceSoftness(){},setDirections(value){calls.push(['directions',value]);},setAngularPattern(value){calls.push(['pattern',value]);},setShadowCasterLevel:async value=>calls.push(['casterLevel',value]),prepareShadowCasters:async()=>calls.push('casters')});}};
+ const options={settingsLoader:{prepare:async()=>prepared},mountRadiance:async mount=>{calls.push(['mount-device',mount.readResources().device],['registry',mount.readResources().giProxies]);mount.readResources().onStatus({status:'mounted'});return ({prepareSurfaceMaterials(){calls.push('stage surfaces');},configureLiveLighting(patch){calls.push(['configure lighting',patch]);},liveLightingState(){return {};},debugState(){throw Error('Resource-bearing debug is worker-local');},canRender:()=>true,dispose(){calls.push('radiance.dispose');onDispose?.();},setGain(){},setSurfaceGain(){},setSurfaceScattering(){},setSmokeMode(){},setSourceSoftness(){},setDirections(value){calls.push(['directions',value]);},setAngularPattern(value){calls.push(['pattern',value]);},setShadowCasterLevel:async value=>calls.push(['casterLevel',value]),prepareShadowCasters:async()=>calls.push('casters')});}};
  if(waterHost)options.loadWaterHost=async()=>({createAuthoredWaterHost:async()=>waterHost});
  if(realLoader){delete options.settingsLoader;options.definitions=JSON.parse(execFileSync('python3',[new URL('../tools/scene-worker-control-definitions.py',import.meta.url).pathname,'--page',new URL('../index.html',import.meta.url).pathname])).controls;options.fetch=async url=>({ok:true,json:async()=>url.includes('schema')?schema:basin});}
  const resources=api.createSceneWorkerFireResources(input,options);
  return {resources,input,volume,ctx,calls,ordinary,document,plan:planSceneRestore(document),active:()=>active};
 }
+for(const stage of ['deactivation','lighting'])for(const running of [true,false])test('canceling '+stage+' preserves the outgoing fire and lighting, active='+running,async()=>{
+ const controller=new AbortController();
+ const f=fixture({onDispose:()=>{if(stage==='lighting')controller.abort(Error('canceled while stopping volume'));}});
+ const {resources,volume,ctx}=f;
+ const setActive=volume.setActive;
+ try{
+  await resources.initialize(ctx);await resources.prepareVolume({volume,context:ctx});
+  await resources.attachVolume({volume,context:ctx,appHost:{}});
+  await resources.loaders.flame(f.plan.flameSources[0],{context:ctx});
+  await resources.document.afterReplace(f.document,f.plan,{context:ctx});
+  if(!running)await setActive(false);
+  const next=planSceneRestore(f.document);
+  const meta={context:{...ctx,signal:controller.signal,assertCurrent(){controller.signal.throwIfAborted();}}};
+  await resources.document.prepareDocument(f.document,next,meta);
+  const start=f.calls.length;
+  volume.setActive=async active=>{
+   await setActive(active);
+   if(stage==='deactivation'&&!active)controller.abort(Error('canceled while stopping volume'));
+  };
+  await assert.rejects(resources.document.beforeReplace(f.document,next,meta),/canceled while stopping volume/);
+  assert.equal(volume.isActive(),running);
+  assert.equal(resources.readFrameState().simInputs.flame.active,running);
+  assert.equal(f.calls.slice(start).includes('radiance.dispose'),stage==='lighting');
+  assert.equal(f.calls.slice(start).some(row=>row[0]==='accepted'),false);
+  resources.foregroundCommands['fire.configureLighting']({enabled:true},ctx);
+  assert.deepEqual(f.calls.findLast(row=>row[0]==='configure lighting'),['configure lighting',{enabled:true}]);
+ }finally{volume.setActive=setActive;await resources.retire(ctx);}
+});
+
 test('saved fire remains dormant until actual document roots and sources are installed',async()=>{
  const f=fixture();await f.resources.initialize(f.ctx);assert.equal(f.resources.initialVolumeActive,false);
  assert.ok(f.calls.some(row=>row[0]==='accepted'));await f.resources.prepareVolume({volume:f.volume,context:f.ctx});

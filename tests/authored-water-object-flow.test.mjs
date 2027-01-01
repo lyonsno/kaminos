@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
 import * as THREE from '../lib/three.core.js';
-import {DEFAULT_WATER_EMITTER,createLocalLiquidEmitterSceneRecord} from '../src/local-liquid-scene-object.mjs';
+import {planWaterSource,createLocalLiquidEmitterSceneRecord} from '../src/local-liquid-scene-object.mjs';
 import {FLAME_EMITTER_TYPE} from '../src/scene-flame-emitter.mjs';
 import {resolveAuthoredWaterSampling} from '../src/authored-water-drop.mjs';
 import {normalizeLocalLiquidSetup,defaultLocalLiquidSetup,LOCAL_LIQUID_EMITTER_TYPE,LOCAL_LIQUID_EMITTER_SCHEMA} from '../src/local-liquid-setup.mjs';
@@ -12,7 +12,7 @@ const html=readFileSync(new URL('../index.html',import.meta.url),'utf8');
 const actual=name=>{const a=html.indexOf('async function '+name+'('),b=html.indexOf('\n}',a);return html.slice(a,b+2);};
 const first=createLocalLiquidEmitterSceneRecord({id:'first',label:'Water drop',transform:{position:[.3,1,0],rotation:[0,.5,0],scale:[1.2,1.2,1.2]},settings:{schema:LOCAL_LIQUID_EMITTER_SCHEMA,mode:'finite_drop',drop:{width:.6,samplesPerUnit:40}}});
 const created=[];
-const c={DEFAULT_WATER_EMITTER,THREE,structuredClone,LOCAL_LIQUID_EMITTER_TYPE,LOCAL_LIQUID_EMITTER_SCHEMA,sceneObjects:[first],assertSceneConstructionAvailable(){},localLiquidSetup:defaultLocalLiquidSetup(),normalizeLocalLiquidSetup,resolveAuthoredWaterSampling,makeSceneObjectId:()=> 'second',
+const c={planWaterSource,THREE,structuredClone,LOCAL_LIQUID_EMITTER_TYPE,LOCAL_LIQUID_EMITTER_SCHEMA,sceneObjects:[first],assertSceneConstructionAvailable(){},localLiquidSetup:defaultLocalLiquidSetup(),normalizeLocalLiquidSetup,resolveAuthoredWaterSampling,makeSceneObjectId:()=> 'second',
  controls:{target:new THREE.Vector3()},localLiquidEmitterRecords:()=>[first],selectedWaterSource:()=>first,sceneObjectDisplayLabel:r=>r.label,
  createLocalLiquidEmitterSceneRecord,createLocalLiquidEmitterObject:(T,r)=>({object:{},record:r}),scene:{add(){}},registerSceneObject:(o,r)=>created.push(r),recordSceneObjectInsertion:async()=>{},syncLocalLiquidHostEmitters(){},setActiveSceneObject(){},setActiveTab(){},authoredWaterControls:null,sharedWorkbench:null,window:{_kaminosDirty(){}}};
 sceneContext(c);vm.runInContext(actual('addAuthoredWaterDrop'),c);await c.addAuthoredWaterDrop();
@@ -88,4 +88,64 @@ for(const scale of [.25,3]){
  first.transform.scale=[scale,scale,scale];
  await c.addAuthoredWaterDrop({mode:'continuous'});
  assert.deepEqual(created.at(-1).transform.scale,[1,1,1]);
+}
+
+// Compare the two actual Add adapters on a selected, edited finite source.
+// The first source occupies the preferred positive-X neighbor.
+const {newWaterSource}=await import('../src/scene-worker-sources.mjs');
+const edited=createLocalLiquidEmitterSceneRecord({id:'chosen',label:'Edited',
+ transform:{position:[0,1,0],rotation:[0,.5,0],scale:[1.2,1.2,1.2]},
+ settings:{schema:LOCAL_LIQUID_EMITTER_SCHEMA,mode:'finite_drop',drop:{width:.6,samplesPerUnit:40}}});
+const neighbor=createLocalLiquidEmitterSceneRecord({id:'first',label:'Water volume',
+ transform:{...edited.transform,position:[1.3,1,0],scale:[1,1,1]},
+ settings:{schema:LOCAL_LIQUID_EMITTER_SCHEMA,mode:'finite_drop',drop:{width:.5,samplesPerUnit:48}}});
+const scene={objects:[neighbor,edited,{id:'other',label:'Water volume 2'}],activeObjectId:edited.id};
+const view={position:[3,4,5],target:[.4,0,0],up:[0,1,0],near:.02,far:80,fov:43,aspect:16/9};
+c.sceneObjects=scene.objects;c.localLiquidEmitterRecords=()=>[neighbor,edited];c.selectedWaterSource=()=>edited;
+c.controls.target.fromArray(view.target);
+const original=structuredClone(edited);
+for(const [mode,kind] of [['finite_drop','water-volume'],['continuous','water-emitter']]){
+ await c.addAuthoredWaterDrop({mode});
+ const page=created.at(-1),{record}=newWaterSource({kind,camera:view},[neighbor,edited],defaultLocalLiquidSetup(),scene);
+ assert.deepEqual(record.transform,page.transform);
+ assert.deepEqual(record.localLiquidEmitter,page.localLiquidEmitter);
+ assert.equal(record.label,page.label);
+ if(mode==='finite_drop'){
+  assert.equal(record.label,'Water volume 3');
+  assert.equal(record.transform.position[0],-.6*1.2*1.8);
+  assert.deepEqual(record.transform.rotation,edited.transform.rotation);
+  assert.deepEqual(record.transform.scale,edited.transform.scale);
+  assert.deepEqual(record.localLiquidEmitter,edited.localLiquidEmitter);
+ }else{
+  assert.deepEqual(record.transform.scale,[1,1,1]);
+  assert.deepEqual(record.transform.rotation,[Math.PI/2,0,0]);
+ }
+}
+assert.deepEqual(edited,original,'Add preserves the selected volume');
+
+// No neighbor fits. Keep the authored pose available for manual placement.
+const crowded=createLocalLiquidEmitterSceneRecord({id:'crowded',label:'Water volume',transform:edited.transform,
+ settings:{schema:LOCAL_LIQUID_EMITTER_SCHEMA,mode:'finite_drop',drop:{width:.6,samplesPerUnit:40,
+ container:null,worldBounds:{min:[-.7,.3,-.7],max:[.7,1.7,.7]}}}});
+const fallback=planWaterSource({id:'new',mode:'finite_drop',sources:[crowded],objects:[crowded],target:[4,0,0]});
+assert.deepEqual(fallback.transform,crowded.transform);
+assert.notEqual(fallback.transform,crowded.transform);
+assert.equal(fallback.label,'Water volume 2');
+
+// An edited domain supersedes the bounds still saved on each source.
+for(const walls of [true,false]){
+ const bounds={min:[-.8,-1,-2],max:[.8,3,2]};
+ const waterSampling={spacing:1/48,particleTarget:13824,...(walls?{container:bounds}:{container:null,worldBounds:bounds})};
+ const legacy=structuredClone(neighbor);
+ delete legacy.localLiquidEmitter.drop.width;
+ delete legacy.localLiquidEmitter.drop.container;
+ legacy.transform.position=[0,1,0];
+ const before=structuredClone(legacy);
+ c.sceneObjects=[legacy];c.localLiquidEmitterRecords=()=>[legacy];c.selectedWaterSource=()=>legacy;
+ c.waterFeature.setup={...defaultLocalLiquidSetup(),waterSampling};
+ for(const mode of ['finite_drop','continuous']){
+  await c.addAuthoredWaterDrop({mode});
+  assert.deepEqual(created.at(-1).transform.position,[0,1.9,0]);
+ }
+ assert.deepEqual(legacy,before);
 }

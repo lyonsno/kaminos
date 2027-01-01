@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {createWorkingScene} from '../src/working-scene.mjs';
 import {createSceneEdits} from '../src/scene-edit-session.mjs';
+import {createSceneSelectionHistory} from '../src/scene-selection.mjs';
 import {createSceneMembershipOperations, membershipEditTargetId} from '../src/scene-membership-operations.mjs';
 
 function fixture({selectionScope = () => null, admit = () => {}, domains = {fixture:{retainRoot:true}}, reloadable = record => record.source !== null, services={}} = {}) {
@@ -30,6 +31,65 @@ function fixture({selectionScope = () => null, admit = () => {}, domains = {fixt
   operations.attachHistory(edits);
   return {scene, edits, operations, add, calls, messages};
 }
+
+test('Add remembers the selection before admission even when activation is separate',async()=>{
+ for(const activate of [true,false]){
+  const {scene,operations,edits,add}=fixture();
+  add('cube');add('light');scene.select(['cube']);
+  const entry={id:'second',type:'fixture',source:'second',label:'second',object:{}};
+  operations.admit(entry,{activate});
+  if(!activate)scene.select(['second']);
+  operations.recordInsertion('second');
+  await edits.undo();assert.deepEqual(scene.selection,{ids:['cube'],activeId:'cube'});
+  await edits.redo();assert.deepEqual(scene.selection,{ids:['second'],activeId:'second'});
+  operations.remove('second');assert.equal(scene.activeObjectId,'light');
+  await edits.undo();await edits.redo();assert.equal(scene.activeObjectId,'light');
+ }
+});
+
+test('a selection restored by insertion history is as deliberate as Undo of a row choice',async()=>{
+ const {scene,operations,edits,add}=fixture();
+ const selection=createSceneSelectionHistory({scene,edits,fields:()=>[],write:value=>scene.select(value.ids,value.activeId)});
+ add('first');add('neighbor');scene.select(['first']);
+ const previousSelection=scene.selection;
+ add('new');scene.select(['new']);operations.recordInsertion('new',{previousSelection});
+ selection.refuse();
+ assert.throws(()=>selection.assertTarget(),/Select/);
+ await edits.undo();assert.deepEqual(scene.selection,previousSelection);
+ assert.doesNotThrow(()=>selection.assertTarget());
+ selection.refuse();await edits.redo();assert.equal(scene.activeObjectId,'new');
+ assert.doesNotThrow(()=>selection.assertTarget());
+ selection.refuse();assert.equal(await edits.redo(),false);
+ assert.throws(()=>selection.assertTarget(),/Select/);
+});
+
+test('insertion Undo restores mixed live targets and falls back when a field retires',async()=>{
+ let fields=['water-field'];
+ const {scene,operations,edits,add}=fixture({services:{selectionFields:()=>fields}});
+ add('first');add('neighbor');scene.select(['first','water-field'],'water-field',fields);
+ const previousSelection=scene.selection;
+ add('copy');scene.select(['copy']);operations.recordInsertion('copy',{previousSelection});
+ await edits.undo();assert.deepEqual(scene.selection,previousSelection);
+ await edits.redo();fields=[];
+ await edits.undo();assert.deepEqual(scene.selection,{ids:['neighbor'],activeId:'neighbor'});
+});
+
+test('only Undo of the insertion restores its previous selection, with fallback if the source is gone',async()=>{
+ for (const missing of [false,true]) {
+  const {scene,operations,edits,add}=fixture();
+  add('source');add('neighbor');scene.select(['source']);
+  const previousSelection=scene.selection;
+  add('copy');scene.select(['copy']);
+  operations.recordInsertion('copy',{previousSelection});
+  operations.remove('copy');assert.equal(scene.activeObjectId,'neighbor');
+  await edits.undo();assert.equal(scene.activeObjectId,'copy');
+  await edits.redo();assert.equal(scene.activeObjectId,'neighbor');
+  await edits.undo();assert.equal(scene.activeObjectId,'copy');
+  if(missing)operations.remove('source',{recordHistory:false});
+  await edits.undo();assert.equal(scene.activeObjectId,missing?'neighbor':'source');
+  await edits.redo();assert.equal(scene.activeObjectId,'copy');
+ }
+});
 
 test('membership history preserves root, group order, active group and insertion position', async () => {
   const f = fixture(), first = f.add('first');f.add('second');f.add('third');
@@ -59,9 +119,13 @@ test('asynchronous membership replay prepares detached and commits root, groups 
  f.add('one');f.add('other');f.scene.select(['one']);
  f.scene.setGroups([{id:'both',objectIds:['one','other']}]);
  inside=true;f.operations.remove('one');inside=false;
+ const selection=createSceneSelectionHistory({scene:f.scene,edits:f.edits,fields:()=>[],write:value=>f.scene.select(value.ids,value.activeId)});
+ selection.refuse();
  const before=f.edits.state(),task=f.edits.undo();Promise.resolve(task).catch(()=>{});
+ selection.refuse(); // A newer press while the old history step is preparing.
  assert.equal(prepared,1);assert.equal(Boolean(f.scene.find('one')),false);assert.equal(f.edits.state().replaying,true);
  assert.equal(f.edits.state().undoCount,before.undoCount);finish();await task;
+ assert.throws(()=>selection.assertTarget(),/Select/);
  assert.equal(admissions,1);assert.deepEqual(f.scene.groups[0].objectIds,['one','other']);
  assert.equal(f.scene.activeObjectId,'one');assert.equal(f.edits.state().replaying,false);
  assert.equal(f.calls.includes('load'),false,'replay uses detached constructor instead of old publishing loader');
@@ -242,4 +306,25 @@ test('retiring a temporary light keeps the other members of selection and deleti
   assert.equal(edits.undo(),true);
   assert.deepEqual(batch,{objects:[{id:'other'}],groups:[{id:'pair',objectIds:['other']}],selection});
   assert.equal(lamp.object.disposed,true);
+});
+
+test('membership restores a mixed selection on Delete Undo and retains only live fields',async()=>{
+ let fields=['owner-field'];
+ const {scene,operations,edits,add}=fixture({services:{selectionFields:()=>fields}});
+ add('first');add('second');scene.select(['first','owner-field'],'owner-field',fields);
+ const selected=scene.selection;
+ operations.remove('first');
+ assert.deepEqual(scene.selection,{ids:['owner-field'],activeId:'owner-field'});
+ await edits.undo();assert.deepEqual(scene.selection,selected);
+ await edits.redo();assert.equal(scene.activeFieldId,'owner-field');
+ fields=[];await edits.undo();assert.deepEqual(scene.selection,{ids:['first'],activeId:'first'});
+});
+
+test('membership restores the simulation selected before deleting an unrelated object',async()=>{
+ const fields=['flame-field'];
+ const {scene,operations,edits,add}=fixture({services:{selectionFields:()=>fields}});
+ add('source');add('other');scene.select(fields,'flame-field',fields);
+ operations.remove('other');assert.equal(scene.activeFieldId,'flame-field');
+ await edits.undo();assert.equal(scene.activeFieldId,'flame-field');
+ await edits.redo();assert.equal(scene.activeFieldId,'flame-field');
 });

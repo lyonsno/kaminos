@@ -1,3 +1,5 @@
+import {isSceneShortcutTarget} from './scene-shortcuts.mjs';
+
 // Viewport visibility is editor state; source enablement and collision remain
 // with their owners. The shared edit ledger owns history for every entry point.
 export function checkedHiddenIds(ids = []) {
@@ -28,12 +30,12 @@ export async function withViewportVisibilityAsync(objects,visible,prepare) {
 }
 export function visibilityShortcut(event,{activeElement,viewport,outliner,hover=false}={}) {
  if(event.defaultPrevented||event.repeat||event.isComposing||event.ctrlKey||event.metaKey||event.code!=='KeyH'||event.altKey&&event.shiftKey)return null;
- if([event.target,activeElement].some(node=>node?.closest?.('input,textarea,select,[contenteditable]:not([contenteditable="false"])')))return null;
+ if(!isSceneShortcutTarget(event.target)||!isSceneShortcutTarget(activeElement))return null;
  const focused=node=>node&&node!==viewport.ownerDocument.body&&(viewport.contains(node)||outliner?.contains(node));
  if(!hover&&!focused(event.target)&&!focused(activeElement))return null;
  return event.altKey?'showAll':event.shiftKey?'hideUnselected':'hideSelected';
 }
-export function installSceneVisibility({document,viewport,outliner,edits,scene,readHidden,writeHidden,selection,setSelection,blocked=()=>null,changed=()=>{},onError=()=>{}}) {
+export function installSceneVisibility({document,viewport,outliner,edits,scene,readHidden,writeHidden,selection,setSelection,assertTarget=()=>{},blocked=()=>null,changed=()=>{},onError=()=>{}}) {
  const id='@scene-visibility';let hover=false;
  const visible=key=>sceneItemVisible(key,readHidden(),scene());
  const read=()=>({hiddenIds:checkedHiddenIds(readHidden()),selection:structuredClone(selection())});
@@ -55,8 +57,8 @@ export function installSceneVisibility({document,viewport,outliner,edits,scene,r
   set(key,show){if(!targets().includes(key))throw Error('Unknown visibility target');if(typeof show!=='boolean')throw Error('Visibility must be Boolean');
    const keys=show?[key,...visibilityParents(key,scene())]:[key],hidden=new Set(readHidden());for(const item of keys)show?hidden.delete(item):hidden.add(item);
    return apply([...hidden],show?'Show in viewport':'Hide in viewport');},
-  hideSelected(){const ids=selection().ids;if(!ids.length)return false;return apply([...readHidden(),...ids],'Hide selected');},
-  hideUnselected(){const ids=selection().ids;if(!ids.length)return false;const s=scene(),keep=new Set(ids);
+  hideSelected(){assertTarget();const ids=selection().ids;if(!ids.length)return false;return apply([...readHidden(),...ids],'Hide selected');},
+  hideUnselected(){assertTarget();const ids=selection().ids;if(!ids.length)return false;const s=scene(),keep=new Set(ids);
    for(const group of s.groups)if(keep.has('@group:'+group.id))for(const member of group.objectIds)keep.add(member);
    for(const field of s.fields)if(keep.has(field.id))for(const entry of s.objects)if(visibilityParents(entry.id,s).includes(field.id))keep.add(entry.id);
    for(const key of [...keep])for(const parent of visibilityParents(key,s))keep.add(parent);

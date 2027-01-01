@@ -20,11 +20,18 @@ export function createSceneDocumentApplication({runtime,assertSupported,prepareD
   },
   async apply(data,plan,meta){
    check(meta);await prepareDocument(data,plan,meta);check(meta);
-   const extra=await beforeReplace(data,plan,meta);check(meta);
-   const applied=await runtime.replace(plan.objects,{context:meta.context,loadRequestId:meta.requestId,
-    activeId:plan.activeObjectId,activeGroupId:plan.activeGroupId,groups:plan.groups,
-    setup:{...extra,materialLibrary:plan.materialLibrary,water:plan.localLiquid,
-     flame:{composition:plan.composition,sourcePresent:plan.flameSourcePresent},startupLodHint:data.lodPreparation,startupGroups:plan.groups}});
+   const {afterRetire,commitReplacement,...extra}=await beforeReplace(data,plan,meta)??{};check(meta);
+   let applied,staged;
+   try{
+    applied=await runtime.replace(plan.objects,{context:meta.context,loadRequestId:meta.requestId,
+     afterRetire:afterRetire&&async function(){check(meta);staged=await afterRetire();},
+     commitReplacement:()=>{check(meta);staged?.commit?.();staged=null;commitReplacement?.();},
+     activeId:plan.activeObjectId,activeGroupId:plan.activeGroupId,groups:plan.groups,
+     setup:{...extra,materialLibrary:plan.materialLibrary,water:plan.localLiquid,
+      flame:{composition:plan.composition,sourcePresent:plan.flameSourcePresent},startupLodHint:data.lodPreparation,startupGroups:plan.groups}});
+   }finally{
+    if(staged)await staged.rollback?.();
+   }
    check(meta);if(!applied)return false;
    await afterReplace(data,plan,meta);check(meta);runtime.restoreSelection(data,plan);return true;
   },

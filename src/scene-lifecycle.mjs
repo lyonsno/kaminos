@@ -3,15 +3,24 @@
 export function createSceneLifecycle({scene,roots,records,groups,selection,context={}}){
   const current=id=>id===null||scene.loads.isCurrent(id);
   let pendingClears=0;
-  async function clear({loadRequestId=null,setup=null}={}){
+  async function clear({loadRequestId=null,setup=null,afterRetire,commitReplacement}={}){
     if(loadRequestId!==null&&!current(loadRequestId))return false;
     if(loadRequestId===null)scene.loads.invalidate();
-    const request=scene.loads.current(),generation=scene.invalidateArrivals();
+    const request=scene.loads.current();
+    // A staged replacement can still fail with its original scene intact.
+    const generation=afterRetire?scene.generation:scene.invalidateArrivals();
+    const live=()=>scene.loads.isCurrent(request)&&scene.generation===generation;
     pendingClears++;
     try{
-      // Keep the current scene intact until its admitted rendering has settled.
       await context.retire?.();
-      if(!scene.loads.isCurrent(request)||scene.generation!==generation)return false;
+      if(!live())return false;
+      if(afterRetire){
+        await afterRetire();
+        if(!live())return false;
+      }
+      // No await between the last command check and outgoing disposal.
+      commitReplacement?.();
+      if(afterRetire)scene.invalidateArrivals();
       context.beforeClear?.();
       const rows=[...scene.objects,...scene.suspendedObjects()];
       scene.discardSuspendedMembership();
@@ -23,9 +32,9 @@ export function createSceneLifecycle({scene,roots,records,groups,selection,conte
       return true;
     }finally{pendingClears--;}
   }
-  async function replace(values,{loadRequestId=null,activeId=null,groups:nextGroups=[],activeGroupId=null,setup=null}={}){
+  async function replace(values,{loadRequestId=null,activeId=null,groups:nextGroups=[],activeGroupId=null,setup=null,afterRetire,commitReplacement}={}){
     if(!current(loadRequestId))return false;
-    if(!await clear({loadRequestId,setup}))return false;
+    if(!await clear({loadRequestId,setup,afterRetire,commitReplacement}))return false;
     context.beginLoad?.(setup);
     const loaded=[];let prepared;
     try{

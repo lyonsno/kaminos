@@ -2,6 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
+import {isSceneShortcutTarget} from '../src/scene-shortcuts.mjs';
 import {readFileSync} from 'node:fs';
 import {changeSelection} from '../src/scene-selection.mjs';
 import * as assembly from '../src/scene-assembly.mjs';
@@ -17,7 +18,7 @@ test('a hidden support exposed in assembly Edit Mode keeps the native gizmo',()=
  c.assemblyEditing.scope=()=>null;c.attachViewportGizmo(target);assert.equal(c.transformControls.object,null,'ordinary hidden objects stay hidden from the gizmo');
 });
 test('native Delete reaches assembly parts but still yields to joint editing',()=>{
- const c={document:{activeElement:null,querySelector:()=>null},polyEdit:{active:()=>false},sceneComponents:{active:()=>true,ownsTransforms:()=>false},greenroomPreviewIsActive:()=>false,splatCorrectionMode:null,workingScene:{selection:{ids:['support']}}};
+ const c={isSceneShortcutTarget,document:{activeElement:null,querySelector:()=>null},polyEdit:{active:()=>false},sceneComponents:{active:()=>true,ownsTransforms:()=>false},greenroomPreviewIsActive:()=>false,splatCorrectionMode:null,workingScene:{selection:{ids:['support']}}};
  vm.runInNewContext(grab('shouldIgnoreSceneObjectDeleteShortcut'),c);const event={key:'Delete',target:{tagName:'DIV'}};
  assert.equal(c.shouldIgnoreSceneObjectDeleteShortcut(event),false);c.sceneComponents.ownsTransforms=()=>true;assert.equal(c.shouldIgnoreSceneObjectDeleteShortcut(event),true);
 });
@@ -49,7 +50,7 @@ test('subtract marquee does not swallow the next outliner click',()=>{
 });
 
 test('particle panel Delete cannot remove the viewport-selected flame source',()=>{
- const c={polyEdit:null,sceneComponents:null,greenroomPreviewIsActive:()=>false,splatCorrectionMode:null,
+ const c={isSceneShortcutTarget,polyEdit:null,sceneComponents:null,greenroomPreviewIsActive:()=>false,splatCorrectionMode:null,
   document:{activeElement:null,querySelector:()=>null},workingScene:{selection:{ids:['flame-emitter']}}};
  vm.runInNewContext(grab('shouldIgnoreSceneObjectDeleteShortcut'),c);
  const event=(target,key='Backspace')=>({key,target,defaultPrevented:false});
@@ -63,4 +64,8 @@ test('particle panel Delete cannot remove the viewport-selected flame source',()
  assert.equal(c.shouldIgnoreSceneObjectDeleteShortcut(event(viewport)),true,'pressing a grip reserves the gesture before the first pixel of motion');
  c.document.querySelector=()=>null;
  assert.equal(c.shouldIgnoreSceneObjectDeleteShortcut(event(viewport,'Delete')),false,'ordinary viewport deletion remains available');
+ const grid={tagName:'BUTTON',closest:selector=>selector.includes('.grid-editor')?grid:null};
+ assert.equal(c.shouldIgnoreSceneObjectDeleteShortcut(event(grid,'Delete')),true);
+ c.document.activeElement=grid;
+ assert.equal(c.shouldIgnoreSceneObjectDeleteShortcut(event(viewport)),true);
 });

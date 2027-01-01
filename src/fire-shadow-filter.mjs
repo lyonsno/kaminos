@@ -67,18 +67,97 @@ export function cubeComparisonVisibility({sampleDepth,ray,delta,normal,bias,reso
   })();
 }
 
+// WebGPU radial cubes use CubeCamera's X convention, without environment
+// rotation. Pass the texture and sampler explicitly so all sources in one
+// fragment shader can use the same function. Keep the four reads unrolled.
+const radialTap=THREE.TSL.wgslFn(`fn radialTap(depthCube:texture_cube<f32>, depthSampler:sampler,
+    q:vec2<f32>, isX:bool, isY:bool, face:f32, normal:vec3<f32>, plane:f32, bias:f32, weight:f32) -> vec2<f32> {
+  let dir = normalize(select(select(vec3<f32>(q,face),vec3<f32>(q.x,face,q.y),isY),vec3<f32>(face,q),isX));
+  let denominator = dot(normal,dir);
+  let receiver = abs(plane) / max(abs(denominator),1e-6);
+  let depth = textureSampleLevel(depthCube,depthSampler,vec3<f32>(-dir.x,dir.yz),0.0).r;
+  let validWeight = select(0.0,weight,plane * denominator > 0.0);
+  return vec2<f32>(select(0.0,validWeight,depth >= receiver - bias),validWeight);
+}`);
+
+const radialCubeComparison=THREE.TSL.wgslFn(`fn radialCubeComparison(depthCube:texture_cube<f32>, depthSampler:sampler,
+    ray:vec3<f32>, delta:vec3<f32>, normal:vec3<f32>, bias:f32, resolution:f32) -> f32 {
+  let a = abs(ray);
+  let isX = a.x >= a.y && a.x >= a.z;
+  let isY = !isX && a.y >= a.z;
+  let major = max(max(max(a.x,a.y),a.z),1e-8);
+  let face = select(-1.0,1.0,select(select(ray.z,ray.y,isY),ray.x,isX) >= 0.0);
+  let uv = select(select(ray.xy,ray.xz,isY),ray.yz,isX) / major;
+  let p = (uv + vec2<f32>(1.0)) * (resolution / 2.0) - vec2<f32>(0.5);
+  let base = floor(p);
+  let f = p - base;
+  let lo = (base + vec2<f32>(0.5)) * (2.0 / resolution) - vec2<f32>(1.0);
+  let hi = (base + vec2<f32>(1.5)) * (2.0 / resolution) - vec2<f32>(1.0);
+  let plane = dot(normal,delta);
+  let total = radialTap(depthCube,depthSampler,lo,isX,isY,face,normal,plane,bias,(1.0-f.x)*(1.0-f.y))
+            + radialTap(depthCube,depthSampler,vec2<f32>(hi.x,lo.y),isX,isY,face,normal,plane,bias,f.x*(1.0-f.y))
+            + radialTap(depthCube,depthSampler,vec2<f32>(lo.x,hi.y),isX,isY,face,normal,plane,bias,(1.0-f.x)*f.y)
+            + radialTap(depthCube,depthSampler,hi,isX,isY,face,normal,plane,bias,f.x*f.y);
+  return total.x / max(total.y,1e-8);
+}`,[radialTap]);
+
+const radialDepth=THREE.TSL.wgslFn(`fn radialDepth(depthCube:texture_cube<f32>, depthSampler:sampler, ray:vec3<f32>) -> f32 {
+  return textureSampleLevel(depthCube,depthSampler,vec3<f32>(-ray.x,ray.yz),0.0).r;
+}`);
+
+// A layout makes Three emit one function for all sources. Pass every live
+// value through the call so no light or material owns the cached body.
+const sharedRadialFilter=THREE.TSL.Fn((inputs,builder)=>{
+  // Three caches this function per backend. Its native callees must also
+  // be available to subsequent materials that skip building the body.
+  builder.addInclude(radialDepth);
+  builder.addInclude(radialCubeComparison);
+  // Layouts require the WGSL spelling. Nested calls expect Three's
+  // texture reference type or they cast the cube to a color.
+  const depthCube=THREE.TSL.parameter('cubeTexture',inputs.depthCube.name);
+  const {depthSampler,blockerSamples,filterSamples,bands,sectors}=inputs;
+  return filterVisibility({...inputs,depthCube,
+    sampleDepth:ray=>radialDepth({depthCube,depthSampler,ray}),
+    runtimeQuality:{blockerSamples,filterSamples,bands,sectors},
+  });
+},{
+  return:'float',depthCube:'texture_cube<f32>',depthSampler:'sampler',
+  delta:'vec3',normal:'vec3',distance:'float',bias:'float',sourceRadius:'float',
+  softness:'float',hardVisibility:'float',complementary:'bool',edgeFilter:'bool',
+  filterCoordinates:'vec2',filterDifferential:'vec3',resolution:'float',
+  blockerSamples:'int',filterSamples:'int',bands:'int',sectors:'int',
+});
+
 // Fixed sample pattern, no temporal history or additional cube rendering.
 // Compare taps against the receiver plane: using the center's radial distance
 // at every tap would treat a tilted floor as a sphere and cause grazing acne.
-export function radialSoftVisibility({sampleDepth,delta,normal,distance,bias,sourceRadius,softness,hardVisibility,complementary,filterCoordinates=THREE.TSL.screenCoordinate,filterDifferential=null,screenAligned=true,blockerSamples=9,filterSamples=16,filterPattern=null,edgeFilter=null,resolution=256,runtimeQuality=null}) {
+export function radialSoftVisibility({sampleDepth,depthCube=null,filterCoordinates=THREE.TSL.screenCoordinate,
+  filterDifferential=null,screenAligned=true,blockerSamples=9,filterSamples=16,filterPattern=null,
+  edgeFilter=null,resolution=256,runtimeQuality=null,...light}) {
+  const {vec3,dFdx,float,sampler}=THREE.TSL;
+  const {delta,distance}=light;
+  // Keep derivatives at the call site. A zero differential selects the
+  // same world-space tangent without asking for a screen derivative.
+  const differential=screenAligned?(filterDifferential??dFdx(delta.div(distance.max(1e-5)))):null;
+  const common={...light,depthCube,depthSampler:depthCube?sampler(depthCube):null,filterCoordinates,edgeFilter,resolution:float(resolution)};
+  if(depthCube&&runtimeQuality&&edgeFilter){
+    return sharedRadialFilter({...common,filterDifferential:differential??vec3(0),...runtimeQuality});
+  }
+  return filterVisibility({...common,filterDifferential:differential,sampleDepth,blockerSamples,filterSamples,filterPattern,runtimeQuality});
+}
+
+function filterVisibility({sampleDepth,depthCube,depthSampler,delta,normal,distance,bias,sourceRadius,softness,hardVisibility,
+  complementary,filterCoordinates,filterDifferential,blockerSamples,filterSamples,filterPattern,edgeFilter,resolution,runtimeQuality}) {
   if(!runtimeQuality&&filterPattern&&filterPattern.count!==filterSamples)throw Error('shadow filter pattern count mismatch');
-  const blockers=runtimeQuality?null:shadowDisk(blockerSamples,true),samples=runtimeQuality?null:shadowDisk(filterSamples),{bands,sectors}=shadowStrata(filterSamples);
-  const {Fn,If,Loop,int,float,vec2,vec3,dFdx,screenCoordinate}=THREE.TSL;
+  const blockers=runtimeQuality?null:shadowDisk(blockerSamples,true),samples=runtimeQuality?null:shadowDisk(filterSamples),{bands,sectors}=runtimeQuality??shadowStrata(filterSamples);
+  const {Fn,If,Loop,int,float,vec2,vec3}=THREE.TSL;
   return Fn(()=>{
     const direction=delta.div(distance.max(1e-5));
-    const compare=ray=>cubeComparisonVisibility({sampleDepth,ray,delta,normal,bias,resolution});
-    const result=hardVisibility.toVar();
-    if(edgeFilter)If(edgeFilter.and(softness.lessThanEqual(0)),()=>result.assign(compare(direction)));
+    // Analytic depth callbacks and other backends retain the TSL path.
+    const compare=ray=>depthCube
+      ?radialCubeComparison({depthCube,depthSampler,ray,delta,normal,bias,resolution})
+      :cubeComparisonVisibility({sampleDepth,ray,delta,normal,bias,resolution});
+    const result=hardVisibility.toVar(),blockerCount=float(0).toVar();
     If(softness.greaterThan(0),()=>{
     const radius=sourceRadius.max(0).mul(softness);
     const axis=direction.y.abs().lessThan(.9).select(vec3(0,1,0),vec3(1,0,0));
@@ -86,29 +165,28 @@ export function radialSoftVisibility({sampleDepth,delta,normal,distance,bias,sou
     // Align filter strata with the receiver-to-screen differential, while the
     // circular angular support and blocker search stay exactly the same.
     let filterTangent=tangent;
-    if(screenAligned){
-      const differential=filterDifferential??dFdx(direction),projected=differential.sub(direction.mul(direction.dot(differential)));
+    if(filterDifferential){
+      const projected=filterDifferential.sub(direction.mul(direction.dot(filterDifferential)));
       const magnitude2=projected.dot(projected);
       filterTangent=complementary.and(magnitude2.greaterThan(1e-12)).select(projected.div(magnitude2.max(1e-12).sqrt()),tangent);
     }
     const phaseX=filterCoordinates.x.floor().mod(4),phaseY=filterCoordinates.y.floor().mod(4);
     const tap=(xy,width,basis=tangent)=>{
       const bitangent=direction.cross(basis);
-      const ray=direction.add(basis.mul(width.mul(xy.x??xy[0]))).add(bitangent.mul(width.mul(xy.y??xy[1]))).normalize();
+      // Compute the direction once per tap, before the lookup branches.
+      // Otherwise Three expands the disk sampling math again for validity.
+      const ray=direction.add(basis.mul(width.mul(xy.x??xy[0]))).add(bitangent.mul(width.mul(xy.y??xy[1]))).normalize().toVar();
       const denominator=normal.dot(ray),valid=plane.mul(denominator).greaterThan(0);
       const receiver=plane.abs().div(denominator.abs().max(1e-6));
       return {depth:sampleDepth(ray),receiver,valid,ray};
     };
-    const blockerSum=float(0).toVar(),blockerCount=float(0).toVar(),searchRadius=radius.div(distance.max(1e-5));
+    const blockerSum=float(0).toVar(),searchRadius=radius.div(distance.max(1e-5));
     const visitBlocker=xy=>{const p=tap(xy,searchRadius),blocked=p.valid.and(p.depth.lessThan(p.receiver.sub(bias)));blockerSum.addAssign(blocked.select(p.depth,0));blockerCount.addAssign(blocked.select(1,0));};
     if(runtimeQuality)Loop({start:int(0),end:runtimeQuality.blockerSamples,type:'int',condition:'<'},({i})=>{
       const n=float(runtimeQuality.blockerSamples).sub(1).max(1),j=float(i).sub(1),r=j.add(.5).div(n).max(0).sqrt(),a=j.mul(2.399963229728653);
       visitBlocker(i.equal(0).select(vec2(0),vec2(r.mul(a.cos()),r.mul(a.sin()))));
     });else for(const xy of blockers)visitBlocker(xy);
     result.assign(1);
-    // No detected blocker is the lit side of the same texel edge. Filter it
-    // too, otherwise that side jumps from one to the first fractional tap.
-    if(edgeFilter)If(edgeFilter.and(blockerCount.equal(0)),()=>result.assign(compare(direction)));
     If(blockerCount.greaterThan(0),()=>{
     const blocker=blockerSum.div(blockerCount.max(1)).max(1e-5);
     const width=radius.mul(distance.sub(blocker).max(0)).div(blocker.mul(distance.max(1e-5)));
@@ -117,7 +195,7 @@ export function radialSoftVisibility({sampleDepth,delta,normal,distance,bias,sou
       let complementaryOffset;
       if(!runtimeQuality&&filterPattern?.node)complementaryOffset=filterPattern.node.element(phaseY.mul(4).add(phaseX).mul(filterSamples).add(index).toUint()).xy;
       else {
-        const sectorsNode=runtimeQuality?float(runtimeQuality.sectors):float(sectors),bandsNode=runtimeQuality?float(runtimeQuality.bands):float(bands);
+        const sectorsNode=float(sectors),bandsNode=float(bands);
         const band=runtimeQuality?float(index).div(sectorsNode).floor():float(Math.floor(index/sectors)),sector=runtimeQuality?float(index).mod(sectorsNode):float(index%sectors);
         const area=phaseY.add(sector.mul(3)).add(band).mod(4).add(.5).div(4).add(band).div(bandsNode);
         const angle=phaseX.add(band.mul(3)).add(sector).mod(4).add(.5).div(4).add(sector).mul(float(2*Math.PI).div(sectorsNode));
@@ -125,8 +203,8 @@ export function radialSoftVisibility({sampleDepth,delta,normal,distance,bias,sou
       }
       const sample=complementary.select(complementaryOffset,Array.isArray(xy)?vec2(...xy):xy);
       const p=tap(sample,width,filterTangent);
-      const visibility=float(0).toVar(),nearest=()=>visibility.assign(p.depth.greaterThanEqual(p.receiver.sub(bias)).select(1,0));
-      if(edgeFilter)If(edgeFilter,()=>visibility.assign(compare(p.ray))).Else(nearest);else nearest();
+      const visibility=float(0).toVar(),nearest=()=>{visibility.assign(p.depth.greaterThanEqual(p.receiver.sub(bias)).select(1,0));};
+      if(edgeFilter)If(edgeFilter,()=>{visibility.assign(compare(p.ray));}).Else(nearest);else nearest();
       lit.addAssign(p.valid.select(visibility,0));weight.addAssign(p.valid.select(1,0));
     };
     if(runtimeQuality)Loop({start:int(0),end:runtimeQuality.filterSamples,type:'int',condition:'<'},({i})=>{
@@ -135,6 +213,9 @@ export function radialSoftVisibility({sampleDepth,delta,normal,distance,bias,sou
     result.assign(weight.greaterThan(0).select(lit.div(weight.max(1)),hardVisibility));
     });
     });
+    // Hard shadows skip the blocker search. They need the same center
+    // comparison as the lit side of a soft edge where no blocker was found.
+    if(edgeFilter)If(edgeFilter.and(blockerCount.equal(0)),()=>{result.assign(compare(direction));});
     return result;
   })();
 }

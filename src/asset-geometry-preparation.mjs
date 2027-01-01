@@ -1,5 +1,6 @@
 import {isSurfaceSplatResolve} from './surface-splat-support.mjs';
 import {Box3, BufferAttribute, BufferGeometry, InterleavedBuffer, InterleavedBufferAttribute, Mesh, Object3D, Sphere, Vector3} from '../lib/three.core.js';
+import * as THREE from '../lib/three.core.js';
 import {computeAssetArrivalPlacement, chooseAppendAnchor, appendArrivalPivot, computeAssetArrivalFraming} from './asset-arrival.mjs';
 import {findRestingPlanes, chooseLevelingPlane, levelingWorldDelta} from './asset-resting-plane.mjs';
 
@@ -70,6 +71,44 @@ export function assetWorldGeometry(object,{triangles:withTriangles=false}={}) {
     base+=position.count;
   }
   return {points,triangles};
+}
+
+export function sceneObjectWorldGeometry(object, { triangles: withTriangles = false } = {}) {
+  object.updateWorldMatrix(true, true);
+  // An object offering sceneGeometry (a TRELLIS surfel field: its triangles live in instance transforms)
+  // answers with that plain geometry in place of its mesh descendants.
+  const meshes = [], proxied = [];
+  object.traverse(child => { if (child.sceneGeometry?.getAttribute?.('position')) { proxied.push(child); meshes.push({ geometry: child.sceneGeometry, matrixWorld: child.matrixWorld }); } });
+  const underProxy = child => { for (let p = child; p; p = p.parent) if (proxied.includes(p)) return true; return false; };
+  object.traverse(child => { for(let p=child;p;p=p.parent)if(p.userData?.kaminosSurfaceSplatResolve)return;if (child.isMesh && child.geometry?.getAttribute('position') && !(proxied.length && underProxy(child))) meshes.push(child); });
+  const total = meshes.reduce((sum, mesh) => sum + mesh.geometry.getAttribute('position').count, 0);
+  const points = new Float32Array(total * 3), v = new THREE.Vector3();
+  const triangles = [];
+  let base = 0;
+  for (const mesh of meshes) {
+    const position = mesh.geometry.getAttribute('position');
+    for (let i = 0; i < position.count; i++) {
+      v.fromBufferAttribute(position, i).applyMatrix4(mesh.matrixWorld);
+      points[3 * (base + i)] = v.x; points[3 * (base + i) + 1] = v.y; points[3 * (base + i) + 2] = v.z;
+    }
+    if (withTriangles) {
+      const index = mesh.geometry.index;
+      const count = index ? index.count : position.count;
+      for (let i = 0; i < count; i++) triangles.push(base + (index ? index.getX(i) : i));
+    }
+    base += position.count;
+  }
+  return { points, triangles: withTriangles ? triangles : null };
+}
+
+export function sceneObjectWorldPoints(object) {
+  return sceneObjectWorldGeometry(object).points;
+}
+
+export function sceneObjectRestingAnalysis(object) {
+  const { points, triangles } = sceneObjectWorldGeometry(object, { triangles: true });
+  const analysis = findRestingPlanes(points, triangles);
+  return { analysis, choice: chooseLevelingPlane(analysis) };
 }
 
 function serializeObstacle(snapshot){const box=new Box3().setFromObject(restoreAssetGeometry(snapshot).root,true);return box.isEmpty()?null:{min:box.min.toArray(),max:box.max.toArray()};}

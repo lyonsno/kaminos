@@ -83,7 +83,7 @@ test('actual scene load reaches camera, postprocessing and file publication with
  Object.assign(c,{authoringBusy:false,vantageCaptureHeld:false,scenePlacementTools:null,
   sceneLoadRequests:{begin:()=>1,isCurrent:()=>true,awaitStage:async(id,promise)=>({current:true,value:await promise})},currentSceneFile:'previous',sceneSaveBlockedByFailedRestore:false,
   getVolumePrimitiveState:()=>({schema:'kaminos.volume-primitives.v0',primitives:[]}),flameDomainTranslation:[0,0,0],flameDomainScale:1,flameDomainFollowSource:true,
-  planSceneRestore,assertSceneObjectsReloadable(){},isCompositionAuthoring:()=>false,viewportDisplay:{},activeSceneComposition:null,
+  planSceneRestore,assertSceneObjectsReloadable(){},isCompositionAuthoring:()=>false,viewportDisplay:{},activeSceneComposition:null,setActiveSceneComposition:value=>{c.activeSceneComposition=value;},
   FLAME_EMITTER_TYPE:'flame-emitter',FLAME_EMITTER_ID:'flame-emitter',PROCEDURAL_MESH_TYPE:'procedural-mesh',volumePrototype:null,
   flameEmitterPose:{position:[0,0,0],rotation:[0,0,0],scale:[1,1,1]},setAnnularBurner(){},setInfo:text=>info.push(text),setFlameDomainTranslation(){},loadSceneObjects:async rows=>{for(const row of rows)c.mountSceneSpotLight(row);return true;},
   applyFlameEmitterPose(){},setVolumePrimitivesState(){},location:{search:''},URLSearchParams,
@@ -94,4 +94,17 @@ test('actual scene load reaches camera, postprocessing and file publication with
  const a=html.indexOf('async function loadSceneFile('),b=html.indexOf('// File input handler for Load Scene',a);
  vm.runInContext(html.slice(a,b),c);await c.loadSceneFile({text:async()=>JSON.stringify(data)},{sceneFile:'lights.kaminos.json'});
  assert.equal(c.sceneDocument.state().filename,'lights.kaminos.json',JSON.stringify(info));assert.equal(c.sceneDocument.state().blocked,false);assert.deepEqual(c.camera.position.toArray(),[7,8,9]);assert.equal(c.sceneAO.read().intensity,1.75);assert.match(info.at(-1),/Scene loaded: 1 object/);assert.equal(c.window.kaminosSceneLightState()[0].id,'@rim-light');
+});
+
+test('adding a spotlight records the light as the automatic target for Redo',()=>{
+ const c=context(),snapshots=[];
+ let active='cube';
+ Object.assign(c,{
+  assertSceneConstructionAvailable(){},makeSceneObjectId:()=> 'spot',ensureSceneObjectMembershipTarget:id=>id,
+  scenePlacementTools:{edits:{assertCanRecordApplied(){}}},controls:{target:new THREE.Vector3()},
+  setActiveSceneObject:id=>{active=id;},recordSceneObjectInsertion:id=>snapshots.push({id,active}),
+ });
+ vm.runInContext(html.slice(html.indexOf('function addSceneSpotLight()'),html.indexOf('function canDuplicateObject(')),c);
+ assert.equal(c.addSceneSpotLight(),'spot');
+ assert.deepEqual(snapshots,[{id:'spot',active:'spot'}]);
 });

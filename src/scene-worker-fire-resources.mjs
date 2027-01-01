@@ -449,7 +449,7 @@ export function createSceneWorkerFireResources(input,{definitions,fetch:request=
   },
   async prepare(input,ctx){
    check(ctx);
-   if(input.kind!=='flame-emitter')return newWaterSource(input,waterRecords(),waterFeature.setup);
+   if(input.kind!=='flame-emitter')return newWaterSource(input,waterRecords(),waterFeature.setup,ordinary.workingScene);
    if(!present())return prepareFirstFlame(input.presetId,loader,ctx);
    const live=records(),parent=live.find(row=>row.id===input.fromId)??live[0];
    if(!parent||!prepared)throw Error('This scene has no placeable flame source to copy');
@@ -558,9 +558,47 @@ export function createSceneWorkerFireResources(input,{definitions,fetch:request=
     if(next.localLiquid){const sources=(next.objects??[]).filter(row=>row.type===LOCAL_LIQUID_EMITTER_TYPE);if(!sources.length)throw Error('Water simulation requires an authored source');for(const source of sources)assertWaterRecord(source);}
     if(next.sceneCamera?.activeId)throw Error('Output-camera presentation is not mounted yet');
    },prepareDocument,
-   async beforeReplace(data,next,meta){check(meta.context);const cached=preparedDocuments.get(next);if(!cached)throw Error('Scene fire settings were not prepared');if(volume)releaseParticles();if(volume)await volume.setActive(false);await releaseRadiance();check(meta.context);if(volume)volume.setSceneCompositionPresentation(Boolean(next.composition));
-    colliders.clear();
-    accept(data,next,cached.values,meta.context,cached.rendering);priorFire=null;waterSignature=null;waterFeature.clear();waterFeature.setup=structuredClone(cached.waterSetup);waterPreview=false;documentData=null;configured=null;sourceSignature=null;return {};},
+   async beforeReplace(data,next,meta){
+    check(meta.context);
+    const cached=preparedDocuments.get(next);
+    if(!cached)throw Error('Scene fire settings were not prepared');
+    const outgoing=volume,generation=ordinary.workingScene.generation;
+    const running=outgoing?.isActive(),lit=!!radiance;
+    const lighting=radiance?.liveLightingState?.()?.requested;
+    // Cancellation belongs to the incoming file. Restore only the outgoing
+    // owner that is still mounted, without resuming a dormant volume.
+    const retained=()=>!retiring&&volume===outgoing&&ordinary.workingScene.generation===generation;
+    async function rollback(){
+     if(!retained())return;
+     if(running&&!outgoing.isActive())await outgoing.setActive(true);
+     if(!retained())return;
+     if(lit&&!radiance){
+      await mountLighting({assertCurrent(){if(!retained())throw Error('Outgoing fire was replaced');}});
+      if(lighting)radiance?.configureLiveLighting?.(lighting);
+      prepareSurfaceMaterials();
+     }
+     syncTransport();
+    }
+    function commit(){
+     check(meta.context);
+     if(volume){releaseParticles();volume.setSceneCompositionPresentation(Boolean(next.composition));}
+     colliders.clear();
+     accept(data,next,cached.values,meta.context,cached.rendering);
+     priorFire=null;waterSignature=null;waterFeature.clear();waterFeature.setup=structuredClone(cached.waterSetup);
+     waterPreview=false;documentData=null;configured=null;sourceSignature=null;
+    }
+    try{
+     if(volume)await volume.setActive(false);
+     check(meta.context);
+     await releaseRadiance();
+     check(meta.context);
+    }catch(error){
+     try{await rollback();}catch(cause){throw new AggregateError([error,cause],error.message+' (restoring outgoing fire failed: '+cause.message+')');}
+     throw error;
+    }
+    if(meta.deferCommit)return {commit,rollback};
+    commit();return {};
+   },
    async afterReplace(data,next,meta,startupPhase){
     const ctx=meta.context;
     check(ctx);documentData=data;plan=next;configure();

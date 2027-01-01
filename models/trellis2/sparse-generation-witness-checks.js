@@ -2,6 +2,7 @@ import {validateGenerationInputs,generationPipelineType} from './generation-inpu
 import {buildSparseSamplerPlan} from './sparse-sampler.js';
 import {buildSLatSamplerPlan} from './slat-sampler.js';
 import {validateNativePrefixBackend} from './sparse-prefix-witness-checks.js';
+import {admitGenerationHardware,generationHardwarePolicy} from './generation-hardware.js';
 export const GENERATION_ROUTE='trellis2.image-generation.webgpu.v0';
 // This is the producer's finite embedded-asset contract, not a general glTF
 // validator or a claim of model fidelity, inspection, placement or persistence.
@@ -125,8 +126,12 @@ export function generationModelCallCounts(m){
     ...(generationPipelineType(m)==='1024_cascade'?{[GENERATION_PHASES[4]]:count(buildSLatSamplerPlan({...c.highResolutionShape.config,tokenRows:1,mode:'shape'}))}:{}),
     [GENERATION_PHASES[6]]:count(buildSLatSamplerPlan({...c.textureFlow.config,tokenRows:1,mode:'texture'}))};
 }
-export function validateGenerationResult(result,m){
-  validateGenerationInputs(m);validateNativePrefixBackend(result.backend);
+export function validateGenerationResult(result,m,{hardwarePolicy='apple-reference'}={}){
+  validateGenerationInputs(m);generationHardwarePolicy(hardwarePolicy);
+  admitGenerationHardware(result.backend,hardwarePolicy);
+  if(result.hardware&&result.hardware.policy!==hardwarePolicy)throw Error('result hardware policy differs from caller selection');
+  if(hardwarePolicy!=='apple-reference'&&(result.hardware?.policy!==hardwarePolicy||result.hardware?.supportStatus!=='experimental'))
+    throw Error('explicit experimental hardware policy receipt required');
   const c=result.composition,type=generationPipelineType(m);
   if(result.status!=='succeeded'||result.effectiveRoute!==GENERATION_ROUTE||result.requestedRoute!==GENERATION_ROUTE||
     result.backend.isFallbackAdapter!==false||result.profileStatus!=='passed'||result.profile?.evidence?.mode!=='live'||

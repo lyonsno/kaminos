@@ -181,7 +181,7 @@ export async function createTrellisSharedHost({appGpu,sharedGpu,host,prototype,s
               throwIfStopped(signal);const result=await work(()=>{runtime.settleCommandDuty(duty,{status:'encoded'});encoded=true;});
               if(!encoded)throw Error('finishing GPU duty did not encode its command');
               await runtime.yieldToBrowser({reason:phase+'.post-submit'},invocation);return result;
-            }catch(error){if(!encoded)runtime.settleCommandDuty(duty,{status:'failed-before-encode',error});throw error;}
+            }catch(error){if(!encoded)runtime.settleCommandDuty(duty,{status:'failed-before-encode',phase,error});throw error;}
           }});
           const terminal=await job.completion;
           if(terminal.status!=='succeeded'){const error=Error(terminal.failure?.message??'TRELLIS finishing '+terminal.status);error.name=terminal.failure?.name??'Error';throw error;}

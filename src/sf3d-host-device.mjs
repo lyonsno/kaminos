@@ -4,7 +4,7 @@ export const sharedGpuBufferRequirements = Object.freeze({
   maxBufferSize: 3 * 96 * 96 * 2 * 4096 * 4,
   maxStorageBufferBindingSize: 3 * 96 * 96 * 2 * 4096 * 4,
 });
-export const SF3D_PRODUCER_COMMIT = '8527c03f5a4afb298341059f4aca2e56309acc34';
+export const SF3D_PRODUCER_COMMIT = '32e4f81aaa2f185bc2a4f9ee48efe5ce1acc32c0';
 
 export function judgeSf3dSmoke(result, {expectedScene = null, expectedReopen = null} = {}) {
   const errors = [];
@@ -55,8 +55,11 @@ export function connectSf3dForeground(producer, prototype, host, onReceipt = () 
   const context = prototype?.foregroundGpuContext?.();
   // Frame owners: the fire scene's volume prototype, or the ordinary scene itself
   // (src/app-frame-source.mjs). Both render the host scene inside the model's window.
-  const owner = `${context?.renderer}/${context?.productFrameOwner}`;
-  if (owner !== 'ordinary-volume/prototype' && owner !== 'kaminos-app/app') {
+  // The current prototype retired its renderer marker. Reject explicit foreign markers.
+  const volume = context?.productFrameOwner === 'prototype'
+    && (context.renderer === undefined || context.renderer === 'ordinary-volume');
+  const app = context?.productFrameOwner === 'app' && context.renderer === 'kaminos-app';
+  if (!volume && !app) {
     throw new Error('SF3D foreground service requires the actual ordinary renderer');
   }
   if (!host || host.device !== producer.device || context.device !== producer.device || context.queue !== producer.device.queue) {
