@@ -311,14 +311,16 @@ export function meshCoating(grid,index,poreFraction) {
   // A free lip can be a vertex where several folds end. Test the short
   // step into air and the start of the fall against the entire casting.
   function freeLip(a,dir,shell=true){
+    const touching=new Set();
+    if(!shell)index.trace(a.x,a.z,(f,y)=>{if(Math.abs(a.y-y)<1e-8)touching.add(f);});
     for(const [u,v] of [[0,0],[1,0],[0,1],[0,-1],[-1,0]]){
       const dx=(u*dir.x-v*dir.z)*1e-7,dz=(u*dir.z+v*dir.x)*1e-7;
       const below={x:a.x+dx,y:a.y-1e-7,z:a.z+dz};
-      // An open sheet has no inside/outside parity. Require empty
-      // space above the exit too, or we could slip under a steep face.
+      // Don't slip under a steep sheet meeting this lip. A separate
+      // roof overhead leaves the same gap open.
       if(!shell){
         let covered=false;
-        index.trace(below.x,below.z,(_,y)=>{if(y>=below.y)covered=true;});
+        index.trace(below.x,below.z,(f,y)=>{if(y>=below.y && touching.has(f))covered=true;});
         if(covered)continue;
       }
       if(contact(below.x,below.z,a.y+ashRepose*run(a,below)+1e-10,below.y) || index.inMetal(below.x,below.y,below.z) ||
@@ -347,14 +349,10 @@ export function meshCoating(grid,index,poreFraction) {
   // Pressure travels along connected creases to the first available
   // pocket or open lip. Capacity is checked again at actual arrival.
   function alongFold(start,dir,volume,region){
-    const queue=[{p:start}],seen=new Set();
-    // A partial landing uses some of the original load. It cannot pump
-    // the remainder uphill by giving it a new pressure head at each knot.
-    const head=dir.head??(start.y+ashRepose*Math.cbrt(volume));
-    dir={...dir,head};
-
+    const queue=[{p:start,head:dir.head}],seen=new Map();
+    const lift=ashRepose*Math.cbrt(volume);
     for(const entry of queue){
-      const a=entry.p;
+      const {p:a,head}=entry;
       let goal;
       index.trace(a.x,a.z,(f,h)=>{
         if(goal)return;
@@ -367,7 +365,7 @@ export function meshCoating(grid,index,poreFraction) {
           if(h+coat<a.y-1e-8)return;
         }
         if(entry.prev && f.bearing){
-          const at=impactShares(sample(f,a.x,a.z),a.x,a.z,{dir})[0];
+          const at=impactShares(sample(f,a.x,a.z),a.x,a.z,{dir:{...dir,head}})[0];
           const room=pocket(at.region,volume,0,true,true);
           if(room){
             const via=[];
@@ -379,12 +377,13 @@ export function meshCoating(grid,index,poreFraction) {
         }
         const points=f.shell ? foldPoints(f) : f.points;
         for(const b of points){
-          if(seen.has(b) || b.y>head || b.y>a.y+ashRepose*run(a,b)+1e-9 ||
+          const nextHead=Math.min(head,b.y+lift);
+          if(seen.get(b)>=nextHead || b.y>head || b.y>a.y+ashRepose*run(a,b)+1e-9 ||
              index.blocked(a,b) || index.crossing(a,b))continue;
           if(f.shell && (index.inMetal((a.x+b.x)/2,(a.y+b.y)/2+1e-10,(a.z+b.z)/2) ||
              index.inMetal(b.x,b.y+1e-10,b.z)))continue;
-          seen.add(b);
-          queue.push({p:b,prev:entry});
+          seen.set(b,nextHead);
+          queue.push({p:b,prev:entry,head:nextHead});
         }
       });
       if(goal)return goal;
@@ -422,6 +421,11 @@ export function meshCoating(grid,index,poreFraction) {
       const length=Math.hypot(dx,dz);
       dir={x:dx/length,z:dz/length};
     }
+    // A continuous glide has the same pressure limit as a jammed fold.
+    // Descending lowers that ceiling. Traversing another triangle or
+    // unloading part of the parcel cannot raise it again.
+    const lift=ashRepose*Math.cbrt(volume);
+    dir={...dir,head:Math.min(dir.head??Infinity,y+lift)};
     // Revisiting a face at another point is ordinary runoff. Detect
     // return to the same directed contact, even after a partial unload.
     // Brent's doubling intervals use one anchor per moving fragment.
@@ -442,12 +446,13 @@ export function meshCoating(grid,index,poreFraction) {
       }
       const crossing=index.crossing(start,end);
       const q=crossing??end;
-      const limit=Math.min(dir.head??Infinity,start.y+ashRepose*run(q,start));
+      const limit=Math.min(dir.head,start.y+ashRepose*run(q,start));
       if(q.y>limit+1e-9 || index.blocked(start,q))return null;
       // No crossing lies strictly between start and q. Check the open
       // interval too, since contact at both ends can hide an entire glide
       // inside a thin fold. A glide on an exposed face belongs to the air.
       if(face.shell && index.inMetal((x+q.x)/2,(y+q.y)/2+1e-10,(z+q.z)/2))return null;
+      bearing.head=Math.min(dir.head,q.y+lift);
       const other=crossing?.face??across(face,side);
       if(!other){
         const x=end.x+bearing.x*1e-7,z=end.z+bearing.z*1e-7;
@@ -476,7 +481,7 @@ export function meshCoating(grid,index,poreFraction) {
     }
     const straight=!returning && outlet(dir);
     if(straight)return straight;
-    if(pocket(region,volume,closed))return {retained:true};
+    if(pocket({...region,dir},volume,closed))return {retained:true};
     // Preserve the blocked faces across short detachments. A second
     // reversal at the same wall needs a different path out of the fold.
     const turns=dir.turns??new Set();

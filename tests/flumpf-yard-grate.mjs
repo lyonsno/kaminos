@@ -1,7 +1,7 @@
 // kaminos-test: node
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {Group,Box3,BoxGeometry,DoubleSide,BufferGeometry,Float32BufferAttribute,Mesh,MeshBasicMaterial} from '../lib/three.core.js';
+import {Group,Box3,BoxGeometry,CylinderGeometry,DoubleSide,BufferGeometry,Float32BufferAttribute,Mesh,MeshBasicMaterial} from '../lib/three.core.js';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {receivingSurface} from '../experiments/flumpf-kiln-fixture.mjs';
 import {makeYardShoe,moveShoe} from '../experiments/flumpf-shoe-fixture.mjs';
@@ -627,7 +627,7 @@ for(const dx of [0,.12])test('continuous comb motion preserves banks and return 
   }
 });
 
-for(const w of [.012,.016])test(`partial landings in a rising ${1000*w} mm trough keep one head and drain at the open end`,()=>{
+for(const [w,roof] of [[.012,false],[.016,false],[.016,true]])test(`partial landings in a rising ${1000*w} mm trough drain${roof ? " under a roof" : ""}`,()=>{
   const points=[];
   const quad=(a,b,c,d)=>points.push(...a,...b,...c,...c,...d,...a);
   const p=(k,x,h=0)=>[x,.08+.0075*k+h,.015*k];
@@ -637,6 +637,7 @@ for(const w of [.012,.016])test(`partial landings in a rising ${1000*w} mm troug
     quad(p(k,w),p(k+1,w),p(k+1,w+.01,.04),p(k,w+.01,.04));
   }
   quad(p(0,0),p(0,w),[w,.12,-.01],[0,.12,-.01]);
+  if(roof)points.push(...plate(-.02,-.03,.056,.032,.20));
   const f=rain(points),s=f.footprints[0],volume=6e-6,closed=1.2e-6;
   const limit=.0825+.85*Math.cbrt(volume);
   for(let n=1;n<=2;n++){
@@ -645,6 +646,8 @@ for(const w of [.012,.016])test(`partial landings in a rising ${1000*w} mm troug
     assert.ok(Math.abs(f.volume()-n*(volume+closed))<1e-12);
     const stock=s.occupied();
     assert.ok(stock.length && f.patchCount('floor')>0);
+    const all=[...stock,...f.patches('floor')];
+    assert.ok(Math.abs(all.reduce((v,c)=>v+c.closed,0)-n*closed)<1e-13);
     const peak=Math.max(...stock.map(c=>c.y+c.thickness));
     assert.ok(peak<=limit,'pressed up the dry slope to '+peak+' past '+limit);
   }
@@ -686,4 +689,67 @@ test('a comb keeps throwing to the sides through a live drag, even before its fi
     assert.ok(live.trough<.018 && live.lip>.030,mode+' lost the bank '+JSON.stringify(live));
     assert.ok(live.pickup<reference.pickup*1.2,mode+' refilled the track '+live.pickup);
   }
+});
+
+for(const [kind,y0,y1,dz] of [
+  ['disk',.020,.008,.05],['disk',.035,.008,.05],
+  ['disk',.008,.020,.05],['disk',.008,.035,.05],
+  ['comb',.024,.008,.08],['comb',.020,.004,.015],
+])test(`${kind} keeps banks outside the active cut on a ${y0} to ${y1} m stroke`,()=>{
+  const f=createFlumpf({rail:null,depth:4,poreFraction:.25});
+  f.add('floor',-.32,1.6,.024*f.tileSize**2,0);
+  const amount=f.volume(),z=kind==='comb' ? 1.40 : 1.6;
+  const sole=kind==='comb' ? makeYardShoe(0).reference :
+    bakeUnderside(new Mesh(new CylinderGeometry(.16,.16,.072,48).translate(0,.036,0)));
+  const from=[-.32,y0,z],to=[-.32,y1,z+dz];
+  const {removed}=f.sweep(from,to,sole.radius,shoeSweep(sole,from,to,0));
+  assert.ok(removed>0);
+  let refill=0,gap=0;
+  for(const p of f.parcels){
+    const i=Math.floor(p.x/f.pitch),j=Math.floor(p.z/f.pitch);
+    if(f.height('floor',(i+.5)*f.pitch,(j+.5)*f.pitch)<.024-1e-8)refill+=p.volume;
+    if(i===-8 && j===36 && p.vx>0)gap+=p.volume;
+  }
+  assert.equal(refill,0,'ejected into the cut');
+  if(kind==='comb')assert.ok(gap>0,'raised bridge closed the missing tooth');
+  drain(f);
+  assert.ok(Math.abs(f.volume()-amount)<1e-12);
+});
+
+for(const kind of ['disk','blade'])test(kind+' pushes a leading bank as well as shedding to the sides',()=>{
+  const f=createFlumpf({rail:null,depth:4,poreFraction:.25});
+  f.add('floor',-.32,1.6,.024*f.tileSize**2,0);
+  const amount=f.volume();
+  const shape=kind==='disk' ? new CylinderGeometry(.16,.16,.072,48) : new BoxGeometry(.32,.072,.08);
+  const sole=bakeUnderside(new Mesh(shape.translate(0,.036,0)));
+  const from=[-.32,.008,1.46],to=[-.32,.008,1.56];
+  const {removed}=f.sweep(from,to,sole.radius,shoeSweep(sole,from,to,0));
+  const front=f.parcels.filter(p=>p.vz>0 && p.z>to[2]).reduce((v,p)=>v+p.volume,0);
+  assert.ok(removed>0 && front>0 && front<removed,'leading share '+front/removed);
+  drain(f);
+  assert.ok(Math.abs(f.volume()-amount)<1e-12);
+});
+
+test('a glide down into a valley cannot spend the descent climbing a dry ramp',()=>{
+  const points=[],w=.016;
+  const quad=(a,b,c,d)=>points.push(...a,...b,...c,...c,...d,...a);
+  const p=(k,x,h=0)=>[x,.08+.0075*Math.abs(k)+h,.015*k];
+  for(let k=-8;k<12;k++){
+    quad(p(k,0),p(k+1,0),p(k+1,w),p(k,w));
+    quad(p(k,-.01,.04),p(k+1,-.01,.04),p(k+1,0),p(k,0));
+    quad(p(k,w),p(k+1,w),p(k+1,w+.01,.04),p(k,w+.01,.04));
+  }
+  const f=rain(points),volume=6e-6,closed=1.2e-6;
+  f.emit({x:w/2,y:.16,z:-.10,volume,closed});
+  let low=Infinity;
+  for(let k=0;k<300 && f.active();k++){
+    f.advance(1/30);
+    for(const p of f.parcels){
+      if(!p.glide)continue;
+      low=Math.min(low,p.y,p.glide.target.startY);
+      assert.ok(p.y<=low+.85*Math.cbrt(volume)+1e-7,'climbed from '+low+' to '+p.y);
+    }
+  }
+  assert.ok(!f.active() && low<.09,'did not run through the valley '+low);
+  assert.ok(Math.abs(f.volume()-volume-closed)<1e-12);
 });
