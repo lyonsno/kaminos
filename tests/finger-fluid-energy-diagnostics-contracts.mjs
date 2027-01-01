@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
-import { runInNewContext } from 'node:vm';
 import * as fluid from '../src/finger-fluid-webgpu-core.js';
-import * as cockpit from '../src/finger-fluid-oracle-cockpit.js';
+import { loadFingerFluidBenchFeature } from '../src/finger-fluid-feature.mjs';
+import { fingerFluidBenchConfigFromRoute, receiveFingerFluidBenchFeature } from '../src/page/finger-fluid-bench.mjs';
 import { createWebGPUFingerFluidSolver } from '../src/finger-fluid-webgpu-core.js';
 
 // CPU command-encoding witness only. This spy does not execute WGSL or claim
@@ -191,18 +191,8 @@ test('unknown energy mode rejects before creating a GPU or silently substituting
 });
 
 test('bench URL selects the requested diagnostics mode and rejects misspellings', async () => {
-  const html = await readFile(new URL('../index.html', import.meta.url), 'utf8');
-  function sourceFunction(name) {
-    const start = html.indexOf(`function ${name}(`);
-    assert.ok(start >= 0);
-    const end = html.indexOf('\n}', start);
-    assert.ok(end > start);
-    return html.slice(start, end + 2);
-  }
-  const configFromRoute = runInNewContext(
-    `${sourceFunction('resolveFingerFluidAnalyticCarrierMode')}\n${sourceFunction('fingerFluidBenchConfigFromRoute')}\nfingerFluidBenchConfigFromRoute`,
-    { ...fluid, ...cockpit, URLSearchParams },
-  );
+  receiveFingerFluidBenchFeature(await loadFingerFluidBenchFeature(new URLSearchParams('kaminos_finger_fluid_bench=1')));
+  const configFromRoute = fingerFluidBenchConfigFromRoute;
   for (const mode of ['every_step', 'disabled']) {
     const config = configFromRoute(new URLSearchParams({ finger_fluid_energy_diagnostics: mode }));
     assert.equal(config.requestedEnergyDiagnosticsMode, mode);

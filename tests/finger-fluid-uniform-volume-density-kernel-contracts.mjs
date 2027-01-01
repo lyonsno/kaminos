@@ -1,9 +1,14 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createWebGPUFingerFluidSolver, resolveFingerFluidPressureOptimizations } from '../src/finger-fluid-webgpu-core.js';
+import { loadFingerFluidBenchFeature } from '../src/finger-fluid-feature.mjs';
+import { fingerFluidBenchConfigFromRoute, receiveFingerFluidBenchFeature } from '../src/page/finger-fluid-bench.mjs';
 
 const shaderSource = readFileSync(new URL('../src/finger-fluid-webgpu-core.js', import.meta.url), 'utf8');
 const browserSource = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+// The bench module takes the solver runtime the way the page hands it over, so its reading of the route runs here.
+receiveFingerFluidBenchFeature(await loadFingerFluidBenchFeature(new URLSearchParams('kaminos_finger_fluid_bench=1')));
+const benchRouteConfig = query => fingerFluidBenchConfigFromRoute(new URLSearchParams(query));
 const shaderFunctions = source => new Map(
   [...source.matchAll(/^fn ([A-Za-z_][A-Za-z0-9_]*)\b[\s\S]*?^\}/gm)]
     .map(match => [match[1], match[0]]),
@@ -49,9 +54,14 @@ assert.throws(
   /specialized helpers are called only by density projection/,
   'the scope contract rejects moving the specialization into the actual viscosity consumer',
 );
-assert.ok(browserSource.includes("params.get('finger_fluid_uniform_volume_density_kernel')"), 'the browser URL has an independent comparison switch');
+assert.equal(benchRouteConfig('finger_fluid_uniform_volume_density_kernel=1').requestedUniformVolumeDensityKernel, true, 'the browser URL has an independent comparison switch');
 assert.ok(browserSource.includes('uniformVolumeDensityKernel: fingerFluidBenchConfig.effectiveUniformVolumeDensityKernel'), 'the browser forwards the effective switch');
-assert.ok(browserSource.includes('effectiveUniformVolumeDensityKernel: requestedUniformVolumeDensityKernel && !requestedAdaptiveDensity'), 'the browser reports adaptive bypass truthfully');
+assert.deepEqual(
+  ['finger_fluid_uniform_volume_density_kernel=1', 'finger_fluid_uniform_volume_density_kernel=1&finger_fluid_adaptive_density=1']
+    .map(query => benchRouteConfig(query).effectiveUniformVolumeDensityKernel),
+  [true, false],
+  'the browser reports adaptive bypass truthfully',
+);
 
 await assert.rejects(
   createWebGPUFingerFluidSolver({ uniformVolumeDensityKernel: 1 }),

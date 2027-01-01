@@ -4,6 +4,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import * as core from '../src/finger-fluid-webgpu-core.js';
+import { loadFingerFluidBenchFeature } from '../src/finger-fluid-feature.mjs';
+import { fingerFluidBenchConfigFromRoute, receiveFingerFluidBenchFeature } from '../src/page/finger-fluid-bench.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, '..');
@@ -11,6 +13,9 @@ const coreSource = fs.readFileSync(path.join(root, 'src/finger-fluid-webgpu-core
 const cockpitSource = fs.readFileSync(path.join(root, 'src/finger-fluid-oracle-cockpit.js'), 'utf8');
 const indexSource = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
 const witnessSource = fs.readFileSync(path.join(root, 'tools/finger-fluid-waterfall-oracle-witness.mjs'), 'utf8');
+// The bench module takes the solver runtime the way the page hands it over, so its reading of the route runs here.
+receiveFingerFluidBenchFeature(await loadFingerFluidBenchFeature(new URLSearchParams('kaminos_finger_fluid_bench=1')));
+const benchRouteConfig = query => fingerFluidBenchConfigFromRoute(new URLSearchParams(query));
 
 assert.equal(
   core.KAMINOS_FINGER_FLUID_UNSUPPORTED_SHEET_CONTRACT,
@@ -231,7 +236,7 @@ assert.match(coreSource, /unsupportedSheetActiveParticleCount/);
 assert.match(cockpitSource, /finger_fluid_oracle_sheet_support/);
 assert.match(cockpitSource, /unsupportedSheetStrength/);
 assert.match(indexSource, /id="finger-fluid-oracle-sheet-support"/);
-assert.match(indexSource, /finger_fluid_unsupported_sheet_strength/);
+assert.equal(benchRouteConfig('finger_fluid_unsupported_sheet_strength=2').requestedUnsupportedSheetStrength, 2);
 assert.match(witnessSource, /--unsupported-sheet-strength/);
 assert.match(witnessSource, /--unsupported-sheet-preset/);
 assert.match(witnessSource, /runPreset\(unsupportedSheetPreset, debugPort/);
