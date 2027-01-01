@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -253,6 +253,26 @@ test('the emitted loader starts the module file on the ordinary route and never 
 
 // The proof run against a small repository: one branch that ports, one that
 // edits the wrapper, and the ways a run could look like evidence without being it.
+// A lane reads exit 0 as its change carried. The path a tool is started by is
+// often not its real one: /tmp and the temp directory are links on macOS.
+test('each tool runs when it is started through a link, to its checkout or to its file', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'kaminos-page-move-link-'));
+  try {
+    symlinkSync(root, join(dir, 'checkout'));
+    for (const name of ['page-module-move.mjs', 'page-module-port.mjs', 'page-module-port-proof.mjs']) {
+      symlinkSync(join(root, 'tools', name), join(dir, name));
+      for (const [how, path] of [['its real path', join(root, 'tools', name)], ['a link to the checkout', join(dir, 'checkout', 'tools', name)], ['a link to the file', join(dir, name)]]) {
+        await t.test(`${name} by ${how}`, () => {
+          const run = spawnSync(process.execPath, [path, '--no-such-flag'], { encoding: 'utf8' });
+          assert.match(run.stderr, new RegExp(`^unknown argument --no-such-flag\nusage: node tools/${name.replaceAll('.', '\\.')} `));
+          assert.equal(run.stdout, '');
+          assert.equal(run.status, 2);
+        });
+      }
+    }
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
 test('the proof run reports each branch, and fails loudly instead of passing empty', async t => {
   const dir = mkdtempSync(join(tmpdir(), 'kaminos-page-move-proof-'));
   const repo = join(dir, 'repo');

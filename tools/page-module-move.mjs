@@ -16,9 +16,9 @@
 // What the move does to import specifiers, and how that is checked against a
 // parse of the module, is described in tools/page-module-move-core.mjs.
 
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 import { DEFAULT_MODULE_PATH, LOADER_PATHS, MoveRefusal, movePage, verifyRewrite } from './page-module-move-core.mjs';
 
 export const SCHEMA = 'kaminos.page-module-move.v1';
@@ -76,4 +76,7 @@ async function main(argv) {
   }
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) await main(process.argv.slice(2));
+// Compared as real paths: started through a link (/tmp is one on macOS) the two
+// differ as written, and the tool would exit 0 having done nothing.
+const invokedAsMain = (() => { try { return Boolean(process.argv[1]) && realpathSync(fileURLToPath(import.meta.url)) === realpathSync(resolve(process.argv[1])); } catch { return false; } })();
+if (invokedAsMain) await main(process.argv.slice(2));

@@ -18,9 +18,9 @@
 // checkout already on the moved layout, three-way merge each ported file with
 // moved-base/ as the base (git merge-file <checkout file> <moved-base file> <ported file>).
 
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 import { DEFAULT_MODULE_PATH, MoveRefusal, PortRefusal, firstDifference, movePage, parseZeroContextDiff, portPageChange, verifyRewrite } from './page-module-move-core.mjs';
 import { readPageTree, zeroContextDiff } from './page-module-move-git.mjs';
 
@@ -103,4 +103,7 @@ async function main(argv) {
   }
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) await main(process.argv.slice(2));
+// Compared as real paths: started through a link (/tmp is one on macOS) the two
+// differ as written, and the tool would exit 0 having done nothing.
+const invokedAsMain = (() => { try { return Boolean(process.argv[1]) && realpathSync(fileURLToPath(import.meta.url)) === realpathSync(resolve(process.argv[1])); } catch { return false; } })();
+if (invokedAsMain) await main(process.argv.slice(2));

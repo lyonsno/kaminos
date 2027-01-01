@@ -29,9 +29,9 @@
 // report. It does not load the moved page in a browser.
 
 import { createHash } from 'node:crypto';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 import { DEFAULT_MODULE_PATH, MoveRefusal, PortRefusal, createRewriter, firstDifference, movePage, parseZeroContextDiff, portPageChange } from './page-module-move-core.mjs';
 import { DIFF_ALGORITHMS, blobId, git, mergeText, readPageTree, zeroContextDiff } from './page-module-move-git.mjs';
 import { compareMoves, moveRevision } from './page-module-port.mjs';
@@ -253,4 +253,7 @@ async function main(argv) {
   }
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) await main(process.argv.slice(2));
+// Compared as real paths: started through a link (/tmp is one on macOS) the two
+// differ as written, and the tool would exit 0 having done nothing.
+const invokedAsMain = (() => { try { return Boolean(process.argv[1]) && realpathSync(fileURLToPath(import.meta.url)) === realpathSync(resolve(process.argv[1])); } catch { return false; } })();
+if (invokedAsMain) await main(process.argv.slice(2));
