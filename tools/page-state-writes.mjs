@@ -88,7 +88,7 @@ export function findStateWrites(html, { createdOnce, replaced }, { acorn = loadA
     const { writes } = usesOfModuleNames(program);
 
     for (const statement of program.body) {
-      if (statement.type === 'ImportDeclaration' && statement.source.value.endsWith('workbench-state/stage.mjs')) {
+      if (statement.type === 'ImportDeclaration' && importedPath(PAGE, statement.source) === STAGE) {
         for (const specifier of statement.specifiers) {
           const name = specifier.imported?.name, at = writes.get(specifier.local.name);
           if (replaced.has(name)) imported.add(name);
@@ -102,11 +102,12 @@ export function findStateWrites(html, { createdOnce, replaced }, { acorn = loadA
         if (id.type !== 'Identifier' || !createdOnce.has(id.name)) continue;
         const name = id.name, at = writes.get(name) ?? [];
         declared.add(name);
-        const plain = statement.kind === 'let' && (!init || init.type === 'Literal');   // started empty, assigned later
+        const empty = !init || (init.type === 'Identifier' && init.name === 'undefined');
+        const plain = statement.kind === 'let' && (empty || init.type === 'Literal');   // started empty, assigned later
         const assigned = plain ? at : [id.start, ...at];
         if (assigned.length > 1) add('second-assignment', name, assigned.map(line), where => `${name} is handed to the stage as created once, but ${where} each give it a value, and code that imported it keeps the first; `
           + `assign it once, or make it replaced state: export it with a setter from ${STAGE}, import both in the page and call the setter at each assignment`);
-        const starts = plain && init ? init.value : undefined;
+        const starts = plain && !empty ? init.value : undefined;
         if (!Object.is(starts, createdOnce.get(name))) add('start-differs', name, [line(id.start)], where => `${name} starts at ${show(starts)} at ${where} and at ${show(createdOnce.get(name))} in ${STAGE}; start it at the same value there`);
       }
     }
@@ -131,7 +132,7 @@ function* nodes(node) {
  * a whole object, so that the names are not known. */
 export function stageUse(file, text, { acorn = loadAcorn() } = {}) {
   const lines = [], reads = new Set(); let whole = false;
-  const scripts = file.endsWith('.html') ? scanHtml(text).scripts.filter(script => script.kind) : [{ start: 0, end: text.length }];
+  const scripts = file.endsWith('.html') ? scanHtml(text).scripts.filter(({ kind }) => kind === 'module' || kind === 'classic') : [{ start: 0, end: text.length }];
   for (const { start, end } of scripts) {
     const source = text.slice(start, end);
     if (!source.includes('stage.mjs')) continue;
@@ -177,7 +178,10 @@ function stageUsers(root, commit, acorn) {
   }
   return { users, unchecked };
 }
-const withoutReader = (names, users) => users.some(user => user.whole) ? [] : names.filter(name => !users.some(user => user.reads.has(name)));
+// A file that may not import the stage is reported for that, and is no reader: one such import would hide every name
+// that has none.
+const allowed = users => users.filter(user => mayImport(user.file));
+const withoutReader = (names, readers) => readers.some(reader => reader.whole) ? [] : names.filter(name => !readers.some(reader => reader.reads.has(name)));
 
 // The names that had no reader where this branch left main; none when main had no stage.
 async function withoutReaderOnMain(root, acorn) {
@@ -187,7 +191,7 @@ async function withoutReaderOnMain(root, acorn) {
   if (text.status !== 0) return { sha: base.sha, names: [] };
   try {
     const stage = describeStage(await import(`data:text/javascript,${encodeURIComponent(text.stdout)}`));
-    return { sha: base.sha, names: withoutReader(namesOf(stage), stageUsers(root, base.sha, acorn).users) };
+    return { sha: base.sha, names: withoutReader(namesOf(stage), allowed(stageUsers(root, base.sha, acorn).users)) };
   } catch (error) { return { unavailable: `the stage at ${base.sha.slice(0, 8)} could not be read: ${error.message}` }; }
 }
 
@@ -202,7 +206,7 @@ export async function findStageUse(root, stage, { acorn = loadAcorn() } = {}) {
     findings.push({ kind: 'outside-import', file, lines, message: `${lines.map(line => `${file}:${line}`).join(' and ')} imports ${STAGE}, which only ${PAGE}, src/page/ and src/workbench-host/ may; `
       + 'in an experiment, reach the scene through host; in any other module, take what it needs as an argument' });
   }
-  const unread = withoutReader(names, users);
+  const readers = allowed(users), unread = withoutReader(names, readers);
   if (unread.length) {
     const main = await withoutReaderOnMain(root, acorn), before = new Set(main.names ?? []);
     const fresh = unread.filter(name => !before.has(name)), old = unread.filter(name => before.has(name));
@@ -211,9 +215,9 @@ export async function findStageUse(root, stage, { acorn = loadAcorn() } = {}) {
       + 'take a name out of the stage and out of the page\'s hand-over until the change that brings its first reader' });
     if (old.length) notes.push({ kind: 'no-reader', names: old, message: `no module outside the page reads ${list(old)}, and none did at the merge-base with main ${main.sha.slice(0, 8)}` });
   }
-  for (const { file } of users.filter(user => user.whole)) notes.push({ kind: 'whole-stage', file, message: `${file} takes ${STAGE} as a whole object, so which names it reads is not known, and every name counts as read; import them by name` });
-  for (const { file, reads } of users.filter(user => user.file.startsWith('src/page/') && user.file !== SHARED)) {
-    const alone = names.filter(name => reads.has(name) && !users.some(user => user.file !== file && (user.whole || user.reads.has(name))));
+  for (const { file } of readers.filter(reader => reader.whole)) notes.push({ kind: 'whole-stage', file, message: `${file} takes ${STAGE} as a whole object, so which names it reads is not known, and every name counts as read; import them by name` });
+  for (const { file, reads } of readers.filter(reader => reader.file.startsWith('src/page/') && reader.file !== SHARED)) {
+    const alone = names.filter(name => reads.has(name) && !readers.some(reader => reader.file !== file && (reader.whole || reader.reads.has(name))));
     if (alone.length) notes.push({ kind: 'one-family', names: alone, file, message: `only ${file} reads ${list(alone)}; state that one family alone uses belongs in that family's own module` });
   }
   return { findings, notes, read: names.length - unread.length };

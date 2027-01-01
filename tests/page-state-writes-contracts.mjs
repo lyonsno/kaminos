@@ -144,6 +144,18 @@ test('an imported name is followed through the local name the page gives it', ne
   assert.deepEqual(await found(`import {volume as smoke} from './${STAGE}';\nfunction f(){ smoke = null; }`), [{ kind: 'direct-assignment', name: 'volume', lines: [4] }]);
 });
 
+test('the stage is known by its path: with a query, from the root, and not by the end of another path', needsParser, async () => {
+  const wrong = source => `import {volume} from '${source}';\nfunction f(){ volume = null; }`;
+  for (const source of [`./${STAGE}?v=1`, `/${STAGE}`]) assert.deepEqual(await found(wrong(source)), [{ kind: 'direct-assignment', name: 'volume', lines: [4] }], source);
+  assert.deepEqual(await found(wrong(`./vendor/${STAGE}`)), []);
+});
+
+test('a name declared as undefined is as empty as one declared with no value', needsParser, async () => {
+  assert.deepEqual(await found('let camera = undefined;\nfunction initScene(){ camera = make(); }'), []);
+  assert.deepEqual(await found('let camera = undefined;\nfunction initScene(){ camera = make(); }\nfunction later(){ camera = make(); }'),
+    [{ kind: 'second-assignment', name: 'camera', lines: [4, 5] }]);
+});
+
 test('a name that starts at one value in the page and another in the stage is reported', needsParser, async () => {
   assert.deepEqual(await found('let burning;\nlet camera = null;'), [{ kind: 'start-differs', name: 'burning', lines: [3] }, { kind: 'start-differs', name: 'camera', lines: [4] }]);
 });
@@ -180,6 +192,15 @@ test('the three places, a test, a mention and another file called stage.mjs are 
     'experiments/stage.mjs': 'export const curtain = 1;\n',
   }) });
   assert.deepEqual(report.findings, []);
+});
+
+test('in a page beside index.html, only script blocks that hold code are read', needsParser, async () => {
+  const block = (attributes, text) => `<script ${attributes}>${text}</script>\n`, data = JSON.stringify({ imports: { stage: `/${STAGE}` } });
+  const report = await check({ repoRoot: checkout({
+    'demos/data.html': `<!doctype html>\n${block('type="importmap"', data)}${block('type="application/json"', data)}${block('src="later.js"', `{${STAGE}}`)}`,
+    'demos/classic.html': `<!doctype html>\n${block('type="importmap"', data)}${block('', `import('../${STAGE}').then(use);`)}`,
+  }) });
+  assert.deepEqual(report.findings.map(({ kind, file, lines }) => ({ kind, file, lines })), [{ kind: 'outside-import', file: 'demos/classic.html', lines: [3] }]);
 });
 
 // Who reads each name.
@@ -237,6 +258,17 @@ test('a module that takes the whole stage counts as reading every name, and is n
     assert.deepEqual(report.findings, [], text);
     assert.deepEqual(report.notes.map(({ kind, file }) => ({ kind, file })), [{ kind: 'whole-stage', file: 'src/page/family.mjs' }], text);
   }
+});
+
+test('a file that may not import the stage is no reader, in this branch or on main', needsParser, async () => {
+  const names = ['camera', 'scene'], rogue = `import * as stage from '../${STAGE}';\nuse(stage);\n`;
+  const family = { 'src/page/family.mjs': "import {scene} from '../workbench-state/stage.mjs';\nuse(scene);\n" };
+  const added = await check({ repoRoot: checkout({ [STAGE]: stage(names), ...family, 'experiments/rogue.mjs': rogue }) });
+  assert.deepEqual(added.findings.map(({ kind, names, file }) => ({ kind, names, file })), [{ kind: 'outside-import', names: undefined, file: 'experiments/rogue.mjs' }, { kind: 'no-reader', names: ['camera'], file: undefined }]);
+  assert.deepEqual(added.notes.map(({ kind, names }) => ({ kind, names })), [{ kind: 'one-family', names: ['scene'] }]);
+  const already = await check({ repoRoot: checkout({}, { base: { [STAGE]: stage(names), ...family, 'experiments/rogue.mjs': rogue } }) });
+  assert.deepEqual(already.findings.map(({ kind }) => kind), ['outside-import']);
+  assert.deepEqual(already.notes.map(({ kind, names }) => ({ kind, names })), [{ kind: 'no-reader', names: ['camera'] }, { kind: 'one-family', names: ['scene'] }]);
 });
 
 // A check that could not be made says so.
