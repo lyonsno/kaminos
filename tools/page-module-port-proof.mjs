@@ -22,6 +22,9 @@
 // Writes <out>/proof.json and <out>/proof.md. The JSON is written on failure
 // too, naming the phase reached. Exit 0 when every branch is identical, 1 when
 // any differs or fails, 2 for a usage error, 3 when the run itself failed.
+// A branch whose own tree is already moved (this move's own branch, or one
+// that has taken it) is reported as already-moved and is not a failure; a run
+// in which no branch's change was carried exits 1.
 // This shows that the text can be carried at the revisions named in the
 // report. It does not load the moved page in a browser.
 
@@ -74,7 +77,16 @@ export async function proveBranch({ repo, branch, main, movedMain, modulePath, a
   let movedBase, movedTip;
   try { movedBase = await moved(base); } catch (error) { result.acceptance.reason = `the merge-base cannot be moved: ${refusal(error)}`; result.ontoMain.reason = 'the merge-base cannot be moved'; return result; }
   result.baseLayout = movedBase.layout;
-  try { movedTip = await moved(tip); } catch (error) { result.acceptance.reason = `the branch's own tree cannot be moved: ${refusal(error)}`; }
+  try { movedTip = await moved(tip); } catch (error) {
+    // A tree with the module file and no template is the move already made:
+    // the branch has nothing left to carry, which is not a failed port.
+    if (error.code === 'no-inline-module' && blobId(repo, tip.commit, modulePath)) {
+      result.acceptance = { status: 'already-moved', algorithms: {}, reason: `the branch's own tree is already moved: it has ${modulePath} and no module template` };
+      result.ontoMain.reason = 'the branch is already moved';
+      return result;
+    }
+    result.acceptance.reason = `the branch's own tree cannot be moved: ${refusal(error)}`;
+  }
   let firstPort = null;
   for (const algorithm of algorithms) {
     const entry = result.acceptance.algorithms[algorithm] = {};
@@ -227,7 +239,9 @@ async function main(argv) {
     }
     report.phase = 'summarize';
     Object.assign(report, summarize(report.branches));
-    report.status = report.rows.every(row => row.acceptance === 'identical') ? 'all-identical' : 'not-all-identical';
+    // A branch already moved is not a failure, and is not evidence either: a run that carried no change does not pass.
+    const carried = report.rows.filter(row => row.acceptance === 'identical').length;
+    report.status = !report.rows.every(row => row.acceptance === 'identical' || row.acceptance === 'already-moved') ? 'not-all-identical' : carried ? 'all-identical' : 'none-carried';
     report.phase = 'done'; report.finishedAt = new Date().toISOString(); save();
     writeFileSync(join(out, 'proof.md'), renderMarkdown(report));
     process.stdout.write(`${report.status}: ${report.totals.distinctDiffs} distinct diffs over ${report.totals.branches} branches; acceptance ${JSON.stringify(report.totals.acceptance)}; onto main ${JSON.stringify(report.totals.ontoMain)}\nwrote ${join(out, 'proof.json')} and proof.md\n`);

@@ -334,5 +334,39 @@ test('the proof run reports each branch, and fails loudly instead of passing emp
       assert.equal(branch.ontoMain.conflictsBeforeMove, 1);
       assert.deepEqual(branch.ontoMain.conflictsAfterMove, { module: 0, page: 1 });
     });
+    await t.test('a branch whose own tree is already moved has nothing to carry: it is reported so, and is not a failure', () => {
+      git('checkout', '-q', '-b', 'ok/ports', 'cc/ports');
+      git('checkout', '-q', '-b', 'ok/moved', 'cc/ports');
+      commit('the move', move(readFileSync(join(repo, 'index.html'), 'utf8')).files);
+      git('checkout', '-q', 'main');
+      const out = join(dir, 'moved');
+      const run = prove('--main', 'main', '--out', out, '--refs', 'refs/heads/ok');
+      assert.equal(run.status, 0, run.stdout + run.stderr);
+      assert.match(run.stdout, /^all-identical: 2 distinct diffs over 2 branches; /);
+      const report = read(out);
+      assert.equal(report.status, 'all-identical');
+      const byName = Object.fromEntries(report.branches.map(branch => [branch.name, branch]));
+      assert.deepEqual(Object.keys(byName).sort(), ['ok/moved', 'ok/ports']);
+      assert.equal(byName['ok/ports'].acceptance.status, 'identical');
+      assert.equal(byName['ok/moved'].acceptance.status, 'already-moved');
+      assert.equal(byName['ok/moved'].acceptance.reason, `the branch's own tree is already moved: it has ${MODULE} and no module template`);
+      assert.deepEqual(byName['ok/moved'].ontoMain, { status: 'not-run', reason: 'the branch is already moved' });
+      assert.deepEqual(report.totals.acceptance, { identical: 1, 'already-moved': 1 });
+      assert.match(readFileSync(join(out, 'proof.md'), 'utf8'), /ok\/moved.*already-moved: the branch's own tree is already moved/);
+    });
+    await t.test('a run in which every branch is already moved carried no change, and does not pass', () => {
+      const out = join(dir, 'only-moved');
+      const run = prove('--main', 'main', '--out', out, '--refs', 'refs/heads/ok/moved');
+      assert.equal(run.status, 1, run.stdout + run.stderr);
+      assert.match(run.stdout, /^none-carried: 1 distinct diffs over 1 branches; acceptance \{"already-moved":1\}/);
+      assert.equal(read(out).status, 'none-carried');
+    });
+    await t.test('a branch that lost the template and has no module file is still a failure', () => {
+      const out = join(dir, 'lost');
+      const run = prove('--main', 'main', '--out', out, '--refs', 'refs/heads/cc/edits-wrapper');
+      assert.equal(run.status, 1, run.stdout + run.stderr);
+      assert.equal(read(out).branches[0].acceptance.status, 'fails');
+      assert.equal(read(out).status, 'not-all-identical');
+    });
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
