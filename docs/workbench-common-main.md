@@ -203,9 +203,14 @@ export function install(page){return {camera:()=>page.camera};}
   throws. A binding has to be declared at the top level of the page's module
   to be named.
 - `writes` names the page bindings the file assigns, and is the exception: it
-  replaces a page variable from outside the page. A file that needs it says
-  why in a comment beside the list. A binding the file both reads and assigns
-  is named in both lists.
+  replaces a page variable from outside the page. No capability file does it
+  today. When a capability has to change something the page keeps, the code
+  that owns it offers a function for that, and the file names the function in
+  `needs` (`followFlameDomain` in `volume.host.mjs`). Such a function moves out
+  of the page with its owner, and then the file imports it. A file that still
+  needs `writes` says why in a comment beside the list. A binding the file both
+  reads and assigns is named in both lists. A name the page imports cannot be
+  assigned from here at all: only the module that exports it can change it.
 - `members` declares each member the file provides, keyed by its path under the
   group (`'materials.create'`). The kinds are in
   `src/workbench-host/contract.mjs`: `mount` and `live` members are page-only
@@ -318,6 +323,15 @@ into a wiring file is still seen. It does not install them, since installing a
 wiring file does its work, so a file whose `install` returns different hooks
 from the ones it declares is refused in the browser when the entry is wired,
 and by a test of that file.
+
+It also warns about a step kept in the entry function. The statements
+`installOwnerWorkbenchEntry` has on main are listed in `ENTRY_STATEMENTS` in the
+tool, and any other statement, and any parameter, is reported with the folder it
+belongs in. This is what a branch sees after resolving a merge by keeping its
+own side of the function. The warning never fails the check. It does not see a
+step placed outside that function, one written into
+`src/owner-experiment-entry.mjs`, or a statement of main's that was taken out.
+To change the function itself, change the list with it.
 
 ## Application API
 

@@ -22,7 +22,7 @@ import * as rendering from '../src/workbench-host/rendering.host.mjs';
 import * as flame from '../src/workbench-host/flame.host.mjs';
 import {installRelativeNumberDrag} from '../src/scene-control-history.mjs';
 import {BoxGeometry,Mesh,PerspectiveCamera,Vector3} from '../lib/three.core.js';
-import {resolveChain,binderReaches} from '../tools/workbench-host-check.mjs';
+import {resolveChain,binderReaches,ENTRY_STATEMENTS} from '../tools/workbench-host-check.mjs';
 
 const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
 const value=returns=>snapshot(returns);
@@ -149,15 +149,16 @@ test('scene wraps the working scene, its materials and the viewport',async()=>{
 test('volume.followObject moves the flame domain with the object it follows',()=>{
   const {log,record}=calls();let binding;
   const page={ownerVolumeReady:'loading',volumePrototype:{bindFollowingDomain(options){binding=options;return 'bound';}},
-    writeAuthoredFlameEmitterPose:record('pose'),flameEmitterPose:{scale:[1,1,1]},refreshFlameDomainPreview:record('preview'),volumePrimitivesInFlameDomain:()=>'primitives',
-    flameDomainTranslation:[0,0,0],flameDomainFollowSource:true,flameDomainDraft:{}};
+    followFlameDomain:translation=>{record('follow')(translation);return 'primitives';}};
   const group=one(volume,page);
   assert.equal(group.ready,'loading');page.ownerVolumeReady='loaded';assert.equal(group.ready,'loaded');assert.equal(group.get(),page.volumePrototype);
   assert.equal(group.followObject({getWorldPosition:target=>target.set(4,5,6)}),'bound');assert.deepEqual(binding.getPosition(),[4,5,6]);
-  const translation=[1,2,3];assert.equal(binding.onTranslation(translation),'primitives');
-  assert.deepEqual(page.flameDomainTranslation,[1,2,3]);assert.notEqual(page.flameDomainTranslation,translation);
-  assert.equal(page.flameDomainFollowSource,false);assert.equal(page.flameDomainDraft,null);
-  assert.deepEqual(log,[['pose',page.flameEmitterPose],['preview']]);
+  assert.equal(binding.onTranslation([1,2,3]),'primitives','the runtime gets the collision primitives the page answers with');
+  assert.deepEqual(log,[['follow',[1,2,3]]]);
+});
+
+test('no capability file assigns a page binding',()=>{
+  for(const [name,module] of Object.entries({controls,fluid,scene,volume,fire,atmosphere,rendering,flame}))assert.deepEqual(module.writes??[],[],`${name} asks the page to change its own variables`);
 });
 
 test('fire places an owned unit with an explicit handle and disposal',async()=>{
@@ -165,7 +166,7 @@ test('fire places an owned unit with an explicit handle and disposal',async()=>{
   const page={addFireUnitFromBasin:async(preset,options)=>{log.push(['basin',preset,options]);return 'unit-1';},authoredFireUnits:new Map([['unit-1',{owner:{root:unitRoot}}]]),
     workingScene:{find:id=>id==='unit-1'?{object:unitRoot}:null},sceneMembership:{removeOwned:record('removeOwned')},
     window:{kaminosSceneAuthoring:{addFlameEmitter:(id,options)=>['added',id,options]},kaminosFlameEmitterState:()=>'emitter',kaminosFlameAuthoring:{read:()=>'settings'},selectSceneObject:id=>'selected '+id,_kaminosDirty:record('dirty')},
-    fireLightFieldRouteParams:()=>new URLSearchParams('volume_light_field=1&volume_collision=1&other=2'),scenePlacementTools:{edits:{apply:(...args)=>args}},
+    scenePlacementTools:{edits:{apply:(...args)=>args}},
     readFineCoverageState(){},setFineCoverageSettings(){},readAdaptiveMaterialSettings(){},setAdaptiveMaterialSettings(){},adoptAdaptiveMaterialExperiment(){},
     primaryAuthoredFlameSource:()=>({id:'flame-source'}),volumePrototype:{canvasElement:()=>({style})}};
   const group=one(fire,page);
@@ -173,7 +174,9 @@ test('fire places an owned unit with an explicit handle and disposal',async()=>{
   assert.deepEqual(log,[['basin','vsp-1',{scale:2}]]);assert.equal(placed.id,'unit-1');assert.equal(placed.active(),true);
   page.workingScene.find=()=>({object:{}});assert.equal(placed.active(),false,'another object under the same id is not this unit');
   placed.dispose();assert.deepEqual(log.at(-1),['removeOwned',{id:'unit-1',root:unitRoot}]);
-  assert.deepEqual(group.add('vsp-2'),['added','vsp-2',{lightingRoute:{volume_light_field:'1',volume_collision:'1'}}]);
+  globalThis.window={location:{search:'?volume_light_field=0&volume_collision=kiln&other=2',hash:''}};
+  try{assert.deepEqual(group.add('vsp-2'),['added','vsp-2',{lightingRoute:{volume_light_field:'0',volume_collision:'kiln'}}]);}finally{delete globalThis.window;}
+  assert.ok(!fire.needs.includes('fireLightFieldRouteParams'),'the route comes from src/page/shared.mjs, not through the page');
   assert.deepEqual(group.setEnabled(false),['@flame-source-enabled',{enabled:false},'Disable fire source']);
   assert.deepEqual(group.setEnabled(true),['@flame-source-enabled',{enabled:true},'Enable fire source']);
   assert.equal(group.read(),'emitter');assert.equal(group.settings(),'settings');
@@ -186,14 +189,13 @@ test('fire places an owned unit with an explicit handle and disposal',async()=>{
 test('atmosphere.open shares ash settings with the volume through the page',async()=>{
   let created;const shared=[];
   const page={workbenchViewerReady:Promise.resolve(),ownerVolumeReady:Promise.resolve(),scene:'scene',camera:'camera',renderer:'renderer',
-    volumePrototype:{setSharedAshAtmosphere:next=>shared.push(next)},groundPlane:{position:{y:.25}},sceneAshAtmosphereSettings:{density:0,color:[0,0,0]}};
+    keepSharedAshAtmosphere:next=>shared.push(next),groundPlane:{position:{y:.25}},sceneAshAtmosphereSettings:{density:0,color:[0,0,0]}};
   const group=composeWorkbenchHost({contributions:[{source:'atmosphere.host.mjs',module:{...atmosphere,install:p=>atmosphere.install(p,{loadAtmosphere:async()=>({createAshAtmosphere:options=>{created=options;return 'atmosphere';}})})}}],bind:bindingsFrom(page)}).atmosphere;
   assert.equal(await group.open({density:.3}),'atmosphere');
   assert.deepEqual([created.scene,created.camera,created.renderer,created.groundY,created.settings],['scene','camera','renderer',.25,{density:.3}]);
   const read=created.volume.sharedAshAtmosphere();assert.deepEqual(read,{density:0,color:[0,0,0]});assert.notEqual(read,page.sceneAshAtmosphereSettings);
   const next={density:1,color:[1,1,1]};created.volume.setSharedAshAtmosphere(next);
-  assert.deepEqual(page.sceneAshAtmosphereSettings,next);assert.notEqual(page.sceneAshAtmosphereSettings,next);assert.deepEqual(shared,[next]);
-  page.volumePrototype=null;created.volume.setSharedAshAtmosphere({density:2,color:[0,0,0]});assert.equal(page.sceneAshAtmosphereSettings.density,2,'ash settings are kept before the volume exists');
+  assert.deepEqual(shared,[next],'the page keeps them and tells the volume');
 });
 
 test('rendering reads and sets scene lighting through the page',()=>{
@@ -310,7 +312,6 @@ test('reading a page binding takes needs; writes alone only assigns',()=>{
   assert.throws(()=>group.peek(),/volume\.host\.mjs reads the page binding draft without naming it in needs/);
   group.clear();assert.equal(page.draft,null);
   assert.equal(one({...module,needs:['draft']},{draft:2}).peek(),2);
-  assert.ok(atmosphere.needs.includes('sceneAshAtmosphereSettings')&&atmosphere.writes.includes('sceneAshAtmosphereSettings'),'atmosphere reads and assigns the ash settings, so it names them in both');
 });
 
 test('a name every object already has cannot be a group or a member',()=>{
@@ -398,7 +399,48 @@ checked('each problem is one warning that names the file, the member or binding,
   const binding=runCheck({'src/workbench-host/scene.host.mjs':capability({needs:"['workingScene','hidden']",writes:"['workingScene']"})}).report;
   assert.equal(binding.warnings.length,2);
   assert.match(binding.warnings[0],/^Workbench host: src\/workbench-host\/scene\.host\.mjs names the page binding hidden, which the page module does not declare at its top level\. Remedy: /);
-  assert.match(binding.warnings[1],/^Workbench host: src\/workbench-host\/scene\.host\.mjs lists workingScene in writes, but the page declares it as a constant or an import\. Remedy: /);
+  assert.match(binding.warnings[1],/^Workbench host: src\/workbench-host\/scene\.host\.mjs lists workingScene in writes, but the page declares it as a constant\. Remedy: take workingScene out of writes and change what it holds through its own methods, or declare it with let in the page\.$/);
+  const moved=runCheck({'src/workbench-host/scene.host.mjs':capability({needs:"['workingScene','working','working']",writes:"['working']"})}).report;
+  assert.deepEqual(moved.warnings.length,2);
+  assert.match(moved.warnings[0],/^Workbench host: src\/workbench-host\/scene\.host\.mjs lists working in writes, but the page imports it from \.\/src\/working-scene\.mjs, and only that module can assign it\. Remedy: take working out of writes, and import and call the function that module exports for changing it/);
+  assert.match(moved.warnings[1],/^Workbench host: src\/workbench-host\/scene\.host\.mjs names the page binding working, which the page itself imports/,'a file that lists a name twice is named once');
+});
+
+// The entry function as the check lists it, for a small page that has the function. Whether the shipped page still
+// matches the list is a warning of the check on this checkout, like its other findings, and no test fails for it.
+const ENTRY=`async function installOwnerWorkbenchEntry() {\n  ${ENTRY_STATEMENTS.join('\n  ')}\n}`;
+const withEntry=entry=>({'index.html':bound['index.html'].replace('\n</script>','\n'+entry+'\n</script>')});
+const INLINE=/^Workbench entry: installOwnerWorkbenchEntry in index\.html /;
+const inline=(...edits)=>{
+  let entry=ENTRY;for(const [from,to] of edits){assert.equal(entry.split(from).length,2,from);entry=entry.replace(from,()=>to);}
+  const {status,report}=runCheck(withEntry(entry));assert.equal(report.ok,true,'it reports and never refuses');assert.equal(status,0);
+  const lines=report.warnings.filter(line=>INLINE.test(line));assert.ok(lines.length<=1,'one line, however many steps');return {line:lines[0]??null,entry:report.entry};
+};
+checked('the listed entry function is not reported, whatever its spacing or comments',()=>{
+  assert.equal(inline().line,null);
+  assert.equal(inline(["if(ownerExperimentEntry)return;","// Opened once.\n  if (ownerExperimentEntry)\n    return;"],['workbenchWiring=wiring;','workbenchWiring = wiring /* for the owner controls */']).line,null);
+  assert.equal(runCheck({}).report.warnings.length,0,'a page without the function has nothing to report');
+});
+// Each of these is what one family of lane branches does to the function.
+for(const [what,edits,expected] of [
+  ['a service installed between the host and the entry',[['ownerExperimentEntry=await installOwnerExperimentEntry',"window.kaminosPaint=installPaintBench({host});\n  ownerExperimentEntry=await installOwnerExperimentEntry"]],'window.kaminosPaint=installPaintBench({host});'],
+  ['listeners of its own at the entry',[['...wiring.listeners}','...wiring.listeners,onMounted:paintMounted}']],'ownerExperimentEntry=await installOwnerExperimentEntry({document,root,host,...wiring.listeners,onMounted:paintMounted});'],
+  ['another selected context for the owner controls',[['selected:ownerControlsSelection','selected:()=>selectedPlacementEntry()??sceneComponents?.inspection()']],'sceneOwnerControls??=createSceneOwnerControls('],
+  ['a parameter that says whether the scene was replaced',[['installOwnerWorkbenchEntry()','installOwnerWorkbenchEntry(isCurrent=()=>true)']],'(isCurrent=()=>true)'],
+  ['a step written only with names the function already uses',[['  return wiring.firstOpen();',"  if(location.hash)history.replaceState(null,'',location.pathname);\n  return wiring.firstOpen();"]],"if(location.hash)history.replaceState(null,'',location.pathname);"],
+])checked('a step kept in the entry function is reported: '+what,()=>{
+  const {line,entry}=inline(...edits);assert.ok(line,'it is reported');assert.ok(line.includes(expected),line);assert.equal(entry.own.length,1);
+  assert.match(line,/Remedy: put the step in a file in src\/workbench-wiring\//);
+});
+
+checked('a wiring file that cannot be read is reported like any other that does not load',()=>{
+  const directory=checkout(bound);
+  try{
+    fs.mkdirSync(path.join(directory,'src/workbench-wiring'),{recursive:true});fs.symlinkSync('nowhere.mjs',path.join(directory,'src/workbench-wiring/gone.wiring.mjs'));
+    const run=spawnSync(process.execPath,['--expose-internals',tool,'--repo-root',directory,'--json'],{encoding:'utf8'});
+    const report=JSON.parse(run.stdout);assert.equal(report.ok,false);assert.equal(report.wiring.ok,false);assert.match(report.warnings[0],/gone\.wiring\.mjs did not load/);
+    assert.equal(report.composition.ok,true,'the rest is still checked');
+  }finally{fs.rmSync(directory,{recursive:true,force:true});}
 });
 
 checked('the check counts the page bindings reached by name',()=>{

@@ -5618,6 +5618,12 @@ function setFlameDomainTranslation(next, scale = flameDomainScale) {
   flameDomainDraft=null;refreshFlameDomainPreview();
   return true;
 }
+function setFlameDomainFollowSource(value){flameDomainFollowSource=value;}
+// The runtime has moved the flame domain by itself, after an object it follows. The page catches up and does not ask it to move again.
+function followFlameDomain(translation) {
+  flameDomainTranslation=[...translation];flameDomainFollowSource=false;flameDomainDraft=null;
+  writeAuthoredFlameEmitterPose(flameEmitterPose);refreshFlameDomainPreview();return volumePrimitivesInFlameDomain();
+}
 function settleAuthoredFlameDomain(event) {
   writeFlameDomainPreview(event.after);
   flameDomainFollowSource=event.operation==='commit'?false:event.afterContext;
@@ -10391,7 +10397,7 @@ function createPageSceneMembershipOperations() {
       [LOCAL_LIQUID_EMITTER_TYPE]:{retainRoot:true,detached:()=>syncLocalLiquidHostEmitters(),restored:()=>syncLocalLiquidHostEmitters()},
       [FLAME_EMITTER_TYPE]:{retainRoot:true,remove:id=>window.kaminosBurnerAuthoring.remove(id),
         removed(_entry,before){
-          if(before)flameDomainFollowSource=before.followSource;
+          if(before)setFlameDomainFollowSource(before.followSource);
           syncAuthoredFlameSources();
         },
         restored(){authoredFlamePresent=true;syncAuthoredFlameSources();}},
@@ -18252,6 +18258,9 @@ window.kaminosFluidBootState = () => initKaminosVolumeRoute.boot?.state() ?? { s
 // Serialize mounts/disposal: Undo during a module import cannot leave a second
 // consumer or duplicate inspector listeners behind.
 let sceneRadianceRouteTask=Promise.resolve(),sceneRadianceRouteKey=null,sceneRadianceEditStop=null,sceneRadianceDebugView=null;
+function keepSharedAshAtmosphere(value) {
+  sceneAshAtmosphereSettings=structuredClone(value);volumePrototype?.setSharedAshAtmosphere(value);
+}
 function createPageVolumePrototype(){
   setVolumePrototype(createKaminosVolumePrototype({
     THREE,

@@ -1,8 +1,9 @@
 // Workbench host: fire.
 import {operation,snapshot} from './contract.mjs';
+import {fireLightFieldRouteParams} from '../page/shared.mjs';
 
 export const group='fire';
-export const needs=['addFireUnitFromBasin','authoredFireUnits','workingScene','sceneMembership','window','fireLightFieldRouteParams','scenePlacementTools',
+export const needs=['addFireUnitFromBasin','authoredFireUnits','workingScene','sceneMembership','window','scenePlacementTools',
   'readFineCoverageState','setFineCoverageSettings','readAdaptiveMaterialSettings','setAdaptiveMaterialSettings','adoptAdaptiveMaterialExperiment',
   'primaryAuthoredFlameSource','volumePrototype'];
 export const members={
@@ -27,7 +28,7 @@ export function install(page){
       const root=page.authoredFireUnits.get(id).owner.root;
       return {id,active:()=>page.workingScene.find(id)?.object===root,dispose:()=>page.sceneMembership.removeOwned({id,root})};
     },
-    add:id=>page.window.kaminosSceneAuthoring.addFlameEmitter(id,{lightingRoute:Object.fromEntries([...page.fireLightFieldRouteParams()].filter(([key])=>key.startsWith('volume_light_field')||key==='volume_collision'))}),
+    add:id=>page.window.kaminosSceneAuthoring.addFlameEmitter(id,{lightingRoute:Object.fromEntries([...fireLightFieldRouteParams()].filter(([key])=>key.startsWith('volume_light_field')||key==='volume_collision'))}),
     setEnabled:enabled=>page.scenePlacementTools.edits.apply('@flame-source-enabled',{enabled},enabled?'Enable fire source':'Disable fire source'),
     read:()=>page.window.kaminosFlameEmitterState(),settings:()=>page.window.kaminosFlameAuthoring.read(),
     coverage:{read:page.readFineCoverageState,set:page.setFineCoverageSettings},

@@ -35,3 +35,19 @@ test('source-free field retains and reconstructs its own bounds for preview/canc
  c.writeFlameDomainPreview({position:[0,1,0],rotation:[0,0,0],scale:[2,2,2]});assert.deepEqual(c.flameDomainGuide.box.min.toArray(),[-2,-3,-2]);
  c.writeFlameDomainPreview({position:[.2,1,0],rotation:[0,0,0],scale:[1.5,1.5,1.5]});c.flameDomainDraft=null;c.refreshFlameDomainPreview();assert.deepEqual(c.flameDomainGuide.box.min.toArray(),[-1.3,-2,-1.5]);
 });
+test('following a domain the runtime has moved does not ask it to move again',()=>{
+ const log=[],c={flameDomainTranslation:[0,0,0],flameDomainFollowSource:true,flameDomainDraft:{},flameEmitterPose:{scale:[1,1,1]},
+  writeAuthoredFlameEmitterPose:pose=>log.push(['pose',pose,[...c.flameDomainTranslation]]),refreshFlameDomainPreview:()=>log.push(['preview']),
+  volumePrimitivesInFlameDomain:()=>['primitive',...c.flameDomainTranslation],volumePrototype:{relocateOrdinaryDomain:()=>log.push(['relocate'])}};
+ vm.createContext(c);vm.runInContext(grab('followFlameDomain'),c);
+ const translation=[1,2,3],answer=c.followFlameDomain(translation);assert.deepEqual([...answer],['primitive',1,2,3],'the primitives are read after the move');
+ translation[0]=9;assert.deepEqual([...c.flameDomainTranslation],[1,2,3],'the page keeps its own copy');
+ assert.equal(c.flameDomainFollowSource,false);assert.equal(c.flameDomainDraft,null);
+ assert.deepEqual(log,[['pose',c.flameEmitterPose,[1,2,3]],['preview']]);
+});
+test('shared ash settings are kept for a volume that does not exist yet',()=>{
+ const shared=[],c={structuredClone,sceneAshAtmosphereSettings:{density:0},volumePrototype:null};vm.createContext(c);vm.runInContext(grab('keepSharedAshAtmosphere'),c);
+ const next={density:1,color:[1,1,1]};c.keepSharedAshAtmosphere(next);assert.deepEqual(c.sceneAshAtmosphereSettings,next);
+ next.color[0]=0;assert.equal(c.sceneAshAtmosphereSettings.color[0],1,'the page keeps its own copy');
+ c.volumePrototype={setSharedAshAtmosphere:value=>shared.push(value)};c.keepSharedAshAtmosphere({density:2});assert.deepEqual(shared,[{density:2}]);
+});
