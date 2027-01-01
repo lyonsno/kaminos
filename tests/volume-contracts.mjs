@@ -1,6 +1,8 @@
 // kaminos-test: node
 import {resolveBoundaryFieldExecutionPlan} from '../src/volume-core.js';
 import {normalizePressureIterationCount} from '../src/volume-pressure-solver-config.mjs';
+import { CANONICAL_VOLUME_CONTENT_MODE_VALUES, LEGACY_PYRO_CONTROL_IDS, PYRO_CARRIER_WORKBENCH_PINNED_IDS, buildVolumeSettingsPreset, createVolumeMainRendererBridge, effectivePressureModeLabel, formatVolumeBasinRouteValue, isKaminosVolumeSmokeRoute, normalizeCanonicalVolumeSourceMode, readVolumeDomControlValue, readVolumeSettingsControls, selectedVolumeSettingsPresetUrl, setVolumeSettingsPresetIndex } from '../src/page/volume.mjs';
+import { publishStage, setVolumePrototype } from '../src/workbench-state/stage.mjs';
 import { CANONICAL_VOLUME_MACRO_PRESETS, TALL_PLUME_OPERATOR_PRESETS } from '../src/volume-builtin-presets.mjs';
 import {assertCalibratedFireNumerics} from './helpers/calibrated-fire-native.mjs';
 import {balancedWgslBlock} from './helpers/wgsl-guard-ownership.mjs';
@@ -50,18 +52,12 @@ const topologyShellLabBlock = core.match(/let curlActivity = smoothstep[\s\S]*?l
 
 assert.match(index, /data-tab="volume"/, 'sidebar exposes a Volume tab');
 
-const formatVolumeBasinRouteValueSource = index.match(/function formatVolumeBasinRouteValue\(value\) \{[\s\S]*?\n\}/)?.[0];
-assert.ok(formatVolumeBasinRouteValueSource, 'volume capture exposes a named route-value serializer');
-const formatVolumeBasinRouteValue = Function(`return (${formatVolumeBasinRouteValueSource})`)();
 assert.equal(
   formatVolumeBasinRouteValue(0.550993236027056),
   '0.550993236027056',
   'basin recapture preserves exact high-precision slider values instead of rounding them',
 );
 
-const readVolumeDomControlValueSource = index.match(/function readVolumeDomControlValue\(el\) \{[\s\S]*?\n\}/)?.[0];
-assert.ok(readVolumeDomControlValueSource, 'volume capture exposes a named DOM-value reader');
-const readVolumeDomControlValue = Function(`return (${readVolumeDomControlValueSource})`)();
 assert.equal(
   readVolumeDomControlValue({ type: 'text', tagName: 'INPUT', value: '', checked: false }),
   '',
@@ -69,9 +65,15 @@ assert.equal(
 );
 assert.equal(readVolumeDomControlValue({id:'volume-ambient-boundary-width',type:'hidden',tagName:'INPUT',value:''}), '', 'automatic ambient contact survives preset readback');
 assert.equal(readVolumeDomControlValue({id:'volume-ambient-boundary-width',type:'hidden',tagName:'INPUT',value:'0'}), 0, 'explicit zero contact remains distinct from automatic');
-assert.match(
-  index,
-  /function readVolumeSettingsControls\(role = 'basin'\)[\s\S]*controls\[el\.id\]\s*=\s*\{[\s\S]*function readVolumeDomControls\(\)/,
+const cockpitControl = (id, dataset) => ({ id, dataset, type: 'range', tagName: 'INPUT', value: '2', closest: () => null });
+globalThis.document = { getElementById: id => ({ dataset: { requestedMode: 'on' }, querySelectorAll: () => id === 'volume-primary-control-root' ? [
+  cockpitControl('volume-density', {}), cockpitControl('volume-steps', { volumeSettingsRole: 'renderer' })] : [] }) };
+globalThis.window = { location: { href: 'http://localhost:9000/?volume_quality_reason=saved-basin' } };
+const capturedPreset = buildVolumeSettingsPreset(), capturedRoute = new URL(capturedPreset.route).searchParams;
+assert.deepEqual(
+  [readVolumeSettingsControls(), readVolumeSettingsControls('renderer')],
+  [{ 'volume-density': { id: 'volume-density', param: 'volume_density', tagName: 'INPUT', type: 'range', value: 2 } },
+    { 'volume-steps': { id: 'volume-steps', param: 'volume_steps', tagName: 'INPUT', type: 'range', value: 2 } }],
   'native settings presets key controls by stable DOM id to match the canonical inventory',
 );
 assert.match(
@@ -79,9 +81,9 @@ assert.match(
   /params\.get\('volume_shell_inspect_mode'\)/,
   'route loading reads the same shell-inspect parameter name emitted by capture',
 );
-assert.match(
-  index,
-  /sourceQualityReason[\s\S]*volume_quality_reason/,
+assert.equal(
+  capturedRoute.get('volume_quality_reason'),
+  'saved-basin',
   'recapture preserves the source settings provenance instead of overwriting it with a generic capture label',
 );
 assert.match(
@@ -110,8 +112,15 @@ assert.match(index, /id="tab-volume"/, 'Volume tab content is present');
 assert.match(index, /kaminos_volume_smoke/, 'URL route gate names the volume smoke prototype');
 assert.match(index, /volume_primitive_fixture/, 'URL route can seed a saved volume primitive fixture');
 assert.match(index, /createVolumeMainRendererBridge/, 'volume route composes into the main Three.js renderer');
-assert.match(index, /CanvasTexture\(volumePrototype\.canvasElement\(\)\)/, 'main renderer consumes the native volume canvas as a Three.js texture');
-assert.match(index, /volume-main-renderer-bridge-v0/, 'volume main-renderer bridge carries stable route identity');
+const volumeCanvas = { id: 'kaminos-volume-canvas', width: 1, height: 1 };
+const bridgeScene = { children: [], add(object) { this.children.push(object); }, remove(object) { this.children = this.children.filter(child => child !== object); } };
+publishStage({ scene: bridgeScene });
+setVolumePrototype({ canvasElement: () => volumeCanvas, debugState: () => ({ active: false }) });
+const volumeMainBridge = createVolumeMainRendererBridge();
+assert.equal(volumeMainBridge.texture.isCanvasTexture && volumeMainBridge.texture.image, volumeCanvas, 'main renderer consumes the native volume canvas as a Three.js texture');
+assert.deepEqual([volumeMainBridge.identity, volumeMainBridge.debugState().identity, bridgeScene.children[0]?.name], Array(3).fill('volume-main-renderer-bridge-v0'), 'volume main-renderer bridge carries stable route identity');
+volumeMainBridge.dispose();
+setVolumePrototype(null);
 assert.match(index, /volumeBridge\.update/, 'render loop refreshes the volume bridge before main renderer draw');
 assert.doesNotMatch(index, /#kaminos-volume-canvas\.active \{ display: block; \}/, 'volume canvas active route must not rely on the stale display-block overlay rule');
 assert.match(index, /#kaminos-volume-canvas\.active \{[^}]*opacity:\s*1;[^}]*z-index:\s*3;[^}]*\}/, 'volume route must make the native WebGPU canvas visible for landing smoke');
@@ -156,7 +165,9 @@ assert.match(index, /id="volume-scene-authority"/, 'Volume cockpit exposes curre
 assert.match(index, /saveVolumeSettingsPreset/, 'Shared settings persistence uses a named durable orchestration path');
 assert.match(index, /refreshVolumeSettingsPresetList/, 'Shared settings persistence refreshes a server-backed index');
 const settingsLoadBlock = index.match(/function navigateToSelectedVolumeSettingsPreset[\s\S]*?\n\}/)?.[0] || '';
-assert.match(index, /function selectedVolumeSettingsPresetUrl\(\)[\s\S]*?volume-settings-preset\.html\?preset=/, 'Cockpit loading uses the visible exact-preset loader without a renderer view');
+setVolumeSettingsPresetIndex({ entries: [{ presetId: 'vsp-chosen' }] });
+globalThis.document = { getElementById: id => id === 'settings-preset-select' ? { value: 'vsp-chosen' } : null };
+assert.equal(selectedVolumeSettingsPresetUrl(), '/volume-settings-preset.html?preset=vsp-chosen', 'Cockpit loading uses the visible exact-preset loader without a renderer view');
 assert.doesNotMatch(settingsLoadBlock, /\basync\b|\bawait\b|\bfetch\(/, 'Cockpit load navigation is synchronous so stale fetch completion cannot supersede later operator intent');
 assert.match(settingsLoadBlock, /window\.open\(target, '_blank'\)[\s\S]*location\.assign\(target\)/, 'Current and fresh cockpit loads give the exact loader page ownership immediately');
 assert.match(settingsPresetPage, /buildVolumeSettingsPresetTarget/, 'The viewless exact-preset loader builds the canonical ordinary cockpit target');
@@ -164,13 +175,13 @@ assert.match(settingsPresetPage, /if \(!view\)[\s\S]*buildVolumeSettingsPresetTa
 assert.match(index, /validateVolumeSettingsPresetDocument[\s\S]*validateVolumeSettingsPresetTarget/, 'The ordinary live target imports exact preset admission');
 assert.match(index, /async function admitVolumeSettingsPresetRoute[\s\S]*validateVolumeSettingsPresetTarget\(receipt, params\)/, 'The ordinary live target re-reads and validates preset authority instead of trusting route text');
 assert.match(index, /async function initKaminosVolumeRoute\(\) \{[\s\S]*?await admitVolumeSettingsPresetRoute\(params\);[\s\S]*?routedBonfireAblationControls/, 'Preset admission completes before any route settings are applied');
-assert.match(index, /stateExclusions:[\s\S]*fluidField:\s*true[\s\S]*replayState:\s*true/, 'Settings preset records that runtime fields and replay state are excluded');
+assert.deepEqual([capturedPreset.stateExclusions.fluidField, capturedPreset.stateExclusions.replayState], [true, true], 'Settings preset records that runtime fields and replay state are excluded');
 assert.doesNotMatch(index, /const runtimeContext = settingsPreset/, 'Settings presets no longer share a replay/runtime capture builder');
 const settingsSaveBlock = index.match(/async function saveVolumeSettingsPreset\(\) \{[\s\S]*?\n\}/)?.[0] || '';
 assert.doesNotMatch(settingsSaveBlock, /sceneReceipt|boundarySplatMode|resolution/, 'Settings persistence has no scene, renderer, or grid admission gate');
 assert.match(index, /\/api\/volume-settings-presets/, 'Volume cockpit uses the branch-independent settings store API');
-assert.match(index, /readVolumeDomControls/, 'Volume capture reads all live DOM volume controls, not only curated look fields');
-assert.match(index, /buildVolumeAgentCaptureRoute/, 'Volume capture serializes all live DOM controls into the replay route');
+assert.deepEqual(Object.keys(capturedPreset.domControls), ['volume-density'], 'Volume capture reads all live DOM volume controls, not only curated look fields');
+assert.deepEqual([capturedRoute.get('volume_density'), capturedRoute.get('volume_steps')], ['2', '2'], 'Volume capture serializes all live DOM controls into the replay route');
 assert.match(serve, /--volume-settings-store/, 'Server accepts an explicit branch-independent preset-store path');
 assert.match(serve, /KAMINOS_VOLUME_SETTINGS_STORE/, 'Server has a configurable shared-store default');
 assert.match(serve, /\/api\/volume-settings-presets/, 'Local server exposes shared preset list and write endpoints');
@@ -350,10 +361,10 @@ const volumeSyncControlLoop = index.match(/for \(const id of \[([\s\S]*?'volume-
 assert.ok(volumeSyncControlLoop, 'Volume cockpit has one explicit syncControls listener list for slider/select controls');
 assert.match(index, /moveVolumePyroRadianceControlsBelowFlow/, 'Pyro cockpit keeps old Radiance directly below Flow instead of burying it under demoted Bite/Fold/Wake controls');
 assert.match(index, /moveVolumePyroLegacyControlsBelowRadiance/, 'Pyro cockpit explicitly demotes legacy Bite/Fold/Wake controls below the still-useful Radiance surface');
-const legacyPyroControlIds = index.match(/const LEGACY_PYRO_CONTROL_IDS = \[([\s\S]*?)\];/)?.[1] || '';
+const legacyPyroControlIds = LEGACY_PYRO_CONTROL_IDS.join('\n');
 assert.doesNotMatch(legacyPyroControlIds, /volume-pyro-radiance/, 'Demoted Bite/Fold/Wake controls must not bury the still-useful Radiance controls');
 assert.match(index, /moveVolumePyroFreezeIntoCarrierWorkbench/, 'Pyro cockpit explicitly moves Look Freeze into the carrier-tuning workbench');
-assert.match(index, /PYRO_CARRIER_WORKBENCH_PINNED_IDS[\s\S]*volume-look-freeze/, 'Pyro Freeze is pinned near the carrier controls instead of stranded in the generic route controls');
+assert.ok(PYRO_CARRIER_WORKBENCH_PINNED_IDS.includes('volume-look-freeze'), 'Pyro Freeze is pinned near the carrier controls instead of stranded in the generic route controls');
 assert.match(core, /pyroFlowSignal[\s\S]*combustionFrontTopology[\s\S]*fireLick/, 'Pyro shader derives Flow carrier from combustion-front topology and live fire-lick breakup');
 assert.match(core, /pyroFlowRadianceBoost[\s\S]*pyroFlowSignal/, 'Pyro shader exposes Flow radiance as a sparse additive term derived from the live Flow carrier');
 assert.match(core, /pyroFlowSpikeSignal[\s\S]*pyroFlowSignal/, 'Pyro shader exposes Flow spikes as a separate topology/filament term derived from the live Flow carrier');
@@ -529,8 +540,8 @@ assert.match(index, /params\.get\('volume_pressure_mode'\)/, 'URL route replays 
 assert.match(index, /hasExplicitPressureRoute/, 'named tall-plume presets keep their pressure mode unless the URL explicitly overrides pressure');
 assert.match(index, /effectivePressureModeLabel/, 'Pressure selector has an effective label path that exposes resolved default pressure count');
 assert.match(index, /pressureEffectiveLabel/, 'Volume controls carry the visible effective pressure label into renderer debug state');
-assert.match(index, /Default P\$\{effectiveIterations\}/, 'Default pressure mode label prints the resolved pressure iteration count');
-assert.match(index, /Route P\$\{effectiveIterations\}/, 'Routed global pressure mode label prints the exact routed pressure iteration count');
+assert.equal(effectivePressureModeLabel('auto', 3), 'Default P3', 'Default pressure mode label prints the resolved pressure iteration count');
+assert.equal(effectivePressureModeLabel('routed-global', 4), 'Route P4', 'Routed global pressure mode label prints the exact routed pressure iteration count');
 assert.match(index, /volume-pressure-tier-overlay/, 'Volume cockpit exposes a pressure-tier overlay opacity slider');
 assert.match(index, /volume-pressure-tier-lower-max/, 'Volume cockpit exposes the pressure2 lower-slab max threshold');
 assert.match(index, /volume-pressure-tier-hero-min/, 'Volume cockpit exposes the pressure3 hero-band min threshold');
@@ -561,7 +572,7 @@ assert.ok(TALL_PLUME_OPERATOR_PRESETS.operator_fire_0622, 'tall plume preserves 
 assert.equal(TALL_PLUME_OPERATOR_PRESETS.operator_fire_0622.detailScale, 1, 'operator fire foothold parks detail scale at a neutral value while legacy detail overlay is quarantined');
 assert.match(index, /volume_tall_preset/, 'URL route can select a named tall-plume operator preset');
 assert.match(index, /applyTallPlumeOperatorPreset/, 'tall-plume operator preset application is a named control path before wind route overrides');
-assert.match(index, /function isKaminosVolumeSmokeRoute/, 'volume smoke routes have a named isolation predicate for optional app-surface startup');
+assert.deepEqual([isKaminosVolumeSmokeRoute(new URLSearchParams('kaminos_volume_smoke=1')), isKaminosVolumeSmokeRoute(new URLSearchParams(''))], [true, false], 'volume smoke routes have a named isolation predicate for optional app-surface startup');
 assert.match(index, /<link rel="icon" href="data:,">/, 'static volume smoke routes do not emit a favicon 404 before visual evidence');
 assert.match(index, /isKaminosVolumeSmokeRoute\(\)[\s\S]*\/api\/runtime-config/, 'volume smoke routes skip optional runtime-config fetches on static smoke servers');
 assert.match(index, /id="finger-juice-viewport-frame"[\s\S]*data-src="lerms-finger-juice\.html\?lerms_world_finger_juice=1"[\s\S]*loading="lazy"/, 'volume smoke startup does not eager-load the hidden Finger Juice child route');
@@ -671,11 +682,11 @@ assert.match(index, /volume_canonical_source_mode/, 'URL route can select canoni
 assert.match(index, /volume_canonical_render_mode/, 'URL route can select canonical smoke-only render diagnostic mode');
 assert.match(index, /volume_canonical_motion_mode/, 'URL route retains compatibility custody for legacy canonical motion requests');
 assert.match(index, /volume_canonical_content/, 'URL route can select canonical smoke/fire content mode');
-assert.match(index, /CANONICAL_VOLUME_CONTENT_MODE_VALUES/, 'canonical plume has stable content-mode identities for smoke/fire separation');
+assert.equal(new Set(['smoke', 'fire', 'fire_smoke'].map(mode => CANONICAL_VOLUME_CONTENT_MODE_VALUES[mode])).size, 3, 'canonical plume has stable content-mode identities for smoke/fire separation');
 assert.ok(CANONICAL_VOLUME_MACRO_PRESETS.honest_smoke_0622, 'canonical plume preserves the operator-accepted honest smoke route by stable preset identity');
 assert.match(index, /fire_smoke/, 'canonical content route supports a combined fire and smoke proof mode');
-assert.match(index, /passive_bottom/, 'canonical source route supports a passive bottom-source scalar proof mode');
-assert.match(index, /buoyant_bottom/, 'canonical source route supports an explicit buoyant bottom-source proof mode');
+assert.equal(normalizeCanonicalVolumeSourceMode('passive_bottom'), 'passive_bottom', 'canonical source route supports a passive bottom-source scalar proof mode');
+assert.equal(normalizeCanonicalVolumeSourceMode('buoyant_bottom'), 'buoyant_bottom', 'canonical source route supports an explicit buoyant bottom-source proof mode');
 assert.match(index, /volume_canonical_source_y/, 'URL route can override canonical source height for bottom-source physics proofs');
 assert.match(index, /volume_canonical_injection/, 'URL route can isolate canonical source injection momentum from flow rate');
 assert.match(index, /volume_canonical_buoyancy/, 'URL route can isolate canonical buoyant lift from source injection');

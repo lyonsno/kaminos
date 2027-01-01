@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { readVolumeSettingsControls } from '../src/page/volume.mjs';
 
 const root = new URL('..', import.meta.url).pathname;
 const index = readFileSync(join(root, 'index.html'), 'utf8');
@@ -71,9 +72,11 @@ assert.doesNotMatch(index, /data-volume-retired-control-state="topology-shell"/,
 
 assert.match(index, /id="volume-oracle-activity-cue"/, 'Oracle cueing remains in the operator cockpit');
 assert.match(index, /id="volume-pressure-mode"/, 'Pressure remains in the operator cockpit');
-assert.match(
-  index,
-  /collectVolumeCockpitControlElements\(document\)/,
+const retiredControl = root => ({ id: `retired-in-${root}`, dataset: {}, type: 'hidden', tagName: 'INPUT', value: '1', closest: selector => selector.includes('data-volume-ui-retired') ? {} : null });
+globalThis.document = { getElementById: root => ({ querySelectorAll: () => [retiredControl(root)] }) };
+assert.deepEqual(
+  Object.keys(readVolumeSettingsControls()),
+  ['retired-in-volume-primary-control-root', 'retired-in-volume-authored-mix-control-root'],
   'settings capture continues to serialize retired compatibility controls through every canonical control root',
 );
 assert.match(

@@ -9,6 +9,7 @@ import {
   validateVolumeSettingsPresetDocument,
   validateVolumeSettingsPresetVisualTarget,
 } from '../src/volume-settings-preset-contract.mjs';
+import { buildVolumeSettingsPreset, readVolumeSettingsPresentationControls } from '../src/page/volume.mjs';
 
 const root = join(import.meta.dirname, '..');
 const schema = JSON.parse(readFileSync(join(root, 'schemas/volume-settings-preset-schema-v2.json'), 'utf8'));
@@ -35,8 +36,11 @@ for (const [key, expectedDefault] of Object.entries({
   assert.deepEqual(descriptor.additiveDefault, expectedDefault, `${key} does not own its migration default`);
 }
 
-assert.match(index, /function readVolumeSettingsPresentationControls\(\)[\s\S]*raymarch-smoke-presentation[\s\S]*normalizedRequestedMode/, 'preset capture reads the requested Smoke On/Off presentation state');
-assert.match(index, /presentationControls[\s\S]*presentationControlCount/, 'preset payload carries its explicit presentation-control axis');
+globalThis.window = { location: { href: 'http://localhost:9000/' }, __kaminosRaymarchSmokePresentationReceipt: { normalizedRequestedMode: 'off' } };
+globalThis.document = { getElementById: id => id === 'raymarch-smoke-presentation-control' ? { dataset: { requestedMode: 'off' } } : { querySelectorAll: () => [] } };
+assert.deepEqual(readVolumeSettingsPresentationControls()['raymarch-smoke-presentation'], { id: 'raymarch-smoke-presentation', param: 'volume_raymarch_smoke', tagName: 'BUTTON', type: 'button-state', value: 'off' }, 'preset capture reads the requested Smoke On/Off presentation state');
+const payload = buildVolumeSettingsPreset();
+assert.deepEqual([Object.keys(payload.presentationControls), payload.presentationControlCount], [['raymarch-smoke-presentation'], 1], 'preset payload carries its explicit presentation-control axis');
 assert.doesNotMatch(index, /Number\(index\.controlCount\) !== 192|Number\(index\.rendererControlCount\) !== 3/, 'preset index admission does not duplicate canonical schema counts');
 assert.doesNotMatch(index, /Number\(result\.effective\?\.controlCount\) !== 192|Number\(result\.effective\?\.rendererControlCount\) !== 3/, 'preset write admission does not duplicate canonical schema counts');
 assert.match(witness, /expectedPresetControlCount[\s\S]*expectedRendererControlCount[\s\S]*expectedPresentationControlCount/, 'browser witness derives inventory counts from the live preset index');

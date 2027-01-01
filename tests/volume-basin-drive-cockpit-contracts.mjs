@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
+import { captureVolumeBasinDriveControlState } from '../src/page/volume.mjs';
 
 const index = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
 
@@ -23,7 +24,6 @@ assert.doesNotMatch(
 assert.match(index, /createVolumeBasinDriveSessionRecorder/);
 assert.match(index, /replayVolumeBasinDriveSession/);
 assert.match(index, /from ['"]\.\/src\/volume-basin-drive-session\.mjs['"]/);
-assert.match(index, /function captureVolumeBasinDriveControlState\(/);
 assert.match(index, /function startVolumeBasinDriveSession\(/);
 assert.match(index, /function markVolumeBasinDriveSession\(/);
 assert.match(index, /async function stopVolumeBasinDriveSession\(/);
@@ -37,6 +37,23 @@ assert.match(index, /window\.__kaminosReplayLastVolumeBasinDriveSession\s*=/);
 assert.match(index, /effective\?\.artifactPath/);
 assert.match(index, /effective\?\.eventCount/);
 assert.match(index, /volumeCockpitLayoutReady/);
+
+// The state a recording starts from: every cockpit control, its role, and the
+// route that reproduces them.
+{
+  const control = (id, value, role) => ({ id, value, type: 'range', tagName: 'INPUT', dataset: role ? { volumeSettingsRole: role } : {}, closest: () => null });
+  const controls = [control('volume-density', '1.25'), control('volume-steps', '72', 'renderer')];
+  globalThis.window = { location: { href: 'http://localhost:9000/?stale=1' } };
+  globalThis.document = { getElementById: id => id === 'volume-primary-control-root' ? { querySelectorAll: () => controls }
+    : id === 'volume-authored-mix-control-root' ? { querySelectorAll: () => [] }
+    : id === 'raymarch-smoke-presentation-control' ? { dataset: { requestedMode: 'off' } } : null };
+  const state = captureVolumeBasinDriveControlState();
+  assert.equal(state.schema, 'kaminos.volume.basin-drive-control-state.v0');
+  assert.deepEqual([state.basin, state.renderer, state.presentation],
+    [{ 'volume-density': 1.25 }, { 'volume-steps': 72 }, { 'raymarch-smoke-presentation': 'off' }]);
+  assert.deepEqual(Object.fromEntries(new URL(state.route).searchParams),
+    { kaminos_volume_smoke: '1', volume_density: '1.25', volume_steps: '72', volume_raymarch_smoke: 'off', volume_quality_reason: 'agent-view-capture' });
+}
 
 // Execute the actual cockpit replay entry with an incompatible API artifact.
 // It must refuse before invoking replay or changing any controls.

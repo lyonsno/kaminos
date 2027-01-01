@@ -3,6 +3,8 @@ import {createSceneEnvironmentState} from '../src/scene-environment-state.mjs';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import { BURNER_DEFAULTS, normalizeBurner } from '../src/annular-burner.mjs';
+import { burnerRecipe, setBurnerRecipe, syncBurnerControls } from '../src/page/flame.mjs';
+import { publishStage } from '../src/workbench-state/stage.mjs';
 import { buildSceneDocument, planSceneRestore } from '../src/scene-persistence-core.js';
 
 const source = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
@@ -56,13 +58,15 @@ test('burner visibility preserves the authored recipe and its disabled scene rou
   const composition = { schema: 'kaminos.stationary-flame-composition.v1',
     flame: { presetId: `vsp-${'a'.repeat(64)}`, stationary: true },
     route: { volume_light_field: '1' }, lightGainStops: 0 };
-  const context = vm.createContext({ document, burnerFields: [], burnerRecipe: null, annularBurner: null,
+  publishStage({ workingScene: { objects: [], activeObjectId: null } });
+  globalThis.document = document;
+  const context = vm.createContext({ document, get burnerRecipe() { return burnerRecipe; }, setBurnerRecipe, syncBurnerControls, annularBurner: null,
     burnerError: null, activeSceneComposition: composition, BURNER_DEFAULTS, normalizeBurner,
     createAnnularBurner: (_three, _merge, recipe) => ({ group: {}, recipe, dispose() {} }),
     THREE: {}, mergeGeometries() {}, scene: { add() {} }, window: {},
     isFireLightFieldRoute: () => true, burnerSource: () => ({}),
   });
-  vm.runInContext(between('function syncBurnerControls()', 'function updateAnnularBurnerFrame('), context);
+  vm.runInContext(between('function setAnnularBurner(', 'function updateAnnularBurnerFrame('), context);
   vm.runInContext(between("document.getElementById('burner-enabled').onchange", "for (const [id, sourceId] of [['radius'"), context);
   const authored = { ...BURNER_DEFAULTS, ringCount: 37, glow: 4.7, bedColor: '#123456' };
   context.setAnnularBurner(authored);
