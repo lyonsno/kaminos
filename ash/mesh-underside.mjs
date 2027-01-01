@@ -160,7 +160,7 @@ export function shoeSweep(map,from,to,yaw,yawStep=0) {
   // Loading uses the sampled underside along this contact lane. The broad
   // phase uses transformed mesh bounds, which may extend below every foot.
   let section;
-  function soleOffsetAt(x,z) {
+  function soleOffsetAt(x,z,fallback=map.sampledMinY??minY) {
     let y;
     if (translation>0) {
       // Project onto the cross-section through the pivot. The same line has
@@ -177,7 +177,7 @@ export function shoeSweep(map,from,to,yaw,yawStep=0) {
         y=section.height(wx,wz);
       }
     } else y=height(x,z)-Math.min(from[1],to[1]);
-    return Number.isFinite(y) ? y : (map.sampledMinY??minY);
+    return Number.isFinite(y) ? y : fallback;
   }
   let contour;
   const floorSkin=map.floorContour && ((x,z,pitch,...state)=>{

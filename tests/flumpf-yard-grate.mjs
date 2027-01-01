@@ -626,3 +626,64 @@ for(const dx of [0,.12])test('continuous comb motion preserves banks and return 
       assert.ok(Math.abs(split[k]-once[k])<1e-8,k+' at '+n+' events '+[once[k],split[k]]);
   }
 });
+
+for(const w of [.012,.016])test(`partial landings in a rising ${1000*w} mm trough keep one head and drain at the open end`,()=>{
+  const points=[];
+  const quad=(a,b,c,d)=>points.push(...a,...b,...c,...c,...d,...a);
+  const p=(k,x,h=0)=>[x,.08+.0075*k+h,.015*k];
+  for(let k=0;k<12;k++){
+    quad(p(k,0),p(k+1,0),p(k+1,w),p(k,w));
+    quad(p(k,-.01,.04),p(k+1,-.01,.04),p(k+1,0),p(k,0));
+    quad(p(k,w),p(k+1,w),p(k+1,w+.01,.04),p(k,w+.01,.04));
+  }
+  quad(p(0,0),p(0,w),[w,.12,-.01],[0,.12,-.01]);
+  const f=rain(points),s=f.footprints[0],volume=6e-6,closed=1.2e-6;
+  const limit=.0825+.85*Math.cbrt(volume);
+  for(let n=1;n<=2;n++){
+    f.emit({x:w/2,y:.15,z:.005,volume,closed});
+    drain(f);
+    assert.ok(Math.abs(f.volume()-n*(volume+closed))<1e-12);
+    const stock=s.occupied();
+    assert.ok(stock.length && f.patchCount('floor')>0);
+    const peak=Math.max(...stock.map(c=>c.y+c.thickness));
+    assert.ok(peak<=limit,'pressed up the dry slope to '+peak+' past '+limit);
+  }
+});
+
+test('a comb keeps throwing to the sides through a live drag, even before its first landing',()=>{
+  function drag(steps,events,mode='level'){
+    const f=createFlumpf({rail:null,depth:4,poreFraction:.25});
+    f.add('floor',-.32,1.6,.024*f.tileSize**2,0);
+    const amount=f.volume(), tool=makeYardShoe(0);
+    const count=(steps||1)*events;
+    let moved=0;
+    for(let k=1;k<=count;k++){
+      const t=k/count, wave=Math.sin(t*Math.PI);
+      const x=-.32+(mode==='bow' ? .0005*wave : 0);
+      const y=.008+(mode==='dip' ? .0001*wave : mode==='descend' ? -.004*t : 0);
+      tool.root.position.set(x,y,1.21+.63*t);
+      if(mode==='yaw')tool.root.rotation.y=.1*Math.PI/180*t;
+      moved+=moveShoe(f,tool,0).removed;
+      if(steps && k%events===0)f.advance(1/30);
+      assert.ok(Math.abs(f.volume()-amount)<1e-12);
+    }
+    const air=f.parcels.reduce((v,p)=>v+p.volume,0);
+    drain(f);
+    const trough=f.height('floor',-.42,1.54),lip=f.height('floor',-.30,1.54);
+    tool.root.position.set(-.32,.004,1.33);
+    const pickup=moveShoe(f,tool,0).removed;
+    assert.ok(Math.abs(f.volume()-amount)<1e-12);
+    return {moved,air,trough,lip,pickup};
+  }
+  const reference=drag(0,1);
+  const quick=drag(3,2);
+  assert.ok(Math.abs(quick.air-quick.moved)<1e-12,'comparison ends before the first landing');
+  assert.ok(Math.abs(reference.pickup-quick.pickup)<1e-9,'unlanded ash changed the return '+quick.pickup);
+  for(const mode of ['level','bow','dip','descend','yaw']){
+    const live=drag(15,2,mode);
+    // The two half-covered cells under this tooth average 16 mm after
+    // the 8 mm cut. The untouched bed beside it starts at 24 mm.
+    assert.ok(live.trough<.018 && live.lip>.030,mode+' lost the bank '+JSON.stringify(live));
+    assert.ok(live.pickup<reference.pickup*1.2,mode+' refilled the track '+live.pickup);
+  }
+});

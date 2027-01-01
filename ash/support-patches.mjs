@@ -304,11 +304,11 @@ export function createFlumpf({
       else displaced.set(key, {x: px, z: pz, y: top, volume, closed, vx, vz, ...(footprint && {footprint})});
       removed += volume;
     }
-    function release(cuts,cellPitch) {
+    function release(cuts,cellPitch,floor=false) {
       const speed=.24*Math.sqrt(gravity*cellPitch);
       releaseScrapeLips(cuts,cellPitch,(x,z,top,volume,dx,dz,closed,footprint)=>{
         packet(x,z,top,volume,dx*speed,dz*speed,cellPitch,closed,footprint);
-      });
+      },floor ? {shoe,dx,dz,from,to,height} : null);
       emitPackets(.25*cellPitch,.25*Math.sqrt(gravity*cellPitch));
     }
     function emitPackets(lift,vy) {
@@ -423,14 +423,14 @@ export function createFlumpf({
       stroke.first=airborne.length;
       // Opposing lips can feed a single bin. Resolve the same outlet
       // first regardless of the order in which the tool reached them.
-      release(Array.from(stroke.cuts.values(),c=>({...c})).sort((a,b)=>a.j-b.j || a.i-b.i),pitch);
+      release(Array.from(stroke.cuts.values(),c=>({...c})).sort((a,b)=>a.j-b.j || a.i-b.i),pitch,true);
       const total=removed;
       removed-=stroke.removed;
       stroke.removed=total;
       const priorCount=stroke.count;
       stroke.count=packets;
       packets-=priorCount;
-    } else if (shoe) release(floorCuts,pitch);
+    } else if (shoe) release(floorCuts,pitch,true);
     else emitPackets(.045,.2);
     if (shoe) for (const surface of footprints) {
       // The fixed casting accepts fallout only. A shoe can still cut

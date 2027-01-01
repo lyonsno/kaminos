@@ -250,7 +250,8 @@ export function meshCoating(grid,index,poreFraction) {
     if(!cell.area || (region && !region.open))return 0;
     // Another arrival can have built pressure against this wall since
     // the simultaneous intake was apportioned.
-    const amount=Math.max(0,Math.min(room,volume,(cell.depth-cell.thickness)*cell.area));
+    const depth=Math.min(cell.depth,(region?.dir?.head??Infinity)-cell.y);
+    const amount=Math.max(0,Math.min(room,volume,(depth-cell.thickness)*cell.area));
     if(!amount)return 0;
     cell.volume+=amount;
     bulkVolume+=amount;
@@ -278,7 +279,8 @@ export function meshCoating(grid,index,poreFraction) {
       if(c.rim || !c.area || seen.has(c))return;
       seen.add(c);
       neighbours(c);
-      const spare=(c.depth-c.thickness)*c.area;
+      const depth=Math.min(c.depth,(region.dir?.head??Infinity)-c.y);
+      const spare=(depth-c.thickness)*c.area;
       if(spare>Number.EPSILON*c.depth*c.area){room+=spare;cells.push({c,spare});}
     }
     for(const {cell:c} of region.shares)include(c);
@@ -308,10 +310,17 @@ export function meshCoating(grid,index,poreFraction) {
 
   // A free lip can be a vertex where several folds end. Test the short
   // step into air and the start of the fall against the entire casting.
-  function freeLip(a,dir){
+  function freeLip(a,dir,shell=true){
     for(const [u,v] of [[0,0],[1,0],[0,1],[0,-1],[-1,0]]){
       const dx=(u*dir.x-v*dir.z)*1e-7,dz=(u*dir.z+v*dir.x)*1e-7;
       const below={x:a.x+dx,y:a.y-1e-7,z:a.z+dz};
+      // An open sheet has no inside/outside parity. Require empty
+      // space above the exit too, or we could slip under a steep face.
+      if(!shell){
+        let covered=false;
+        index.trace(below.x,below.z,(_,y)=>{if(y>=below.y)covered=true;});
+        if(covered)continue;
+      }
       if(contact(below.x,below.z,a.y+ashRepose*run(a,below)+1e-10,below.y) || index.inMetal(below.x,below.y,below.z) ||
          index.inMetal(a.x+dx/2,a.y-5e-8,a.z+dz/2) || index.crossing(a,below) || index.blocked(a,below))continue;
       return {x:below.x,z:below.z,y:a.y,via:[],startY:a.y,shed:true,dir};
@@ -339,7 +348,10 @@ export function meshCoating(grid,index,poreFraction) {
   // pocket or open lip. Capacity is checked again at actual arrival.
   function alongFold(start,dir,volume,region){
     const queue=[{p:start}],seen=new Set();
-    const head=start.y+ashRepose*Math.cbrt(volume);
+    // A partial landing uses some of the original load. It cannot pump
+    // the remainder uphill by giving it a new pressure head at each knot.
+    const head=dir.head??(start.y+ashRepose*Math.cbrt(volume));
+    dir={...dir,head};
 
     for(const entry of queue){
       const a=entry.p;
@@ -378,8 +390,8 @@ export function meshCoating(grid,index,poreFraction) {
       if(goal)return goal;
       // Once the local fold is full, an actual drain is preferable to
       // crossing the entire bar to find another place to press ash into.
-      if(entry.prev && region.face.shell && a.y<=start.y){
-        const drop=freeLip(a,dir);
+      if(entry.prev && a.y<=start.y){
+        const drop=freeLip(a,{x:dir.x,z:dir.z,turns:dir.turns,trail:dir.trail},region.face.shell);
         if(drop){
           for(let e=entry;e.prev;e=e.prev)drop.via.push(e.p);
           drop.via.reverse();
@@ -419,7 +431,7 @@ export function meshCoating(grid,index,poreFraction) {
     const trail=last && !returning && ++last.steps<last.span ? last :
       {x,y,z,face,dx:dir.x,dz:dir.z,span:last && !returning ? last.span*2 : 1,steps:0};
     function outlet(bearing,face=region.face){
-      bearing={...bearing,trail};
+      bearing={...bearing,trail,head:dir.head};
       const {end,side}=index.exit(face,start,bearing);
       const h=sample(face,end.x,end.z);
       if(h.open){
@@ -430,7 +442,8 @@ export function meshCoating(grid,index,poreFraction) {
       }
       const crossing=index.crossing(start,end);
       const q=crossing??end;
-      if(index.blocked(start,q) || q.y>start.y+ashRepose*run(q,start)+1e-9)return null;
+      const limit=Math.min(dir.head??Infinity,start.y+ashRepose*run(q,start));
+      if(q.y>limit+1e-9 || index.blocked(start,q))return null;
       // No crossing lies strictly between start and q. Check the open
       // interval too, since contact at both ends can hide an entire glide
       // inside a thin fold. A glide on an exposed face belongs to the air.
