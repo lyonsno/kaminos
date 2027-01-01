@@ -417,12 +417,14 @@ test('overdraw thinning calibrates brightness guard by camera exposureEV (thins 
      rows.push(...makeBirthRow({pos:[x,y,z],emission:[.02,.008,.002],pitch:.5,interval:.08}));
     }
     seed(rows);
+    // acquisitionMode 0 puts birth i in slot i. In mode 1 births race for slots, and the slot decides which carriers
+    // thinning keeps, so each run compared another pick. tests/volume-optical-particles-gpu.mjs covers the racing path.
     for(const cfg of [
      {depthMode:0},
      {depthMode:1,depthSlices:8,depthScale:.25},
      {depthMode:1,depthSlices:8,depthScale:1},
      {depthMode:2,depthSlices:8,depthScale:.5},
-    ]){
+    ].map(cfg=>({...cfg,acquisitionMode:0}))){
      const base=await draw(0,{...cfg,radius:.75,maxFootprint:0,gain:.35,opacity:.4,overdrawTargetPx:0});
      const thinned=await draw(0,{...cfg,radius:.75,maxFootprint:0,gain:.35,opacity:.4,overdrawTargetPx:20,overdrawThinStrength:1,overdrawMinKeep:.05,overdrawMaxTau:.25});
      const thinnedRepeat=await draw(0,{...cfg,radius:.75,maxFootprint:0,gain:.35,opacity:.4,overdrawTargetPx:20,overdrawThinStrength:1,overdrawMinKeep:.05,overdrawMaxTau:.25});
@@ -431,7 +433,7 @@ test('overdraw thinning calibrates brightness guard by camera exposureEV (thins 
      const lBase=meanLuma(base),lThin=meanLuma(thinned);
      assert.ok(lBase>.03,`baseline cloud must be clearly visible (lBase=${lBase.toFixed(4)})`);
      const relErr=Math.abs(lThin-lBase)/lBase;
-     assert.ok(relErr<.14,`overdraw thinning must conserve expected brightness/extinction in ${JSON.stringify(cfg)} (base=${lBase.toFixed(4)}, thin=${lThin.toFixed(4)}, relErr=${(relErr*100).toFixed(1)}%)`);
+     assert.ok(relErr<.14,`overdraw thinning must keep the picture's brightness within 14% for this one fixed slot order, in ${JSON.stringify(cfg)} (base=${lBase.toFixed(4)}, thin=${lThin.toFixed(4)}, relErr=${(relErr*100).toFixed(1)}%)`);
     }
 
     // Unbiased composition with visiblePercent=40% (independent hash salt; correlated hash would inflate by ~2.5x!)
