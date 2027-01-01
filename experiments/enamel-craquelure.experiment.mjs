@@ -9,7 +9,14 @@ import { stripLights } from './coating-peel/spray-display.mjs';
 import { registered, originalView, detailView } from './coating-peel/strip-return.mjs';
 import { createThermalCrazeSolver, CRAZE_PROTOCOLS } from './coating-peel/thermal-craze-solver.mjs';
 import { crackReliefProfile } from './coating-peel/cracked-coupon.mjs';
-import { craquelurePanel, CRAQUELURE_RESPONSES, CRAQUELURE_TOOLS } from './coating-peel/craquelure-panel.mjs';
+import {
+  craquelurePanel,
+  CRAQUELURE_RESPONSES,
+  CRAQUELURE_TOOLS,
+  MAX_THERMAL_STEPS,
+  validateSpot,
+  validateStroke,
+} from './coating-peel/craquelure-panel.mjs';
 import { craquelureLive } from './coating-peel/craquelure-live.mjs';
 
 const id = 'enamel-craquelure';
@@ -24,6 +31,17 @@ const VIEWS = {
 };
 
 const clamp = (v, min, max) => Math.max(min, Math.min(max, v));
+const isPlainObject = v => v !== null && typeof v === 'object' && !Array.isArray(v);
+
+// Convert an event's client coordinates (already translated into the native center-cropped
+// camera space by viewport-comparison.mjs when Compare mode is active) directly to NDC.
+export function pointerToNdc(clientX, clientY, box) {
+  if (!box || box.width <= 0 || box.height <= 0) return null;
+  const x = (clientX - box.left) / box.width;
+  const y = (clientY - box.top) / box.height;
+  if (x < 0 || x > 1 || y < 0 || y > 1) return null;
+  return [2 * x - 1, 1 - 2 * y];
+}
 
 async function loadJson(name) {
   const response = await fetch(new URL('./coating-peel/' + name, import.meta.url));
@@ -31,17 +49,17 @@ async function loadJson(name) {
   return response.json();
 }
 
-function buildSurface(specimens, cureHistory, strokes) {
+function buildBaseSurface(specimens, cureHistory) {
   const src = cureHistory === 'short' ? specimens[0] : specimens[1];
-  const surface = {
+  return {
     film: new Float64Array(src.film),
     cut: new Float64Array(src.film.length),
     ...(src.primer ? { primer: new Float64Array(src.primer) } : {}),
   };
-  for (const stroke of strokes) {
-    stroke.points.forEach((p, i) => scoreSegment(surface, stroke.points[Math.max(0, i - 1)], p, stroke.depth));
-  }
-  return surface;
+}
+
+function applyStroke(surface, stroke) {
+  stroke.points.forEach((p, i) => scoreSegment(surface, stroke.points[Math.max(0, i - 1)], p, stroke.depth));
 }
 
 export default {
@@ -54,7 +72,14 @@ export default {
       loadJson('paint-networks.json'),
       form(34, 'cure'),
     ]);
-    if (!await registered(fit) || blue.colors.join() !== 'bcc5c9,d7ad71,173a81' || pair.seed !== 34) {
+    if (
+      !await registered(fit) ||
+      blue.colors.join() !== 'bcc5c9,d7ad71,173a81' ||
+      pair.seed !== 34 ||
+      !['saved-spray-at-0.78', 'crossed-peels'].includes(pair.trainingScope) ||
+      pair.schema !== 'kaminos.blue-networks.v3' ||
+      pair.loop !== fit.loopSHA
+    ) {
       throw Error('Blue enamel specimen and neural fits are out of sync');
     }
 
@@ -79,11 +104,13 @@ export default {
         if (frame && ui) ui.sync();
       },
       sweepLight: a => stripLights(a, panel.state.elevation),
-      boundary: '2D GPU substrate-bonded thermal fracture feeding a 4-bounce explicit crack-channel path tracer and live neural enamel shader.',
+      boundary: '2D GPU substrate-bonded thermal fracture feeding crack-conforming enamel shards into a 4-bounce path tracer and live neural enamel shader.',
     });
 
     const wantTracing = () => panel.state.mode === 'teacher' || panel.state.compare;
 
+    // Defer tracing until initial GPU fracture geometry has been built; prevents tracing an empty mesh
+    // and guarantees clean teardown if initialization throws afterwards.
     try {
       scene = await study.create({
         host,
@@ -95,7 +122,7 @@ export default {
           environment: 0.15,
           reconstruction: false,
           keyAngle: panel.state.azimuth,
-          tracing: wantTracing(),
+          tracing: false,
         },
       });
     } catch (error) {
@@ -103,13 +130,8 @@ export default {
       throw error;
     }
 
-    host.scene.select(null);
-    const { camera, renderer } = host.scene.rendering();
-    const device = renderer.backend.device;
-    const canvas = renderer.domElement;
-
-    let surface = buildSurface(pass.specimens, panel.state.cureHistory, panel.state.strokes);
     let solver = null;
+    let surface = null;
     let latestSnap = null;
     let latestProfile = null;
     let running = false;
@@ -123,7 +145,31 @@ export default {
     const abort = new AbortController();
     const ray = new Raycaster();
 
-    function solverOptions() {
+    const { camera, renderer } = host.scene.rendering();
+    const device = renderer.backend.device;
+    const canvas = renderer.domElement;
+
+    function clearDebounce() {
+      if (debounceTimer !== null) {
+        clearTimeout(debounceTimer);
+        debounceTimer = null;
+      }
+    }
+
+    function runBackground(promise) {
+      void promise.catch(() => {});
+    }
+
+    function refreshNavigationAndPresentation() {
+      const objId = scene.read().objectId;
+      if (display.root) {
+        void invalidateNavigationGeometry(display.root);
+        host.scene.refreshPresentation({ id: objId, root: display.root });
+      }
+      scene.operations.redraw();
+    }
+
+    function solverOptions(initialSpots = []) {
       const s = panel.state;
       return {
         protocol: s.protocol,
@@ -131,45 +177,85 @@ export default {
         toughness: s.toughness,
         adhesion: s.adhesion,
         variation: s.variation,
-        quenchSpots: s.quenchSpots,
+        quenchSpots: initialSpots.map(({ x, z, radius, strength }) => ({ x, z, radius, strength })),
       };
-    }
-
-    async function rebuildSolverAndRun(targetSteps = panel.state.steps) {
-      surface = buildSurface(pass.specimens, panel.state.cureHistory, panel.state.strokes);
-      if (!solver) {
-        solver = await createThermalCrazeSolver({ device, surface, options: solverOptions() });
-      } else {
-        await solver.reset(solverOptions(), surface);
-      }
-      if (targetSteps > 0) {
-        await solver.advance(targetSteps);
-      }
-      await pullSnapshot();
     }
 
     async function pullSnapshot() {
       if (disposed || !solver) return;
       latestSnap = await solver.snapshot();
-      const s = panel.state;
-      latestProfile = crackReliefProfile(surface, latestSnap, {
-        crackDepthGain: s.crackDepthGain,
-        lipCurl: s.lipCurl,
-      });
+      latestProfile = crackReliefProfile(surface, latestSnap);
       display.refresh(latestProfile);
       tracedKey = null;
-      const objId = scene.read().objectId;
-      if (display.root) {
-        void invalidateNavigationGeometry(display.root);
-        host.scene.refreshPresentation({ id: objId, root: display.root });
-      }
-      scene.operations.redraw();
+      refreshNavigationAndPresentation();
       ui?.sync();
     }
 
-    await rebuildSolverAndRun(panel.state.steps);
-    if (wantTracing()) {
-      await scene.operations.configure({ keyAngle: panel.state.azimuth, tracing: true });
+    // Replays path-dependent quench drops and manual score strokes at their exact recorded atStep.
+    async function rebuildSolverAndRun(targetSteps = panel.state.steps) {
+      surface = buildBaseSurface(pass.specimens, panel.state.cureHistory);
+      const initialStrokes = panel.state.strokes.filter(st => (st.atStep ?? 0) === 0);
+      for (const st of initialStrokes) applyStroke(surface, st);
+      const initialSpots = panel.state.quenchSpots.filter(sp => (sp.atStep ?? 0) === 0);
+
+      if (!solver) {
+        solver = await createThermalCrazeSolver({ device, surface, options: solverOptions(initialSpots) });
+      } else {
+        await solver.reset(solverOptions(initialSpots), surface);
+      }
+
+      const eventSteps = new Set();
+      for (const sp of panel.state.quenchSpots) {
+        const at = sp.atStep ?? 0;
+        if (at > 0 && at <= targetSteps) eventSteps.add(at);
+      }
+      for (const st of panel.state.strokes) {
+        const at = st.atStep ?? 0;
+        if (at > 0 && at <= targetSteps) eventSteps.add(at);
+      }
+
+      const sortedSteps = [...eventSteps].sort((a, b) => a - b);
+      let cursor = 0;
+      for (const nextEvent of sortedSteps) {
+        if (nextEvent > cursor) {
+          await solver.advance(nextEvent - cursor);
+          cursor = nextEvent;
+        }
+        for (const sp of panel.state.quenchSpots) {
+          if ((sp.atStep ?? 0) === nextEvent) {
+            await solver.addQuenchSpot({ x: sp.x, z: sp.z, radius: sp.radius, strength: sp.strength });
+          }
+        }
+        let scoredHere = false;
+        for (const st of panel.state.strokes) {
+          if ((st.atStep ?? 0) === nextEvent) {
+            applyStroke(surface, st);
+            scoredHere = true;
+          }
+        }
+        if (scoredHere) await solver.syncScoreCuts(surface);
+      }
+      if (targetSteps > cursor) {
+        await solver.advance(targetSteps - cursor);
+      }
+      await pullSnapshot();
+    }
+
+    try {
+      host.scene.select(null);
+      await rebuildSolverAndRun(panel.state.steps);
+      if (wantTracing()) {
+        await scene.operations.configure({ keyAngle: panel.state.azimuth, tracing: true });
+      }
+    } catch (error) {
+      solver?.dispose();
+      solver = null;
+      try {
+        await scene.dispose();
+      } finally {
+        display.dispose();
+      }
+      throw error;
     }
 
     const snapshotInputs = () => ({ ...panel.snapshot(), steps: latestSnap?.steps ?? panel.state.steps, view: scene.read().view });
@@ -181,13 +267,18 @@ export default {
       record({ kind: 'paint.craquelure', inputs: next });
     }
 
+    function effectiveLiveMode(s = panel.state) {
+      return s.compare && s.mode === 'teacher' ? 'deformation' : s.mode;
+    }
+
     function read() {
       const { view, configuration, effective, objectId, failure } = scene.read();
       const s = panel.state;
+      const liveMode = effectiveLiveMode(s);
       const tracing = configuration.tracing;
       const current = tracing && configuration.keyAngle === s.azimuth && tracedKey === exposureKey(view);
       const shown = failure ? 'failed'
-        : s.compare ? `compare:${s.mode}|teacher`
+        : s.compare ? `compare:${liveMode}|teacher`
         : tracing !== wantTracing() ? 'switching'
         : tracing ? (current && effective?.samples ? 'teacher' : 'accumulating')
         : s.mode;
@@ -199,6 +290,7 @@ export default {
         steps: latestSnap?.steps ?? s.steps,
         running,
         shown,
+        effectiveLiveMode: liveMode,
         route: latestSnap?.route ?? 'enamel-thermal-craze.webgpu.cohesive-lattice.v1',
         thermal: latestSnap ? {
           steps: latestSnap.steps,
@@ -242,14 +334,16 @@ export default {
     }
 
     function configure(patch, { save = true, debounceThermal = false } = {}) {
+      if (!isPlainObject(patch)) {
+        return Promise.reject(Error('Craquelure configuration patch must be an object'));
+      }
       const prev = panel.state;
       const next = panel.configure(patch);
       const solverChanged = ['protocol', 'cureHistory', 'steps', 'contraction', 'toughness', 'adhesion', 'variation']
         .some(k => next[k] !== prev[k])
         || (patch.quenchSpots !== undefined && JSON.stringify(next.quenchSpots) !== JSON.stringify(prev.quenchSpots))
         || (patch.strokes !== undefined && JSON.stringify(next.strokes) !== JSON.stringify(prev.strokes));
-      const profileChanged = ['crackDepthGain', 'lipCurl', 'load', 'peak']
-        .some(k => next[k] !== prev[k]);
+      const poseChanged = next.load !== prev.load || next.peak !== prev.peak;
 
       if (patch.mode !== undefined || patch.compare !== undefined) tracedKey = null;
       display.updateUniforms();
@@ -265,22 +359,23 @@ export default {
           return read();
         });
         if (debounceThermal) {
-          clearTimeout(debounceTimer);
-          debounceTimer = setTimeout(() => void runRebuild(), 90);
+          clearDebounce();
+          debounceTimer = setTimeout(() => {
+            debounceTimer = null;
+            runBackground(runRebuild());
+          }, 90);
           return Promise.resolve(read());
         }
-        clearTimeout(debounceTimer);
+        clearDebounce();
         return runRebuild();
       }
 
-      if (profileChanged && latestSnap) {
+      if (poseChanged && latestProfile) {
         return enqueue(async () => {
-          latestProfile = crackReliefProfile(surface, latestSnap, {
-            crackDepthGain: panel.state.crackDepthGain,
-            lipCurl: panel.state.lipCurl,
-          });
+          // Reuse pose-independent shard geometry; only re-project onto the new peel curve.
           display.refresh(latestProfile);
           tracedKey = null;
+          refreshNavigationAndPresentation();
           await syncTeacherRoute();
           if (save) persist();
           ui?.sync();
@@ -296,8 +391,18 @@ export default {
       });
     }
 
-    function step({ count = 1 } = {}) {
+    function step(args = {}) {
+      if (!isPlainObject(args)) return Promise.reject(Error('step arguments must be an object'));
+      const count = args.count ?? 1;
+      if (!Number.isSafeInteger(count) || count < 1) {
+        return Promise.reject(Error('Positive integer step count required'));
+      }
+      clearDebounce();
       return enqueue(async () => {
+        const currentSteps = solver.read().steps;
+        if (currentSteps + count > MAX_THERMAL_STEPS) {
+          throw Error(`Step count exceeds maximum (${MAX_THERMAL_STEPS})`);
+        }
         await solver.advance(count);
         panel.configure({ steps: solver.read().steps });
         await pullSnapshot();
@@ -307,10 +412,17 @@ export default {
       });
     }
 
-    function refire({ keepSpots = false } = {}) {
+    function refire(args = {}) {
+      if (!isPlainObject(args)) return Promise.reject(Error('refire arguments must be an object'));
+      const keepSpots = args.keepSpots ?? false;
+      if (typeof keepSpots !== 'boolean') return Promise.reject(Error('keepSpots must be boolean'));
+      clearDebounce();
       running = false;
       return enqueue(async () => {
-        panel.configure({ steps: 0, ...(keepSpots ? {} : { quenchSpots: [] }) });
+        const kept = keepSpots
+          ? panel.state.quenchSpots.map(s => ({ ...s, atStep: 0 }))
+          : [];
+        panel.configure({ steps: 0, quenchSpots: kept });
         await rebuildSolverAndRun(0);
         await syncTeacherRoute();
         persist();
@@ -318,8 +430,11 @@ export default {
       });
     }
 
-    function setRunning({ active }) {
-      running = Boolean(active);
+    function setRunning(args) {
+      if (!isPlainObject(args) || typeof args.active !== 'boolean') {
+        return Promise.reject(Error('setRunning requires { active: boolean }'));
+      }
+      running = args.active;
       ui?.sync();
       if (running) scheduleTick();
       return Promise.resolve(read());
@@ -330,8 +445,14 @@ export default {
       rafHandle = requestAnimationFrame(() => {
         rafHandle = null;
         if (!running || disposed) return;
-        void enqueue(async () => {
+        runBackground(enqueue(async () => {
           if (!running || disposed) return;
+          if (solver.read().steps + 1 > MAX_THERMAL_STEPS) {
+            running = false;
+            persist();
+            ui?.sync();
+            return;
+          }
           await solver.advance(1);
           panel.configure({ steps: solver.read().steps });
           await pullSnapshot();
@@ -342,14 +463,38 @@ export default {
             return;
           }
           if (running) scheduleTick();
-        });
+        }));
       });
     }
 
-    function quench({ x, z, radius = 0.72, strength = 1.15, advanceSteps = 3 }) {
+    function quench(args) {
+      if (!isPlainObject(args)) return Promise.reject(Error('quench requires an object with { x, z }'));
+      const advanceSteps = args.advanceSteps ?? 3;
+      if (!Number.isSafeInteger(advanceSteps) || advanceSteps < 0) {
+        return Promise.reject(Error('advanceSteps must be a non-negative integer'));
+      }
+      // Pre-validate spot geometry before touching queue or GPU buffers.
+      let validSpot;
+      try {
+        validSpot = validateSpot({
+          x: args.x,
+          z: args.z,
+          radius: args.radius ?? 0.72,
+          strength: args.strength ?? 1.15,
+          atStep: 0,
+        });
+      } catch (err) {
+        return Promise.reject(err);
+      }
+      clearDebounce();
       return enqueue(async () => {
-        const spot = panel.addQuenchSpot({ x, z, radius, strength });
-        await solver.addQuenchSpot(spot);
+        const currentSteps = solver.read().steps;
+        if (currentSteps + advanceSteps > MAX_THERMAL_STEPS) {
+          throw Error(`Step count exceeds maximum (${MAX_THERMAL_STEPS})`);
+        }
+        const recorded = { ...validSpot, atStep: currentSteps };
+        await solver.addQuenchSpot({ x: recorded.x, z: recorded.z, radius: recorded.radius, strength: recorded.strength });
+        panel.addQuenchSpot(recorded);
         if (advanceSteps > 0) {
           await solver.advance(advanceSteps);
           panel.configure({ steps: solver.read().steps });
@@ -361,11 +506,21 @@ export default {
       });
     }
 
-    function score({ points, depth = panel.state.depth }) {
+    function score(args) {
+      if (!isPlainObject(args)) return Promise.reject(Error('score requires an object with { points }'));
+      const depth = args.depth ?? panel.state.depth;
+      let validStroke;
+      try {
+        validStroke = validateStroke({ points: args.points, depth, atStep: 0 });
+      } catch (err) {
+        return Promise.reject(err);
+      }
+      clearDebounce();
       return enqueue(async () => {
-        panel.addStroke({ points, depth });
-        points.forEach((p, i) => scoreSegment(surface, points[Math.max(0, i - 1)], p, depth));
+        const recorded = { ...validStroke, atStep: solver.read().steps };
+        applyStroke(surface, recorded);
         await solver.syncScoreCuts(surface);
+        panel.addStroke(recorded);
         await pullSnapshot();
         await syncTeacherRoute();
         persist();
@@ -374,6 +529,7 @@ export default {
     }
 
     function clearCuts() {
+      clearDebounce();
       return enqueue(async () => {
         panel.configure({ strokes: [], quenchSpots: [] });
         await rebuildSolverAndRun(panel.state.steps);
@@ -383,29 +539,32 @@ export default {
       });
     }
 
-    function frame({ name }) {
-      if (!Object.hasOwn(VIEWS, name)) throw Error('Unknown view preset: ' + name);
-      scene.operations.setView({ ...VIEWS[name], zoom: 1 });
+    function frame(args) {
+      if (!isPlainObject(args) || !Object.hasOwn(VIEWS, args.name)) {
+        throw Error('Unknown view preset: ' + args?.name);
+      }
+      scene.operations.setView({ ...VIEWS[args.name], zoom: 1 });
       persist();
       return read();
     }
 
     function pickCoupon(e) {
-      const box = canvas.getBoundingClientRect();
-      const x = (e.clientX - box.left) / box.width;
-      const y = (e.clientY - box.top) / box.height;
       const root = display.root;
-      if (!root || !root.visible || !root.parent || x < 0 || x > 1 || y < 0 || y > 1) return null;
-      // In 2-pane compare mode, map either left or right pane horizontally to centered NDC.
-      const paneX = panel.state.compare ? ((x < 0.5 ? x : x - 0.5) * 2) : x;
+      if (!root || !root.visible || !root.parent) return null;
+      const ndc = pointerToNdc(e.clientX, e.clientY, canvas.getBoundingClientRect());
+      if (!ndc) return null;
       root.updateWorldMatrix(true, false);
       camera.updateMatrixWorld(true);
-      ray.setFromCamera(new Vector2(2 * paneX - 1, 1 - 2 * y), camera);
-      const top = display.top;
-      if (!top) return null;
-      top.matrixWorld.copy(root.matrixWorld);
-      const hit = ray.intersectObject(top, false)[0];
-      if (!hit) return null;
+      ray.setFromCamera(new Vector2(ndc[0], ndc[1]), camera);
+      const targets = display.pickTargets;
+      if (!targets.length) return null;
+      for (const mesh of targets) mesh.matrixWorld.copy(root.matrixWorld);
+      const hit = ray.intersectObjects(targets, false)[0];
+      if (!hit || !hit.uv) return null;
+      const occluders = display.occluders;
+      for (const mesh of occluders) mesh.matrixWorld.copy(root.matrixWorld);
+      const front = ray.intersectObjects(occluders, false)[0];
+      if (front && front.distance < hit.distance - 1e-5) return null;
       return [clamp(hit.uv.x, 0, 1) * width, clamp(hit.uv.y, 0, 1) * length];
     }
 
@@ -426,9 +585,9 @@ export default {
       canvas.setPointerCapture(e.pointerId);
       gesture = { pointer: e.pointerId, tool, x: e.clientX, y: e.clientY, load, depth, azimuth, elevation, last: p };
       if (tool === 'quench') {
-        void quench({ x: p[0], z: p[1], radius: 0.72, strength: 1.2, advanceSteps: 3 });
+        runBackground(quench({ x: p[0], z: p[1], radius: 0.72, strength: 1.2, advanceSteps: 3 }));
       } else if (tool === 'score') {
-        void score({ points: [p], depth });
+        runBackground(score({ points: [p], depth }));
       }
     }
 
@@ -439,29 +598,29 @@ export default {
       const dx = e.clientX - g.x;
       const dy = g.y - e.clientY;
       if (g.tool === 'peel') {
-        void configure({ load: clamp(g.load + dy / 320, 0, 1) }, { save: false });
+        runBackground(configure({ load: clamp(g.load + dy / 320, 0, 1) }, { save: false }));
       } else if (g.tool === 'light') {
-        void configure({
+        runBackground(configure({
           azimuth: clamp(g.azimuth + dx * 0.35, -180, 180),
           elevation: clamp(g.elevation + dy * 0.22, 0, 90),
-        }, { save: false });
+        }, { save: false }));
       } else if (g.tool === 'quench') {
         const p = pickCoupon(e);
         if (p && (!g.last || Math.hypot(p[0] - g.last[0], p[1] - g.last[1]) > 0.32)) {
           g.last = p;
-          void quench({ x: p[0], z: p[1], radius: 0.62, strength: 1.05, advanceSteps: 2 });
+          runBackground(quench({ x: p[0], z: p[1], radius: 0.62, strength: 1.05, advanceSteps: 2 }));
         }
       } else if (g.tool === 'score') {
         const p = pickCoupon(e);
         if (p && (!g.last || Math.hypot(p[0] - g.last[0], p[1] - g.last[1]) > 0.08)) {
           const prevP = g.last;
           g.last = p;
-          void enqueue(async () => {
+          runBackground(enqueue(async () => {
             panel.extendStroke(p);
             scoreSegment(surface, prevP, p, g.depth);
             await solver.syncScoreCuts(surface);
             await pullSnapshot();
-          });
+          }));
         }
       }
     }
@@ -472,10 +631,10 @@ export default {
       gesture = null;
       if (canvas.hasPointerCapture(g.pointer)) canvas.releasePointerCapture(g.pointer);
       if (g.tool === 'peel' || g.tool === 'light' || g.tool === 'score') {
-        void enqueue(async () => {
+        runBackground(enqueue(async () => {
           await syncTeacherRoute();
           persist();
-        });
+        }));
       }
     }
 
@@ -500,15 +659,15 @@ export default {
       const digit = Number(e.key);
       if (digit >= 1 && digit <= modeKeys.length) {
         consume(e);
-        if (!e.repeat) void configure({ mode: modeKeys[digit - 1] });
+        if (!e.repeat) runBackground(configure({ mode: modeKeys[digit - 1] }));
         return;
       }
       if (e.key === 'c' || e.key === 'C') {
         consume(e);
-        if (!e.repeat) void configure({ compare: !panel.state.compare });
+        if (!e.repeat) runBackground(configure({ compare: !panel.state.compare }));
       } else if (e.key === ' ') {
         consume(e);
-        if (!e.repeat) void setRunning({ active: !running });
+        if (!e.repeat) runBackground(setRunning({ active: !running }));
       }
     }
 
@@ -541,7 +700,7 @@ export default {
       async dispose() {
         disposed = true;
         running = false;
-        clearTimeout(debounceTimer);
+        clearDebounce();
         if (rafHandle !== null) cancelAnimationFrame(rafHandle);
         abort.abort();
         finishGesture();
@@ -581,7 +740,7 @@ function mountControls({ root, document, host, read, actions }) {
   el('strong', header, 'Thermal Craquelure');
   el('span', header, '2D GPU · 4-Bounce', 'craquelure-badge');
 
-  // Compact live exposure & fracture readout right at top so it stays above the fold.
+  // Compact live exposure & fracture readout pinned at top so it stays above the fold.
   const readout = el('div', panel, '', 'craquelure-exposure');
   const bar = el('div', readout, '', 'craquelure-bar');
   const barEnamel = el('div', bar, '', 'craquelure-bar-enamel');
@@ -676,7 +835,7 @@ function mountControls({ root, document, host, read, actions }) {
     null,
   );
 
-  // Section 2: Thermal fracture solver controls
+  // Section 2: Physical thermal fracture solver controls (no procedural geometry hacks)
   const thermalGroup = el('div', panel, '', 'craquelure-group');
   el('div', thermalGroup, 'Thermal Fracture (GPU)', 'craquelure-group-title');
   addButtons(
@@ -704,8 +863,6 @@ function mountControls({ root, document, host, read, actions }) {
   addNumberField(thermalFields, { key: 'toughness', label: 'Toughness', step: 0.0001, min: 0.0004, max: 0.01, decimals: 4, debounceThermal: true });
   addNumberField(thermalFields, { key: 'adhesion', label: 'Adhesion', step: 0.003, min: 0.008, max: 0.35, decimals: 3, debounceThermal: true });
   addNumberField(thermalFields, { key: 'variation', label: 'Flaw grain', step: 0.02, min: 0, max: 0.75, decimals: 2, debounceThermal: true });
-  addNumberField(thermalFields, { key: 'crackDepthGain', label: 'Crack depth', step: 0.05, min: 0.25, max: 2.5, decimals: 2 });
-  addNumberField(thermalFields, { key: 'lipCurl', label: 'Lip curl', step: 0.05, min: 0, max: 1.2, decimals: 2 });
 
   addButtons(
     thermalGroup,
@@ -733,11 +890,12 @@ function mountControls({ root, document, host, read, actions }) {
 
   function sync() {
     const s = read();
+    const liveMode = s.effectiveLiveMode ?? (s.compare && s.mode === 'teacher' ? 'deformation' : s.mode);
     for (const { btn, key, isCurrent } of buttons) {
       if (key === 'split') {
         btn.setAttribute('aria-pressed', String(s.compare));
       } else if (key === 'whole' || key === 'corrected') {
-        const neuralActive = ['local', 'deformation'].includes(s.mode);
+        const neuralActive = ['local', 'deformation'].includes(liveMode);
         btn.disabled = !neuralActive;
         btn.setAttribute('aria-pressed', String(neuralActive && ((key === 'whole') === s.whole)));
       } else {
@@ -754,7 +912,7 @@ function mountControls({ root, document, host, read, actions }) {
 
     splitBadge.hidden = !s.compare;
     if (s.compare) {
-      const leftLabel = CRAQUELURE_RESPONSES[s.mode === 'teacher' ? 'deformation' : s.mode];
+      const leftLabel = CRAQUELURE_RESPONSES[liveMode];
       const samples = s.effective?.samples ? ` · ${s.effective.samples} spp` : '';
       splitBadge.textContent = `Left: ${leftLabel}    |    Right: 4-Bounce Teacher${samples}`;
     }
@@ -769,7 +927,8 @@ function mountControls({ root, document, host, read, actions }) {
     }
     const th = s.thermal;
     if (th) {
-      line1.textContent = `Step ${th.steps} · ${th.brokenBonds} cracks · mean ${th.meanOpeningUm.toFixed(1)} µm (max ${th.maxOpeningUm.toFixed(1)} µm) · T ${(th.meanTemperature * 100).toFixed(0)}%`;
+      const scoreSuffix = th.scoreBreaks ? ` (+${th.scoreBreaks} score)` : '';
+      line1.textContent = `Step ${th.steps} · ${th.thermalBreaks} thermal cracks${scoreSuffix} · mean ${th.meanOpeningUm.toFixed(1)} µm (max ${th.maxOpeningUm.toFixed(1)} µm) · T ${(th.meanTemperature * 100).toFixed(0)}%`;
     }
     if (exp) {
       const routeNote = s.effective?.samples ? `Teacher ${s.effective.samples} spp` : s.shown;

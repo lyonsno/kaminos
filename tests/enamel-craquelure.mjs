@@ -8,6 +8,9 @@ import { SurfaceTeacher } from '../surface-teacher.mjs';
 import { cure, deposit, recipe, scoreSegment } from '../experiments/coating-peel/spray-cure.mjs';
 import { materials, stripLights } from '../experiments/coating-peel/spray-display.mjs';
 import { peelHistory } from '../experiments/coating-peel/source.mjs';
+import { readOwnerExperimentAddress, writeOwnerExperimentAddress } from '../owner-experiment-entry.mjs';
+import { comparisonCrops, nativePixelX } from '../viewport-comparison.mjs';
+import { pointerToNdc } from '../experiments/enamel-craquelure.experiment.mjs';
 
 const solverUrl = new URL('../experiments/coating-peel/thermal-craze-solver.mjs', import.meta.url);
 const couponUrl = new URL('../experiments/coating-peel/cracked-coupon.mjs', import.meta.url);
@@ -191,13 +194,16 @@ test('solved GPU cracks carve multi-layer enamel/primer/steel geometry that meas
       const intactProfile = crackReliefProfile(sheet, intactSnap);
       const crackedProfile = crackReliefProfile(sheet, crackedSnap);
       assert.equal(intactProfile.exposure.steelFraction, 0);
-      assert.ok(crackedProfile.exposure.primerFraction > 0.002, 'thermal cracks must expose ochre primer walls');
-      assert.ok(crackedProfile.exposure.steelFraction > 0.0005, 'wide thermal cracks must cleave down to steel floor');
+      assert.ok(crackedProfile.exposure.primerFraction > intactProfile.exposure.primerFraction + 0.005,
+        `thermal cracks must expose intact primer floor (${crackedProfile.exposure.primerFraction} vs ${intactProfile.exposure.primerFraction})`);
+      assert.equal(crackedProfile.exposure.steelFraction, 0,
+        'thin-film enamel thermal cracks must stop at the primer interface and never gouge steel');
+      assert.ok(crackedProfile.crackWalls > 0, 'crack-conforming shards must emit vertical vitreous cleavage walls');
 
       const intactSource = crackedReferenceSource(intactProfile, finishes, pose);
       const crackedSource = crackedReferenceSource(crackedProfile, finishes, pose);
       const crackedLayers = new Set(crackedSource.triangles.map(t => t.materialIndex));
-      assert.deepEqual([...crackedLayers].sort(), [0, 1, 2], 'clipped crack geometry must contain Steel, Primer, and Enamel triangles');
+      assert.deepEqual([...crackedLayers].sort(), [0, 1, 2], 'coupon with steel backing/rim, primer, and enamel must carry all three material layers');
 
       const lights = stripLights(18, 42);
       const teacherIntact = new SurfaceTeacher(device, { ...intactSource, lights, bounces: 4, environment: 0.15 });
@@ -259,4 +265,103 @@ test('craquelurePanel snapshots and validates thermal, quench, score, peel and r
   assert.deepEqual(restored.snapshot(), snap);
   assert.throws(() => p.configure({ mode: 'not-a-mode' }));
   assert.throws(() => p.configure({ protocol: 'not-a-protocol' }));
+  assert.throws(() => craquelurePanel(null), /must be an object/i);
+  assert.throws(() => craquelurePanel([]), /must be an object/i);
+  assert.throws(() => p.configure(null), /must be an object/i);
+  assert.throws(() => p.configure([]), /must be an object/i);
+});
+
+test('shallow manual score is not deepened into steel by thermal cracking while deep manual score exposes steel', async () => {
+  const { createThermalCrazeSolver } = await import(solverUrl);
+  const { crackReliefProfile } = await import(couponUrl);
+  const shallowScored = makeSheet(34, 'long');
+  // Choose a score depth that cuts cleanly through enamel into primer along x=2.4 without reaching steel anywhere.
+  const ci = Math.round(2.4 / recipe.pitch);
+  let maxFilm = 0;
+  let minTotal = Infinity;
+  for (let cj = Math.round(1.6 / recipe.pitch); cj <= Math.round(3.6 / recipe.pitch); cj++) {
+    for (let di = -4; di <= 4; di++) {
+      const k = cj * recipe.nx + ci + di;
+      const f = shallowScored.film[k];
+      const p = shallowScored.primer ? shallowScored.primer[k] : recipe.primer;
+      if (f > maxFilm) maxFilm = f;
+      if (f + p < minTotal) minTotal = f + p;
+    }
+  }
+  const shallowDepth = Math.min(minTotal - 2, maxFilm + 3);
+  scoreSegment(shallowScored, [2.4, 2.0], [2.4, 3.2], shallowDepth);
+  // Ensure the manual score itself exposes primer and zero steel before thermal cooling.
+  let prePrimer = 0;
+  let preSteel = 0;
+  for (let k = 0; k < shallowScored.film.length; k++) {
+    if (shallowScored.cut[k] <= 0.5) continue;
+    const pH = shallowScored.primer ? shallowScored.primer[k] : recipe.primer;
+    const rem = shallowScored.film[k] - shallowScored.cut[k];
+    if (rem <= 0 && pH + rem > 0) prePrimer++;
+    if (pH + rem <= 0) preSteel++;
+  }
+  assert.ok(prePrimer > 10, `shallow score fixture must expose primer, got ${prePrimer}`);
+  assert.equal(preSteel, 0, 'shallow score fixture must expose primer only, not steel');
+
+  const deepScored = makeSheet(34, 'long');
+  // 110 um cut penetrates enamel and primer cleanly into the steel substrate.
+  scoreSegment(deepScored, [2.2, 1.2], [2.2, 4.0], 110);
+
+  await withKaminosGpu(async ({ device }) => {
+    const opts = { protocol: 'kiln-cool', contraction: 0.09, toughness: 0.0024, adhesion: 0.032, relaxationSweeps: 80 };
+    const sShallow = await createThermalCrazeSolver({ device, surface: shallowScored, options: opts });
+    const sDeep = await createThermalCrazeSolver({ device, surface: deepScored, options: opts });
+    try {
+      await sShallow.advance(18);
+      await sDeep.advance(18);
+      const snapShallow = await sShallow.snapshot();
+      const snapDeep = await sDeep.snapshot();
+      assert.ok(snapShallow.scoreMask instanceof Uint32Array, 'snapshot must expose scoreMask to keep manual scores distinct from thermal cracks');
+      assert.ok(snapShallow.scoreBreaks > 5, `shallow score through enamel must pre-sever lattice bonds, got ${snapShallow.scoreBreaks}`);
+      const profShallow = crackReliefProfile(shallowScored, snapShallow);
+      const profDeep = crackReliefProfile(deepScored, snapDeep);
+      assert.equal(profShallow.exposure.steelFraction, 0, 'shallow primer-only manual score must not be deepened into steel by thermal cooling');
+      assert.ok(profDeep.exposure.steelFraction > 0.001, 'deep manual mechanical score must still expose steel');
+    } finally {
+      sShallow.dispose();
+      sDeep.dispose();
+    }
+  });
+});
+
+test('Compare-mode pointer mapping composes cleanly with viewport-comparison center-crop without double-mapping', () => {
+  const box = { left: 100, top: 40, width: 1000, height: 600 };
+  const crops = comparisonCrops(box.width, 2);
+  // Left pane center (raw x = 250) and right pane center (raw x = 750) both translate to native x = 500 -> NDC 0.0.
+  for (const rawX of [250, 750]) {
+    const translatedClientX = box.left + nativePixelX(crops, rawX);
+    const [ndcX, ndcY] = pointerToNdc(translatedClientX, box.top + 300, box);
+    assert.ok(Math.abs(ndcX) < 1e-6, `pane center rawX=${rawX} must map to NDC 0, got ${ndcX}`);
+    assert.ok(Math.abs(ndcY) < 1e-6, `vertical center must map to NDC 0, got ${ndcY}`);
+  }
+  // 1px left of pane center must stay ~-0.002 NDC, never jumping to +0.996.
+  const leftOfCenterClientX = box.left + nativePixelX(crops, 249);
+  const [nearCenterNdcX] = pointerToNdc(leftOfCenterClientX, box.top + 300, box);
+  assert.ok(Math.abs(nearCenterNdcX - (-0.002)) < 1e-6, `1px left of center must map to -0.002, got ${nearCenterNdcX}`);
+});
+
+test('enamel-craquelure owner URL address preserves unbounded strokes and quenchSpots in the fragment route', () => {
+  const largeStroke = {
+    depth: 65,
+    atStep: 6,
+    points: Array.from({ length: 300 }, (_, i) => [0.5 + (i / 299) * 5.0, 2.6 + 0.4 * Math.sin(i * 0.1)]),
+  };
+  const href = writeOwnerExperimentAddress(
+    'http://127.0.0.1:8480/?workspace=workbench&notes=0&experiment=enamel-craquelure',
+    { id: 'enamel-craquelure', inputs: { strokes: [largeStroke], quenchSpots: [{ x: 2.0, z: 2.5, radius: 0.72, strength: 1.1, atStep: 4 }] } },
+  );
+  const url = new URL(href);
+  assert.equal(url.searchParams.has('experiment'), false, 'enamel-craquelure state must leave query string');
+  assert.equal(url.searchParams.has('experiment_inputs'), false, 'freehand strokes must not inflate HTTP query line');
+  assert.ok(url.hash.includes('experiment=enamel-craquelure'), 'experiment must live in URL fragment');
+  const parsed = readOwnerExperimentAddress({ search: url.search, hash: url.hash });
+  assert.equal(parsed.id, 'enamel-craquelure');
+  const inputs = JSON.parse(parsed.inputsText);
+  assert.equal(inputs.strokes[0].points.length, 300);
+  assert.equal(inputs.quenchSpots[0].atStep, 4);
 });

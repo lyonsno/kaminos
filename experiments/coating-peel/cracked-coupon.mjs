@@ -1,398 +1,797 @@
-// Dual-resolution (257x209, 25 um pitch) multi-layer crack-channel geometry bridge
-// rasterizing exact dual Voronoi crack segments from the 2D GPU jittered-triangular
-// thermal fracture lattice into the SurfaceTeacher 4-bounce path tracer and live
-// neural enamel shaders.
+// Crack-conforming vitreous enamel shard geometry bridge from the 2D GPU jittered-triangular
+// thermal fracture lattice into the 4-bounce SurfaceTeacher and live WebGPU enamel shaders.
+//
+// Physical layer contract:
+//   - Thermal shock fractures ONLY the brittle enamel shards cleanly down to the intact
+//     primer interface, with vertical vitreous cleavage walls and exact solver-computed
+//     in-plane opening (no Cartesian grid heightfield proxy, no fabricated steel gouging,
+//     and no procedural out-of-plane lip-curl bulges).
+//   - Manual mechanical Score strokes (`surface.cut`) carve continuously through enamel,
+//     primer, and steel on the underlying substrate coupon.
 import * as T from '../../lib/three.webgpu.js';
 import { posedCoatingPoint, peelHistory } from './source.mjs';
 import { recipe, width, length } from './spray-cure.mjs';
 import { materials as defaultMaterials } from './spray-display.mjs';
-import { forwardBondNeighbor, bondApexNeighbors } from './thermal-craze-solver.mjs';
 
 const { nx: COARSE_NX, nz: COARSE_NZ, pitch, primer: defaultPrimer, stock } = recipe;
+const COARSE_COUNT = COARSE_NX * COARSE_NZ;
 const UNIT = 0.22; // scene units / mm, matching spray-display.mjs
-export const DUAL_NX = 2 * COARSE_NX - 1; // 257
-export const DUAL_NZ = 2 * COARSE_NZ - 1; // 209
-const DUAL_COUNT = DUAL_NX * DUAL_NZ;
-const DUAL_PITCH = pitch * 0.5; // 0.025 mm = 25 um
+const ENAMEL_EPS_UM = 0.2;
 const LAYER_NAMES = ['Steel', 'Primer', 'Enamel'];
 
 const clamp = (x, lo, hi) => Math.max(lo, Math.min(hi, x));
 
-const dualIndex = [];
-for (let j = 0; j < DUAL_NZ - 1; j++) {
-  for (let i = 0; i < DUAL_NX - 1; i++) {
-    const a = j * DUAL_NX + i;
-    dualIndex.push(a, a + DUAL_NX, a + 1, a + 1, a + DUAL_NX, a + DUAL_NX + 1);
+const coarseIndex = [];
+for (let j = 0; j < COARSE_NZ - 1; j++) {
+  for (let i = 0; i < COARSE_NX - 1; i++) {
+    const a = j * COARSE_NX + i;
+    coarseIndex.push(a, a + COARSE_NX, a + 1, a + 1, a + COARSE_NX, a + COARSE_NX + 1);
   }
 }
 
-const dualBorder = [];
-for (let i = 0; i < DUAL_NX; i++) dualBorder.push(i);
-for (let j = 1; j < DUAL_NZ; j++) dualBorder.push(j * DUAL_NX + DUAL_NX - 1);
-for (let i = DUAL_NX - 2; i >= 0; i--) dualBorder.push((DUAL_NZ - 1) * DUAL_NX + i);
-for (let j = DUAL_NZ - 2; j > 0; j--) dualBorder.push(j * DUAL_NX);
+const coarseBorder = [];
+for (let i = 0; i < COARSE_NX; i++) coarseBorder.push(i);
+for (let j = 1; j < COARSE_NZ; j++) coarseBorder.push(j * COARSE_NX + COARSE_NX - 1);
+for (let i = COARSE_NX - 2; i >= 0; i--) coarseBorder.push((COARSE_NZ - 1) * COARSE_NX + i);
+for (let j = COARSE_NZ - 2; j > 0; j--) coarseBorder.push(j * COARSE_NX);
 
-function makeDualSupport(state) {
-  const support = [];
-  const normal = [];
+function makeSupportGrid(state) {
+  const pos = new Float32Array(COARSE_COUNT * 3);
+  const norm = new Float32Array(COARSE_COUNT * 3);
+  const tx = new Float32Array(COARSE_COUNT * 3);
+  const tz = new Float32Array(COARSE_COUNT * 3);
   const at = (x, z) => posedCoatingPoint(state, (x / width - 0.5) * 0.85 - 0.015, (z - length / 2) * 0.85 / width);
   const scenePerBeam = width * UNIT / 0.85;
-  const eps = 0.001;
-  for (let j = 0; j < DUAL_NZ; j++) {
-    const z = j * DUAL_PITCH;
-    for (let i = 0; i < DUAL_NX; i++) {
-      const x = i * DUAL_PITCH;
+  const eps = 0.002;
+  const inv2Eps = scenePerBeam / (2 * eps);
+  const tX = new T.Vector3();
+  const tZ = new T.Vector3();
+  const n = new T.Vector3();
+
+  for (let j = 0, k = 0; j < COARSE_NZ; j++) {
+    const z = j * pitch;
+    for (let i = 0; i < COARSE_NX; i++, k++) {
+      const x = i * pitch;
       const p = at(x, z);
-      const tZ = new T.Vector3(...at(x, z + eps)).sub(new T.Vector3(...at(x, z - eps)));
-      const tX = new T.Vector3(...at(x + eps, z)).sub(new T.Vector3(...at(x - eps, z)));
-      support.push(new T.Vector3(...p).multiplyScalar(scenePerBeam));
-      normal.push(tZ.cross(tX).normalize());
+      const px1 = at(x + eps, z);
+      const px0 = at(x - eps, z);
+      const pz1 = at(x, z + eps);
+      const pz0 = at(x, z - eps);
+      tX.set((px1[0] - px0[0]) * inv2Eps, (px1[1] - px0[1]) * inv2Eps, (px1[2] - px0[2]) * inv2Eps);
+      tZ.set((pz1[0] - pz0[0]) * inv2Eps, (pz1[1] - pz0[1]) * inv2Eps, (pz1[2] - pz0[2]) * inv2Eps);
+      n.copy(tZ).cross(tX).normalize();
+      const b = k * 3;
+      pos[b] = p[0] * scenePerBeam;
+      pos[b + 1] = p[1] * scenePerBeam;
+      pos[b + 2] = p[2] * scenePerBeam;
+      norm[b] = n.x;
+      norm[b + 1] = n.y;
+      norm[b + 2] = n.z;
+      tx[b] = tX.x;
+      tx[b + 1] = tX.y;
+      tx[b + 2] = tX.z;
+      tz[b] = tZ.x;
+      tz[b + 1] = tZ.y;
+      tz[b + 2] = tZ.z;
     }
   }
-  return { support, normal };
+  return { pos, norm, tx, tz };
 }
 
-const defaultSupport = makeDualSupport(peelHistory(0, 0));
+const defaultSupport = makeSupportGrid(peelHistory(0, 0));
 
-function crackCutFromOpening(openingUm, localFilmUm, localPrimerUm, depthGain) {
-  if (openingUm <= 0) return 0;
-  // Continuous physical mapping from solved crack aperture (um) through the enamel -> primer -> steel laminate:
-  // fine tips & secondary crazing (2-11 um) thin the translucent blue enamel, moderate cracks (11-24 um)
-  // cleave cleanly into matte ochre primer, and the widest primary channels (>24 um) expose gleaming steel.
-  const severity = clamp((openingUm * depthGain) / 24.0, 0, 1.5);
-  if (severity < 0.42) {
-    const t = severity / 0.42;
-    return localFilmUm * (0.45 + 0.55 * t);
+function sampleSupport(grid, xMm, zMm, heightUm, dhDx, dhDz, outPos, outNorm) {
+  const fx = clamp(xMm / pitch, 0, COARSE_NX - 1);
+  const fz = clamp(zMm / pitch, 0, COARSE_NZ - 1);
+  const i0 = Math.min(COARSE_NX - 2, Math.floor(fx));
+  const j0 = Math.min(COARSE_NZ - 2, Math.floor(fz));
+  const u = fx - i0;
+  const v = fz - j0;
+  const w00 = (1 - u) * (1 - v);
+  const w10 = u * (1 - v);
+  const w01 = (1 - u) * v;
+  const w11 = u * v;
+  const b00 = (j0 * COARSE_NX + i0) * 3;
+  const b10 = b00 + 3;
+  const b01 = b00 + COARSE_NX * 3;
+  const b11 = b01 + 3;
+
+  const { pos, norm, tx, tz } = grid;
+  const sx = pos[b00] * w00 + pos[b10] * w10 + pos[b01] * w01 + pos[b11] * w11;
+  const sy = pos[b00 + 1] * w00 + pos[b10 + 1] * w10 + pos[b01 + 1] * w01 + pos[b11 + 1] * w11;
+  const sz = pos[b00 + 2] * w00 + pos[b10 + 2] * w10 + pos[b01 + 2] * w01 + pos[b11 + 2] * w11;
+
+  let nx = norm[b00] * w00 + norm[b10] * w10 + norm[b01] * w01 + norm[b11] * w11;
+  let ny = norm[b00 + 1] * w00 + norm[b10 + 1] * w10 + norm[b01 + 1] * w01 + norm[b11 + 1] * w11;
+  let nz = norm[b00 + 2] * w00 + norm[b10 + 2] * w10 + norm[b01 + 2] * w01 + norm[b11 + 2] * w11;
+  const nLen = Math.hypot(nx, ny, nz) || 1;
+  nx /= nLen;
+  ny /= nLen;
+  nz /= nLen;
+
+  const hScene = heightUm * 0.001 * UNIT;
+  outPos[0] = sx + nx * hScene;
+  outPos[1] = sy + ny * hScene;
+  outPos[2] = sz + nz * hScene;
+
+  if (outNorm) {
+    if (dhDx === 0 && dhDz === 0) {
+      outNorm[0] = nx;
+      outNorm[1] = ny;
+      outNorm[2] = nz;
+    } else {
+      const gx = dhDx * 0.001 * UNIT;
+      const gz = dhDz * 0.001 * UNIT;
+      const txx = tx[b00] * w00 + tx[b10] * w10 + tx[b01] * w01 + tx[b11] * w11 + nx * gx;
+      const txy = tx[b00 + 1] * w00 + tx[b10 + 1] * w10 + tx[b01 + 1] * w01 + tx[b11 + 1] * w11 + ny * gx;
+      const txz = tx[b00 + 2] * w00 + tx[b10 + 2] * w10 + tx[b01 + 2] * w01 + tx[b11 + 2] * w11 + nz * gx;
+      const tzx = tz[b00] * w00 + tz[b10] * w10 + tz[b01] * w01 + tz[b11] * w11 + nx * gz;
+      const tzy = tz[b00 + 1] * w00 + tz[b10 + 1] * w10 + tz[b01 + 1] * w01 + tz[b11 + 1] * w11 + ny * gz;
+      const tzz = tz[b00 + 2] * w00 + tz[b10 + 2] * w10 + tz[b01 + 2] * w01 + tz[b11 + 2] * w11 + nz * gz;
+      // Normal = normalize(dSz x dSx) matching makeSupportGrid.
+      let rx = tzy * txz - tzz * txy;
+      let ry = tzz * txx - tzx * txz;
+      let rz = tzx * txy - tzy * txx;
+      const rLen = Math.hypot(rx, ry, rz) || 1;
+      outNorm[0] = rx / rLen;
+      outNorm[1] = ry / rLen;
+      outNorm[2] = rz / rLen;
+    }
   }
-  if (severity < 0.84) {
-    const t = (severity - 0.42) / 0.42;
-    return localFilmUm + localPrimerUm * t;
-  }
-  const t = clamp((severity - 0.84) / 0.66, 0, 1);
-  return localFilmUm + localPrimerUm + 16 * t;
 }
 
-export function crackReliefProfile(surface, crazeSnap, { crackDepthGain = 1.0, lipCurl = 0.12 } = {}) {
-  const { points, restPos, config } = crazeSnap;
+function sampleCoarse(arr, fallback, xMm, zMm) {
+  if (!arr) return fallback;
+  const fx = clamp(xMm / pitch, 0, COARSE_NX - 1);
+  const fz = clamp(zMm / pitch, 0, COARSE_NZ - 1);
+  const i0 = Math.min(COARSE_NX - 2, Math.floor(fx));
+  const j0 = Math.min(COARSE_NZ - 2, Math.floor(fz));
+  const tx = fx - i0;
+  const tz = fz - j0;
+  const base = j0 * COARSE_NX + i0;
+  const v0 = arr[base] * (1 - tx) + arr[base + 1] * tx;
+  const v1 = arr[base + COARSE_NX] * (1 - tx) + arr[base + COARSE_NX + 1] * tx;
+  return v0 * (1 - tz) + v1 * tz;
+}
+
+function sampleCoarseGrad(arr, fallback, xMm, zMm) {
+  if (!arr) return [0, 0];
+  const h = pitch * 0.5;
+  const dx = (sampleCoarse(arr, fallback, xMm + h, zMm) - sampleCoarse(arr, fallback, xMm - h, zMm)) / (2 * h);
+  const dz = (sampleCoarse(arr, fallback, xMm, zMm + h) - sampleCoarse(arr, fallback, xMm, zMm - h)) / (2 * h);
+  return [dx, dz];
+}
+
+function lerpVert(a, b, t) {
+  return {
+    px: a.px + t * (b.px - a.px),
+    pz: a.pz + t * (b.pz - a.pz),
+    rx: a.rx + t * (b.rx - a.rx),
+    rz: a.rz + t * (b.rz - a.rz),
+    temp: a.temp + t * (b.temp - a.temp),
+    opUm: a.opUm + t * (b.opUm - a.opUm),
+    rem: a.rem + t * (b.rem - a.rem),
+    primer: a.primer + t * (b.primer - a.primer),
+    dhDx: a.dhDx + t * (b.dhDx - a.dhDx),
+    dhDz: a.dhDz + t * (b.dhDz - a.dhDz),
+  };
+}
+
+function clipEnamelPoly(poly, threshold) {
+  const out = [];
+  for (let i = 0; i < poly.length; i++) {
+    const a = poly[i];
+    const b = poly[(i + 1) % poly.length];
+    const fa = a.rem - threshold;
+    const fb = b.rem - threshold;
+    const keepA = fa >= 0;
+    const keepB = fb >= 0;
+    if (keepA) out.push(a);
+    if (keepA !== keepB) out.push(lerpVert(a, b, fa / (fa - fb)));
+  }
+  return out;
+}
+
+export function crackReliefProfile(surface, crazeSnap) {
+  if (!surface?.film || surface.film.length !== COARSE_COUNT || !surface.cut || surface.cut.length !== COARSE_COUNT) {
+    throw Error('Invalid sprayed enamel surface for crack-conforming relief');
+  }
+  const { points, restPos, scoreMask, config } = crazeSnap ?? {};
   const lnx = config?.nx;
   const lnz = config?.nz;
-  if (!points || !restPos || !lnx || !lnz || points.length !== lnx * lnz * 4) {
-    throw Error('Invalid GPU thermal craquelure snapshot for relief profile');
+  if (!points || !restPos || !scoreMask || !Number.isSafeInteger(lnx) || !Number.isSafeInteger(lnz) ||
+      lnx < 4 || lnz < 4 || !Number.isFinite(config.dx) || config.dx <= 0 ||
+      !Number.isFinite(config.dz) || config.dz <= 0 ||
+      points.length !== lnx * lnz * 4 || restPos.length !== lnx * lnz * 2 || scoreMask.length !== lnx * lnz) {
+    throw Error('Invalid GPU thermal craquelure snapshot for crack-conforming geometry');
   }
+
+  const count = lnx * lnz;
+  const dx = config.dx;
+  const dz = config.dz;
   const contraction = config.contraction ?? 0.088;
-  const refDx = config.dx ?? pitch;
-  const film = new Float32Array(DUAL_COUNT);
-  const primer = new Float32Array(DUAL_COUNT);
-  const manualCut = new Float32Array(DUAL_COUNT);
-  const cut = new Float32Array(DUAL_COUNT);
-  const lipLift = new Float32Array(DUAL_COUNT);
-  const temperature = new Float32Array(DUAL_COUNT);
-  const openingUm = new Float32Array(DUAL_COUNT);
 
-  const sampleCoarse = (arr, fallback, fx, fz) => {
-    const i0 = Math.min(COARSE_NX - 1, Math.floor(fx));
-    const j0 = Math.min(COARSE_NZ - 1, Math.floor(fz));
-    const i1 = Math.min(COARSE_NX - 1, i0 + 1);
-    const j1 = Math.min(COARSE_NZ - 1, j0 + 1);
-    const tx = fx - i0;
-    const tz = fz - j0;
-    const val = (i, j) => (arr ? arr[j * COARSE_NX + i] : fallback);
-    const v0 = val(i0, j0) * (1 - tx) + val(i1, j0) * tx;
-    const v1 = val(i0, j1) * (1 - tx) + val(i1, j1) * tx;
-    return v0 * (1 - tz) + v1 * tz;
-  };
-
-  for (let dj = 0, dk = 0; dj < DUAL_NZ; dj++) {
-    const fz = dj * 0.5;
-    const zMm = dj * DUAL_PITCH;
-    const lj = Math.min(lnz - 1, Math.max(0, Math.round(zMm / config.dz)));
-    for (let di = 0; di < DUAL_NX; di++, dk++) {
-      const fx = di * 0.5;
-      const xMm = di * DUAL_PITCH;
-      film[dk] = sampleCoarse(surface.film, 0, fx, fz);
-      primer[dk] = sampleCoarse(surface.primer, defaultPrimer, fx, fz);
-      manualCut[dk] = sampleCoarse(surface.cut, 0, fx, fz);
-      cut[dk] = manualCut[dk];
-      const li = Math.min(lnx - 1, Math.max(0, Math.round(xMm / config.dx)));
-      temperature[dk] = points[(lj * lnx + li) * 4 + 2];
-    }
+  // Exclude pre-severed manual score bonds from thermal fracture separation so
+  // surface.cut exclusively owns manual scratch depth and thermal cracks only cleave enamel.
+  const thermalMask = new Uint8Array(count);
+  const defX = new Float32Array(count);
+  const defZ = new Float32Array(count);
+  for (let k = 0; k < count; k++) {
+    thermalMask[k] = ((points[k * 4 + 3] | 0) & ~(scoreMask[k] | 0)) & 0x7;
+    defX[k] = clamp(restPos[k * 2] + points[k * 4] * dx, 0, width);
+    defZ[k] = clamp(restPos[k * 2 + 1] + points[k * 4 + 1] * dx, 0, length);
   }
 
-  // Smooth bilinear temperature projection from lattice nodes onto the dual grid.
-  for (let dj = 0, dk = 0; dj < DUAL_NZ; dj++) {
-    const zLat = clamp((dj * DUAL_PITCH) / config.dz, 0, lnz - 1);
+  // Bilinear temperature & substrate state on the 129x105 coarse coupon grid.
+  const subFilm = new Float32Array(surface.film);
+  const subPrimer = new Float32Array(COARSE_COUNT);
+  const subManualCut = new Float32Array(surface.cut);
+  const subHeight = new Float32Array(COARSE_COUNT);
+  const subTemp = new Float32Array(COARSE_COUNT);
+  const subOpeningUm = new Float32Array(COARSE_COUNT);
+  const coarseOpenArea = new Float32Array(COARSE_COUNT);
+
+  for (let j = 0, k = 0; j < COARSE_NZ; j++) {
+    const zLat = clamp((j * pitch) / dz, 0, lnz - 1);
     const j0 = Math.min(lnz - 2, Math.floor(zLat));
     const tz = zLat - j0;
-    for (let di = 0; di < DUAL_NX; di++, dk++) {
-      const xLat = clamp((di * DUAL_PITCH) / config.dx, 0, lnx - 1);
+    for (let i = 0; i < COARSE_NX; i++, k++) {
+      const pH = surface.primer ? surface.primer[k] : defaultPrimer;
+      subPrimer[k] = pH;
+      // Substrate is untouched by thermal cracks; manual scores cut past enamel into primer/steel.
+      subHeight[k] = pH + Math.min(0, subFilm[k] - subManualCut[k]);
+      const xLat = clamp((i * pitch) / dx, 0, lnx - 1);
       const i0 = Math.min(lnx - 2, Math.floor(xLat));
       const tx = xLat - i0;
       const t00 = points[(j0 * lnx + i0) * 4 + 2];
       const t10 = points[(j0 * lnx + i0 + 1) * 4 + 2];
       const t01 = points[((j0 + 1) * lnx + i0) * 4 + 2];
       const t11 = points[((j0 + 1) * lnx + i0 + 1) * 4 + 2];
-      temperature[dk] = (t00 * (1 - tx) + t10 * tx) * (1 - tz) + (t01 * (1 - tx) + t11 * tx) * tz;
+      subTemp[k] = (t00 * (1 - tx) + t10 * tx) * (1 - tz) + (t01 * (1 - tx) + t11 * tx) * tz;
     }
   }
 
-  // Rasterize each broken bond's exact dual Voronoi segment (centroid1 -> centroid2) onto
-  // the 257x209 multi-layer heightfield with crisp beveled channel width + subtle flanking lip curl.
-  const inLat = (i, j) => i >= 0 && i < lnx && j >= 0 && j < lnz;
-  const centroidOf = (ax, az, bx, bz, ci, cj) => {
-    if (!inLat(ci, cj)) return [0.5 * (ax + bx), 0.5 * (az + bz)];
-    const ck = cj * lnx + ci;
-    return [(ax + bx + restPos[ck * 2]) / 3, (az + bz + restPos[ck * 2 + 1]) / 3];
-  };
+  function makeVertex(px, pz, rx, rz, temp, opUm) {
+    const f = sampleCoarse(surface.film, 0, rx, rz);
+    const c = sampleCoarse(surface.cut, 0, px, pz);
+    const p = sampleCoarse(surface.primer, defaultPrimer, px, pz);
+    const [fx, fz] = sampleCoarseGrad(surface.film, 0, rx, rz);
+    const [cx, cz] = sampleCoarseGrad(surface.cut, 0, px, pz);
+    const [pxg, pzg] = sampleCoarseGrad(surface.primer, defaultPrimer, px, pz);
+    return {
+      px, pz, rx, rz, temp, opUm,
+      rem: f - c,
+      primer: p,
+      dhDx: pxg + fx - cx,
+      dhDz: pzg + fz - cz,
+    };
+  }
 
-  let crackSegments = 0;
-  for (let j = 0; j < lnz; j++) {
-    for (let i = 0; i < lnx; i++) {
-      const a = j * lnx + i;
-      const base = a * 4;
-      const mask = points[base + 3] | 0;
-      if (!mask) continue;
-      const ax = restPos[a * 2];
-      const az = restPos[a * 2 + 1];
-      for (let b = 0; b < 3; b++) {
-        if (!(mask & (1 << b))) continue;
-        const [ni, nj] = forwardBondNeighbor(i, j, b);
-        if (!inLat(ni, nj)) continue;
-        const nk = nj * lnx + ni;
-        const bx = restPos[nk * 2];
-        const bz = restPos[nk * 2 + 1];
-        const rx = bx - ax;
-        const rz = bz - az;
-        const lenMm = Math.hypot(rx, rz);
-        if (lenMm < 1e-6) continue;
-        const otherBase = nk * 4;
-        const sep = ((points[otherBase] - points[base]) * rx + (points[otherBase + 1] - points[base + 1]) * rz) / lenMm;
-        const meanT = 0.5 * (points[base + 2] + points[otherBase + 2]);
-        // Solved mechanical opening plus small baseline hairline width for freshly snapped thermal bonds.
-        const hairline = 0.08 * contraction * (1 - meanT) * (lenMm / refDx);
-        const opUm = (Math.max(0, sep) + hairline) * refDx * 1000;
-        if (opUm <= 0.15) continue;
+  // Prebuild node vertices once.
+  const nodeVerts = new Array(count);
+  for (let k = 0; k < count; k++) {
+    nodeVerts[k] = makeVertex(defX[k], defZ[k], restPos[k * 2], restPos[k * 2 + 1], points[k * 4 + 2], 0);
+  }
 
-        const [[c1i, c1j], [c2i, c2j]] = bondApexNeighbors(i, j, b);
-        const [p1x, p1z] = centroidOf(ax, az, bx, bz, c1i, c1j);
-        const [p2x, p2z] = centroidOf(ax, az, bx, bz, c2i, c2j);
-        crackSegments++;
+  function bondOpeningMm(u, v) {
+    const rx = restPos[v * 2] - restPos[u * 2];
+    const rz = restPos[v * 2 + 1] - restPos[u * 2 + 1];
+    const L = Math.hypot(rx, rz);
+    if (L < 1e-6) return 0;
+    const ux = (points[v * 4] - points[u * 4]) * dx;
+    const uz = (points[v * 4 + 1] - points[u * 4 + 1]) * dx;
+    const sep = (ux * rx + uz * rz) / L;
+    const meanT = 0.5 * (points[u * 4 + 2] + points[v * 4 + 2]);
+    const freeShrink = contraction * (1 - meanT) * L;
+    return Math.max(0, sep + freeShrink);
+  }
 
-        // Crisp vitreous ceramic enamel channel half-width (mm): 15 um hairline up to 28 um primary canyon.
-        const halfWidth = clamp(0.015 + 0.00042 * opUm, 0.015, 0.028);
-        const lipOuter = halfWidth + 0.055;
-        const pad = lipCurl > 0 ? lipOuter : halfWidth;
-        const iMin = Math.max(0, Math.floor((Math.min(p1x, p2x) - pad) / DUAL_PITCH));
-        const iMax = Math.min(DUAL_NX - 1, Math.ceil((Math.max(p1x, p2x) + pad) / DUAL_PITCH));
-        const jMin = Math.max(0, Math.floor((Math.min(p1z, p2z) - pad) / DUAL_PITCH));
-        const jMax = Math.min(DUAL_NZ - 1, Math.ceil((Math.max(p1z, p2z) + pad) / DUAL_PITCH));
-        const sdx = p2x - p1x;
-        const sdz = p2z - p1z;
-        const segLen2 = sdx * sdx + sdz * sdz;
+  function splitBrokenEdge(u, v) {
+    const ux = defX[u], uz = defZ[u];
+    const vx = defX[v], vz = defZ[v];
+    const ex = vx - ux, ez = vz - uz;
+    const lenDef = Math.hypot(ex, ez);
+    const opMm = bondOpeningMm(u, v);
+    const halfGap = lenDef > 1e-7 ? Math.min(0.42 * lenDef, 0.5 * opMm) : 0;
+    const inv = lenDef > 1e-7 ? 1 / lenDef : 0;
+    const midX = 0.5 * (ux + vx);
+    const midZ = 0.5 * (uz + vz);
+    const rmx = 0.5 * (restPos[u * 2] + restPos[v * 2]);
+    const rmz = 0.5 * (restPos[u * 2 + 1] + restPos[v * 2 + 1]);
+    const temp = 0.5 * (points[u * 4 + 2] + points[v * 4 + 2]);
+    const opUm = opMm * 1000;
+    const eu = makeVertex(clamp(midX - halfGap * ex * inv, 0, width), clamp(midZ - halfGap * ez * inv, 0, length), rmx, rmz, temp, opUm);
+    const ev = makeVertex(clamp(midX + halfGap * ex * inv, 0, width), clamp(midZ + halfGap * ez * inv, 0, length), rmx, rmz, temp, opUm);
+    return { eu, ev, halfGap, opUm };
+  }
 
-        for (let dj = jMin; dj <= jMax; dj++) {
-          const pz = dj * DUAL_PITCH;
-          for (let di = iMin; di <= iMax; di++) {
-            const px = di * DUAL_PITCH;
-            const t = segLen2 > 1e-12 ? clamp(((px - p1x) * sdx + (pz - p1z) * sdz) / segLen2, 0, 1) : 0;
-            const dist = Math.hypot(px - (p1x + t * sdx), pz - (p1z + t * sdz));
-            const dk = dj * DUAL_NX + di;
-            if (dist < halfWidth) {
-              // Smooth beveled U/V groove profile so angled strip light catches the crack walls cleanly.
-              const u = dist / halfWidth;
-              const profileWeight = 1 - u * u * (3 - 2 * u);
-              const localOp = opUm * (0.25 + 0.75 * profileWeight);
-              if (localOp > openingUm[dk]) openingUm[dk] = localOp;
-            } else if (lipCurl > 0 && dist < lipOuter) {
-              const u = (dist - halfWidth) / (lipOuter - halfWidth);
-              const arch = Math.sin(Math.PI * u);
-              const lift = Math.min(8, opUm * 0.65 * lipCurl * arch);
-              if (lift > lipLift[dk]) lipLift[dk] = lift;
-            }
-          }
-        }
+  const enamelTris = [];
+  const wallQuads = []; // Each entry: [s0, s1, isThermalCrack]
+  let enamelAreaMm2 = 0;
+  let crackWalls = 0;
+
+  function pushEnamelTri(v0, v1, v2) {
+    if (v0.rem <= ENAMEL_EPS_UM && v1.rem <= ENAMEL_EPS_UM && v2.rem <= ENAMEL_EPS_UM) return;
+    if (v0.rem >= ENAMEL_EPS_UM && v1.rem >= ENAMEL_EPS_UM && v2.rem >= ENAMEL_EPS_UM) {
+      const area2 = Math.abs((v1.pz - v0.pz) * (v2.px - v0.px) - (v1.px - v0.px) * (v2.pz - v0.pz));
+      if (area2 < 1e-12) return;
+      enamelAreaMm2 += 0.5 * area2;
+      enamelTris.push(v0, v1, v2);
+      return;
+    }
+    const clipped = clipEnamelPoly([v0, v1, v2], ENAMEL_EPS_UM);
+    for (let k = 1; k + 1 < clipped.length; k++) {
+      const a = clipped[0], b = clipped[k], c = clipped[k + 1];
+      const area2 = Math.abs((b.pz - a.pz) * (c.px - a.px) - (b.px - a.px) * (c.pz - a.pz));
+      if (area2 < 1e-12) continue;
+      enamelAreaMm2 += 0.5 * area2;
+      enamelTris.push(a, b, c);
+    }
+  }
+
+  function pushWall(a, b, isThermalCrack) {
+    let s0 = a;
+    let s1 = b;
+    if (s0.rem <= ENAMEL_EPS_UM && s1.rem <= ENAMEL_EPS_UM) return;
+    if (s0.rem < ENAMEL_EPS_UM) {
+      s0 = lerpVert(s0, s1, (ENAMEL_EPS_UM - s0.rem) / (s1.rem - s0.rem));
+    } else if (s1.rem < ENAMEL_EPS_UM) {
+      s1 = lerpVert(s1, s0, (ENAMEL_EPS_UM - s1.rem) / (s0.rem - s1.rem));
+    }
+    if (Math.hypot(s1.px - s0.px, s1.pz - s0.pz) < 1e-6) return;
+    wallQuads.push([s0, s1, isThermalCrack]);
+    if (isThermalCrack) {
+      crackWalls++;
+      const mx = 0.5 * (s0.px + s1.px);
+      const mz = 0.5 * (s0.pz + s1.pz);
+      const ci = clamp(Math.round(mx / pitch), 0, COARSE_NX - 1);
+      const cj = clamp(Math.round(mz / pitch), 0, COARSE_NZ - 1);
+      const ck = cj * COARSE_NX + ci;
+      const op = Math.max(s0.opUm, s1.opUm);
+      if (op > subOpeningUm[ck]) subOpeningUm[ck] = op;
+      // Exact half-slot open area contributed by this wall segment (wall length * half aperture).
+      const segLen = Math.hypot(s1.px - s0.px, s1.pz - s0.pz);
+      coarseOpenArea[ck] += segLen * (0.5 * op * 0.001);
+    }
+  }
+
+  function processTriangle(a, b, c, brkAB, brkBC, brkCA, borderAB, borderBC, borderCA) {
+    let vs = [a, b, c];
+    let brks = [brkAB, brkBC, brkCA];
+    let borders = [borderAB, borderBC, borderCA];
+
+    // Guard against degenerate inversion under extreme parameters.
+    const area2 = (defZ[b] - defZ[a]) * (defX[c] - defX[a]) - (defX[b] - defX[a]) * (defZ[c] - defZ[a]);
+    if (area2 <= 1e-10) {
+      pushEnamelTri(nodeVerts[a], nodeVerts[b], nodeVerts[c]);
+      return;
+    }
+
+    const brokenCount = (brkAB ? 1 : 0) + (brkBC ? 1 : 0) + (brkCA ? 1 : 0);
+
+    if (brokenCount === 0) {
+      pushEnamelTri(nodeVerts[a], nodeVerts[b], nodeVerts[c]);
+      if (borderAB) pushWall(nodeVerts[a], nodeVerts[b], false);
+      if (borderBC) pushWall(nodeVerts[b], nodeVerts[c], false);
+      if (borderCA) pushWall(nodeVerts[c], nodeVerts[a], false);
+      return;
+    }
+
+    // Cyclically rotate so edge indices match canonical patterns while preserving CCW winding.
+    if (brokenCount === 1) {
+      const rot = brks[0] ? 0 : (brks[1] ? 1 : 2);
+      const va = vs[rot], vb = vs[(rot + 1) % 3], vc = vs[(rot + 2) % 3];
+      const bdAB = borders[rot], bdBC = borders[(rot + 1) % 3], bdCA = borders[(rot + 2) % 3];
+      const Pa = nodeVerts[va], Pb = nodeVerts[vb], Pc = nodeVerts[vc];
+      const { eu: Ea, ev: Eb, opUm } = splitBrokenEdge(va, vb);
+      const mx = (Pa.px + Pb.px + Pc.px) / 3;
+      const mz = (Pa.pz + Pb.pz + Pc.pz) / 3;
+      const rmx = (Pa.rx + Pb.rx + Pc.rx) / 3;
+      const rmz = (Pa.rz + Pb.rz + Pc.rz) / 3;
+      const mt = (Pa.temp + Pb.temp + Pc.temp) / 3;
+      const M = makeVertex(mx, mz, rmx, rmz, mt, opUm * 0.45);
+      pushEnamelTri(Pa, Ea, M);
+      pushEnamelTri(Pa, M, Pc);
+      pushEnamelTri(Pc, M, Pb);
+      pushEnamelTri(M, Eb, Pb);
+      pushWall(Ea, M, true);
+      pushWall(M, Eb, true);
+      if (bdAB) { pushWall(Pa, Ea, false); pushWall(Eb, Pb, false); }
+      if (bdBC) pushWall(Pb, Pc, false);
+      if (bdCA) pushWall(Pc, Pa, false);
+      return;
+    }
+
+    if (brokenCount === 2) {
+      // Rotate so intact edge is CA (index 2); broken edges are AB (0) and BC (1).
+      const intact = !brks[0] ? 0 : (!brks[1] ? 1 : 2);
+      const rot = (intact + 1) % 3;
+      const va = vs[rot], vb = vs[(rot + 1) % 3], vc = vs[(rot + 2) % 3];
+      const bdAB = borders[rot], bdBC = borders[(rot + 1) % 3], bdCA = borders[(rot + 2) % 3];
+      const Pa = nodeVerts[va], Pb = nodeVerts[vb], Pc = nodeVerts[vc];
+      const ab = splitBrokenEdge(va, vb);
+      const bc = splitBrokenEdge(vb, vc);
+      const mx = (Pa.px + Pb.px + Pc.px) / 3;
+      const mz = (Pa.pz + Pb.pz + Pc.pz) / 3;
+      const rmx = (Pa.rx + Pb.rx + Pc.rx) / 3;
+      const rmz = (Pa.rz + Pb.rz + Pc.rz) / 3;
+      const mt = (Pa.temp + Pb.temp + Pc.temp) / 3;
+      const avgGap = 0.5 * (ab.halfGap + bc.halfGap);
+      const opUm = 0.5 * (ab.opUm + bc.opUm);
+
+      const toBx = Pb.px - mx, toBz = Pb.pz - mz;
+      const toBLen = Math.hypot(toBx, toBz);
+      const tB = toBLen > 1e-7 ? Math.min(0.65, avgGap / toBLen) : 0;
+      const Mb = makeVertex(mx + tB * toBx, mz + tB * toBz, rmx, rmz, mt, opUm);
+
+      const midCAx = 0.5 * (Pc.px + Pa.px), midCAz = 0.5 * (Pc.pz + Pa.pz);
+      const toCAx = midCAx - mx, toCAz = midCAz - mz;
+      const toCALen = Math.hypot(toCAx, toCAz);
+      const tCA = toCALen > 1e-7 ? Math.min(0.65, avgGap / toCALen) : 0;
+      const Mca = makeVertex(mx + tCA * toCAx, mz + tCA * toCAz, rmx, rmz, mt, opUm);
+
+      // Shard {b}
+      pushEnamelTri(Pb, bc.eu, Mb);
+      pushEnamelTri(Pb, Mb, ab.ev);
+      pushWall(bc.eu, Mb, true);
+      pushWall(Mb, ab.ev, true);
+
+      // Shard {c, a}
+      pushEnamelTri(Pc, Pa, Mca);
+      pushEnamelTri(Pa, ab.eu, Mca);
+      pushEnamelTri(Pc, Mca, bc.ev);
+      pushWall(ab.eu, Mca, true);
+      pushWall(Mca, bc.ev, true);
+
+      if (bdAB) { pushWall(Pa, ab.eu, false); pushWall(ab.ev, Pb, false); }
+      if (bdBC) { pushWall(Pb, bc.eu, false); pushWall(bc.ev, Pc, false); }
+      if (bdCA) pushWall(Pc, Pa, false);
+      return;
+    }
+
+    // Triple junction: all 3 bonds broken -> 3 disjoint vitreous corners meeting around open primer pocket.
+    const Pa = nodeVerts[a], Pb = nodeVerts[b], Pc = nodeVerts[c];
+    const ab = splitBrokenEdge(a, b);
+    const bc = splitBrokenEdge(b, c);
+    const ca = splitBrokenEdge(c, a);
+    const mx = (Pa.px + Pb.px + Pc.px) / 3;
+    const mz = (Pa.pz + Pb.pz + Pc.pz) / 3;
+    const rmx = (Pa.rx + Pb.rx + Pc.rx) / 3;
+    const rmz = (Pa.rz + Pb.rz + Pc.rz) / 3;
+    const mt = (Pa.temp + Pb.temp + Pc.temp) / 3;
+    const avgGap = (ab.halfGap + bc.halfGap + ca.halfGap) / 3;
+    const opUm = (ab.opUm + bc.opUm + ca.opUm) / 3;
+
+    const pullToward = P => {
+      const dxp = P.px - mx, dzp = P.pz - mz;
+      const len = Math.hypot(dxp, dzp);
+      const t = len > 1e-7 ? Math.min(0.65, avgGap / len) : 0;
+      return makeVertex(mx + t * dxp, mz + t * dzp, rmx, rmz, mt, opUm);
+    };
+    const Ma = pullToward(Pa);
+    const Mb = pullToward(Pb);
+    const Mc = pullToward(Pc);
+
+    pushEnamelTri(Pa, ab.eu, Ma);
+    pushEnamelTri(Pa, Ma, ca.ev);
+    pushWall(ab.eu, Ma, true);
+    pushWall(Ma, ca.ev, true);
+
+    pushEnamelTri(Pb, bc.eu, Mb);
+    pushEnamelTri(Pb, Mb, ab.ev);
+    pushWall(bc.eu, Mb, true);
+    pushWall(Mb, ab.ev, true);
+
+    pushEnamelTri(Pc, ca.eu, Mc);
+    pushEnamelTri(Pc, Mc, bc.ev);
+    pushWall(ca.eu, Mc, true);
+    pushWall(Mc, bc.ev, true);
+
+    if (borderAB) { pushWall(Pa, ab.eu, false); pushWall(ab.ev, Pb, false); }
+    if (borderBC) { pushWall(Pb, bc.eu, false); pushWall(bc.ev, Pc, false); }
+    if (borderCA) { pushWall(Pc, ca.eu, false); pushWall(ca.ev, Pa, false); }
+  }
+
+  // Exact triangulation of the odd-r staggered equilateral lattice covering [0, width] x [0, length].
+  const brk = (k, bit) => (thermalMask[k] & (1 << bit)) !== 0;
+  for (let j = 0; j < lnz - 1; j++) {
+    const odd = (j & 1) !== 0;
+    const row0 = j * lnx;
+    const row1 = (j + 1) * lnx;
+    for (let i = 0; i < lnx - 1; i++) {
+      const n00 = row0 + i;
+      const n10 = row0 + i + 1;
+      const n01 = row1 + i;
+      const n11 = row1 + i + 1;
+      if (!odd) {
+        // Down triangle: (n00, n01, n10) -> bonds: n00.b1, n10.b2, n00.b0
+        processTriangle(
+          n00, n01, n10,
+          brk(n00, 1), brk(n10, 2), brk(n00, 0),
+          i === 0, false, j === 0,
+        );
+        // Up triangle: (n10, n01, n11) -> bonds: n10.b2, n01.b0, n10.b1
+        processTriangle(
+          n10, n01, n11,
+          brk(n10, 2), brk(n01, 0), brk(n10, 1),
+          false, j === lnz - 2, i === lnx - 2,
+        );
+      } else {
+        // Up triangle: (n00, n01, n11) -> bonds: n00.b2, n01.b0, n00.b1
+        processTriangle(
+          n00, n01, n11,
+          brk(n00, 2), brk(n01, 0), brk(n00, 1),
+          i === 0, j === lnz - 2, false,
+        );
+        // Down triangle: (n00, n11, n10) -> bonds: n00.b1, n10.b2, n00.b0
+        processTriangle(
+          n00, n11, n10,
+          brk(n00, 1), brk(n10, 2), brk(n00, 0),
+          false, i === lnx - 2, j === 0,
+        );
       }
     }
   }
 
-  let enamelVertices = 0;
-  let primerVertices = 0;
-  let steelVertices = 0;
-  let crackedVertices = 0;
-
-  for (let dk = 0; dk < DUAL_COUNT; dk++) {
-    const op = openingUm[dk];
-    if (op > 0) {
-      const thermalCut = crackCutFromOpening(op, film[dk], primer[dk], crackDepthGain);
-      if (thermalCut > cut[dk]) cut[dk] = thermalCut;
-      lipLift[dk] = 0; // Interior crack valley never lifts.
-      crackedVertices++;
-    }
-    const remEnamel = film[dk] - cut[dk];
-    if (remEnamel > 1e-6) enamelVertices++;
-    else if (remEnamel + primer[dk] > 1e-6) primerVertices++;
-    else steelVertices++;
-  }
-
-  // Coarse 129x105 cut summary so the sheetField 64-channel integral image sees exposed crack walls.
-  const coarseCrackCut = new Float32Array(COARSE_NX * COARSE_NZ);
+  // Exact area-conserving coarse surface summary for sheetField (no 3x3 max-pooling dilation)
+  // and exact geometric steel exposure from manual cuts on the substrate.
+  const cellArea = pitch * pitch;
+  const coarseCrackCut = new Float32Array(COARSE_COUNT);
+  let steelAreaMm2 = 0;
   for (let j = 0, k = 0; j < COARSE_NZ; j++) {
     for (let i = 0; i < COARSE_NX; i++, k++) {
-      let localMax = surface.cut[k];
-      const dj = 2 * j;
-      const di = 2 * i;
-      for (let oz = -1; oz <= 1; oz++) {
-        const y = dj + oz;
-        if (y < 0 || y >= DUAL_NZ) continue;
-        for (let ox = -1; ox <= 1; ox++) {
-          const x = di + ox;
-          if (x < 0 || x >= DUAL_NX) continue;
-          const cVal = cut[y * DUAL_NX + x];
-          if (cVal > localMax) localMax = cVal;
-        }
-      }
-      coarseCrackCut[k] = localMax;
+      const openFrac = clamp(coarseOpenArea[k] / cellArea, 0, 1);
+      coarseCrackCut[k] = Math.max(subManualCut[k], openFrac * subFilm[k]);
+    }
+  }
+  for (let j = 0; j < COARSE_NZ - 1; j++) {
+    for (let i = 0; i < COARSE_NX - 1; i++) {
+      const a = j * COARSE_NX + i;
+      const h00 = subHeight[a], h10 = subHeight[a + 1];
+      const h01 = subHeight[a + COARSE_NX], h11 = subHeight[a + COARSE_NX + 1];
+      const steelCorners = (h00 <= 0 ? 1 : 0) + (h10 <= 0 ? 1 : 0) + (h01 <= 0 ? 1 : 0) + (h11 <= 0 ? 1 : 0);
+      if (steelCorners > 0) steelAreaMm2 += cellArea * (steelCorners / 4);
     }
   }
 
+  const totalArea = width * length;
+  const enamelFraction = clamp(enamelAreaMm2 / totalArea, 0, 1);
+  const steelFraction = clamp(steelAreaMm2 / totalArea, 0, 1 - enamelFraction);
+  const primerFraction = clamp(1 - enamelFraction - steelFraction, 0, 1);
+
   return {
-    nx: DUAL_NX,
-    nz: DUAL_NZ,
-    film,
-    primer,
-    cut,
-    manualCut,
-    lipLift,
-    temperature,
-    openingUm,
-    crackSegments,
+    nx: COARSE_NX,
+    nz: COARSE_NZ,
+    enamelTris,
+    wallQuads,
+    crackWalls,
+    subFilm,
+    subPrimer,
+    subManualCut,
+    subHeight,
+    subTemp,
+    subOpeningUm,
     coarseSurface: {
       film: surface.film,
       cut: coarseCrackCut,
       ...(surface.primer ? { primer: surface.primer } : {}),
     },
     exposure: {
-      enamelFraction: enamelVertices / DUAL_COUNT,
-      primerFraction: primerVertices / DUAL_COUNT,
-      steelFraction: steelVertices / DUAL_COUNT,
-      crackedVertices,
+      enamelFraction,
+      primerFraction,
+      steelFraction,
+      crackWalls,
     },
   };
 }
 
-export function makeCrackedCoupon(profile, lighting, history) {
-  const { support, normal } = history ? makeDualSupport(history) : defaultSupport;
-  function put(attr, idx, k, um) {
-    const p = support[k];
-    const n = normal[k];
-    const h = um * 0.001 * UNIT;
-    attr.setXYZ(idx, p.x + n.x * h, p.y + n.y * h, p.z + n.z * h);
+export function buildCrackedCouponData(profile, history) {
+  const grid = history ? makeSupportGrid(history) : defaultSupport;
+  const posTmp = [0, 0, 0];
+  const normTmp = [0, 0, 0];
+
+  // 1. Enamel shard top faces (translucent blue enamel over primer)
+  const eVertCount = profile.enamelTris.length;
+  const ePos = new Float32Array(eVertCount * 3);
+  const eNorm = new Float32Array(eVertCount * 3);
+  const eUv = new Float32Array(eVertCount * 2);
+  const eCoat = new Float32Array(eVertCount);
+  const eSteel = new Float32Array(eVertCount);
+  const eThermal = new Float32Array(eVertCount * 2);
+
+  for (let i = 0; i < eVertCount; i++) {
+    const v = profile.enamelTris[i];
+    const h = v.primer + v.rem;
+    sampleSupport(grid, v.px, v.pz, h, v.dhDx, v.dhDz, posTmp, normTmp);
+    ePos[i * 3] = posTmp[0];
+    ePos[i * 3 + 1] = posTmp[1];
+    ePos[i * 3 + 2] = posTmp[2];
+    eNorm[i * 3] = normTmp[0];
+    eNorm[i * 3 + 1] = normTmp[1];
+    eNorm[i * 3 + 2] = normTmp[2];
+    eUv[i * 2] = clamp(v.px / width, 0, 1);
+    eUv[i * 2 + 1] = clamp(v.pz / length, 0, 1);
+    eCoat[i] = v.rem;
+    eSteel[i] = h;
+    eThermal[i * 2] = v.temp;
+    eThermal[i * 2 + 1] = v.opUm;
   }
 
-  const meshRoot = new T.Group();
-  const g = new T.BufferGeometry();
-  const pos = new T.Float32BufferAttribute(new Float32Array(DUAL_COUNT * 3), 3);
-  const coatBalance = new T.Float32BufferAttribute(new Float32Array(DUAL_COUNT), 1);
-  const steelBalance = new T.Float32BufferAttribute(new Float32Array(DUAL_COUNT), 1);
-  const crackThermal = new T.Float32BufferAttribute(new Float32Array(DUAL_COUNT * 2), 2);
-  const uv = new T.Float32BufferAttribute(new Float32Array(DUAL_COUNT * 2), 2);
-  for (let j = 0, k = 0; j < DUAL_NZ; j++) {
-    for (let i = 0; i < DUAL_NX; i++, k++) {
-      uv.setXY(k, i / (DUAL_NX - 1), j / (DUAL_NZ - 1));
+  // 2. Vertical vitreous enamel cleavage walls & outer enamel skirt
+  const wQuadCount = profile.wallQuads.length;
+  const wVertCount = wQuadCount * 4;
+  const wPos = new Float32Array(wVertCount * 3);
+  const wNorm = new Float32Array(wVertCount * 3);
+  const wUv = new Float32Array(wVertCount * 2);
+  const wThermal = new Float32Array(wVertCount * 2);
+  const wIdx = new Uint32Array(wQuadCount * 6);
+  const p0t = [0, 0, 0], p0b = [0, 0, 0], p1b = [0, 0, 0], p1t = [0, 0, 0];
+
+  for (let q = 0; q < wQuadCount; q++) {
+    const [s0, s1] = profile.wallQuads[q];
+    sampleSupport(grid, s0.px, s0.pz, s0.primer + s0.rem, 0, 0, p0t, null);
+    sampleSupport(grid, s0.px, s0.pz, s0.primer, 0, 0, p0b, null);
+    sampleSupport(grid, s1.px, s1.pz, s1.primer, 0, 0, p1b, null);
+    sampleSupport(grid, s1.px, s1.pz, s1.primer + s1.rem, 0, 0, p1t, null);
+
+    // Outward normal: (p0b - p0t) x (p1t - p0t) points directly into the open crack gap.
+    const d1x = p0b[0] - p0t[0], d1y = p0b[1] - p0t[1], d1z = p0b[2] - p0t[2];
+    const d2x = p1t[0] - p0t[0], d2y = p1t[1] - p0t[1], d2z = p1t[2] - p0t[2];
+    let nx = d1y * d2z - d1z * d2y;
+    let ny = d1z * d2x - d1x * d2z;
+    let nz = d1x * d2y - d1y * d2x;
+    const len = Math.hypot(nx, ny, nz) || 1;
+    nx /= len; ny /= len; nz /= len;
+
+    const vBase = q * 4;
+    const pts = [p0t, p0b, p1b, p1t];
+    const uvs = [
+      [clamp(s0.px / width, 0, 1), clamp(s0.pz / length, 0, 1)],
+      [clamp(s0.px / width, 0, 1), clamp(s0.pz / length, 0, 1)],
+      [clamp(s1.px / width, 0, 1), clamp(s1.pz / length, 0, 1)],
+      [clamp(s1.px / width, 0, 1), clamp(s1.pz / length, 0, 1)],
+    ];
+    const ths = [
+      [s0.temp, s0.opUm], [s0.temp, s0.opUm],
+      [s1.temp, s1.opUm], [s1.temp, s1.opUm],
+    ];
+    for (let m = 0; m < 4; m++) {
+      const vi = vBase + m;
+      wPos[vi * 3] = pts[m][0];
+      wPos[vi * 3 + 1] = pts[m][1];
+      wPos[vi * 3 + 2] = pts[m][2];
+      wNorm[vi * 3] = nx;
+      wNorm[vi * 3 + 1] = ny;
+      wNorm[vi * 3 + 2] = nz;
+      wUv[vi * 2] = uvs[m][0];
+      wUv[vi * 2 + 1] = uvs[m][1];
+      wThermal[vi * 2] = ths[m][0];
+      wThermal[vi * 2 + 1] = ths[m][1];
+    }
+    const iBase = q * 6;
+    wIdx[iBase] = vBase;
+    wIdx[iBase + 1] = vBase + 1;
+    wIdx[iBase + 2] = vBase + 2;
+    wIdx[iBase + 3] = vBase;
+    wIdx[iBase + 4] = vBase + 2;
+    wIdx[iBase + 5] = vBase + 3;
+  }
+
+  // 3. Intact Primer / Steel substrate mesh (cut ONLY by manual mechanical Score strokes)
+  const sPos = new Float32Array(COARSE_COUNT * 3);
+  const sUv = new Float32Array(COARSE_COUNT * 2);
+  const sCoat = new Float32Array(COARSE_COUNT);
+  const sSteel = new Float32Array(COARSE_COUNT);
+  const sThermal = new Float32Array(COARSE_COUNT * 2);
+  for (let j = 0, k = 0; j < COARSE_NZ; j++) {
+    for (let i = 0; i < COARSE_NX; i++, k++) {
+      const h = profile.subHeight[k] * 0.001 * UNIT;
+      const b = k * 3;
+      sPos[b] = grid.pos[b] + grid.norm[b] * h;
+      sPos[b + 1] = grid.pos[b + 1] + grid.norm[b + 1] * h;
+      sPos[b + 2] = grid.pos[b + 2] + grid.norm[b + 2] * h;
+      sUv[k * 2] = i / (COARSE_NX - 1);
+      sUv[k * 2 + 1] = j / (COARSE_NZ - 1);
+      sCoat[k] = 0;
+      sSteel[k] = profile.subHeight[k];
+      sThermal[k * 2] = profile.subTemp[k];
+      sThermal[k * 2 + 1] = profile.subOpeningUm[k];
     }
   }
-  g.setIndex(dualIndex);
-  g.setAttribute('position', pos);
-  g.setAttribute('coatBalance', coatBalance);
-  g.setAttribute('steelBalance', steelBalance);
-  g.setAttribute('crackThermal', crackThermal);
-  g.setAttribute('uv', uv);
+  const subGeom = new T.BufferGeometry();
+  subGeom.setIndex(coarseIndex);
+  subGeom.setAttribute('position', new T.Float32BufferAttribute(sPos, 3));
+  subGeom.setAttribute('uv', new T.Float32BufferAttribute(sUv, 2));
+  subGeom.setAttribute('coatBalance', new T.Float32BufferAttribute(sCoat, 1));
+  subGeom.setAttribute('steelBalance', new T.Float32BufferAttribute(sSteel, 1));
+  subGeom.setAttribute('crackThermal', new T.Float32BufferAttribute(sThermal, 2));
+  subGeom.computeVertexNormals();
 
-  const topMat = new T.MeshStandardNodeMaterial({ side: T.FrontSide });
-  if (lighting?.lights) topMat.lightsNode = lighting.lights;
-  const top = new T.Mesh(g, topMat);
-  top.name = 'Crazed blue enamel face';
-  meshRoot.add(top);
-
-  const layerHex = [0xbcc5c9, 0xd7ad71, 0x173a81];
-  const sides = layerHex.map((hex, layer) => {
-    const geom = new T.BufferGeometry();
-    const n = dualBorder.length;
-    const ids = [];
-    const attr = new T.Float32BufferAttribute(new Float32Array(n * 2 * 3), 3);
-    for (let i = 0; i < n; i++) {
-      const a = i * 2;
-      const b = ((i + 1) % n) * 2;
-      ids.push(a, b + 1, b, a, a + 1, b + 1);
+  // 4. Outer substrate border walls (Steel = 0, Primer = 1)
+  const borderN = coarseBorder.length;
+  const sideIdx = [];
+  for (let i = 0; i < borderN; i++) {
+    const a = i * 2;
+    const b = ((i + 1) % borderN) * 2;
+    sideIdx.push(a, b + 1, b, a, a + 1, b + 1);
+  }
+  const sideGeoms = [0, 1].map(layer => {
+    const g = new T.BufferGeometry();
+    const arr = new Float32Array(borderN * 2 * 3);
+    const uvArr = new Float32Array(borderN * 4);
+    for (let i = 0; i < borderN; i++) {
+      const k = coarseBorder[i];
+      const topH = profile.subHeight[k];
+      const lo = layer === 0 ? -stock : Math.min(0, topH);
+      const hi = layer === 0 ? Math.min(0, topH) : topH;
+      const b = k * 3;
+      const hLo = lo * 0.001 * UNIT;
+      const hHi = hi * 0.001 * UNIT;
+      arr[i * 6] = grid.pos[b] + grid.norm[b] * hLo;
+      arr[i * 6 + 1] = grid.pos[b + 1] + grid.norm[b + 1] * hLo;
+      arr[i * 6 + 2] = grid.pos[b + 2] + grid.norm[b + 2] * hLo;
+      arr[i * 6 + 3] = grid.pos[b] + grid.norm[b] * hHi;
+      arr[i * 6 + 4] = grid.pos[b + 1] + grid.norm[b + 1] * hHi;
+      arr[i * 6 + 5] = grid.pos[b + 2] + grid.norm[b + 2] * hHi;
+      uvArr[i * 4] = sUv[k * 2];
+      uvArr[i * 4 + 1] = sUv[k * 2 + 1];
+      uvArr[i * 4 + 2] = sUv[k * 2];
+      uvArr[i * 4 + 3] = sUv[k * 2 + 1];
     }
-    const rimUv = new T.Float32BufferAttribute(new Float32Array(n * 4), 2);
-    for (let i = 0; i < n; i++) {
-      for (const k of [2 * i, 2 * i + 1]) {
-        rimUv.setXY(k, uv.getX(dualBorder[i]), uv.getY(dualBorder[i]));
-      }
-    }
-    geom.setAttribute('uv', rimUv);
-    geom.setIndex(ids);
-    geom.setAttribute('position', attr);
-    const mat = new T.MeshStandardNodeMaterial({
-      color: hex,
-      roughness: defaultMaterials[layer].roughness,
-      metalness: layer === 0 ? 0.91 : 0,
-      side: T.DoubleSide,
-    });
-    if (lighting?.lights) mat.lightsNode = lighting.lights;
-    const mesh = new T.Mesh(geom, mat);
-    meshRoot.add(mesh);
-    return mesh;
+    g.setIndex(sideIdx);
+    g.setAttribute('position', new T.Float32BufferAttribute(arr, 3));
+    g.setAttribute('uv', new T.Float32BufferAttribute(uvArr, 2));
+    g.computeVertexNormals();
+    return g;
   });
 
-  const backing = new T.BufferGeometry();
-  const backPos = new T.Float32BufferAttribute(new Float32Array(DUAL_COUNT * 3), 3);
-  for (let k = 0; k < DUAL_COUNT; k++) put(backPos, k, k, -stock);
-  backing.setAttribute('uv', uv);
-  backing.setIndex([...dualIndex].reverse());
-  backing.setAttribute('position', backPos);
-  backing.computeVertexNormals();
-  const bottom = new T.Mesh(backing, sides[0].material);
-  meshRoot.add(bottom);
-
-  let currentProfile = profile;
-  function refresh(nextProfile = currentProfile) {
-    currentProfile = nextProfile;
-    for (let k = 0; k < DUAL_COUNT; k++) {
-      const b = currentProfile.film[k] - currentProfile.cut[k];
-      const height = currentProfile.primer[k] + b + currentProfile.lipLift[k];
-      put(pos, k, k, height);
-      coatBalance.setX(k, b);
-      steelBalance.setX(k, currentProfile.primer[k] + b);
-      crackThermal.setXY(k, currentProfile.temperature[k], currentProfile.openingUm[k]);
-    }
-    pos.needsUpdate = true;
-    coatBalance.needsUpdate = true;
-    steelBalance.needsUpdate = true;
-    crackThermal.needsUpdate = true;
-    g.computeVertexNormals();
-    g.computeBoundingBox();
-    g.computeBoundingSphere();
-
-    for (let layer = 0; layer < 3; layer++) {
-      const geom = sides[layer].geometry;
-      const attr = geom.attributes.position;
-      for (let i = 0; i < dualBorder.length; i++) {
-        const k = dualBorder[i];
-        const pH = currentProfile.primer[k];
-        const topH = pH + currentProfile.film[k] - currentProfile.cut[k] + currentProfile.lipLift[k];
-        const levels = [-stock, Math.min(0, topH), Math.min(pH, topH), topH];
-        put(attr, 2 * i, k, levels[layer]);
-        put(attr, 2 * i + 1, k, levels[layer + 1]);
-      }
-      attr.needsUpdate = true;
-      geom.computeVertexNormals();
-      geom.computeBoundingSphere();
-    }
+  // 5. Steel backing face (-stock)
+  const backPos = new Float32Array(COARSE_COUNT * 3);
+  const backH = -stock * 0.001 * UNIT;
+  for (let k = 0; k < COARSE_COUNT; k++) {
+    const b = k * 3;
+    backPos[b] = grid.pos[b] + grid.norm[b] * backH;
+    backPos[b + 1] = grid.pos[b + 1] + grid.norm[b + 1] * backH;
+    backPos[b + 2] = grid.pos[b + 2] + grid.norm[b + 2] * backH;
   }
+  const backGeom = new T.BufferGeometry();
+  backGeom.setIndex([...coarseIndex].reverse());
+  backGeom.setAttribute('position', new T.Float32BufferAttribute(backPos, 3));
+  backGeom.setAttribute('uv', new T.Float32BufferAttribute(new Float32Array(sUv), 2));
+  backGeom.computeVertexNormals();
 
-  refresh(profile);
-  return { root: meshRoot, top, sides, bottom, refresh };
+  const enamelGeom = new T.BufferGeometry();
+  const eIdx = new Uint32Array(eVertCount);
+  for (let i = 0; i < eVertCount; i++) eIdx[i] = i;
+  enamelGeom.setIndex(new T.Uint32BufferAttribute(eIdx, 1));
+  enamelGeom.setAttribute('position', new T.Float32BufferAttribute(ePos, 3));
+  enamelGeom.setAttribute('normal', new T.Float32BufferAttribute(eNorm, 3));
+  enamelGeom.setAttribute('uv', new T.Float32BufferAttribute(eUv, 2));
+  enamelGeom.setAttribute('coatBalance', new T.Float32BufferAttribute(eCoat, 1));
+  enamelGeom.setAttribute('steelBalance', new T.Float32BufferAttribute(eSteel, 1));
+  enamelGeom.setAttribute('crackThermal', new T.Float32BufferAttribute(eThermal, 2));
+
+  const wallGeom = new T.BufferGeometry();
+  wallGeom.setIndex(new T.Uint32BufferAttribute(wIdx, 1));
+  wallGeom.setAttribute('position', new T.Float32BufferAttribute(wPos, 3));
+  wallGeom.setAttribute('normal', new T.Float32BufferAttribute(wNorm, 3));
+  wallGeom.setAttribute('uv', new T.Float32BufferAttribute(wUv, 2));
+  wallGeom.setAttribute('crackThermal', new T.Float32BufferAttribute(wThermal, 2));
+
+  return {
+    enamelGeom,
+    wallGeom,
+    subGeom,
+    sideGeoms,
+    backGeom,
+    dispose() {
+      enamelGeom.dispose();
+      wallGeom.dispose();
+      subGeom.dispose();
+      for (const g of sideGeoms) g.dispose();
+      backGeom.dispose();
+    },
+  };
 }
 
 function crossVertex(p, q, t) {
@@ -401,26 +800,25 @@ function crossVertex(p, q, t) {
     p: mix(p.p, q.p),
     n: mix(p.n, q.n),
     uv: mix(p.uv, q.uv),
-    balance: p.balance + t * (q.balance - p.balance),
     steel: p.steel + t * (q.steel - p.steel),
   };
 }
 
-function clipPoly(face, field, above) {
+function clipSteelPoly(face, above) {
   const out = [];
   for (let i = 0; i < face.length; i++) {
     const a = face[i];
     const b = face[(i + 1) % face.length];
-    const keepA = (a[field] > 0) === above;
-    const keepB = (b[field] > 0) === above;
+    const keepA = (a.steel > 0) === above;
+    const keepB = (b.steel > 0) === above;
     if (keepA) out.push(a);
-    if (keepA !== keepB) out.push(crossVertex(a, b, -a[field] / (b[field] - a[field])));
+    if (keepA !== keepB) out.push(crossVertex(a, b, -a.steel / (b.steel - a.steel)));
   }
   return out;
 }
 
 export function crackedReferenceSource(profile, finishes = defaultMaterials, history) {
-  const drawn = makeCrackedCoupon(profile, null, history);
+  const data = buildCrackedCouponData(profile, history);
   const layers = [[], [], []];
   const e = new T.Vector3();
   const f = new T.Vector3();
@@ -453,65 +851,68 @@ export function crackedReferenceSource(profile, finishes = defaultMaterials, his
     }
   }
 
-  function extractFaces(mesh, fixedLayer) {
-    const g = mesh.geometry;
+  function extractFixed(g, layer, translucent = false) {
     const attrs = g.attributes;
     const posArr = attrs.position.array;
     const normArr = attrs.normal.array;
-    const uvArr = attrs.uv?.array;
+    const uvArr = attrs.uv.array;
     const coatArr = attrs.coatBalance?.array;
-    const steelArr = attrs.steelBalance?.array;
+    const idxArr = g.index.array;
+    for (let i = 0; i < idxArr.length; i += 3) {
+      const vs = [idxArr[i], idxArr[i + 1], idxArr[i + 2]].map(k => ({
+        p: [posArr[k * 3], posArr[k * 3 + 1], posArr[k * 3 + 2]],
+        n: [normArr[k * 3], normArr[k * 3 + 1], normArr[k * 3 + 2]],
+        uv: [uvArr[k * 2], uvArr[k * 2 + 1]],
+        balance: coatArr ? coatArr[k] : 0,
+      }));
+      emit(vs, layer, translucent);
+    }
+  }
+
+  function extractSubstrate(g) {
+    const attrs = g.attributes;
+    const posArr = attrs.position.array;
+    const normArr = attrs.normal.array;
+    const uvArr = attrs.uv.array;
+    const steelArr = attrs.steelBalance.array;
     const count = attrs.position.count;
     const corners = new Array(count);
     for (let k = 0; k < count; k++) {
       corners[k] = {
         p: [posArr[k * 3], posArr[k * 3 + 1], posArr[k * 3 + 2]],
         n: [normArr[k * 3], normArr[k * 3 + 1], normArr[k * 3 + 2]],
-        uv: uvArr ? [uvArr[k * 2], uvArr[k * 2 + 1]] : [0, 0],
-        balance: coatArr ? coatArr[k] : 0,
-        steel: steelArr ? steelArr[k] : 0,
+        uv: [uvArr[k * 2], uvArr[k * 2 + 1]],
+        steel: steelArr[k],
       };
     }
     const idxArr = g.index.array;
     for (let i = 0; i < idxArr.length; i += 3) {
       const vs = [corners[idxArr[i]], corners[idxArr[i + 1]], corners[idxArr[i + 2]]];
-      if (fixedLayer !== undefined) {
-        emit(vs, fixedLayer);
-        continue;
-      }
-      const b0 = vs[0].balance;
-      const b1 = vs[1].balance;
-      const b2 = vs[2].balance;
-      if (b0 > 0 && b1 > 0 && b2 > 0) {
-        emit(vs, 2, true);
+      if (vs[0].steel > 0 && vs[1].steel > 0 && vs[2].steel > 0) {
+        emit(vs, 1);
       } else if (vs[0].steel <= 0 && vs[1].steel <= 0 && vs[2].steel <= 0) {
         emit(vs, 0);
-      } else if (b0 <= 0 && b1 <= 0 && b2 <= 0 && vs[0].steel > 0 && vs[1].steel > 0 && vs[2].steel > 0) {
-        emit(vs, 1);
       } else {
-        emit(clipPoly(vs, 'balance', true), 2, true);
-        emit(clipPoly(clipPoly(vs, 'balance', false), 'steel', true), 1);
-        emit(clipPoly(vs, 'steel', false), 0);
+        emit(clipSteelPoly(vs, true), 1);
+        emit(clipSteelPoly(vs, false), 0);
       }
     }
   }
 
   try {
-    extractFaces(drawn.top);
-    drawn.sides.forEach((mesh, layer) => extractFaces(mesh, layer));
-    extractFaces(drawn.bottom, 0);
+    extractFixed(data.enamelGeom, 2, true);
+    extractFixed(data.wallGeom, 2, false);
+    extractSubstrate(data.subGeom);
+    extractFixed(data.sideGeoms[0], 0, false);
+    extractFixed(data.sideGeoms[1], 1, false);
+    extractFixed(data.backGeom, 0, false);
     return {
-      schema: 'kaminos.cracked-enamel-reference.v1',
+      schema: 'kaminos.cracked-enamel-reference.v2',
       materials: finishes,
-      config: { dualGrid: [DUAL_NX, DUAL_NZ], exposure: profile.exposure },
+      config: { crackConformingShards: true, exposure: profile.exposure },
       triangles: layers.flat(),
     };
   } finally {
-    const mats = new Set();
-    drawn.root.traverse(o => {
-      o.geometry?.dispose();
-      if (o.material) mats.add(o.material);
-    });
-    for (const m of mats) m.dispose();
+    data.dispose();
   }
 }

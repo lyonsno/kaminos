@@ -694,8 +694,12 @@ export async function createThermalCrazeSolver({ device, surface, options = {}, 
             if (ni < 0 || ni >= nx || nj < 0 || nj >= nz) continue;
             const nk = nj * nx + ni;
             brokenBonds++;
-            if (initMask & (1 << b)) scoreBreaks++;
-            else thermalBreaks++;
+            const isScore = (initMask & (1 << b)) !== 0;
+            if (isScore) {
+              scoreBreaks++;
+              continue;
+            }
+            thermalBreaks++;
             const rx = restPos[nk * 2] - ax;
             const rz = restPos[nk * 2 + 1] - az;
             const invLen = 1 / Math.max(1e-6, Math.hypot(rx, rz));
@@ -712,13 +716,14 @@ export async function createThermalCrazeSolver({ device, surface, options = {}, 
         ...read(),
         points,
         restPos: new Float32Array(restPos),
+        scoreMask: new Uint32Array(scoreMask),
         brokenBonds,
         scoreBreaks,
         thermalBreaks,
         meanTemperature: tempSum / count,
-        meanOpeningUm: brokenBonds ? openingSumUm / brokenBonds : 0,
+        meanOpeningUm: thermalBreaks ? openingSumUm / thermalBreaks : 0,
         maxOpeningUm,
-        crackedFraction: brokenBonds / maxPossibleBonds,
+        crackedFraction: thermalBreaks / maxPossibleBonds,
       };
     } catch (error) {
       fault = error.message;

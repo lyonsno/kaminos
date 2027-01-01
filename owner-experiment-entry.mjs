@@ -22,7 +22,7 @@ export function writeOwnerExperimentAddress(href,{id,inputs},{fragment=false}={}
  const url=new URL(href),hash=new URLSearchParams(url.hash.slice(1));
  // Freehand cuts in Paint can exceed the HTTP request line. Preserve every
  // point in the existing client-only fragment route, including on reload.
- const keepFragment=id==='paint-neural'||fragment||url.searchParams.has('settings_preset')||(!url.searchParams.has('experiment')&&hash.has('experiment'));
+ const keepFragment=id==='paint-neural'||id==='enamel-craquelure'||fragment||url.searchParams.has('settings_preset')||(!url.searchParams.has('experiment')&&hash.has('experiment'));
  for(const key of ['experiment','experiment_inputs']){url.searchParams.delete(key);hash.delete(key);}
  const target=keepFragment?hash:url.searchParams;
  if(id){target.set('experiment',id);target.set('experiment_inputs',JSON.stringify(inputs));}

@@ -19,6 +19,8 @@ export const CRAQUELURE_TOOLS = Object.freeze({
   light: 'Light',
 });
 
+export const MAX_THERMAL_STEPS = 10000;
+
 const DEFAULTS = Object.freeze({
   mode: 'deformation',
   compare: false,
@@ -29,8 +31,6 @@ const DEFAULTS = Object.freeze({
   toughness: 0.00255,
   adhesion: 0.032,
   variation: 0.24,
-  crackDepthGain: 1.0,
-  lipCurl: 0.12,
   load: 0.35,
   peak: 0.35,
   azimuth: 22,
@@ -43,29 +43,37 @@ const DEFAULTS = Object.freeze({
 });
 
 const inRange = (value, lo, hi) => Number.isFinite(value) && value >= lo && value <= hi;
+const isPlainObject = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 
-function validateSpot(spot) {
-  if (!spot || typeof spot !== 'object' || Array.isArray(spot)) throw Error('Invalid quench spot');
-  const { x, z, radius = 0.72, strength = 1.0 } = spot;
+export function validateSpot(spot) {
+  if (!isPlainObject(spot)) throw Error('Invalid quench spot');
+  const { x, z, radius = 0.72, strength = 1.0, atStep = 0 } = spot;
   if (!inRange(x, 0, width) || !inRange(z, 0, length) || !inRange(radius, 0.08, 6) || !inRange(strength, 0.05, 4)) {
     throw Error('Quench spot out of enamel coupon bounds');
   }
-  return { x, z, radius, strength };
+  if (!Number.isSafeInteger(atStep) || atStep < 0 || atStep > MAX_THERMAL_STEPS) {
+    throw Error('Invalid quench spot step index');
+  }
+  return { x, z, radius, strength, atStep };
 }
 
-function validateStroke(stroke) {
-  if (!stroke || typeof stroke !== 'object' || !Array.isArray(stroke.points) || !stroke.points.length) {
+export function validateStroke(stroke) {
+  if (!isPlainObject(stroke) || !Array.isArray(stroke.points) || !stroke.points.length) {
     throw Error('Invalid enamel score stroke');
   }
   const depth = stroke.depth ?? DEFAULTS.depth;
+  const atStep = stroke.atStep ?? 0;
   if (!inRange(depth, 0, recipe.stock)) throw Error('Invalid score depth');
+  if (!Number.isSafeInteger(atStep) || atStep < 0 || atStep > MAX_THERMAL_STEPS) {
+    throw Error('Invalid score stroke step index');
+  }
   const points = stroke.points.map(p => {
     if (!Array.isArray(p) || p.length !== 2 || !inRange(p[0], 0, width) || !inRange(p[1], 0, length)) {
       throw Error('Score point outside enamel coupon');
     }
     return [p[0], p[1]];
   });
-  return { points, depth };
+  return { points, depth, atStep };
 }
 
 function checkedState(s) {
@@ -73,13 +81,11 @@ function checkedState(s) {
   if (typeof s.compare !== 'boolean') throw Error('compare must be boolean');
   if (!Object.hasOwn(CRAZE_PROTOCOLS, s.protocol)) throw Error('Unknown cooling protocol: ' + s.protocol);
   if (!['long', 'short'].includes(s.cureHistory)) throw Error('Unknown spray cure history: ' + s.cureHistory);
-  if (!Number.isSafeInteger(s.steps) || s.steps < 0 || s.steps > 10000) throw Error('Invalid thermal step count');
+  if (!Number.isSafeInteger(s.steps) || s.steps < 0 || s.steps > MAX_THERMAL_STEPS) throw Error('Invalid thermal step count');
   if (!inRange(s.contraction, 0, 0.5)) throw Error('Invalid thermal contraction');
   if (!inRange(s.toughness, 0.00005, 0.02)) throw Error('Invalid fracture toughness');
   if (!inRange(s.adhesion, 0.005, 1.5)) throw Error('Invalid substrate adhesion');
   if (!inRange(s.variation, 0, 0.85)) throw Error('Invalid toughness variation');
-  if (!inRange(s.crackDepthGain, 0.2, 3.0)) throw Error('Invalid crack depth gain');
-  if (!inRange(s.lipCurl, 0, 1.5)) throw Error('Invalid lip curl');
   if (!inRange(s.load, 0, 1) || !inRange(s.peak, s.load, 1)) throw Error('Invalid peel load/peak');
   if (!inRange(s.azimuth, -180, 180) || !inRange(s.elevation, 0, 90)) throw Error('Invalid light angles');
   if (!inRange(s.depth, 0, recipe.stock)) throw Error('Invalid score depth');
@@ -94,6 +100,7 @@ function checkedState(s) {
 }
 
 export function craquelurePanel(inputs = {}) {
+  if (!isPlainObject(inputs)) throw Error('Craquelure inputs must be an object');
   const initial = { ...DEFAULTS };
   for (const key of Object.keys(DEFAULTS)) {
     if (inputs[key] !== undefined) initial[key] = inputs[key];
@@ -105,6 +112,7 @@ export function craquelurePanel(inputs = {}) {
   let revision = 0;
 
   function configure(patch) {
+    if (!isPlainObject(patch)) throw Error('Craquelure configuration patch must be an object');
     for (const key of Object.keys(patch)) {
       if (!Object.hasOwn(DEFAULTS, key)) throw Error('Unknown craquelure control: ' + key);
     }
@@ -114,7 +122,7 @@ export function craquelurePanel(inputs = {}) {
     }
     const next = checkedState({ ...state, ...nextPatch });
     const geometryKeys = ['protocol', 'cureHistory', 'steps', 'contraction', 'toughness', 'adhesion',
-      'variation', 'crackDepthGain', 'lipCurl', 'load', 'peak', 'quenchSpots', 'strokes'];
+      'variation', 'load', 'peak', 'quenchSpots', 'strokes'];
     if (geometryKeys.some(k => JSON.stringify(next[k]) !== JSON.stringify(state[k]))) {
       revision++;
     }

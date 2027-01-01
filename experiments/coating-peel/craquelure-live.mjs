@@ -1,12 +1,12 @@
 // Live multi-response appearance (Compact, Neural, Neural+bend, Thermal field) and
-// 2-pane viewport comparison (Live | 4-Bounce SurfaceTeacher) on the 257x209 cracked coupon.
+// 2-pane viewport comparison (Live | 4-Bounce SurfaceTeacher) on crack-conforming enamel shards.
 import * as T from '../../lib/three.webgpu.js';
 import { registerViewportComparison } from '../../viewport-comparison.mjs';
 import { makeCoupon, materials } from './spray-display.mjs';
 import { recipe } from './spray-cure.mjs';
 import { sheetField, sheetChannels } from './blue-panel.mjs';
 import { blueShader } from './blue-networks.mjs';
-import { makeCrackedCoupon, crackedReferenceSource } from './cracked-coupon.mjs';
+import { buildCrackedCouponData, crackedReferenceSource } from './cracked-coupon.mjs';
 
 function disposeGroup(group) {
   if (!group) return;
@@ -47,16 +47,16 @@ fn thermalCraquelure(normal: vec3<f32>, eye: vec3<f32>, thermalData: vec2<f32>, 
 
   var base = kiln * shade + vec3<f32>(spec * .85);
   if (isPrimer) {
-    base = mix(base, vec3<f32>(.82, .60, .30) * (.35 + .65 * ndl), .55);
+    base = mix(base, vec3<f32>(.82, .60, .30) * (.35 + .65 * ndl), .58);
   }
   if (isSteel) {
-    base = mix(base, vec3<f32>(.76, .82, .86) * (.38 + .75 * ndl) + vec3<f32>(spec * 1.4), .68);
+    base = mix(base, vec3<f32>(.76, .82, .86) * (.38 + .75 * ndl) + vec3<f32>(spec * 1.4), .70);
   }
 
-  // Highlight solved physical crack aperture intensity cleanly without faking lines.
-  let crackGlow = smoothstep(.6, 16., opening);
+  // Highlight solved physical crack aperture intensity on fracture walls & exposed primer slots.
+  let crackGlow = smoothstep(.8, 18., opening);
   let crackTint = mix(vec3<f32>(.96, .74, .28), vec3<f32>(.48, .92, 1.0), 1. - temp);
-  return max(mix(base, crackTint * (.55 + .55 * ndl) + vec3<f32>(spec), .55 * crackGlow), vec3<f32>(0.));
+  return max(mix(base, crackTint * (.55 + .55 * ndl) + vec3<f32>(spec), .58 * crackGlow), vec3<f32>(0.));
 }
 `;
 
@@ -115,7 +115,12 @@ export function craquelureLive(panel, pair, blue) {
   );
 
   const geometry = new T.BufferGeometry();
-  let coupon = null;
+  const pickMat = new T.MeshBasicMaterial({ side: T.DoubleSide });
+  let capacityVerts = 0;
+  let capacityIdx = 0;
+  let couponData = null;
+  let pickTargets = [];
+  let occluders = [];
   let coarseCoupon = null;
   let coarseSurfaceState = null;
   let currentProfile = null;
@@ -126,6 +131,16 @@ export function craquelureLive(panel, pair, blue) {
   let comparing = false;
   let comparisonStop = null;
   let mountedFrame = null;
+
+  function ensureCapacity(reqVerts, reqIdx) {
+    if (reqVerts <= capacityVerts && reqIdx <= capacityIdx) return;
+    capacityVerts = Math.max(240000, Math.ceil(reqVerts * 1.4));
+    capacityIdx = Math.max(360000, Math.ceil(reqIdx * 1.4));
+    for (const [name, size] of Object.entries({ position: 3, normal: 3, uv: 2, film: 3, crackThermal: 2 })) {
+      geometry.setAttribute(name, new T.BufferAttribute(new Float32Array(size * capacityVerts), size).setUsage(T.DynamicDrawUsage));
+    }
+    geometry.setIndex(new T.Uint32BufferAttribute(new Uint32Array(capacityIdx), 1).setUsage(T.DynamicDrawUsage));
+  }
 
   function activeLiveMaterial() {
     return panel.state.mode === 'thermal' ? thermalMaterial : blueMaterial;
@@ -176,22 +191,18 @@ export function craquelureLive(panel, pair, blue) {
     const { load, peak } = panel.state;
     const shape = `${load}/${peak}`;
     const poseChanged = shape !== poseKey;
-    if (poseChanged || !coupon) {
+    if (poseChanged || !coarseCoupon) {
       history = panel.history();
-      const next = makeCrackedCoupon(currentProfile, null, history);
       coarseSurfaceState = {
         film: new Float64Array(currentProfile.coarseSurface.film),
         cut: new Float64Array(currentProfile.coarseSurface.cut),
         ...(currentProfile.coarseSurface.primer ? { primer: new Float64Array(currentProfile.coarseSurface.primer) } : {}),
       };
       const nextCoarse = makeCoupon(coarseSurfaceState, { lights: null }, history);
-      disposeGroup(coupon);
       disposeGroup(coarseCoupon);
-      coupon = next;
       coarseCoupon = nextCoarse;
       poseKey = shape;
     } else {
-      coupon.refresh(currentProfile);
       coarseSurfaceState.film.set(currentProfile.coarseSurface.film);
       coarseSurfaceState.cut.set(currentProfile.coarseSurface.cut);
       if (coarseSurfaceState.primer && currentProfile.coarseSurface.primer) {
@@ -202,46 +213,118 @@ export function craquelureLive(panel, pair, blue) {
 
     field.update(sheetField(coarseCoupon.top.geometry));
 
-    const parts = [coupon.top, ...coupon.sides, coupon.bottom].map(o => o.geometry);
-    if (!geometry.index) {
-      const count = parts.reduce((n, g) => n + g.attributes.position.count, 0);
-      for (const [name, size] of Object.entries({ position: 3, normal: 3, uv: 2, film: 3, crackThermal: 2 })) {
-        geometry.setAttribute(name, new T.BufferAttribute(new Float32Array(size * count), size).setUsage(T.DynamicDrawUsage));
-      }
-      const index = [];
-      let offset = 0;
-      for (const g of parts) {
-        for (const id of g.index.array) index.push(id + offset);
-        offset += g.attributes.position.count;
-      }
-      geometry.setIndex(index);
-      geometry.addGroup(0, index.length, 0);
+    const nextData = buildCrackedCouponData(currentProfile, history);
+    couponData?.dispose();
+    couponData = nextData;
+    pickTargets = [
+      new T.Mesh(couponData.enamelGeom, pickMat),
+      new T.Mesh(couponData.subGeom, pickMat),
+    ];
+    occluders = [
+      new T.Mesh(couponData.sideGeoms[0], pickMat),
+      new T.Mesh(couponData.sideGeoms[1], pickMat),
+      new T.Mesh(couponData.backGeom, pickMat),
+    ];
+
+    // Part metadata aligns 1:1 with crackedReferenceSource's SurfaceTeacher material assignment.
+    const parts = [
+      { g: couponData.enamelGeom, kind: 'enamel' },
+      { g: couponData.wallGeom, kind: 'wall' },
+      { g: couponData.subGeom, kind: 'substrate' },
+      { g: couponData.sideGeoms[0], kind: 'fixed', layer: 0 },
+      { g: couponData.sideGeoms[1], kind: 'fixed', layer: 1 },
+      { g: couponData.backGeom, kind: 'fixed', layer: 0 },
+    ];
+
+    let totalVerts = 0;
+    let totalIdx = 0;
+    for (const p of parts) {
+      totalVerts += p.g.attributes.position.count;
+      totalIdx += p.g.index.count;
     }
+    ensureCapacity(totalVerts, totalIdx);
 
     const attrs = geometry.attributes;
-    let offset = 0;
-    parts.forEach((g, k) => {
-      const { uv, coatBalance, steelBalance, crackThermal } = g.attributes;
-      for (const name of ['position', 'normal', 'uv']) {
-        const attr = attrs[name];
-        attr.array.set(g.attributes[name].array, offset * attr.itemSize);
+    const idxArr = geometry.index.array;
+    const filmArr = attrs.film.array;
+    const thermalArr = attrs.crackThermal.array;
+    let vOff = 0;
+    let iOff = 0;
+
+    for (const { g, kind, layer } of parts) {
+      const count = g.attributes.position.count;
+      attrs.position.array.set(g.attributes.position.array, vOff * 3);
+      attrs.normal.array.set(g.attributes.normal.array, vOff * 3);
+      attrs.uv.array.set(g.attributes.uv.array, vOff * 2);
+
+      const srcIdx = g.index.array;
+      for (let m = 0; m < srcIdx.length; m++) {
+        idxArr[iOff + m] = srcIdx[m] + vOff;
       }
-      for (let i = 0; i < uv.count; i++) {
-        const j = i + offset;
-        if (k === 0) {
-          attrs.film.setXYZ(j, coatBalance.getX(i) / recipe.pigmentLength, steelBalance.getX(i), -1);
-          attrs.crackThermal.setXY(j, crackThermal.getX(i), crackThermal.getY(i));
-        } else {
-          attrs.film.setXYZ(j, 0, 0, k === 4 ? 0 : k - 1);
-          attrs.crackThermal.setXY(j, 0.25, 0);
+
+      if (kind === 'enamel') {
+        const coat = g.attributes.coatBalance.array;
+        const steel = g.attributes.steelBalance.array;
+        const th = g.attributes.crackThermal.array;
+        for (let i = 0; i < count; i++) {
+          const j = vOff + i;
+          filmArr[j * 3] = coat[i] / recipe.pigmentLength;
+          filmArr[j * 3 + 1] = steel[i];
+          filmArr[j * 3 + 2] = -1;
+          thermalArr[j * 2] = th[i * 2];
+          thermalArr[j * 2 + 1] = th[i * 2 + 1];
+        }
+      } else if (kind === 'wall') {
+        const th = g.attributes.crackThermal.array;
+        for (let i = 0; i < count; i++) {
+          const j = vOff + i;
+          filmArr[j * 3] = 0;
+          filmArr[j * 3 + 1] = 0;
+          filmArr[j * 3 + 2] = 2; // Opaque vitreous enamel cleavage wall
+          thermalArr[j * 2] = th[i * 2];
+          thermalArr[j * 2 + 1] = th[i * 2 + 1];
+        }
+      } else if (kind === 'substrate') {
+        const steel = g.attributes.steelBalance.array;
+        const th = g.attributes.crackThermal.array;
+        for (let i = 0; i < count; i++) {
+          const j = vOff + i;
+          filmArr[j * 3] = 0;
+          filmArr[j * 3 + 1] = steel[i];
+          filmArr[j * 3 + 2] = -1; // Primer when >0, Steel when <=0
+          thermalArr[j * 2] = th[i * 2];
+          thermalArr[j * 2 + 1] = th[i * 2 + 1];
+        }
+      } else {
+        for (let i = 0; i < count; i++) {
+          const j = vOff + i;
+          filmArr[j * 3] = 0;
+          filmArr[j * 3 + 1] = 0;
+          filmArr[j * 3 + 2] = layer;
+          thermalArr[j * 2] = 0.25;
+          thermalArr[j * 2 + 1] = 0;
         }
       }
-      offset += uv.count;
-    });
 
+      vOff += count;
+      iOff += srcIdx.length;
+    }
+
+    geometry.setDrawRange(0, totalIdx);
+    geometry.clearGroups();
+    geometry.addGroup(0, totalIdx, 0);
+    geometry.index.needsUpdate = true;
     for (const attr of Object.values(attrs)) attr.needsUpdate = true;
-    geometry.computeBoundingBox();
-    geometry.computeBoundingSphere();
+    // Compute exact bounding sphere/box over only the active vertices [0, totalVerts).
+    const box = new T.Box3();
+    const pArr = attrs.position.array;
+    const tmp = new T.Vector3();
+    for (let i = 0; i < totalVerts; i++) {
+      tmp.set(pArr[i * 3], pArr[i * 3 + 1], pArr[i * 3 + 2]);
+      box.expandByPoint(tmp);
+    }
+    geometry.boundingBox = box;
+    geometry.boundingSphere = box.getBoundingSphere(new T.Sphere());
     revision++;
     syncComparison();
   }
@@ -255,8 +338,8 @@ export function craquelureLive(panel, pair, blue) {
     get comparing() { return comparing; },
     get root() { return root; },
     get revision() { return revision; },
-    get top() { return coupon?.top ?? null; },
-    get occluders() { return coupon ? [...coupon.sides, coupon.bottom] : []; },
+    get pickTargets() { return pickTargets; },
+    get occluders() { return occluders; },
     mountComparisonDisplay(frame) {
       root = frame.root;
       mountedFrame = frame;
@@ -271,9 +354,9 @@ export function craquelureLive(panel, pair, blue) {
       };
     },
     source: {
-      schema: 'kaminos.cracked-enamel-reference.v1',
+      schema: 'kaminos.cracked-enamel-reference.v2',
       materials: finishes,
-      config: { thermalCraquelure: true },
+      config: { thermalCraquelure: true, crackConformingShards: true },
       get triangles() {
         if (!currentProfile) return [];
         return crackedReferenceSource(currentProfile, finishes, history).triangles;
@@ -282,9 +365,12 @@ export function craquelureLive(panel, pair, blue) {
     dispose() {
       comparisonStop?.();
       comparisonStop = null;
-      disposeGroup(coupon);
+      couponData?.dispose();
+      couponData = null;
       disposeGroup(coarseCoupon);
+      coarseCoupon = null;
       geometry.dispose();
+      pickMat.dispose();
       blueMaterial.dispose();
       thermalMaterial.dispose();
       for (const tex of textures) tex.dispose();
