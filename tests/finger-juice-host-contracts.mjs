@@ -3,6 +3,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fingerJuiceHostRouteFromParams, fingerJuiceHostState, loadFingerJuiceHostPacket } from '../src/page/finger-fluid-bench.mjs';
 import * as shared from '../src/page/shared.mjs';
+import { standInGlobals } from './fixtures/stand-in-globals.mjs';
 
 const root = new URL('..', import.meta.url).pathname;
 const hostCorePath = join(root, 'src/finger-juice-host-core.js');
@@ -169,14 +170,14 @@ assert.deepEqual(defaultsOnlyState.sourceCustody, {}, 'source custody evidence m
 
 // Loading a packet, run in node. The server, the readouts and the canvas are stand-ins.
 {
-  const before = { window: globalThis.window, document: globalThis.document, fetch: globalThis.fetch };
   const elements = new Map();
   const dots = [];
   const gradient = { addColorStop() {} };
   const canvas2d = new Proxy({ arc: (...circle) => dots.push(circle), createRadialGradient: () => gradient }, { get: (drawing, name) => drawing[name] ?? (() => {}), set: () => true });
   const element = () => ({ textContent: '', classList: { toggle() {} }, appendChild() {}, getBoundingClientRect: () => ({ width: 320, height: 180 }), getContext: () => canvas2d });
   const text = id => elements.get(id)?.textContent;
-  Object.assign(globalThis, {
+  const restore = standInGlobals({
+    fetch: globalThis.fetch,
     window: { devicePixelRatio: 1 },
     document: { createElement: element, getElementById(id) { if (!elements.has(id)) elements.set(id, element()); return elements.get(id); } },
   });
@@ -199,6 +200,6 @@ assert.deepEqual(defaultsOnlyState.sourceCustody, {}, 'source custody evidence m
     assert.match(fingerJuiceHostState.error, /404/, 'and why');
     assert.equal(shared.kaminosHostSurfaceState, published, 'a failed load publishes no host surface');
   } finally {
-    Object.assign(globalThis, before);
+    restore();
   }
 }

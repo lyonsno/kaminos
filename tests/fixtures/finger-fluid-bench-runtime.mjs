@@ -1,6 +1,7 @@
 // Runs the finger-fluid bench in node. The window, the document and the solver are stand-ins; how the route is read,
 // what the solver is given, the frame loop and the reported state are the bench module's own.
 import { loadFingerFluidBenchFeature } from '../../src/finger-fluid-feature.mjs';
+import { standInGlobals } from './stand-in-globals.mjs';
 
 let started = 0;
 
@@ -8,7 +9,7 @@ let started = 0;
  * The stand-in solver keeps its options, steps and renders, and reports its options back as its effective state,
  * with `solverState` on top; `solver` adds or replaces methods on it. `draw()` runs the next requested frame.
  * Every call starts from a fresh bench module. `restore()` puts back the globals the stand-ins replaced; call it when
- * the file goes on to check something else. */
+ * the file goes on to check something else. A start that fails puts them back itself. */
 export async function startBench(query = '', { solverState = {}, solver: solverMethods = {}, frames = 1 } = {}) {
   const elements = new Map();
   const element = id => {
@@ -25,25 +26,21 @@ export async function startBench(query = '', { solverState = {}, solver: solverM
     };
   };
   const requested = [];
-  const replaced = ['window', 'document', 'requestAnimationFrame', 'cancelAnimationFrame']
-    .map(name => [name, Object.getOwnPropertyDescriptor(globalThis, name)]);
-  const restore = () => {
-    for (const [name, before] of replaced) {
-      if (before) Object.defineProperty(globalThis, name, before);
-      else delete globalThis[name];
-    }
-  };
-  const page = globalThis.window = {
+  const page = {
     location: new URL(`http://kaminos.test/?kaminos_finger_fluid_bench=1&${query}`),
     devicePixelRatio: 1,
     history: { replaceState(state, title, url) { page.location = new URL(url, page.location); } },
   };
-  const pageDocument = globalThis.document = {
+  const pageDocument = {
     getElementById(id) { if (!elements.has(id)) elements.set(id, element(id)); return elements.get(id); },
     createElement: element,
   };
-  globalThis.requestAnimationFrame = callback => requested.push(callback);
-  globalThis.cancelAnimationFrame = () => { requested.length = 0; };
+  const restore = standInGlobals({
+    window: page,
+    document: pageDocument,
+    requestAnimationFrame: callback => requested.push(callback),
+    cancelAnimationFrame: () => { requested.length = 0; },
+  });
 
   const solver = {
     available: true, options: null, steps: [], renders: [],
@@ -55,14 +52,19 @@ export async function startBench(query = '', { solverState = {}, solver: solverM
     },
     ...solverMethods,
   };
-  const bench = await import(`../../src/page/finger-fluid-bench.mjs?started=${started += 1}`);
-  const feature = await loadFingerFluidBenchFeature(new URLSearchParams('kaminos_finger_fluid_bench=1'));
-  bench.receiveFingerFluidBenchFeature({
-    ...feature,
-    createWebGPUFingerFluidSolver: async options => { solver.options = options; return solver; },
-  });
-  await bench.startFingerFluidBench();
-  const draw = () => requested.shift()?.(performance.now());
-  for (let frame = 0; frame < frames; frame += 1) draw();
-  return { bench, solver, draw, element: id => pageDocument.getElementById(id), restore };
+  try {
+    const bench = await import(`../../src/page/finger-fluid-bench.mjs?started=${started += 1}`);
+    const feature = await loadFingerFluidBenchFeature(new URLSearchParams('kaminos_finger_fluid_bench=1'));
+    bench.receiveFingerFluidBenchFeature({
+      ...feature,
+      createWebGPUFingerFluidSolver: async options => { solver.options = options; return solver; },
+    });
+    await bench.startFingerFluidBench();
+    const draw = () => requested.shift()?.(performance.now());
+    for (let frame = 0; frame < frames; frame += 1) draw();
+    return { bench, solver, draw, element: id => pageDocument.getElementById(id), restore };
+  } catch (error) {
+    restore();
+    throw error;
+  }
 }
