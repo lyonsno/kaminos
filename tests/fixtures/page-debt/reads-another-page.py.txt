@@ -1,0 +1,6 @@
+# Sample for tests/page-debt-contracts.mjs: a Python test that searches another directory's page, docs/flame-atlas/index.html. It reads nothing from the repository's page.
+import re
+from pathlib import Path
+ROOT = Path(__file__).resolve().parent.parent
+atlas = (ROOT / 'docs' / 'flame-atlas' / 'index.html').read_text()
+assert re.search(r'<title>Flame atlas</title>', atlas)

@@ -1,0 +1,5 @@
+# Sample for tests/page-debt-contracts.mjs: a Python test that reaches the page from its own directory by steps up alone.
+import re
+from pathlib import Path
+page = (Path(__file__).parent / '..' / 'index.html').read_text()
+assert re.search(r'id="volume-cockpit"', page)

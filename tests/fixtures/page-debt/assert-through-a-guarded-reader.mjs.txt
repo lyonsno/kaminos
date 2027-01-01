@@ -1,0 +1,10 @@
+// Sample for tests/page-debt-contracts.mjs: reads the page through a reader of its own that checks the name before it reads, and asserts on its wording.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+function load(relative) {
+  if (relative.startsWith('/')) {
+    throw new Error(`${relative} is not a path in the checkout`);
+  }
+  return readFileSync(new URL(`../${relative}`, import.meta.url), 'utf8');
+}
+assert.match(load('index.html'), /id="volume-cockpit"/);

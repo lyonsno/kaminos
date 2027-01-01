@@ -422,6 +422,15 @@ test('the command line needs the checkout named and prints the three lines, or t
 });
 
 // A program piped to node has "-" where a script's path would be.
+test('a reader is read to its end, and a Python test is counted for the repository\'s page, not for another directory\'s', async () => {
+  // This one checks the name it is given in a block of its own before it reads.
+  assert.equal(classifyPageTextTest(await sample('assert-through-a-guarded-reader.mjs')), 'assert-on-text');
+  const another = await sample('reads-another-page.py');
+  assert.ok(another.includes("/ 'index.html').read_text()"));
+  assert.equal(classifyPageTextTest(another), null);
+  assert.equal(classifyPageTextTest(await sample('assert-from-the-root.py')), 'assert-on-text');
+});
+
 test('importing the tool into a process that was not started from a script file neither throws nor runs its command line', () => {
   const program = `import(${JSON.stringify(pathToFileURL(tool).href)}).then(tool => console.log(typeof tool.pageDebtReport));`;
   const piped = spawnSync(process.execPath, ['-', 'not-a-script'], { input: program, encoding: 'utf8', env: gitEnv });
@@ -433,8 +442,9 @@ test('importing the tool into a process that was not started from a script file 
 // This checkout's own counts. Every line goes to this test's log; the lines
 // the report marks are printed as warnings: a count this branch raises, a
 // comparison that could not be made, a module or page that was not found.
-// There is no assertion on any of it, and a measurement that breaks is a
-// warning too, so nothing here can fail the test.
+// No count fails this test, and neither does a measurement that breaks: that
+// is a warning too. What does fail it is the census counting the helper, the
+// helper's test or this file, none of which pins the page's wording.
 test('this checkout: the three counts go to the log, and what needs attention is a warning', () => {
   let report;
   try { report = pageDebtReport({ repoRoot: root }); }

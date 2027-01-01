@@ -73,20 +73,23 @@ const READ_CALL = 'readFile(?:Sync)?';
 const NAME = '[\\w$]+';
 const BOUND = `(?:const|let|var)\\s+(${NAME})\\s*=\\s*`;
 const escaped = name => name.replace(/\$/g, '\\$');
-const PYTHON_READ = new RegExp(`(?:joinpath\\(\\s*|/\\s*)${BARE}\\s*\\)*\\.(?:read_text|read_bytes|open)\\(|\\bopen\\(\\s*(?:[\\w.]+\\(\\s*)*(?:${ROOT_NAME}\\s*,\\s*)?${BARE}`, 'i');
+// A quoted name joined in front of the page is another directory's, unless it is a step up.
+const PYTHON_READ = new RegExp(`(?:joinpath\\(\\s*|(?<!(?<!\\.\\.)['"]\\s*)/\\s*)${BARE}\\s*\\)*\\.(?:read_text|read_bytes|open)\\(|\\bopen\\(\\s*(?:[\\w.]+\\(\\s*)*(?:${ROOT_NAME}\\s*,\\s*)?${BARE}`, 'i');
 
 // The names of the readers a test defines: a function, or an arrow function
-// bound to a name, whose body has a read call.
+// bound to a name, whose body has a read call. A body that runs over several
+// lines ends at the brace as far in as the line that opens it.
 function definedReaders(text) {
   const names = [];
-  const definition = new RegExp(`(?:function\\s+(${NAME})\\s*\\(|${BOUND}(?:async\\s+)?(?:\\([^)\\n]*\\)|${NAME})\\s*=>)[^\\n]*(?:\\{[ \\t]*\\n[\\s\\S]*?\\n[ \\t]*\\})?`, 'g');
-  for (const found of text.matchAll(definition)) if (new RegExp(`${READ_CALL}\\(`).test(found[0])) names.push(found[1] || found[2]);
+  const definition = new RegExp(`(?<=^([ \\t]*)(?:[^ \\t\\n][^\\n]*)?)(?:function\\s+(${NAME})\\s*\\(|${BOUND}(?:async\\s+)?(?:\\([^)\\n]*\\)|${NAME})\\s*=>)(?:[^\\n]*\\{[ \\t]*\\n[\\s\\S]*?\\n\\1\\}|[^\\n]*)`, 'gm');
+  for (const found of text.matchAll(definition)) if (new RegExp(`${READ_CALL}\\(`).test(found[0])) names.push(found[2] || found[3]);
   return names;
 }
 
 // The names that hold the page's path: bound to the root page, or to an
 // expression that mentions a name that is (a script run in another process is
-// handed the path that way).
+// handed the path that way). One test too many can follow from it: a file whose
+// name is built from the page's path and which is then read counts as the page.
 function pagePathNames(text) {
   const names = new Set([...text.matchAll(new RegExp(`${BOUND}${THROUGH}${ROOT_PAGE}`, 'gi'))].map(found => found[1]));
   for (let grew = names.size > 0; grew;) {
