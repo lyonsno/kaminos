@@ -18,7 +18,9 @@
 // Created once: a page constant, or a variable the page assigns exactly once during startup. index.html keeps
 // the declaration and the assignment, and one line right after the object exists hands it over with
 // publishStage({name}). Handing a name over a second time with a different value throws, because every module
-// already using the first object would keep it.
+// already using the first object would keep it. Each hand-over line in the page first tests that publishStage
+// is a function: many tests run a slice of the page in a context of their own, where it is not defined, and
+// the slice has to keep running there.
 //
 // Replaced while the page runs: the binding lives here and nowhere else. The page imports the name and
 // assigns it only by calling its setter. The setter of `name` is `set` followed by the name with its first
