@@ -135,7 +135,9 @@ export function craquelureLive(panel, pair, blue) {
   function ensureCapacity(reqVerts, reqIdx) {
     if (reqVerts <= capacityVerts && reqIdx <= capacityIdx) return;
     capacityVerts = Math.max(240000, Math.ceil(reqVerts * 1.4));
-    capacityIdx = Math.max(360000, Math.ceil(reqIdx * 1.4));
+    // Keep index capacity an exact multiple of 3 (and 12) so three-mesh-bvh indirect
+    // navigation indexing always receives an integer triangle count and 4-byte aligned buffer.
+    capacityIdx = Math.ceil(Math.max(480000, reqIdx * 1.4) / 12) * 12;
     for (const [name, size] of Object.entries({ position: 3, normal: 3, uv: 2, film: 3, crackThermal: 2 })) {
       geometry.setAttribute(name, new T.BufferAttribute(new Float32Array(size * capacityVerts), size).setUsage(T.DynamicDrawUsage));
     }

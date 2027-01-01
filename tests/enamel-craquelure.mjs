@@ -440,3 +440,48 @@ test('refire normalizes mid-run Score strokes to step 0 and panel preview valida
   assert.throws(() => p.validatePatch({ load: 2.5 }), /Invalid peel load/);
   assert.deepEqual(p.snapshot(), before, 'failed validatePatch must not mutate panel state');
 });
+
+test('dynamic crack-conforming geometry stays aligned for three-mesh-bvh indirect navigation indexing', async () => {
+  const { BufferGeometry, BufferAttribute } = await import('../lib/three.core.js');
+  const { MeshBVH } = await import('../node_modules/three-mesh-bvh/build/index.module.js');
+  const { createThermalCrazeSolver } = await import(solverUrl);
+  const { crackReliefProfile, buildCrackedCouponData } = await import(couponUrl);
+  const sheet = makeSheet(34, 'long');
+  await withKaminosGpu(async ({ device }) => {
+    const solver = await createThermalCrazeSolver({ device, surface: sheet, options: {} });
+    try {
+      await solver.advance(24);
+      const snap = await solver.snapshot();
+      const prof = crackReliefProfile(sheet, snap);
+      const data = buildCrackedCouponData(prof);
+      try {
+        const parts = [data.enamelGeom, data.wallGeom, data.subGeom, data.sideGeoms[0], data.sideGeoms[1], data.backGeom];
+        const totalVerts = parts.reduce((n, g) => n + g.attributes.position.count, 0);
+        const totalIdx = parts.reduce((n, g) => n + g.index.count, 0);
+        assert.equal(totalIdx % 3, 0, 'combined shard index count must be a multiple of 3');
+        const capV = Math.max(240000, Math.ceil(totalVerts * 1.4));
+        const capI = Math.ceil(Math.max(480000, totalIdx * 1.4) / 12) * 12;
+        assert.equal(capI % 3, 0);
+        const pos = new Float32Array(capV * 3);
+        const idx = new Uint32Array(capI);
+        let vOff = 0, iOff = 0;
+        for (const g of parts) {
+          pos.set(g.attributes.position.array, vOff * 3);
+          for (let m = 0; m < g.index.array.length; m++) idx[iOff + m] = g.index.array[m] + vOff;
+          vOff += g.attributes.position.count;
+          iOff += g.index.array.length;
+        }
+        const geo = new BufferGeometry();
+        geo.setAttribute('position', new BufferAttribute(pos, 3));
+        geo.setIndex(new BufferAttribute(idx, 1));
+        geo.addGroup(0, totalIdx, 0);
+        const bvh = new MeshBVH(geo, { indirect: true });
+        assert.ok(bvh.indirect, 'indirect navigation BVH must build without Uint32Array alignment error');
+      } finally {
+        data.dispose();
+      }
+    } finally {
+      solver.dispose();
+    }
+  });
+});
