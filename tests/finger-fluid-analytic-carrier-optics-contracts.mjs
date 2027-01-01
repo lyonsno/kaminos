@@ -13,6 +13,7 @@ import {
   fingerFluidBenchConfigFromRoute,
   receiveFingerFluidBenchFeature,
 } from '../src/page/finger-fluid-bench.mjs';
+import { startBench } from './fixtures/finger-fluid-bench-runtime.mjs';
 
 function assertVectorClose(actual, expected, message) {
   assert.equal(actual.length, expected.length, message);
@@ -411,10 +412,6 @@ const rendererSource = await readFile(
   new URL('../src/finger-fluid-webgpu-core.js', import.meta.url),
   'utf8',
 );
-const browserSource = await readFile(
-  new URL('../index.html', import.meta.url),
-  'utf8',
-);
 const benchModuleSource = await readFile(
   new URL('../src/page/finger-fluid-bench.mjs', import.meta.url),
   'utf8',
@@ -516,9 +513,9 @@ assert.deepEqual(
   [120, 120, 240],
   'the browser must route an explicit deterministic dynamic-start pause separately from the final witness target',
 );
-assert.match(
-  browserSource,
-  /autoPauseStep[\s\S]*setFingerFluidBenchSimulationPaused\(true\)/,
+assert.equal(
+  (await startBench('finger_fluid_witness_target_step=4&finger_fluid_witness_start_step=2', { frames: 6 })).solver.steps.length,
+  2,
   'the browser must route an explicit deterministic dynamic-start pause separately from the final witness target',
 );
 

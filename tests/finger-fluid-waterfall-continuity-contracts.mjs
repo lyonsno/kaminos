@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { loadFingerFluidBenchFeature } from '../src/finger-fluid-feature.mjs';
 import { fingerFluidBenchConfigFromRoute, receiveFingerFluidBenchFeature } from '../src/page/finger-fluid-bench.mjs';
+import { startBench } from './fixtures/finger-fluid-bench-runtime.mjs';
 
 const root = new URL('..', import.meta.url).pathname;
 const corePath = join(root, 'src/finger-fluid-webgpu-core.js');
@@ -420,25 +421,22 @@ assert.match(indexSource, /kaminosFingerFluidBenchSetSimulationPausedForWitness/
 assert.match(witnessSource, /finger_fluid_witness_target_step/);
 assert.match(witnessSource, /capturedTargetStep/);
 assert.equal(benchRouteConfig('finger_fluid_particle_count=98304').requestedParticleCount, 98_304);
-assert.match(indexSource, /requestedParticleCount/);
-assert.match(indexSource, /effectiveParticleCount/);
-assert.match(
-  indexSource,
-  /particleCount:\s*fingerFluidBenchConfig\.effectiveParticleCount/,
-  'the route-selected population reaches the actual GPU solver allocation',
-);
-assert.match(
-  indexSource,
-  /fingerFluidBenchSolver\.step\(KAMINOS_FINGER_FLUID_FIXED_STEP_SECONDS\)/,
-  'bench simulation horizons advance at a deterministic physical timestep',
-);
-for (const benchSource of [indexSource, benchModuleSource]) {
-  assert.doesNotMatch(
-    benchSource,
-    /fingerFluidBenchSolver\.step\(Math\.min\([\s\S]*?drawFingerFluidBenchFrame\.lastNow/,
-    'browser scheduling jitter cannot change physical time per witness step',
-  );
+{
+  // A solver that allocated fewer particles than the route asked for.
+  const { bench, solver, draw } = await startBench('finger_fluid_particle_count=98304', { solverState: { particleCount: 65_536 } });
+  assert.equal(solver.options.particleCount, 98_304, 'the route-selected population reaches the actual GPU solver allocation');
+  assert.equal(bench.fingerFluidBenchState.runtime.requestedParticleCount, 98_304);
+  assert.equal(bench.fingerFluidBenchState.runtime.effectiveParticleCount, 65_536);
+  await new Promise(resolve => setTimeout(resolve, 40));
+  draw();
+  assert.deepEqual(solver.steps, [core.KAMINOS_FINGER_FLUID_FIXED_STEP_SECONDS, core.KAMINOS_FINGER_FLUID_FIXED_STEP_SECONDS],
+    'bench simulation horizons advance at a deterministic physical timestep');
 }
+assert.doesNotMatch(
+  benchModuleSource,
+  /fingerFluidBenchSolver\.step\(Math\.min\([\s\S]*?drawFingerFluidBenchFrame\.lastNow/,
+  'browser scheduling jitter cannot change physical time per witness step',
+);
 assert.equal(benchRouteConfig('').timeIntegrationContract, core.KAMINOS_FINGER_FLUID_BENCH_TIME_INTEGRATION_CONTRACT);
 assert.equal(benchRouteConfig('').fixedTimeStepSeconds, core.KAMINOS_FINGER_FLUID_FIXED_STEP_SECONDS);
 assert.match(witnessSource, /requestedParticleCount/);

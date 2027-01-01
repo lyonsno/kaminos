@@ -15,11 +15,11 @@ import {
 } from '../src/finger-fluid-webgpu-core.js';
 import { loadFingerFluidBenchFeature } from '../src/finger-fluid-feature.mjs';
 import { fingerFluidBenchConfigFromRoute, receiveFingerFluidBenchFeature } from '../src/page/finger-fluid-bench.mjs';
+import { startBench } from './fixtures/finger-fluid-bench-runtime.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, '..');
 const coreSource = fs.readFileSync(path.join(root, 'src/finger-fluid-webgpu-core.js'), 'utf8');
-const indexSource = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
 const witnessSource = fs.readFileSync(path.join(root, 'tools/finger-fluid-bench-witness.mjs'), 'utf8');
 // The bench module takes the solver runtime the way the page hands it over, so its reading of the route runs here.
 receiveFingerFluidBenchFeature(await loadFingerFluidBenchFeature(new URLSearchParams('kaminos_finger_fluid_bench=1')));
@@ -223,8 +223,12 @@ assert.doesNotMatch(
   'adaptive classification cannot silently rewrite the requested unsupported-sheet support strength',
 );
 assert.equal(benchRouteConfig('finger_fluid_adaptive_density=1').requestedAdaptiveDensity, true, 'the operator route requests adaptive density explicitly');
-assert.match(indexSource, /requestedAdaptiveDensity/, 'route identity preserves the requested adaptive-density state');
-assert.match(indexSource, /effectiveAdaptiveDensity/, 'runtime identity preserves the effective adaptive-density state');
+{
+  // A solver that turned adaptive density down: the state keeps the request and reports what ran.
+  const { bench } = await startBench('finger_fluid_adaptive_density=1', { solverState: { adaptiveDensity: false } });
+  assert.equal(bench.fingerFluidBenchState.runtime.requestedAdaptiveDensity, true, 'route identity preserves the requested adaptive-density state');
+  assert.equal(bench.fingerFluidBenchState.runtime.effectiveAdaptiveDensity, false, 'runtime identity preserves the effective adaptive-density state');
+}
 assert.match(witnessSource, /requestedAdaptiveDensity/, 'the witness independently resolves the requested adaptive-density route');
 assert.match(witnessSource, /adaptive base-population disagreement rejected/, 'the witness rejects stale requested/base population identity');
 assert.match(witnessSource, /adaptive simulation-capacity disagreement rejected/, 'the witness rejects stale allocated-capacity identity');

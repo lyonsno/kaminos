@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { startBench } from './fixtures/finger-fluid-bench-runtime.mjs';
 
 const fluid = await import('../src/finger-fluid-webgpu-core.js');
 const {
@@ -142,9 +143,9 @@ assert.match(
   /kaminosFingerFluidBenchSetCameraForWitness[\s\S]*KAMINOS_FINGER_FLUID_LIVE_INLET_WITNESS_CAMERA/,
   'the live-inlet witness must publish the canonical source-focused camera before collecting pixels',
 );
-assert.match(
-  benchSource,
-  /effectiveTruthScene === 'live_hand_inlets'[\s\S]{0,240}KAMINOS_FINGER_FLUID_LIVE_INLET_WITNESS_CAMERA/,
+assert.deepEqual(
+  (await startBench('finger_fluid_truth_scene=live_hand_inlets', { frames: 0 })).bench.fingerFluidBenchCamera,
+  { ...KAMINOS_FINGER_FLUID_LIVE_INLET_WITNESS_CAMERA, target: [...KAMINOS_FINGER_FLUID_LIVE_INLET_WITNESS_CAMERA.target] },
   'the operator bench and automated witness must share the same live-inlet framing contract',
 );
 assert.match(
