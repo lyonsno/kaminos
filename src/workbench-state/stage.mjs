@@ -1,16 +1,29 @@
-// The page's shared state, importable from outside the page.
+// The page's shared state: state that the code of two or more feature families uses, made importable from
+// outside the page. A name has one home. It lives here or in index.html, never as a copy in both, with one
+// exception: state that is created once.
 //
-// index.html creates every object named here. Right after one exists, the page hands it over with
-// publishStage({name}). From then on a module that imports the name reads the same object the page reads,
-// because an imported binding is live: it shows the value this module holds now, not the value at import.
-// Until the hand-over a name holds its starting value, so code that runs while a module is being imported
-// must not use one. Code that is called later may.
+// Who may import this module: index.html, modules under src/page/, and capability files under
+// src/workbench-host/. Nothing else. An experiment reaches the scene only through `host`.
 //
-// Only state that is created once lives here: a page constant, or a variable the page assigns exactly once
-// during startup. That is what lets a single hand-over be enough. Handing a name over a second time with a
-// different value throws, because every module already working with the first object would keep it. State
-// the page replaces while it runs (the renderer, after the GPU device is lost and recovered, is one) needs an
-// exported setter that the page calls at each assignment, not a hand-over.
+// This module imports nothing and builds none of the state, so importing it drags nothing into a node test.
+// It holds what the page gives it.
+//
+// Every name is an exported live binding: an importer reads the value this module holds at the moment of use,
+// not the value at import. Read a name where it is used, and do not copy it into a variable that outlives the
+// call. Until the page has supplied a value a name holds its starting value (undefined, or what the page
+// started it at), so code that runs while a module is being imported must not use one.
+//
+// There are two kinds of name.
+//
+// Created once: a page constant, or a variable the page assigns exactly once during startup. index.html keeps
+// the declaration and the assignment, and one line right after the object exists hands it over with
+// publishStage({name}). Handing a name over a second time with a different value throws, because every module
+// already using the first object would keep it.
+//
+// Replaced while the page runs: the binding lives here and nowhere else. The page imports the name and
+// assigns it only by calling its setter. The setter of `name` is `set` followed by the name with its first
+// letter capitalised (volumePrototype, setVolumePrototype), and every exported function whose name starts
+// with `set` is such a setter, so a tool can report who writes a name by looking for calls to it.
 //
 // The worker route (?scene_worker=1) never starts the page module, so nothing on that route loads this file.
 
@@ -31,6 +44,14 @@ export let groundPlane = null, sceneLightingPreparation = null, selectionFeedbac
   sceneNavigation = null, scenePlacementTools = null, sceneCameras = null, assemblyEditing = null,
   polyEdit = null, deviceRecovery = null, flameInspector = null, sceneBurning = null;
 
+// Replaced while the page runs. One home, here; the page writes through the setter.
+
+// The flame and smoke volume. The page builds it when a volume route starts, and clears and rebuilds it when a
+// lost GPU device is recovered.
+export let volumePrototype = null;
+export function setVolumePrototype(value) { volumePrototype = value; }
+
+// Created once: what publishStage accepts, and how it writes each binding.
 const assign = {
   proceduralMeshes(value) { proceduralMeshes = value; },
   groupProxies(value) { groupProxies = value; },
@@ -86,7 +107,7 @@ const assign = {
 };
 const handedOver = new Map();
 
-/** The names the stage holds, in the order the page hands them over. */
+/** The created-once names, in the order the page hands them over. */
 export const stageNames = Object.freeze(Object.keys(assign));
 
 /** Hands the stage one or more of its objects, as publishStage({name}). Nothing is handed over if any name

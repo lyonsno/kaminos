@@ -3345,7 +3345,7 @@ const {
   resolveFingerFluidParticleCount,
   resolveFingerFluidWaterfallOraclePreset,
 } = await loadFingerFluidBenchFeature(new URLSearchParams(window.location.search));
-import {publishStage} from './src/workbench-state/stage.mjs';
+import {publishStage,volumePrototype,setVolumePrototype} from './src/workbench-state/stage.mjs';
 
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import {createSceneGltfLoaderClass} from './src/scene-gltf-loader.mjs';
@@ -3727,7 +3727,6 @@ let vantageCaptureHeld = false;
 let reconstructionEvaluationHeld = null;
 const reconstructionControlLock=createReconstructionControlLock(document);
 publishStage({reconstructionControlLock});
-let volumePrototype = null;
 const authoredFireUnits=new Map();
 publishStage({authoredFireUnits});
 let fireUnitSceneDepthProvider=null;
@@ -11747,7 +11746,7 @@ async function initScene() {
       get transportPrototype(){return transportPrototype;},set transportPrototype(value){transportPrototype=value;},
       get authoredWaterFlameTransportActive(){return authoredWaterFlameTransportActive;},set authoredWaterFlameTransportActive(value){authoredWaterFlameTransportActive=value;},
       get authoredFlameHDRActive(){return authoredFlameHDRActive;},set authoredFlameHDRActive(value){authoredFlameHDRActive=value;},
-      get volumePrototype(){return volumePrototype;},set volumePrototype(value){volumePrototype=value;},
+      get volumePrototype(){return volumePrototype;},set volumePrototype(value){setVolumePrototype(value);},
       get collisionVoxelMesh(){return collisionVoxelMesh;},set collisionVoxelMesh(value){collisionVoxelMesh=value;},
       get collisionVoxelRevision(){return collisionVoxelRevision;},set collisionVoxelRevision(value){collisionVoxelRevision=value;},
       get volumeBridge(){return volumeBridge;},set volumeBridge(value){volumeBridge=value;},
@@ -18294,7 +18293,7 @@ window.kaminosFluidBootState = () => initKaminosVolumeRoute.boot?.state() ?? { s
 // consumer or duplicate inspector listeners behind.
 let sceneRadianceRouteTask=Promise.resolve(),sceneRadianceRouteKey=null,sceneRadianceEditStop=null,sceneRadianceDebugView=null;
 function createPageVolumePrototype(){
-  volumePrototype = createKaminosVolumePrototype({
+  setVolumePrototype(createKaminosVolumePrototype({
     THREE,
     viewport: document.getElementById('viewport'),
     camera,
@@ -18323,7 +18322,7 @@ function createPageVolumePrototype(){
       if (!isAuthoredKilnCollisionRoute()) {sceneColliderCollection.clear();return null;}
       return sceneColliderCollection.update(workingScene.objects, currentColliderLodOptions());
     },
-  });
+  }));
   syncVolumeSceneFrameHold();
   volumePrototype.setSharedAshAtmosphere(sceneAshAtmosphereSettings);
   if (isFireLightFieldRoute() || isAuthoredKilnCollisionRoute()) {
