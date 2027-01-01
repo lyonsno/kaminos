@@ -1,6 +1,8 @@
 // Functions and constants that the code of two or more feature families calls, and that belong to none of them.
-// The page and every module under src/page/ may import from here. This module imports from no family module;
-// shared state it reads comes from src/workbench-state/stage.mjs.
+// State stays out, except a name whose only writer is a function in this file: it may live beside that function.
+// The page and every module under src/page/ may import from here, and so may a capability file under
+// src/workbench-host/: tools/workbench-host-check.mjs sends it here for a name the page only imports.
+// This module imports from no family module; shared state it reads comes from src/workbench-state/stage.mjs.
 import { resolveFlameLightingRoute } from '../scene-authoring.mjs';
 import { KAMINOS_HOST_SURFACE_ROUTE, KAMINOS_HOST_SURFACE_STATE_SCHEMA } from '../host-surface-core.js';
 import { sceneObjectTransformState as sharedSceneObjectTransformState, applySceneObjectTransformState as sharedApplySceneObjectTransformState, applyMaterialStateToObject as sharedApplyMaterialStateToObject } from '../scene-object-state.mjs';
