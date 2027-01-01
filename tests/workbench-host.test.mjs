@@ -21,6 +21,7 @@ import * as atmosphere from '../src/workbench-host/atmosphere.host.mjs';
 import * as rendering from '../src/workbench-host/rendering.host.mjs';
 import * as flame from '../src/workbench-host/flame.host.mjs';
 import {installRelativeNumberDrag} from '../src/scene-control-history.mjs';
+import {pageModules} from './helpers/page-modules.mjs';
 import {BoxGeometry,Mesh,PerspectiveCamera,Vector3} from '../lib/three.core.js';
 import {resolveChain,binderReaches,ENTRY_STATEMENTS} from '../tools/workbench-host-check.mjs';
 import {setRenderer} from '../src/workbench-state/stage.mjs';
@@ -128,15 +129,17 @@ test('scene wraps the working scene, its materials and the viewport',async()=>{
   const {log,record}=calls();
   const camera=new PerspectiveCamera(50,1,.1,100),orbit={target:new Vector3(0,0,-5),update:record('controls')},ground={position:{x:1,y:.5,z:-2},visible:true},objects=[{id:'a'}],session={};
   const page={workbenchViewerReady:Promise.resolve(),workbenchSceneHost:{open:()=>session,rendering:()=>'context'},setActiveTab:record('tab'),
-    refreshWorkbenchAssetPresentation(){},isSceneItemVisible:id=>id==='a',workingScene:{objects},
+    refreshWorkbenchAssetPresentation(){},workingScene:{objects},
     window:{selectSceneObject:id=>'selected '+id,kaminosSetSceneObjectTransform:(id,pose)=>[id,pose],_kaminosDirty:record('dirty')},
     materialInspector:{create:options=>['create',options],edit:(id,patch)=>['edit',id,patch]},sceneMaterials:{read:()=>'materials'},
     scenePlacementTools:{edits:{subscribe:fn=>['subscribed',fn]}},groundPlane:ground,camera,controls:orbit,authoringWorkspace:{setMode:record('mode')}};
-  const group=one(scene,page);
+  const {load,stage}=pageModules({workingScene:{objects,groups:[]},waterFeature:{setup:null},activeSceneStandIns:new Map(),viewportDisplay:{hiddenIds:['b']}});
+  const group=one(load('src/workbench-host/scene.host.mjs'),page);
   assert.equal(await group.open(),session);assert.deepEqual(log,[['tab','assets']]);
   assert.equal(group.refreshPresentation,page.refreshWorkbenchAssetPresentation);
   assert.equal(group.rendering(),'context');assert.equal(group.isVisible('a'),true);assert.equal(group.isVisible('b'),false);
-  try{setRenderer('first');assert.equal(group.renderer(),'first');setRenderer('rebuilt');assert.equal(group.renderer(),'rebuilt','a renderer rebuilt after a lost device is the one in use');}finally{setRenderer(undefined);}
+  stage.setViewportDisplay({hiddenIds:['a']});assert.equal(group.isVisible('a'),false,'hidden in the viewport since');assert.ok(!scene.needs.includes('isSceneItemVisible'),'the answer comes from src/page/shared.mjs, not through the page');
+  stage.setRenderer('first');assert.equal(group.renderer(),'first');stage.setRenderer('rebuilt');assert.equal(group.renderer(),'rebuilt','a renderer rebuilt after a lost device is the one in use');
   assert.equal(group.objects(),objects);assert.equal(group.select('a'),'selected a');
   assert.deepEqual(group.materials.create({kind:'glaze'}),['create',{kind:'glaze'}]);assert.deepEqual(group.materials.edit('m',{name:'n'}),['edit','m',{name:'n'}]);
   assert.equal(group.materials.read(),'materials');const listener=()=>{};assert.deepEqual(group.materials.subscribe(listener),['subscribed',listener]);

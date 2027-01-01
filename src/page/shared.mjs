@@ -6,6 +6,8 @@
 import { resolveFlameLightingRoute } from '../scene-authoring.mjs';
 import { KAMINOS_HOST_SURFACE_ROUTE, KAMINOS_HOST_SURFACE_STATE_SCHEMA } from '../host-surface-core.js';
 import { sceneObjectTransformState as sharedSceneObjectTransformState, applySceneObjectTransformState as sharedApplySceneObjectTransformState, applyMaterialStateToObject as sharedApplyMaterialStateToObject } from '../scene-object-state.mjs';
+import { sceneItemVisible as itemVisible } from '../scene-visibility.mjs';
+import { workingScene, waterFeature, activeSceneStandIns, viewportDisplay, activeSceneComposition, coarseSceneGroups } from '../workbench-state/stage.mjs';
 
 // Fire light-field route params may ride the URL HASH as well as the query:
 // settings-preset routes are contract-validated and reject unexpected
@@ -180,6 +182,21 @@ export function numberTriplet(value, fallback) {
 export function splatSceneTransformState(record) {
   if (!record) return identitySceneTransform();
   return cloneTransformState(record.sceneTransform || sceneObjectTransformState(record.object));
+}
+
+export function sceneVisibilityContext(){return {objects:[...workingScene.objects,...Array.from(activeSceneStandIns.values(),entry=>entry.record)],groups:[...workingScene.groups,...coarseSceneGroups],fields:[...(activeSceneComposition?[{id:'flame-field'}]:[]),...(waterFeature.setup?[{id:'water-field'}]:[])]};}
+export function isSceneItemVisible(id){return itemVisible(id,viewportDisplay.hiddenIds,sceneVisibilityContext());}
+
+export function selectedSceneObjectEntry() {
+  return workingScene.objects.find(obj => obj.id === workingScene.activeObjectId) || null;
+}
+
+export function setSceneObjectSceneTransform(record, transform = {}) {
+  if (!record) return;
+  record.sceneTransform = cloneTransformState(transform);
+  if (record.object?.userData?.kaminosSceneObject) {
+    record.object.userData.kaminosSceneObject.sceneTransform = cloneTransformState(record.sceneTransform);
+  }
 }
 
 export function sceneObjectDisplayLabel(record) {

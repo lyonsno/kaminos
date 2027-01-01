@@ -9,6 +9,7 @@ import assert from 'node:assert/strict';
 import {PerspectiveCamera,OrthographicCamera,EventDispatcher} from '../lib/three.core.js';
 import {installScenePlacementTools} from '../src/scene-placement-tools.mjs';
 import * as placementTools from '../src/scene-placement-tools.mjs';
+import {pageModules} from './helpers/page-modules.mjs';
 
 class Element extends EventTarget {
  constructor(){super();this.style={};this.dataset={};this.captures=new Set();this.clientWidth=800;this.clientHeight=600;}
@@ -364,12 +365,12 @@ function lightingFixture(){
  const prepare=()=>{entered.resolve();return gate.promise;};
  const lighting=createLightingPreparation({hold(){},compile:prepare,liveCompile:prepare});
  const page=readFileSync(new URL('../index.html',import.meta.url),'utf8');
- const scope={workingScene,sceneLightingPreparation:lighting,authoringBusy:false,
+ const {selectedSceneObjectEntry}=pageModules({workingScene}).load('src/page/shared.mjs');
+ const scope={workingScene,selectedSceneObjectEntry,sceneLightingPreparation:lighting,authoringBusy:false,
   sceneDocument:{state:()=>({})},sceneMembershipTargetId:membershipEditTargetId,window:{}};
  const part=(start,end)=>page.slice(page.indexOf(start),page.indexOf(end,page.indexOf(start)));
  const end=page.indexOf('viewHeld: () => vantageCaptureHeld');
- const busy=runInNewContext(part('function selectedSceneObjectEntry()', 'function selectedSceneGroupEntry()')+
-  '({'+page.slice(page.lastIndexOf('busy:',end),end)+'}).busy',scope);
+ const busy=runInNewContext('({'+page.slice(page.lastIndexOf('busy:',end),end)+'}).busy',scope);
  const f=fixture({admission:busy,selected:()=>workingScene.activeObjectId});
  const {edits}=f.tools;
  const membership=createSceneMembershipOperations({scene:workingScene,domains:{light:{retainRoot:true}},

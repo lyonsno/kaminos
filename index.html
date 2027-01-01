@@ -3316,7 +3316,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import {createSceneGltfLoaderClass} from './src/scene-gltf-loader.mjs';
 import {createInitialVolumeRuntimeRoute,volumeAperturePatternValue as sharedVolumeAperturePatternValue,readVolumeRuntimeControlValues,REACTION_FRONT_EXTRACTOR_CONTROL_FIELDS,normalizeReactionFrontLiveView,normalizeBoundarySidecarSource,normalizeBoundarySidecarView,normalizeBoundarySplatMode,normalizeVolumeRuntimeQuality,normalizeVolumeQualityReason,volumeRuntimeQualityFromPressure,applyVolumeRuntimeQualityLadder} from './src/volume-runtime-control-values.mjs';
 import {getMaterialStateForObject as sharedGetMaterialStateForObject} from './src/scene-object-state.mjs';
-import { fireLightFieldRouteParams, isFireLightFieldRoute, isAuthoredKilnCollisionRoute, escapeHtml, PROXY_LAYER, FIRE_PROXY_LAYER, createVolumePrimitiveFixture, makeSceneObjectId, shouldClearSceneForImport, sceneObjectTransformState, cloneTransformState, applySceneObjectTransformState, numberTriplet, splatSceneTransformState, sceneObjectDisplayLabel, sceneGroupDisplayLabel, setInfo, fingerFluidPyroCompositionRequested, grFetchApi, greenroomHumanizeName, kaminosApiReadRouteFromUrl, kaminosHostSurfaceState, publishKaminosHostSurfaceState, provenanceForSource, applyMaterialStateToObject } from './src/page/shared.mjs';
+import { fireLightFieldRouteParams, isFireLightFieldRoute, isAuthoredKilnCollisionRoute, escapeHtml, PROXY_LAYER, FIRE_PROXY_LAYER, createVolumePrimitiveFixture, makeSceneObjectId, shouldClearSceneForImport, sceneObjectTransformState, cloneTransformState, applySceneObjectTransformState, splatSceneTransformState, sceneObjectDisplayLabel, sceneGroupDisplayLabel, setInfo, fingerFluidPyroCompositionRequested, grFetchApi, greenroomHumanizeName, kaminosApiReadRouteFromUrl, kaminosHostSurfaceState, publishKaminosHostSurfaceState, provenanceForSource, applyMaterialStateToObject, sceneVisibilityContext, isSceneItemVisible, selectedSceneObjectEntry, setSceneObjectSceneTransform } from './src/page/shared.mjs';
 import {loadBrazierRoom} from './src/brazier-room.mjs';
 import { configureSurfelRendering } from './src/trellis-surfels.mjs';
 import {isSurfaceSplatResolve} from './src/surface-splat-object.mjs';
@@ -3498,8 +3498,6 @@ function restoreVisibilitySelection(ids,activeId){
 function viewportVisibilityObjects(){
  return [...workingScene.objects,...Array.from(sceneSpotLights,([id,{light}])=>({id,object:light})),...Array.from(activeSceneStandIns.values()).filter(entry=>entry.root).map(entry=>({id:entry.id,object:entry.root}))];
 }
-function sceneVisibilityContext(){return {objects:[...workingScene.objects,...Array.from(activeSceneStandIns.values(),entry=>entry.record)],groups:[...workingScene.groups,...coarseSceneGroups],fields:[...(activeSceneComposition?[{id:'flame-field'}]:[]),...(waterFeature.setup?[{id:'water-field'}]:[])]};}
-function isSceneItemVisible(id){return itemVisible(id,viewportDisplay.hiddenIds,sceneVisibilityContext());}
 function isSceneItemEditable(id) {
   const scope=assemblyEditing?.scope();
   return isSceneItemVisible(id)||!!(scope?.objectIds.includes(id)&&scope.assembly.roles[id]==='collision');
@@ -5076,14 +5074,6 @@ window.kaminosFlameEmitterState = () => ({
   injectionSuspended: flameEmitterInjectionSuspended,
 });
 
-function setSceneObjectSceneTransform(record, transform = {}) {
-  if (!record) return;
-  record.sceneTransform = cloneTransformState(transform);
-  if (record.object?.userData?.kaminosSceneObject) {
-    record.object.userData.kaminosSceneObject.sceneTransform = cloneTransformState(record.sceneTransform);
-  }
-}
-
 function applySplatCorrectionToRecord(record, correction = record?.splat?.correction) {
   if (!record?.object || record.type !== 'splat') return;
   const nextCorrection = normalizeSplatCorrection(correction);
@@ -5358,10 +5348,6 @@ function sceneObjectReloadabilityLabel(record) {
   if (!record.source) return 'unsourced';
   if (record.type === 'pbr') return 'procedural';
   return 're-drop required';
-}
-
-function selectedSceneObjectEntry() {
-  return workingScene.objects.find(obj => obj.id === workingScene.activeObjectId) || null;
 }
 
 function selectedSceneGroupEntry() {
