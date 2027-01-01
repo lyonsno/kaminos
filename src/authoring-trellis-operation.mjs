@@ -11,6 +11,14 @@ export function trellisPageAvailability(config,{webgpu=true}={}){
  return {status:'available',weights:'hosted',note:'TRELLIS 2 runs in this page on its GPU; it takes many minutes. The first run downloads 11 GB of model weights and keeps them in this browser. They include DINOv3 by Meta; downloading means accepting the DINOv3 License (huggingface.co/BasinShapers/trellis2-webgpu).'};
 }
 
+// The same answer for a page that asks its server. webgpu is read once the server has replied.
+export async function readTrellisPageAvailability({webgpu=()=>true,request=globalThis.fetch}={}){
+ try{
+  const response=await request('/api/runtime-config',{cache:'no-store'});if(!response.ok)throw Error(`HTTP ${response.status}`);
+  return trellisPageAvailability(await response.json(),{webgpu:webgpu()});
+ }catch(error){return {status:'unavailable',message:`TRELLIS availability: ${error.message}`};}
+}
+
 // The ordinary page and scene worker use this same model composition.
 export function createTrellisAuthoringOperation({appGpuHost,request=globalThis.fetch,history=null,capture=()=>{},target='this-page',
  loadModule=specifier=>import(specifier),WorkerClass=globalThis.Worker,loadHostedWeights=async({signal}={})=>{

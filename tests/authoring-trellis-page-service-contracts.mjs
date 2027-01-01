@@ -168,7 +168,7 @@ test('a stopped run saves nothing, even with surfels attached',async()=>{
 });
 
 test('Generate is offered with published weights when none are installed, and never replaces a broken installation',async()=>{
-  const {trellisPageAvailability}=await import('../src/authoring-trellis-operation.mjs');
+  const {trellisPageAvailability,readTrellisPageAvailability}=await import('../src/authoring-trellis-operation.mjs');
   const missing={trellisPage:null,modelAvailability:{trellisPage:{status:'not-installed',reason:'TRELLIS is not installed.'}}};
   const hosted=trellisPageAvailability(missing);assert.equal(hosted.status,'available');assert.equal(hosted.weights,'hosted');
   assert.equal(trellisPageAvailability({trellisPage:{mounted:true}}).weights,'server');
@@ -176,6 +176,9 @@ test('Generate is offered with published weights when none are installed, and ne
     assert.deepEqual(trellisPageAvailability({trellisPage:null,modelAvailability:{trellisPage:{status,reason:'why'}}}),{status:'unavailable',message:'why'});
   assert.equal(trellisPageAvailability({trellisPage:{mounted:false}}).status,'unavailable');
   assert.equal(trellisPageAvailability(missing,{webgpu:false}).status,'unavailable');
+  let gpu=false;const read=reply=>readTrellisPageAvailability({webgpu:()=>gpu,request:async()=>{gpu=true;return reply();}});
+  assert.equal((await read(()=>Response.json(missing))).weights,'hosted','WebGPU that starts during the request counts');
+  for(const reply of [()=>new Response('{}',{status:500}),()=>{throw Error('offline');}])assert.match((await read(reply)).message,/^TRELLIS availability: (HTTP 500|offline)$/);
   const shown=[];
   const service=createTrellisPageAuthoringGeneration({availability:()=>hosted,changed:s=>shown.push(s.progress),persist:async()=>({}),
     runPage:async({onPhase})=>{onPhase({phase:'weight-download',doneBytes:2.5e9,totalBytes:11e9});return {glb:new ArrayBuffer(12),generation:{}};}});

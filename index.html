@@ -3420,7 +3420,7 @@ import {readAssetBytes} from './src/asset-input-preparation.mjs';
 import {createSf3dAuthoringGeneration} from './src/authoring-generation.mjs';
 import {createTrellisAuthoringGeneration,installMeshModelChoice,withExpressSnapshot} from './src/authoring-trellis-generation.mjs';
 import {createTrellisPageAuthoringGeneration} from './src/authoring-trellis-page.mjs';
-import {createTrellisAuthoringOperation,trellisPageAvailability as describeTrellisWeights} from './src/authoring-trellis-operation.mjs';
+import {createTrellisAuthoringOperation,readTrellisPageAvailability} from './src/authoring-trellis-operation.mjs';
 import {createTrellisAuthoringPersistence} from './src/authoring-trellis-persistence.mjs';
 import {readPipelineRunStream,pipelineRunOutputArtifacts,pipelineArtifactIsLoadableMesh,pipelineRunReadUrlForPath} from './src/authoring-pipeline-result.mjs';
 import {readFireRendering,restoreFireRendering,checkedFireRendering} from './src/scene-fire-render-settings.mjs';
@@ -25712,9 +25712,7 @@ function setupAuthoringAssets(){
   let trellisPageAvailability=null,authoringTrellisPageGenerator=null;
   const trellisPage=()=>{
     if(!authoringTrellisPageGenerator){
-      fetch('/api/runtime-config',{cache:'no-store'}).then(r=>{if(!r.ok)throw Error(`HTTP ${r.status}`);return r.json();}).then(config=>{
-        trellisPageAvailability=describeTrellisWeights(config,{webgpu:!!sharedGpu?.device});redraw();
-      }).catch(error=>{trellisPageAvailability={status:'unavailable',message:`TRELLIS availability: ${error.message}`};redraw();});
+      readTrellisPageAvailability({webgpu:()=>!!sharedGpu?.device}).then(value=>{trellisPageAvailability=value;redraw();});
       authoringTrellisPageGenerator=createTrellisPageAuthoringGeneration({availability:()=>trellisPageAvailability,changed:()=>redraw(),
         blocked:()=>authoringImageGenerator?.busy()?'An image is generating. Generate the mesh when it is saved.':meshBusy('sf3d')?'Stable Fast 3D is generating.':meshBusy('trellis')?'TRELLIS is generating.':meshBusy('trellisPage')?'TRELLIS is generating on this page.':null,
         runPage:trellisPageRun,persist:(glb,generation,label,extra)=>persistTrellisPageRun({glb,generation,label,...extra})});
