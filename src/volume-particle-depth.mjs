@@ -11,7 +11,16 @@ export function particleDepthLayout(s,{width,height,limit}){
  const gridBytes=(s.fillExtinction>0||s.extinctionView>0)?w*h*columns*rows*4+w*h*8:0;
  return {width:w,height:h,slices,columns,rows,atlasWidth:w*columns,atlasHeight:h*rows,...(gridBytes?{gridBytes}:{}),bytes:w*h*columns*rows*6+32+gridBytes};
 }
-export const PARTICLE_DEPTH_RENDER_WGSL=`
+// Both paths evaluate the same finite, uniformly mixed slab. Compute the
+// difference from the rounded cumulative depths even when storing visibility.
+const MIXED_VISIBILITY=`
+fn mixedSliceVisibility(before:f32,tau:f32)->f32{
+ let local=select(1.0,(1.0-exp(-tau))/max(tau,1e-6),tau>1e-5);
+ return exp(-before)*local;
+}
+`;
+export const PARTICLE_DEPTH_RENDER_WGSL=MIXED_VISIBILITY+`
+override PRECOMPUTED_VISIBILITY:bool=false;
 struct ParticleDepthParams {size:vec4<u32>}
 @group(0) @binding(3) var<uniform> particleDepth:ParticleDepthParams;
 @group(0) @binding(4) var<storage,read> particleDepthBounds:array<u32>;
@@ -23,13 +32,19 @@ fn particleDepthCoordinate(clip:vec4<f32>)->vec2<f32>{
  let layer=min(u32(z),particleDepth.size.w-1u);return vec2<f32>(f32(layer),clamp(z-f32(layer),0.0,1.0));
 }
 fn particleDepthTile(layer:u32)->vec2<u32>{return vec2<u32>(layer%particleDepth.size.z,layer/particleDepth.size.z);}
-fn particleDepthCumulative(xy:vec2<i32>,layer:i32)->f32{
- if(layer<0){return 0.0;}return textureLoad(particleDepthPrefix,xy+vec2<i32>(particleDepthTile(u32(layer))*particleDepth.size.xy),0).r;
+fn particleDepthLoad(xy:vec2<i32>,layer:u32)->f32{
+ return textureLoad(particleDepthPrefix,xy+vec2<i32>(particleDepthTile(layer)*particleDepth.size.xy),0).r;
 }
-fn particleDepthPrefixSample(xy:vec2<f32>,depth:vec2<f32>)->vec2<f32>{
+fn particleDepthCumulative(xy:vec2<i32>,layer:i32)->f32{
+ if(layer<0){return 0.0;}return particleDepthLoad(xy,u32(layer));
+}
+fn particleDepthCell(xy:vec2<f32>)->vec2<i32>{
  // Nearest field cell is deliberate: this first route uses a piecewise-constant
  // XY profile. Filtering across opaque boundaries is not silently introduced.
- let at=clamp(vec2<i32>(xy/u.raster.xy*vec2<f32>(particleDepth.size.xy)),vec2<i32>(0),vec2<i32>(particleDepth.size.xy)-1);
+ return clamp(vec2<i32>(xy/u.raster.xy*vec2<f32>(particleDepth.size.xy)),vec2<i32>(0),vec2<i32>(particleDepth.size.xy)-1);
+}
+fn particleDepthPrefixSample(xy:vec2<f32>,depth:vec2<f32>)->vec2<f32>{
+ let at=particleDepthCell(xy);
  let layer=i32(depth.x);let before=particleDepthCumulative(at,layer-1);let tau=max(0.0,particleDepthCumulative(at,layer)-before);
  return vec2<f32>(before,tau);
 }
@@ -41,17 +56,19 @@ fn particleDepthApplyOwn(before:f32,tau:f32,frac:f32,depositedSelfTau:f32,ownSel
   let own=select(1.0,(1.0-exp(-ownSelfTau))/max(ownSelfTau,1e-6),ownSelfTau>1e-5);
   return exp(-before-max(0.0,tau-depositedSelfTau)*frac)*own;
  }
- let local=select(1.0,(1.0-exp(-tau))/max(tau,1e-6),tau>1e-5);return exp(-before)*local;
+ return mixedSliceVisibility(before,tau);
 }
 fn particleDepthApply(before:f32,tau:f32,frac:f32,selfTau:f32)->f32{
  return particleDepthApplyOwn(before,tau,frac,selfTau,selfTau);
 }
 fn particleDepthWeight(xy:vec2<f32>,depth:vec2<f32>,selfTau:f32)->f32{
+ if(PRECOMPUTED_VISIBILITY){return particleDepthLoad(particleDepthCell(xy),u32(depth.x));}
  let p=particleDepthPrefixSample(xy,depth);
  return particleDepthApply(p.x,p.y,depth.y,selfTau);
 }
 `;
-const PREFIX=`
+const PREFIX=MIXED_VISIBILITY+`
+override PRECOMPUTED_VISIBILITY:bool=false;
 struct Params {size:vec4<u32>}
 @group(0) @binding(0) var opticalDepth:texture_2d<f32>;
 @group(0) @binding(1) var prefix:texture_storage_2d<r32float,write>;
@@ -62,7 +79,11 @@ struct Params {size:vec4<u32>}
   let at=vec2<i32>(gid.xy+vec2<u32>(k%params.size.z,k/params.size.z)*params.size.xy);
   // Half-float additive overflow represents an optically opaque cell. Clamp
   // only at its native finite range before subtraction in the query pass.
-  tau+=min(textureLoad(opticalDepth,at,0).r,65504.0);textureStore(prefix,at,vec4<f32>(tau));
+  let before=tau;
+  tau+=min(textureLoad(opticalDepth,at,0).r,65504.0);
+  var value=tau;
+  if(PRECOMPUTED_VISIBILITY){value=mixedSliceVisibility(before,max(0.0,tau-before));}
+  textureStore(prefix,at,vec4<f32>(value));
  }
 }`;
 export function createParticleDepthField(device,{optionsWgsl,options}){
@@ -81,7 +102,7 @@ export function createParticleDepthField(device,{optionsWgsl,options}){
   if(tid==0u){atomicMin(&bounds[0],lower[0]);atomicMax(&bounds[1],upper[0]);}
  }`;
  const boundPipeline=device.createComputePipeline({label:'retained particle camera depth range',layout:'auto',compute:{module:device.createShaderModule({code:boundsCode}),entryPoint:'build'}});
- const prefixPipeline=device.createComputePipeline({label:'particle extinction depth prefix',layout:'auto',compute:{module:device.createShaderModule({code:PREFIX}),entryPoint:'build'}});
+ const prefixModule=device.createShaderModule({code:PREFIX}),prefixPipelines=new Map();
  let opticalDepth=null,prefix=null,layout=null;const retired=[];
  const drain=()=>{if(retired.length){const old=retired.splice(0);queueMicrotask(()=>device.queue.onSubmittedWorkDone().catch(()=>{}).then(()=>old.forEach(t=>t.destroy())));}};
  return {
@@ -91,7 +112,7 @@ export function createParticleDepthField(device,{optionsWgsl,options}){
    // allocated extent; the current logical layout/receipt still updates.
    if(!layout||layout.atlasWidth!==plan.atlasWidth||layout.atlasHeight!==plan.atlasHeight){if(opticalDepth)retired.push(opticalDepth,prefix);
     opticalDepth=device.createTexture({label:'particle per-slice optical depth',size:[plan.atlasWidth,plan.atlasHeight],format:'r16float',usage:GPUTextureUsage.RENDER_ATTACHMENT|GPUTextureUsage.TEXTURE_BINDING});
-    prefix=device.createTexture({label:'particle cumulative optical depth',size:[plan.atlasWidth,plan.atlasHeight],format:'r32float',usage:GPUTextureUsage.STORAGE_BINDING|GPUTextureUsage.TEXTURE_BINDING});}
+    prefix=device.createTexture({label:'particle slice depth or visibility',size:[plan.atlasWidth,plan.atlasHeight],format:'r32float',usage:GPUTextureUsage.STORAGE_BINDING|GPUTextureUsage.TEXTURE_BINDING});}
    layout=plan;
    device.queue.writeBuffer(params,0,new Uint32Array([plan.width,plan.height,plan.columns,plan.slices]));
    const initial=new Uint32Array([0x7f800000,0,0,0]);
@@ -102,7 +123,18 @@ export function createParticleDepthField(device,{optionsWgsl,options}){
   get target(){return opticalDepth;},
   get layout(){return layout;},
   entries(query=false){return [{binding:3,resource:{buffer:params}},{binding:4,resource:{buffer:bounds}},...(query?[{binding:5,resource:prefix.createView()}]:[])];},
-  prefix(encoder,profileWrites=()=>({})){const p=encoder.beginComputePass({label:'particle optical depth prefix',...profileWrites('depthPrefix')});p.setPipeline(prefixPipeline);p.setBindGroup(0,device.createBindGroup({layout:prefixPipeline.getBindGroupLayout(0),entries:[{binding:0,resource:opticalDepth.createView()},{binding:1,resource:prefix.createView()},{binding:2,resource:{buffer:params}}]}));p.dispatchWorkgroups(Math.ceil(layout.width/8),Math.ceil(layout.height/8));p.end();},
+  prefix(encoder,profileWrites=()=>({}),precomputed=false){
+   let pipeline=prefixPipelines.get(precomputed);
+   const label=precomputed?'particle mixed slice visibility':'particle optical depth prefix';
+   if(!pipeline){
+    pipeline=device.createComputePipeline({label,layout:'auto',compute:{module:prefixModule,entryPoint:'build',constants:{PRECOMPUTED_VISIBILITY:precomputed}}});
+    prefixPipelines.set(precomputed,pipeline);
+   }
+   const p=encoder.beginComputePass({label,...profileWrites('depthPrefix')});
+   p.setPipeline(pipeline);
+   p.setBindGroup(0,device.createBindGroup({layout:pipeline.getBindGroupLayout(0),entries:[{binding:0,resource:opticalDepth.createView()},{binding:1,resource:prefix.createView()},{binding:2,resource:{buffer:params}}]}));
+   p.dispatchWorkgroups(Math.ceil(layout.width/8),Math.ceil(layout.height/8));p.end();
+  },
   dispose(){retired.push(params,bounds,...(opticalDepth?[opticalDepth,prefix]:[]));opticalDepth=prefix=layout=null;drain();}
  };
 }

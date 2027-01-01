@@ -2,7 +2,7 @@
 import {live,mount,operation,snapshot} from './contract.mjs';
 
 export const group='scene';
-export const needs=['workbenchViewerReady','workbenchSceneHost','setActiveTab','refreshWorkbenchAssetPresentation','isSceneItemVisible',
+export const needs=['workbenchViewerReady','ownerWorkbenchAdmitted','workbenchSceneHost','setActiveTab','refreshWorkbenchAssetPresentation','isSceneItemVisible',
   'renderer','workingScene','window','materialInspector','sceneMaterials','scenePlacementTools','groundPlane','frameObjects','camera','controls','authoringWorkspace'];
 export const members={
   open:live('returns a scene session that attaches live Three roots and frame callbacks, and reveals the page’s assets tool'),
@@ -23,7 +23,7 @@ export const members={
 };
 export function install(page){
   return {
-    async open(){await page.workbenchViewerReady;if(!page.workbenchSceneHost)throw Error('Shared scene host unavailable');page.setActiveTab('assets');return page.workbenchSceneHost.open();},
+    async open(){await page.workbenchViewerReady;if(!page.ownerWorkbenchAdmitted())throw Error('Starting scene was replaced');if(!page.workbenchSceneHost)throw Error('Shared scene host unavailable');page.setActiveTab('assets');return page.workbenchSceneHost.open();},
     refreshPresentation:page.refreshWorkbenchAssetPresentation,
     rendering:()=>page.workbenchSceneHost.rendering(),
     isVisible:id=>page.isSceneItemVisible(id),

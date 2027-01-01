@@ -124,12 +124,17 @@ test('fluid.open waits for the viewer, opens the water experiment, then shows it
 test('scene wraps the working scene, its materials and the viewport',async()=>{
   const {log,record}=calls();
   const camera={},orbit={},ground={position:{x:1,y:.5,z:-2},visible:true},objects=[{id:'a'}],session={};
-  const page={workbenchViewerReady:Promise.resolve(),workbenchSceneHost:{open:()=>session,rendering:()=>'context'},setActiveTab:record('tab'),
+  const page={workbenchViewerReady:Promise.resolve(),ownerWorkbenchAdmitted:()=>true,workbenchSceneHost:{open:()=>session,rendering:()=>'context'},setActiveTab:record('tab'),
     refreshWorkbenchAssetPresentation(){},isSceneItemVisible:id=>id==='a',renderer:'renderer',workingScene:{objects},
     window:{selectSceneObject:id=>'selected '+id,kaminosSetSceneObjectTransform:(id,pose)=>[id,pose],_kaminosDirty:record('dirty')},
     materialInspector:{create:options=>['create',options],edit:(id,patch)=>['edit',id,patch]},sceneMaterials:{read:()=>'materials'},
     scenePlacementTools:{edits:{subscribe:fn=>['subscribed',fn]}},groundPlane:ground,frameObjects:record('frame'),camera,controls:orbit,authoringWorkspace:{setMode:record('mode')}};
   const group=one(scene,page);
+  const opening=group.open();
+  page.ownerWorkbenchAdmitted=()=>false;
+  await assert.rejects(opening,/Starting scene was replaced/);
+  assert.deepEqual(log,[],'a stale open must leave the current tab alone');
+  page.ownerWorkbenchAdmitted=()=>true;
   assert.equal(await group.open(),session);assert.deepEqual(log,[['tab','assets']]);
   assert.equal(group.refreshPresentation,page.refreshWorkbenchAssetPresentation);
   assert.equal(group.rendering(),'context');assert.equal(group.isVisible('a'),true);assert.equal(group.isVisible('b'),false);

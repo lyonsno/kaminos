@@ -1,3 +1,4 @@
+import {airSlots} from './volume-particle-air.mjs';
 // Expected proposal assignments; domains can overlap and hit/birth counts differ.
 export function particleProposalShares(s){
  if(s.acquisitionMode===2)return {mode:'emitter-supply',source:null,fine:null,broad:null,unassigned:null};
@@ -89,7 +90,7 @@ fn splitAcquisitionHit(pixel:vec2<f32>,ro:vec3<f32>,rd:vec3<f32>,fine:vec2<f32>,
 export function particleResourceBudget(s,{limit,renderScale,displayWidth,displayHeight,flowCells=0}){
     const outputWidth=Math.max(1,Math.floor(displayWidth*renderScale)),outputHeight=Math.max(1,Math.floor(displayHeight*renderScale));
     const batch=s.acquisitionMode===2?{width:1,height:1,samples:0,pixels:0}:s.acquisitionMode?particleBatch(s.acquisitionSamples,outputWidth/outputHeight,limit.maxTextureDimension2D):{width:outputWidth,height:outputHeight,samples:outputWidth*outputHeight,pixels:outputWidth*outputHeight};
-    const slots=s.capacity||(s.populationWidth||Math.ceil(batch.width/s.spacing))*(s.populationHeight||Math.ceil(batch.height/s.spacing));
+    const slots=s.capacity?s.capacity+airSlots(s):(s.populationWidth||Math.ceil(batch.width/s.spacing))*(s.populationHeight||Math.ceil(batch.height/s.spacing));
     const maxTargetScale=Math.min(limit.maxTextureDimension2D/outputWidth,limit.maxTextureDimension2D/outputHeight);
     if(s.targetScale>maxTargetScale)throw Error(`Particle target scale ${s.targetScale.toFixed(3)} exceeds device maximum ${maxTargetScale.toFixed(3)} at ${outputWidth} × ${outputHeight}; previous target preserved`);
     if(Math.max(outputWidth,outputHeight)>limit.maxTextureDimension2D)throw Error('Source output exceeds device texture dimensions; previous source preserved');

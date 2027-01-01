@@ -323,6 +323,9 @@ test('worker optical settings distinguish a request from the effective renderer'
   assert.equal(settings.enabled,false);
   write({generation:3,patch:{enabled:true,pixelFloor:2.25}},f.ctx);
   assert.equal(settings.pixelFloor,2.25);
+  const air={airEnabled:true,airCapacity:4096,airBand:1,airVolume:.25,airOxygenMin:.02,airFuelMin:.04,airLifetime:20};
+  write({generation:3,patch:air},f.ctx);
+  for(const [key,value] of Object.entries(air))assert.equal(settings[key],value,key);
   const state=f.resources.commands['fire.readOpticalParticles']({},f.ctx);
   assert.equal(state.settings.enabled,true);assert.equal(state.effective,'off');assert.match(state.reason,/beauty/);
  }finally{await f.resources.retire(f.ctx);}

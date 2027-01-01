@@ -8,3 +8,10 @@ test('capture cadence follows simulation steps, preserves a pause and does not c
 test('unusable work drafts fail before runtime values can be accepted',()=>{for(const patch of [{exchangeEvery:0},{acquisitionEvery:1.5},{maxFootprint:-1},{exchangeHeat:Infinity},{groupingEnabled:1},{largeSupportFade:2}])assert.throws(()=>opticalParticleSettings(patch));});
 
 test('paused policy edits cannot spend the next acquisition interval, while a real pool bootstrap can',()=>{const c=createParticleCaptureClock();c.mark(10,'a');assert.equal(c.due({enabled:true,step:10,interval:3,identity:'edited-policy',advancing:false,bootstrap:false}),false);assert.equal(c.read().lastCaptureStep,10);assert.equal(c.due({enabled:true,step:11,interval:3,identity:'edited-policy',advancing:true,bootstrap:false}),true);assert.equal(c.due({enabled:true,step:10,interval:3,identity:'a',advancing:false,bootstrap:true}),true);});
+
+test('particle velocity is opt-in and rejects invalid fractions, rates and lengths',()=>{
+ assert.equal(opticalParticleSettings().carryVelocity,false);
+ for(const patch of [{carryVelocity:1},{nozzleBlend:1.1},{nozzleLength:-1},{nozzleRoughness:1},{velocityMemory:2},{velocityDecay:NaN},{velocityExchange:-1}]){
+  assert.throws(()=>opticalParticleSettings(patch),new RegExp(Object.keys(patch)[0]));
+ }
+});

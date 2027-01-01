@@ -13243,17 +13243,27 @@ function installSharedWorkbench() {
 // Capability files in src/workbench-host/ reach page bindings by name through this one function.
 // It stays at the top level of the module, and its own names are spelled so that no page binding can match them.
 function workbenchHostBinding(__workbenchHostName){return eval(`({get value(){return ${__workbenchHostName};},set value(__workbenchHostValue){${__workbenchHostName}=__workbenchHostValue;}})`);}
-async function installOwnerWorkbenchEntry() {
+// True unless the Workbench entry is still making its first, automatic open for a document that has since been replaced.
+let ownerWorkbenchAdmitted=()=>true;
+async function installOwnerWorkbenchEntry(isCurrent=()=>true) {
   if(ownerExperimentEntry)return;
+  // Only the initial automatic open belongs to the restored document.
+  let opening=true;
+  const admitted=ownerWorkbenchAdmitted=()=>!opening||isCurrent();
   sceneOwnerControls??=createSceneOwnerControls({document,viewport:document.getElementById('viewport'),inspector:document.getElementById('transform-inspector'),selected:selectedPlacementEntry,onContext:value=>sharedWorkbench?.setOwnerControlsActive(value)});
   // The host is composed from src/workbench-host/*.host.mjs. Add a capability by adding a file there.
   const host=await loadWorkbenchHost({bind:workbenchHostBinding});
   ownerExperimentEntry=await installOwnerExperimentEntry({document,root:document.getElementById('experiment-owner-slot'),host,
     discover:async()=>{const response=await fetch('/api/workbench-experiments',{cache:'no-store'});if(!response.ok)throw Error('Experiment discovery HTTP '+response.status);return (await response.json()).experiments;},
-    onChange:({id,inputs})=>history.replaceState(history.state,'',writeOwnerExperimentAddress(location.href,{id,inputs})),
+    onChange:({id,inputs})=>{if(admitted())history.replaceState(history.state,'',writeOwnerExperimentAddress(location.href,{id,inputs}));},
   });
   window.kaminosWorkbenchExperiments=ownerExperimentEntry;
-  const {id,inputsText}=readOwnerExperimentAddress(location);if(id)await ownerExperimentEntry.open(id,JSON.parse(inputsText));
+  try {
+    if(!isCurrent())return;
+    const {id,inputsText}=readOwnerExperimentAddress(location);
+    if(id)await ownerExperimentEntry.open(id,JSON.parse(inputsText));
+    return id;
+  } finally { opening=false; }
 }
 function openFlameWorkbench() {
   const listeners=new Set();
@@ -26591,9 +26601,20 @@ async function initSceneWorkerPage(admission) {
   return sceneWorkerPresentation.start();
 }
 let startupSceneAdmitted = false;
+let releaseParticleStartup = null;
 const sceneInitialization = startupSceneAdmission.then(admission => {
   if (admission === startupSceneRedirect) return startupSceneRedirect;
   startupSceneAdmitted = true;
+  // The volume has its own frame loop. Keep it parked across both document
+  // application and the later Workbench mount that supplies the particle tune.
+  if (!sceneWorkerRequested && admission.plan?.opticalParticleSetup && readOwnerExperimentAddress(location).id === 'optical-particles') {
+    sceneDocumentFrameHolds++;
+    releaseParticleStartup = () => {
+      releaseParticleStartup = null;
+      sceneDocumentFrameHolds--;
+      syncVolumeSceneFrameHold();
+    };
+  }
   return sceneWorkerRequested ? initSceneWorkerPage(admission) : initScene();
 });
 settleStartupVeil(document, sceneInitialization).catch(() => {});
@@ -26768,13 +26789,33 @@ sceneInitialization.then(async () => {
   // Let the restored scene paint before the full HDR fetch and PMREM work.
   const releaseEnvironmentDetail = () => requestAnimationFrame(() => setTimeout(() => environmentLoader.releaseFull(), 0));
   ownerSceneReady.then(releaseEnvironmentDetail, releaseEnvironmentDetail);
-  ownerSceneReady.then(result => {
+  ownerSceneReady.then(async result => {
     if(result===startupSceneRedirect){rejectWorkbenchViewerReady(new Error('Saved scene recovery is navigating'));return;}
+    const generation=releaseParticleStartup ? sceneDocument.sceneGeneration() : null;
+    const isCurrent=()=>generation===null || sceneDocument.sceneGeneration()===generation;
     resolveWorkbenchViewerReady();
-    void installOwnerWorkbenchEntry().catch(error => {
-      window.kaminosWorkbenchExperimentError=error.message;setInfo('Experiments unavailable: '+error.message);
-    });
+    if (releaseParticleStartup) setInfo('Loading saved particle flame…');
+    try {
+      const opened = await installOwnerWorkbenchEntry(isCurrent);
+      if (!isCurrent()) return;
+      if (releaseParticleStartup) {
+        if (opened !== 'optical-particles') throw Error('Saved particle experiment missing during startup');
+        setInfo('Saved particle flame loaded');
+      }
+    } catch (error) {
+      if (!isCurrent()) return;
+      window.kaminosWorkbenchExperimentError=error.message;
+      if (releaseParticleStartup) {
+        window.kaminosSceneRestoreError=error.message;
+        sceneDocument.holdRestore();
+        compositionStatus('Particle restore failed: '+error.message,true);
+        setInfo('Particle restore failed: '+error.message);
+      } else setInfo('Experiments unavailable: '+error.message);
+    } finally {
+      releaseParticleStartup?.();
+    }
   }, error => {
+    releaseParticleStartup?.();
     rejectWorkbenchViewerReady(error);
     if (startupRestoreRequested) {
       window.kaminosSceneRestoreError=error.message;
@@ -26792,6 +26833,7 @@ sceneInitialization.then(async () => {
   rejectWorkbenchViewerReady(err);
   console.error('initScene failed:', err);
   if (sceneWorkerRequested) { setInfo(`Scene worker startup failed: ${err.message || err}`); return; }
+  releaseParticleStartup?.();
   if (!startupSceneAdmitted) {
     sceneDocument.holdRestore();
     compositionStatus(`Restore failed: ${err.message || err}`, true);
