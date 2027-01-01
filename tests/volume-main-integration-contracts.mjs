@@ -6,11 +6,13 @@ const core = readFileSync(new URL('../src/volume-core.js', import.meta.url), 'ut
 const cockpit = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
 const initialTabActivation = cockpit.indexOf("if (isKaminosVolumeSmokeRoute(initialViewerParams)) setActiveTab('volume');");
 assert.ok(initialTabActivation >= 0, 'volume routes select the volume tab at startup');
-for (const declaration of ['let fingerFluidBenchRunning = false;', 'let fingerFluidBenchAnimationFrame = null;']) {
-  const initialization = cockpit.indexOf(declaration);
-  assert.ok(initialization >= 0 && initialization < initialTabActivation,
-    `initial tab activation must follow ${declaration}: switching tabs stops the liquid bench`);
-}
+// Switching tabs stops the liquid bench, so its running flag and frame handle must be set before the start-up tab
+// activation. They are the bench module's state, and an imported module is evaluated before the page's first statement.
+const liquidBench = await import('../src/page/finger-fluid-bench.mjs');
+assert.equal(liquidBench.fingerFluidBenchRunning, false,
+  'initial tab activation must follow let fingerFluidBenchRunning = false;: switching tabs stops the liquid bench');
+assert.equal(liquidBench.fingerFluidBenchAnimationFrame, null,
+  'initial tab activation must follow let fingerFluidBenchAnimationFrame = null;: switching tabs stops the liquid bench');
 const binding = name => {
   const match = core.match(new RegExp('@group\\((\\d+)\\) @binding\\((\\d+)\\) var<storage, [^>]+> ' + name + ':'));
   assert.ok(match, `GPU binding exists for ${name}`);

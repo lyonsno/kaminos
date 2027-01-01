@@ -1,9 +1,14 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createFingerFluidTruthScenePopulation, createWebGPUFingerFluidSolver, resolveFingerFluidPressureOptimizations } from '../src/finger-fluid-webgpu-core.js';
+import { loadFingerFluidBenchFeature } from '../src/finger-fluid-feature.mjs';
+import { fingerFluidBenchConfigFromRoute, receiveFingerFluidBenchFeature } from '../src/page/finger-fluid-bench.mjs';
 
 const shaderSource = readFileSync(new URL('../src/finger-fluid-webgpu-core.js', import.meta.url), 'utf8');
 const browserSource = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+// The bench module takes the solver runtime the way the page hands it over, so its reading of the route runs here.
+receiveFingerFluidBenchFeature(await loadFingerFluidBenchFeature(new URLSearchParams('kaminos_finger_fluid_bench=1')));
+const benchRouteConfig = query => fingerFluidBenchConfigFromRoute(new URLSearchParams(query));
 const lambda = shaderSource.match(/fn compute_density_lambda[\s\S]*?(?=@compute @workgroup_size\([^\n]+\)\nfn solve_position_delta)/)?.[0] ?? '';
 const delta = shaderSource.match(/fn solve_position_delta[\s\S]*?(?=@compute @workgroup_size\([^\n]+\)\nfn apply_position_delta)/)?.[0] ?? '';
 
@@ -17,9 +22,14 @@ for (const [name, stage] of [['lambda', lambda], ['correction', delta]]) {
   assert.match(stage, /if \(!density_neighbor_cell_might_contribute\(position, neighborCell, selfRadiusScale\)\) \{ continue; \}[\s\S]*atomicLoad\(&cellHeads\[cellIndex\(neighborCell\)\]\)/, `${name} skips irrelevant cells before following the linked list`);
 }
 assert.match(shaderSource, /view\.setUint32\(188, safeDensityCellRejection \? 1 : 0, true\)/, 'effective route selection reaches the shader uniform');
-assert.ok(browserSource.includes("params.get('finger_fluid_density_cell_rejection')"), 'the browser route exposes the comparison switch');
+assert.equal(benchRouteConfig('finger_fluid_density_cell_rejection=1').requestedDensityCellRejection, true, 'the browser route exposes the comparison switch');
 assert.ok(browserSource.includes('densityCellRejection: fingerFluidBenchConfig.effectiveDensityCellRejection'), 'the browser forwards the effective switch to the solver');
-assert.ok(browserSource.includes('effectiveDensityCellRejection: requestedDensityCellRejection && !requestedAdaptiveDensity'), 'adaptive-density route explicitly downgrades the uniform-volume cull');
+assert.deepEqual(
+  ['finger_fluid_density_cell_rejection=1', 'finger_fluid_density_cell_rejection=1&finger_fluid_adaptive_density=1']
+    .map(query => benchRouteConfig(query).effectiveDensityCellRejection),
+  [true, false],
+  'adaptive-density route explicitly downgrades the uniform-volume cull',
+);
 assert.ok(browserSource.includes('gpuState.effectiveDensityCellRejection = gpuState.densityCellRejection'), 'debug evidence reports the effective route');
 assert.equal(resolveFingerFluidPressureOptimizations({adaptiveDensity:true,densityCellRejection:true}).densityCellRejection,false,'adaptive density bypasses the cull');
 assert.equal(resolveFingerFluidPressureOptimizations({pressureSolver:'ipbf',densityCellRejection:true}).densityCellRejection,false,'IPBF preserves its full support search');

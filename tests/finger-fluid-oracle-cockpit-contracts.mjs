@@ -10,6 +10,7 @@ assert.ok(existsSync(indexUrl), 'Kaminos app shell exists');
 
 const cockpit = await import(moduleUrl);
 const indexSource = readFileSync(indexUrl, 'utf8');
+const benchModuleSource = readFileSync(new URL('../src/page/finger-fluid-bench.mjs', import.meta.url), 'utf8');
 
 assert.equal(cockpit.FINGER_FLUID_ORACLE_COCKPIT_ADAPTER.schema, 'kaminos.finger-fluid.oracle-cockpit.adapter.v0');
 assert.equal(cockpit.FINGER_FLUID_ORACLE_COCKPIT_ADAPTER.routeGateKey, 'finger_fluid_waterfall_oracle_cockpit');
@@ -171,7 +172,9 @@ assert.match(indexSource, /finger-fluid-oracle-cockpit\.js/, 'app shell imports 
 assert.match(indexSource, /finger-fluid-oracle-cockpit-panel/, 'app shell provides compact cockpit markup');
 assert.match(indexSource, /kaminosFingerFluidOracleCockpitDebugState/, 'app exposes cockpit route/config debug state');
 assert.match(indexSource, /restartFingerFluidBenchForOracleCockpit/, 'structural cockpit edits restart the bench explicitly');
-assert.doesNotMatch(indexSource, /FINGER_FLUID_ORACLE_COCKPIT_ADAPTER\.presets\.standard/, 'fixed-camera control must reference an actual oracle preset');
-assert.doesNotMatch(indexSource, /waterfall oracle accepted|physical acceptance|continuous sheet accepted/i, 'cockpit text must not claim physical acceptance');
+for (const cockpitSource of [indexSource, benchModuleSource]) {
+  assert.doesNotMatch(cockpitSource, /FINGER_FLUID_ORACLE_COCKPIT_ADAPTER\.presets\.standard/, 'fixed-camera control must reference an actual oracle preset');
+  assert.doesNotMatch(cockpitSource, /waterfall oracle accepted|physical acceptance|continuous sheet accepted/i, 'cockpit text must not claim physical acceptance');
+}
 
 console.log('finger fluid oracle cockpit contracts passed');
