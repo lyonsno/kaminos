@@ -65,14 +65,32 @@ import {
   kaminosSplatAssetRouteFromSearch,
   applySplatPointCloudCropPreview,
   greenroomSplatMetadata,
+  setHybridSplatOverlayModuleUrl,
+  toggleHybridSplatViewportRenderer,
+  updateHybridSplatOverlayFrame,
+  startSelectedSplatHybridRenderer,
+  stopHybridSplatOverlay,
+  reloadSelectedSplatHybridRenderer,
+  buildHybridSplatOverlaySceneContextV0,
+  buildRenderHandoffV0,
+  applySplatCorrectionToRecord,
+  syncSplatSceneTransformFromVisual,
+  syncSplatCorrectionDraftFromTarget,
+  syncSplatCorrectionDraftFromActiveTarget,
+  createSplatSceneObjectPlaceholder,
+  createSplatSceneObjectPreview,
 } from '../src/page/splat-overlay.mjs';
-import { publishStage } from '../src/workbench-state/stage.mjs';
+import { SCENE_HDR_PRESETS } from '../src/scene-environment-presets.mjs';
+import { createSceneEnvironmentState } from '../src/scene-environment-state.mjs';
+import { publishStage, setRenderer, setViewportDisplay } from '../src/workbench-state/stage.mjs';
 
 // The page creates these once and hands them to the stage, where the module reads them. The tests hand over one
 // object each the same way.
-const workingScene = { activeObjectId: null, objects: [] };
-const scene = new THREE.Scene();
-publishStage({ workingScene, scene });
+const workingScene = { activeObjectId: null, objects: [], groups: [] };
+const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(50, 2, 0.1, 100);
+const sceneEnvironment = createSceneEnvironmentState({ presets: SCENE_HDR_PRESETS });
+publishStage({ workingScene, scene, camera, sceneEnvironment, waterFeature: { setup: null }, activeSceneStandIns: new Map() });
+camera.position.set(1, 2, 8);
 
 /** Runs installSplatOverlay as the page does while it loads, with this address and localStorage, and returns the
  * window it wrote to. */
@@ -760,6 +778,11 @@ test('a point-cloud preview hides the points its crop cuts away, and shows them 
   holds(applySplatPointCloudCropPreview(record), { cropEnabled: true, editModeActive: false, includedPointCount: 1, excludedPointCount: 2 });
   assert.deepEqual([count(includedPoints), includedPoints.visible, count(excludedPoints), excludedPoints.visible], [1, true, 2, false]);
   workingScene.objects = [{ id: 'mesh-1', type: 'glb' }, record];
+  const { crop } = record.splat.correction, wide = { enabled: true, min: [-5, -5, -5], max: [5, 5, 5] };
+  for (const [given, included] of [[wide, 3], [crop, 1]]) {
+    applySplatCorrectionToRecord(record, { crop: given });
+    assert.equal(count(includedPoints), included, 'applying a correction crops the preview with it');
+  }
   const shown = installed.kaminosSplatPreviewDebugState();
   holds(shown, { objectId: 'splat-1', cropEnabled: true, totalPointCount: 3, includedPointCount: 1, excludedPointCount: 2, excludedVisible: false });
   assert.equal(installed.kaminosSplatPreviewDebugState('mesh-1'), null);
@@ -801,4 +824,376 @@ test('a Green Room splat carries its source, format and handoff route, under wha
   const kept = { label: 'Kept', splat: { correction }, sceneTransform: placement };
   holds(greenroomSplatMetadata({ title: 'Two points' }, 'two.ply', '/two.ply', kept), kept);
   assert.equal(greenroomSplatMetadata(null, 'two.ply', '/two.ply').label, 'two.ply');
+});
+
+// The page as the overlay uses it while it runs: the selected splat, a renderer drawing 800 by 400 pixels, the overlay's
+// host and the info bar, and an overlay module whose handle writes down what it is told. `handle` adds to that handle.
+function overlayPage(t, { handle = {}, splat = {}, correction: saved } = {}) {
+  const elements = panels(t, ['info-bar', 'hybrid-splat-overlay-host', 'splat-hybrid-renderer-panel', 'splat-hybrid-renderer-status', 'hybrid-splat-viewport-controls', 'hybrid-splat-viewport-status']), host = elements['hybrid-splat-overlay-host'];
+  document.querySelectorAll = () => [];
+  host.style = {};
+  host.querySelectorAll = () => [];
+  const names = ['window', 'localStorage', 'HTMLInputElement'], before = names.map(name => Object.getOwnPropertyDescriptor(globalThis, name));
+  const stored = {}, redraws = { count: 0 };
+  const shown = () => ['splat-hybrid-renderer-status', 'hybrid-splat-viewport-status'].map(id => elements[id].textContent);
+  globalThis.window = { devicePixelRatio: 2, innerWidth: 300, innerHeight: 150, location: { search: '' }, _kaminosDirty() { redraws.count += 1; } };
+  globalThis.HTMLInputElement = class {};
+  Object.defineProperty(globalThis, 'localStorage', { value: { setItem(key, value) { stored[key] = value; } }, configurable: true, writable: true });
+  setRenderer({ toneMapping: THREE.AgXToneMapping, getDrawingBufferSize: size => size.set(800, 400) });
+  setViewportDisplay({ hiddenIds: [] });
+  const object = createSplatSceneObjectPlaceholder({ url: '/one.ply', fileName: 'one.ply' });
+  object.position.set(1, 2, 3);
+  const record = { id: 'splat-1', type: 'splat', label: 'One', source: '/one.ply', fileName: 'one.ply', object, splat: { correction: saved }, ...splat };
+  Object.assign(workingScene, { activeObjectId: 'splat-1', objects: [record] });
+  const calls = [], told = {};
+  const note = name => (...args) => { calls.push(name); told[name] = args; };
+  const made = Object.fromEntries(['loadPly', 'setCorrectionIdentity', 'setViewport', 'setModelMatrix', 'setCameraMatrices', 'start', 'stop', 'destroy'].map(name => [name, note(name)]));
+  const state = overlayState({ moduleUrl: '/overlay.mjs', module: { createSplatOverlay: async () => ({ ...made, ...handle }) } });
+  t.after(() => {
+    setRenderer(undefined); setViewportDisplay(null); sceneEnvironment.select('studio');
+    Object.assign(workingScene, { activeObjectId: null, objects: [] });
+    names.forEach((name, i) => { delete globalThis[name]; if (before[i]) Object.defineProperty(globalThis, name, before[i]); });
+  });
+  return { record, state, calls, told, host, stored, redraws, shown, info: () => elements['info-bar'].textContent };
+}
+const near = (actual, expected, what) => {
+  assert.equal(actual.length, expected.length, what);
+  actual.forEach((value, i) => assert.ok(Math.abs(value - expected[i]) < 1e-5, `${what} [${i}]: ${value}, expected ${expected[i]}`));
+};
+
+test('starting the overlay loads the selected splat, places it, and only then lets it draw', async t => {
+  const { record, state, calls, told, info, shown, redraws } = overlayPage(t);
+  const starting = startSelectedSplatHybridRenderer();
+  holds(state, { status: 'loading', objectId: 'splat-1', loadedSource: '/one.ply', loadedFileName: 'one.ply' });
+  for (const text of shown()) assert.match(text, /loading/, 'both panels say it is loading');
+  const debug = await starting;
+  for (const text of shown()) assert.match(text, /rendering/);
+  assert.ok(redraws.count > 0, 'the viewport is drawn again');
+  assert.deepEqual(calls, ['loadPly', 'setCorrectionIdentity', 'setViewport', 'setModelMatrix', 'setCameraMatrices', 'start']);
+  assert.deepEqual(told.loadPly, ['/one.ply', 'one.ply']);
+  holds(debug, { status: 'rendering', error: null, objectId: 'splat-1', loadedSource: '/one.ply', loadedFileName: 'one.ply', frameCount: 1, canvasMode: 'dual-canvas-overlay' });
+  assert.ok(Number.isFinite(Date.parse(state.loadedAt)));
+  assert.equal(info(), 'Hybrid renderer overlay started: One');
+  holds(hybridMeshSplatRoute.lastHandoff, { objectId: record.id });
+  assert.equal(hybridMeshSplatRoute.lastHandoff.evidence.hybridOverlayActive, true, 'the handoff is built after the overlay runs');
+});
+
+test('each frame gives the overlay the drawing size, where the splat is, and the camera in the world', t => {
+  const { record, state, told } = overlayPage(t);
+  let frame = null;
+  assert.equal(updateHybridSplatOverlayFrame(), null, 'there is no overlay to draw');
+  state.objectId = record.id;
+  state.handle = { ...Object.fromEntries(['setViewport', 'setModelMatrix', 'setCameraMatrices'].map(name => [name, (...args) => { told[name] = args; }])), cropAppliedByRenderer: true };
+  state.status = 'rendering';
+  frame = updateHybridSplatOverlayFrame();
+  assert.deepEqual(told.setViewport, [800, 400, 2]);
+  near([...told.setModelMatrix[0]], [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 1, 2, 3, 1], 'model matrix');
+  const [view, projection, position] = told.setCameraMatrices;
+  near([...view], camera.matrixWorldInverse.elements, 'the view does not carry the splat transform: the model matrix does');
+  near([...projection], hybridSplatOverlayProjectionMatrixForPbrnext(camera.projectionMatrix).elements, 'projection');
+  near([...position], [1, 2, 8], 'camera position in the world');
+  near(frame.cameraPositionInSplatLocal, [0, 0, 5], 'camera position from the splat');
+  near(frame.effectiveViewMatrix, new THREE.Matrix4().multiplyMatrices(camera.matrixWorldInverse, new THREE.Matrix4().makeTranslation(1, 2, 3)).elements, 'view of the splat');
+  holds(frame, {
+    schema: 'kaminos.hybrid-splat-overlay.frame.v0', source: '/one.ply', splatCorrection: defaultSplatCorrection(), rawAssetToPreviewMatrix: null,
+    objectWorldMatrix: [...record.object.matrixWorld.elements], visualRootWorldMatrix: [...splatVisualRootFor(record.object).matrixWorld.elements],
+    overlayAssetWorldMatrix: [...told.setModelMatrix[0]], overlayViewMatrix: [...camera.matrixWorldInverse.elements],
+    projectionMatrix: [...camera.projectionMatrix.elements], overlayProjectionMatrix: [...hybridSplatOverlayProjectionMatrixForPbrnext(camera.projectionMatrix).elements],
+    cameraPositionWorld: [1, 2, 8], rendererControlsTelemetry: state.rendererControlsTelemetry, projectionProbe: hybridSplatOverlayProjectionProbe(frame),
+    objectId: 'splat-1', canvasMode: 'dual-canvas-overlay', correctionAppliedMode: 'visual-root-world-matrix',
+    modelMatrixFrameMode: 'pbrnext-setModelMatrix-owned', projectionFrameMode: 'pbrnext-vertical-flip-precompensated',
+    assetFrameMode: 'preview-local', cropAppliedByRenderer: true, viewport: { width: 800, height: 400, devicePixelRatio: 2 },
+  });
+  assert.equal(frame, state.lastFrame);
+
+  t.after(() => camera.position.set(1, 2, 8));
+  camera.position.x = 3;
+  record.object.position.x = 2;
+  splatVisualRootFor(record.object).position.x = 0.5;
+  Object.assign(state.handle, { capabilities: { crop: true }, sourceIdentity: { source: '/one.ply' }, correctionApplication: { cropApplied: true } });
+  record.splat = pointCloudRecord(correction).splat;
+  frame = updateHybridSplatOverlayFrame();
+  assert.equal(state.frameCount, 2);
+  const placed = splatRawAssetToPreviewMatrix(record);
+  near([...told.setModelMatrix[0]], new THREE.Matrix4().makeTranslation(2.5, 2, 3).multiply(placed.matrix).elements, 'a moved splat, from its raw coordinates');
+  near([...told.setCameraMatrices[0]].slice(12, 15), [-3, -2, -8], 'a moved camera');
+  holds(frame, {
+    assetFrameMode: 'raw-ply-to-normalized-preview', rawAssetToPreviewMatrix: [...placed.matrix.elements], rawAssetToPreviewScale: placed.scale,
+    rawAssetBoundsCenter: placed.center, rawAssetBoundsSize: placed.size, splatCorrection: correction, overlayCapabilities: { crop: true },
+    sourceIdentity: { source: '/one.ply' }, correctionApplication: { cropApplied: true },
+  });
+  record.object = null;
+  assert.equal(updateHybridSplatOverlayFrame(), null, 'a splat that is gone is not drawn');
+});
+
+test('hiding the splat in the viewport hides the overlay, which has a canvas of its own', async t => {
+  const { host } = overlayPage(t);
+  await startSelectedSplatHybridRenderer();
+  for (const [hiddenIds, visibility] of [[['splat-1'], 'hidden'], [['other'], ''], [['@group:set'], 'hidden']]) {
+    workingScene.groups = [{ id: 'set', objectIds: ['splat-1'] }];
+    setViewportDisplay({ hiddenIds });
+    updateHybridSplatOverlayFrame();
+    assert.equal(host.style.visibility, visibility, `hidden: ${hiddenIds}`);
+  }
+  workingScene.groups = [];
+});
+
+test('the scene context describes the camera, the environment and what the overlay shares with the page', t => {
+  const { state } = overlayPage(t);
+  sceneEnvironment.select('sunset');
+  state.frameCount = 7;
+  camera.updateMatrixWorld();
+  const context = buildHybridSplatOverlaySceneContextV0(), { intensity, exposure, rotation, showBackground, backgroundBlur } = sceneEnvironment.read();
+  assert.equal(context.schema, 'hybrid-render.scene-context.v0');
+  holds(context.producer, { app: 'kaminos', route: 'hybrid-mesh-splat-overlay', frame: 7 });
+  holds(context, { coordinateSystem: { worldUnits: 'kaminos-scene-units', upAxis: 'Y', handedness: 'three-js-right-handed' } });
+  holds(context.camera, { projectionFrame: 'three-webgpu-host', viewMatrix: [...camera.matrixWorldInverse.elements], projectionMatrix: [...camera.projectionMatrix.elements], positionWorld: [1, 2, 8], viewport: { width: 800, height: 400, devicePixelRatio: 2 } });
+  const { url, label } = SCENE_HDR_PRESETS.sunset;
+  assert.deepEqual(context.lighting, {
+    environment: { kind: hybridSplatOverlayEnvironmentKind({ url, name: 'sunset' }), name: 'sunset', label, url, preset: 'sunset', intensity, rotationY: rotation },
+    exposure, toneMapping: 'AgXToneMapping',
+  });
+  assert.deepEqual(context.composition, {
+    mode: 'dual-canvas-overlay', background: 'transparent',
+    capabilities: { meshDepthOcclusion: false, sharedCanvasComposite: false, sharedCommandEncoder: false },
+    hostBackground: { visible: showBackground, blur: backgroundBlur },
+  });
+  setRenderer({ toneMapping: THREE.ACESFilmicToneMapping });
+  const other = buildHybridSplatOverlaySceneContextV0();
+  assert.equal(other.lighting.toneMapping, 'ACESFilmicToneMapping');
+  assert.deepEqual(other.camera.viewport, { width: 300, height: 150, devicePixelRatio: 2 }, 'a renderer with no drawing size gives the window size');
+  const drawn = { overlayViewMatrix: [1], projectionMatrix: [2], cameraPositionWorld: [3], viewport: { width: 4 } };
+  holds(buildHybridSplatOverlaySceneContextV0(drawn).camera, { viewMatrix: [1], projectionMatrix: [2], positionWorld: [3], viewport: { width: 4 } });
+});
+
+test('each frame sends the scene context, and a renderer that cannot take it is a named failure', async t => {
+  const sent = [];
+  const { state } = overlayPage(t, { handle: { setSceneContext(context) { sent.push(context); return { accepted: true }; } } });
+  await startSelectedSplatHybridRenderer();
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0], state.lastSceneContext);
+  assert.equal(state.sceneContextAccepted, true);
+  assert.equal(state.lastFrame.sceneContextTelemetry, state.sceneContextTelemetry);
+
+  delete state.handle.setSceneContext;
+  updateHybridSplatOverlayFrame();
+  assert.equal(state.sceneContextAccepted, false);
+  holds(state.sceneContextTelemetry, { accepted: false, failurePhase: 'setSceneContext.api', unsupportedFields: ['handle.setSceneContext'] });
+  assert.notEqual(state.lastSceneContext, sent[0], 'the context that was not taken is still kept');
+});
+
+test('a cropped splat is refused before it is loaded by a renderer that cannot crop', async t => {
+  const cropped = { crop: { enabled: true, min: [-1, -1, -1], max: [1, 1, 1] } };
+  const { record, state, calls, info, redraws } = overlayPage(t, { correction: cropped });
+  hybridMeshSplatRoute.updateHandoff(null);
+  holds(await startSelectedSplatHybridRenderer(), { status: 'error', objectId: 'splat-1' });
+  assert.deepEqual(calls, ['stop', 'destroy']);
+  assert.equal(state.handle, null);
+  assert.match(state.error, /Renderer crop unsupported for cropped splat/);
+  assert.equal(info(), state.error);
+  assert.equal(hybridMeshSplatRoute.lastHandoff.objectId, record.id, 'the preview is handed over in its place');
+  assert.ok(redraws.count > 1);
+  const able = overlayPage(t, { correction: cropped, handle: { capabilities: { crop: true } } });
+  await startSelectedSplatHybridRenderer();
+  assert.equal(able.state.status, 'rendering');
+});
+
+test('the overlay does not start without a splat it can load, and a failed load is shown and thrown', async t => {
+  const page = overlayPage(t, { handle: { loadPly() { throw new Error('bad header'); } } });
+  await assert.rejects(startSelectedSplatHybridRenderer(), /bad header/);
+  holds(page.state, { status: 'error', error: 'bad header' });
+  assert.equal(page.info(), 'Hybrid renderer overlay failed: bad header');
+  page.record.source = null;
+  assert.equal(await startSelectedSplatHybridRenderer(), null);
+  assert.equal(page.info(), 'Selected splat has no reloadable source');
+  workingScene.activeObjectId = null;
+  assert.equal(await startSelectedSplatHybridRenderer(), null);
+  assert.equal(page.info(), 'Select a splat first');
+});
+
+test('the viewport button starts and stops the overlay, and reloading starts it afresh', async t => {
+  const { state, calls, info } = overlayPage(t);
+  await toggleHybridSplatViewportRenderer();
+  assert.equal(state.status, 'rendering');
+  const first = state.handle;
+  calls.length = 0;
+  await reloadSelectedSplatHybridRenderer();
+  assert.deepEqual([calls.slice(0, 3), calls.at(-1)], [['stop', 'destroy', 'loadPly'], 'start']);
+  assert.notEqual(state.handle, first);
+  calls.length = 0;
+  await toggleHybridSplatViewportRenderer();
+  assert.deepEqual(calls, ['stop', 'destroy']);
+  holds(state, { status: 'idle', handle: null, objectId: null, loadedSource: null, loadedFileName: null, loadedAt: null, frameCount: 0 });
+  assert.equal(info(), 'Hybrid renderer overlay stopped');
+  assert.equal(hybridMeshSplatRoute.lastHandoff.evidence.hybridOverlayActive, false, 'the splat is handed over again as a preview');
+
+  state.status = 'rendering';
+  state.objectId = 'splat-2';
+  state.handle = { stop() { calls.push('stop another'); } };
+  calls.length = 0;
+  await toggleHybridSplatViewportRenderer();
+  assert.deepEqual([calls[0], state.objectId, state.status], ['stop another', 'splat-1', 'rendering'], 'an overlay on another splat moves to this one');
+  calls.length = 0;
+  await startSelectedSplatHybridRenderer();
+  assert.deepEqual([calls[0], calls.includes('stop')], ['loadPly', false], 'starting it again on the same splat keeps the handle');
+  document.getElementById('info-bar').textContent = 'kept';
+  assert.equal(stopHybridSplatOverlay({ silent: true }).status, 'idle');
+  assert.equal(info(), 'kept');
+});
+
+test('a new module URL drops the module loaded from the old one, and is stored unless asked not to', t => {
+  const { state, stored, shown } = overlayPage(t), loaded = state.module, key = 'kaminosHybridSplatOverlayModuleUrl';
+  assert.equal(installed.kaminosSetHybridSplatOverlayModuleUrl, setHybridSplatOverlayModuleUrl);
+  assert.equal(setHybridSplatOverlayModuleUrl(' /overlay.mjs '), '/overlay.mjs');
+  assert.equal(state.module, loaded, 'the same address keeps the module');
+  for (const text of shown()) assert.match(text, /idle/, 'both panels are brought up to date');
+  assert.equal(setHybridSplatOverlayModuleUrl('/other.mjs', { persist: false }), '/other.mjs');
+  assert.deepEqual([state.module, stored[key]], [null, '/overlay.mjs']);
+  assert.equal(setHybridSplatOverlayModuleUrl(''), DEFAULT_HYBRID_SPLAT_OVERLAY_MODULE_URL);
+  assert.equal(stored[key], DEFAULT_HYBRID_SPLAT_OVERLAY_MODULE_URL);
+});
+
+test('a render handoff says where the object and the camera are, and a splat adds its correction', t => {
+  const { record } = overlayPage(t, { correction });
+  record.sceneTransform = placement;
+  const handoff = buildRenderHandoffV0(record);
+  holds(handoff, { schema: RENDER_HANDOFF_SCHEMA, route: hybridMeshSplatRoute.id, objectId: 'splat-1', objectType: 'splat', source: '/one.ply', assetSource: '/one.ply', fileName: 'one.ply', viewport: { width: 800, height: 400, devicePixelRatio: 2 } });
+  holds(handoff.object, { worldMatrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 1, 2, 3, 1], splatCorrection: correction, sceneTransform: placement });
+  assert.deepEqual(handoff.object.transform.position, [1, 2, 3]);
+  assert.deepEqual(handoff.camera, { projectionMatrix: [...camera.projectionMatrix.elements], viewMatrix: [...camera.matrixWorldInverse.elements], worldPosition: [1, 2, 8] });
+  holds(handoff.evidence, { sourcePreserved: true, hybridOverlayActive: false, cropAppliedByRenderer: false });
+  holds(handoff.capabilities, { realSplatRendering: false, canvasMode: 'three-point-cloud-preview' });
+  assert.equal(handoff.hybridOverlay.status, 'idle');
+  t.after(() => camera.position.set(1, 2, 8));
+  camera.position.x = 4;
+  record.object.position.x = 9;
+  splatVisualRootFor(record.object).position.y = 1;
+  setRenderer(null);
+  const later = buildRenderHandoffV0(record);
+  assert.deepEqual(later.viewport, { width: 300, height: 150, devicePixelRatio: 2 }, 'with no renderer, the window size');
+  assert.deepEqual([later.camera.viewMatrix[12], later.object.worldMatrix[12], later.object.visualRootWorldMatrix.slice(12, 15)], [-4, 9, [9, 3, 3]], 'nothing is a frame behind');
+  const debug = installed.kaminosRenderHandoffDebugState();
+  assert.equal(debug.targetObjectId, 'splat-1');
+  assert.equal(debug.activeHandoff, hybridMeshSplatRoute.lastHandoff);
+
+  const mesh = { id: 'mesh-1', type: 'glb', object: new THREE.Group() };
+  const plain = buildRenderHandoffV0(mesh);
+  assert.equal(plain.hybridOverlay, null);
+  holds(plain.object, { visualRootWorldMatrix: null, sceneTransform: null, splatCorrection: null });
+  const shown = { renderRoute: hybridMeshSplatRoute.id, renderCapabilities: renderHandoffCapabilities(), renderHandoffSchema: RENDER_HANDOFF_SCHEMA };
+  workingScene.objects = [mesh, record, { id: 'splat-2', type: 'splat', object: record.object, ...shown }];
+  const { schema, route, splatObjects } = installed.kaminosRenderHandoffDebugState('splat-1');
+  assert.deepEqual([schema, route.id], [RENDER_HANDOFF_SCHEMA, hybridMeshSplatRoute.id]);
+  assert.deepEqual(splatObjects, [
+    { id: 'splat-1', source: '/one.ply', fileName: 'one.ply', splat: record.splat, renderRoute: null, renderCapabilities: null, renderHandoffSchema: null },
+    { id: 'splat-2', source: null, fileName: null, splat: null, ...shown },
+  ]);
+  for (const [active, target] of [['splat-2', 'splat-2'], ['mesh-1', 'splat-1'], [null, 'splat-1']]) {
+    workingScene.activeObjectId = active;
+    assert.equal(installed.kaminosRenderHandoffDebugState().targetObjectId, target, `the selected splat, or else the first: ${active}`);
+  }
+  assert.equal(installed.kaminosRenderHandoffDebugState('mesh-1').targetObjectId, 'mesh-1');
+  assert.throws(() => buildRenderHandoffV0({ id: 'gone' }), /requires a registered scene object/);
+});
+
+test('applying a correction moves the object and keeps its scene place, and reading it back undoes only the correction', () => {
+  const object = createSplatSceneObjectPlaceholder({}), visualRoot = splatVisualRootFor(object);
+  object.position.set(1, 2, 3);
+  object.userData.kaminosSceneObject = {};
+  const record = { type: 'splat', object, splat: {} };
+  applySplatCorrectionToRecord(record, correction);
+  const placed = { position: [1, 2, 3], rotation: [0, 0, 0], scale: [1, 1, 1] };
+  assert.notEqual(object.userData.kaminosSceneObject.sceneTransform, record.sceneTransform, 'a copy');
+  assert.deepEqual(record.sceneTransform, placed);
+  assert.deepEqual(record.splat.correction, correction);
+  near(object.position.toArray(), [1.1, 2, 3], 'the pivot');
+  near(visualRoot.getWorldPosition(new THREE.Vector3()).toArray(), [1, 2, 3], 'the visible splat');
+  assert.deepEqual(object.userData.kaminosSceneObject, { splat: record.splat, sceneTransform: placed });
+  applySplatCorrectionToRecord(record);
+  assert.deepEqual(record.sceneTransform, placed, 'a second time starts from the same place');
+
+  object.position.x += 5;
+  object.rotation.x += 0.5;
+  object.scale.multiplyScalar(2);
+  syncSplatSceneTransformFromVisual(record);
+  near(record.sceneTransform.position, [6, 2, 3], 'the scene place follows a move');
+  near([...record.sceneTransform.rotation, ...record.sceneTransform.scale], [0.5, 0, 0, 2, 2, 2], 'the turn and the size are placement, the correction is not');
+  near(visualRoot.getWorldPosition(new THREE.Vector3()).toArray(), [6, 2, 3], 'the visible splat is at its new place');
+  assert.deepEqual(object.userData.kaminosSceneObject.sceneTransform, record.sceneTransform);
+
+  const mesh = { type: 'glb', object: new THREE.Group() };
+  applySplatCorrectionToRecord(mesh, correction);
+  syncSplatSceneTransformFromVisual(mesh);
+  assert.deepEqual([mesh.sceneTransform, mesh.object.position.toArray()], [undefined, [0, 0, 0]]);
+});
+
+test('dragging the pivot or the crop box writes the draft onto the splat', t => {
+  const { record } = overlayPage(t);
+  const { fields } = correctionPage(t, ['splat-correction-panel']);
+  t.after(() => setSplatCorrectionMode(null));
+  setSplatCorrectionMode(null);
+  assert.equal(syncSplatCorrectionDraftFromActiveTarget(), null);
+  assert.equal(syncSplatCorrectionDraftFromTarget(), null);
+  record.sceneTransform = { position: [1, 2, 3], rotation: [0, 0, 0], scale: [1, 1, 1] };
+  const target = new THREE.Object3D(), cropTarget = createSplatCorrectionCropTarget();
+  const mode = { objectId: 'splat-1', record, target, cropTarget, editMode: 'pivot', dirty: false };
+  setSplatCorrectionMode(mode);
+  target.position.set(1, 2, 5);
+  fields['axisFlips.y'].checked = true;
+  record.splat.assetSource = '/asset.ply';
+  const moved = syncSplatCorrectionDraftFromActiveTarget();
+  assert.equal(record.splat.assetSource, '/asset.ply', 'the rest of what the splat carries is kept');
+  assert.equal(Number(fields['centroidOffset.z'].value), 2, 'the panel follows');
+  holds(moved, { centroidOffset: [0, 0, 2], axisFlips: [1, -1, 1] });
+  assert.deepEqual([record.splat.correction, mode.draftCorrection, mode.dirty], [moved, moved, true]);
+  near(record.object.position.toArray(), [1, 2, 5], 'the splat pivot');
+  assert.deepEqual(hybridMeshSplatRoute.lastHandoff.object.splatCorrection, moved);
+
+  Object.assign(mode, { editMode: 'crop', dirty: false });
+  cropTarget.position.set(1, 0, 0);
+  cropTarget.scale.set(2, 4, 6);
+  fields['axisFlips.x'].checked = true;
+  const crop = syncSplatCorrectionDraftFromActiveTarget();
+  assert.equal(record.splat.assetSource, '/asset.ply');
+  assert.deepEqual(hybridMeshSplatRoute.lastHandoff.object.splatCorrection, crop);
+  assert.equal(record.object.scale.x, -1, 'the splat is turned over in the scene too');
+  holds(crop, { crop: { enabled: true, min: [0, -2, -3], max: [2, 2, 3] }, centroidOffset: [0, 0, 2], axisFlips: [-1, -1, 1] });
+  assert.deepEqual([record.splat.correction, mode.draftCorrection, mode.dirty], [crop, crop, true]);
+  assert.deepEqual([fields['crop.enabled'].checked, Number(fields['crop.max.z'].value)], [true, 3], 'the panel follows');
+});
+
+test('a PLY that can be read is previewed as its points, and anything else as a placeholder that says why', async t => {
+  const saved = { fetch: globalThis.fetch, warn: console.warn }, warned = [];
+  t.after(() => { globalThis.fetch = saved.fetch; console.warn = saved.warn; });
+  console.warn = message => warned.push(message);
+  const ply = ['ply', 'format ascii 1.0', 'element vertex 2', ...['x', 'y', 'z'].map(axis => `property float ${axis}`), 'end_header', '0 0 0', '1 2 3', ''].join('\n');
+  let reply = { ok: true, arrayBuffer: async () => new TextEncoder().encode(ply).buffer };
+  globalThis.fetch = async () => reply;
+  const asked = { url: '/two.ply', fileName: 'two.ply' };
+  const read = await createSplatSceneObjectPreview(asked);
+  holds(read.preview, { previewKind: 'point-cloud', pointCount: 2, parser: 'ply-point-cloud-v0', previewDepthTest: false });
+  near(read.preview.bounds.size, [1, 2, 3], 'bounds');
+  assert.equal(read.object.userData.kaminosSplatPointCloudPreview.totalPointCount, 2);
+  assert.equal(warned.length, 0);
+
+  reply = { ok: false, status: 404 };
+  const failed = await createSplatSceneObjectPreview(asked);
+  holds(failed.preview, { previewKind: 'placeholder', pointCount: 0, parseError: 'PLY fetch failed 404' });
+  assert.equal(warned.length, 1);
+  assert.equal(failed.object.userData.kaminosSplatPlaceholder.placeholderOnly, true);
+  for (const [fileName, parseError] of [['two.spz', /SPZ decode is not implemented/], ['two.ksplat', /unsupported splat preview format/]]) {
+    const other = await createSplatSceneObjectPreview({ url: '/two', fileName });
+    assert.match(other.preview.parseError, parseError);
+    holds(other.preview, { previewKind: 'placeholder', pointCount: 0 });
+    assert.equal(other.object.userData.kaminosSplatPointCloudPreview, undefined);
+  }
+
+  const object = createSplatSceneObjectPlaceholder(asked), visualRoot = splatVisualRootFor(object);
+  assert.deepEqual([object.name, visualRoot.name, visualRoot.parent], ['two.ply', 'splat-visual-root', object]);
+  const [marker] = visualRoot.children;
+  assert.notEqual(sceneEnvironment.read().intensity, 1, 'not what a new material has');
+  assert.deepEqual([marker.castShadow, marker.receiveShadow], [false, false]);
+  holds(marker.material, { envMapIntensity: sceneEnvironment.read().intensity, wireframe: true, transparent: true });
+  assert.equal(createSplatSceneObjectPlaceholder({ metadata: { label: 'Kept' }, fileName: 'two.ply' }).name, 'Kept');
+  assert.deepEqual(object.userData.kaminosSplatPlaceholder, { schema: RENDER_HANDOFF_SCHEMA, source: '/two.ply', fileName: 'two.ply', route: hybridMeshSplatRoute.id, placeholderOnly: true });
 });

@@ -1,12 +1,14 @@
 // The page's splat family: the Hybrid Renderer overlay's module URL, host, panels, renderer controls, projection
-// helpers, scene-context telemetry, state and debug names, the mesh and splat handoff route, the point-cloud preview
-// and its crop, and splat corrections: reading, composing, editing and showing them. Moved from index.html with the
-// text unchanged, except that loadHybridSplatOverlayModule resolves a relative URL itself; the page imports what it
-// still uses. The functions that call page code which has no module yet are still in the page.
+// helpers, frames, scene context and its telemetry, state and debug names, starting and stopping it, the render handoff
+// and its route, the point-cloud preview, its placeholder and its crop, and splat corrections: reading, composing,
+// editing and showing them. Moved from index.html with the text unchanged, except that loadHybridSplatOverlayModule
+// resolves a relative URL itself; the page imports what it still uses. The functions that call page code which has no
+// module yet are still in the page.
 import * as THREE from 'three';
-import { chooseSplatCropFrame, createSplatPointSubsetGeometry, replaceSplatPointGeometry, splatPointInsideCrop } from '../splat-point-cloud.mjs';
-import { scene, workingScene } from '../workbench-state/stage.mjs';
-import { cloneTransformState, escapeHtml, greenroomHumanizeName, kaminosApiReadRouteFromUrl, numberTriplet, provenanceForSource, splatSceneTransformState } from './shared.mjs';
+import { SCENE_HDR_PRESETS as HDR_ENVS } from '../scene-environment-presets.mjs';
+import { chooseSplatCropFrame, createSplatPointSubsetGeometry, parsePlyPointCloud, replaceSplatPointGeometry, splatPointInsideCrop } from '../splat-point-cloud.mjs';
+import { camera, renderer, scene, sceneEnvironment, workingScene } from '../workbench-state/stage.mjs';
+import { applySceneObjectTransformState, cloneTransformState, escapeHtml, greenroomHumanizeName, isSceneItemVisible, kaminosApiReadRouteFromUrl, numberTriplet, provenanceForSource, sceneObjectTransformState, selectedSceneObjectEntry, setInfo, setSceneObjectSceneTransform, splatSceneTransformState } from './shared.mjs';
 
 export const RENDER_HANDOFF_SCHEMA = 'kaminos.render-handoff.v0';
 
@@ -225,14 +227,119 @@ export function hybridSplatOverlayProjectionProbe(frame = hybridSplatOverlayStat
   };
 }
 
+export function setHybridSplatOverlayStatus(status, error = null) {
+  hybridSplatOverlayState.status = status;
+  hybridSplatOverlayState.error = error ? String(error.message || error) : null;
+  updateHybridSplatOverlayPanel(selectedSceneObjectEntry());
+  updateHybridSplatViewportControls(selectedSceneObjectEntry());
+}
+
 export function hybridSplatOverlayModuleUrl() {
   return hybridSplatOverlayState.moduleUrl || DEFAULT_HYBRID_SPLAT_OVERLAY_MODULE_URL;
+}
+
+export function setHybridSplatOverlayModuleUrl(url, options = {}) {
+  const { persist = true } = options;
+  const nextUrl = String(url || '').trim() || DEFAULT_HYBRID_SPLAT_OVERLAY_MODULE_URL;
+  if (nextUrl !== hybridSplatOverlayState.moduleUrl) {
+    hybridSplatOverlayState.moduleUrl = nextUrl;
+    hybridSplatOverlayState.module = null;
+  }
+  if (persist) localStorage.setItem('kaminosHybridSplatOverlayModuleUrl', hybridSplatOverlayState.moduleUrl);
+  updateHybridSplatOverlayPanel(selectedSceneObjectEntry());
+  updateHybridSplatViewportControls(selectedSceneObjectEntry());
+  return hybridSplatOverlayState.moduleUrl;
+}
+
+export function currentHybridOverlayViewport() {
+  const size = new THREE.Vector2();
+  if (renderer?.getDrawingBufferSize) {
+    renderer.getDrawingBufferSize(size);
+  } else {
+    size.set(window.innerWidth || 0, window.innerHeight || 0);
+  }
+  return {
+    width: size.x,
+    height: size.y,
+    devicePixelRatio: window.devicePixelRatio || 1,
+  };
+}
+
+export function currentHybridSplatOverlayEnvironmentContext() {
+  const env = HDR_ENVS[sceneEnvironment.read().name] || HDR_ENVS.studio || {};
+  const intensity = sceneEnvironment.read().intensity;
+  const rotationY = sceneEnvironment.read().rotation;
+  const exposure = sceneEnvironment.read().exposure;
+  return {
+    name: sceneEnvironment.read().name,
+    label: env.label || sceneEnvironment.read().name || 'unknown',
+    url: env.url || null,
+    preset: sceneEnvironment.read().name,
+    intensity,
+    rotationY,
+    exposure,
+    toneMapping: renderer?.toneMapping === THREE.AgXToneMapping ? 'AgXToneMapping' : renderer?.toneMapping === THREE.ACESFilmicToneMapping ? 'ACESFilmicToneMapping' : String(renderer?.toneMapping ?? 'unknown'),
+    backgroundVisible: sceneEnvironment.read().showBackground,
+    backgroundBlur: sceneEnvironment.read().backgroundBlur,
+  };
 }
 
 export function hybridSplatOverlayEnvironmentKind(environment) {
   if (environment?.url) return 'hdr-url';
   if (environment?.preset && environment.preset !== 'neutral') return 'preset';
   return 'none';
+}
+
+export function buildHybridSplatOverlaySceneContextV0(frame = hybridSplatOverlayState.lastFrame) {
+  const viewport = frame?.viewport || currentHybridOverlayViewport();
+  const environment = currentHybridSplatOverlayEnvironmentContext();
+  return {
+    schema: 'hybrid-render.scene-context.v0',
+    producer: {
+      app: 'kaminos',
+      route: 'hybrid-mesh-splat-overlay',
+      frame: hybridSplatOverlayState.frameCount,
+      updatedAt: new Date().toISOString(),
+    },
+    coordinateSystem: {
+      worldUnits: 'kaminos-scene-units',
+      upAxis: 'Y',
+      handedness: 'three-js-right-handed',
+    },
+    camera: {
+      projectionFrame: 'three-webgpu-host',
+      viewMatrix: frame?.overlayViewMatrix || (camera ? Array.from(camera.matrixWorldInverse.elements) : null),
+      projectionMatrix: frame?.projectionMatrix || (camera ? Array.from(camera.projectionMatrix.elements) : null),
+      positionWorld: frame?.cameraPositionWorld || (camera ? camera.getWorldPosition(new THREE.Vector3()).toArray() : null),
+      viewport,
+    },
+    lighting: {
+      environment: {
+        kind: hybridSplatOverlayEnvironmentKind(environment),
+        name: environment.name,
+        label: environment.label,
+        url: environment.url,
+        preset: environment.preset,
+        intensity: environment.intensity,
+        rotationY: environment.rotationY,
+      },
+      exposure: environment.exposure,
+      toneMapping: environment.toneMapping,
+    },
+    composition: {
+      mode: 'dual-canvas-overlay',
+      background: 'transparent',
+      capabilities: {
+        meshDepthOcclusion: false,
+        sharedCanvasComposite: false,
+        sharedCommandEncoder: false,
+      },
+      hostBackground: {
+        visible: environment.backgroundVisible,
+        blur: environment.backgroundBlur,
+      },
+    },
+  };
 }
 
 export function hybridSplatOverlaySceneContextCapability(handle = hybridSplatOverlayState.handle) {
@@ -322,6 +429,26 @@ export function normalizeHybridSplatSceneContextTelemetry(result, context, optio
     failurePhase: resultObject.failurePhase || fallbackFailurePhase,
     message: resultObject.message || fallbackMessage,
   };
+}
+
+export function publishHybridSplatOverlaySceneContext(handle, frame = hybridSplatOverlayState.lastFrame) {
+  const sceneContext = buildHybridSplatOverlaySceneContextV0(frame);
+  hybridSplatOverlayState.lastSceneContext = sceneContext;
+  if (!handle || typeof handle.setSceneContext !== 'function') {
+    hybridSplatOverlayState.sceneContextAccepted = false;
+    hybridSplatOverlayState.sceneContextTelemetry = normalizeHybridSplatSceneContextTelemetry(null, sceneContext, {
+      missing: true,
+      failurePhase: 'setSceneContext.api',
+      message: 'Renderer handle does not expose setSceneContext',
+      unsupportedFields: ['handle.setSceneContext'],
+    });
+    return hybridSplatOverlayState.sceneContextTelemetry;
+  }
+  const result = handle.setSceneContext(sceneContext);
+  const telemetry = normalizeHybridSplatSceneContextTelemetry(result, sceneContext);
+  hybridSplatOverlayState.sceneContextAccepted = telemetry.accepted === true;
+  hybridSplatOverlayState.sceneContextTelemetry = telemetry;
+  return telemetry;
 }
 
 export function hybridControlNumber(id, fallback) {
@@ -431,6 +558,15 @@ export function toggleHybridSplatRendererControlsPopover() {
   popover.hidden = !popover.hidden;
   updateHybridSplatRendererControlLabels();
   return !popover.hidden;
+}
+
+export async function toggleHybridSplatViewportRenderer() {
+  const entry = selectedSplatRecord();
+  const activeTarget = entry && hybridSplatOverlayState.objectId === entry.id;
+  if (activeTarget && (hybridSplatOverlayState.status === 'rendering' || hybridSplatOverlayState.status === 'loading')) {
+    return stopHybridSplatOverlay();
+  }
+  return startSelectedSplatHybridRenderer();
 }
 
 export function updateHybridSplatViewportControls(entry) {
@@ -577,8 +713,189 @@ export async function ensureHybridSplatOverlayHandle() {
   return hybridSplatOverlayState.handle;
 }
 
+export function updateHybridSplatOverlayFrame() {
+  const handle = hybridSplatOverlayState.handle;
+  const record = selectedSplatRecord(hybridSplatOverlayState.objectId);
+  if (!handle || !record?.object || !camera) return null;
+  document.getElementById('hybrid-splat-overlay-host').style.visibility=isSceneItemVisible(record.id)?'':'hidden';
+  camera.updateMatrixWorld?.();
+  record.object.updateMatrixWorld?.(true);
+  const visualRoot = splatVisualRootFor(record.object) || record.object;
+  visualRoot.updateMatrixWorld?.(true);
+  const assetFrame = splatRawAssetToPreviewMatrix(record);
+  const overlayAssetWorldMatrix = assetFrame
+    ? new THREE.Matrix4().multiplyMatrices(visualRoot.matrixWorld, assetFrame.matrix)
+    : new THREE.Matrix4().copy(visualRoot.matrixWorld);
+  const overlayViewMatrix = new THREE.Matrix4().copy(camera.matrixWorldInverse);
+  const effectiveViewMatrix = new THREE.Matrix4().multiplyMatrices(overlayViewMatrix, overlayAssetWorldMatrix);
+  const cameraWorld = camera.getWorldPosition(new THREE.Vector3());
+  const cameraLocal = cameraWorld.clone().applyMatrix4(new THREE.Matrix4().copy(overlayAssetWorldMatrix).invert());
+  const view = new Float32Array(overlayViewMatrix.elements);
+  const overlayProjectionMatrix = hybridSplatOverlayProjectionMatrixForPbrnext(camera.projectionMatrix);
+  const projection = new Float32Array(overlayProjectionMatrix.elements);
+  const cameraPosition = new Float32Array(cameraWorld.toArray());
+  const viewport = currentHybridOverlayViewport();
+  handle.setViewport(viewport.width, viewport.height, viewport.devicePixelRatio);
+  handle.setModelMatrix(new Float32Array(overlayAssetWorldMatrix.elements));
+  handle.setCameraMatrices(view, projection, cameraPosition);
+  hybridSplatOverlayState.frameCount += 1;
+  hybridSplatOverlayState.lastFrame = {
+    schema: 'kaminos.hybrid-splat-overlay.frame.v0',
+    objectId: record.id,
+    source: record.source || null,
+    canvasMode: 'dual-canvas-overlay',
+    correctionAppliedMode: 'visual-root-world-matrix',
+    assetFrameMode: assetFrame ? 'raw-ply-to-normalized-preview' : 'preview-local',
+    modelMatrixFrameMode: 'pbrnext-setModelMatrix-owned',
+    cropAppliedByRenderer: hybridSplatOverlayCropAppliedByRenderer(),
+    viewport,
+    objectWorldMatrix: Array.from(record.object.matrixWorld.elements),
+    visualRootWorldMatrix: Array.from(visualRoot.matrixWorld.elements),
+    overlayAssetWorldMatrix: Array.from(overlayAssetWorldMatrix.elements),
+    rawAssetToPreviewMatrix: assetFrame ? Array.from(assetFrame.matrix.elements) : null,
+    rawAssetToPreviewScale: assetFrame?.scale || null,
+    rawAssetBoundsCenter: assetFrame?.center || null,
+    rawAssetBoundsSize: assetFrame?.size || null,
+    overlayViewMatrix: Array.from(overlayViewMatrix.elements),
+    effectiveViewMatrix: Array.from(effectiveViewMatrix.elements),
+    projectionMatrix: Array.from(camera.projectionMatrix.elements),
+    overlayProjectionMatrix: Array.from(overlayProjectionMatrix.elements),
+    projectionFrameMode: 'pbrnext-vertical-flip-precompensated',
+    cameraPositionWorld: Array.from(cameraPosition),
+    cameraPositionInSplatLocal: Array.from(cameraLocal.toArray()),
+    splatCorrection: normalizeSplatCorrection(record.splat?.correction),
+    overlayCapabilities: handle.capabilities || null,
+    sourceIdentity: handle.sourceIdentity || null,
+    correctionApplication: handle.correctionApplication || null,
+    updatedAt: new Date().toISOString(),
+  };
+  hybridSplatOverlayState.lastFrame.projectionProbe = hybridSplatOverlayProjectionProbe(hybridSplatOverlayState.lastFrame);
+  hybridSplatOverlayState.lastFrame.sceneContextTelemetry = publishHybridSplatOverlaySceneContext(handle, hybridSplatOverlayState.lastFrame);
+  hybridSplatOverlayState.lastFrame.rendererControlsTelemetry = publishHybridSplatRendererControls(handle);
+  return hybridSplatOverlayState.lastFrame;
+}
+
+export async function startSelectedSplatHybridRenderer() {
+  const entry = selectedSplatRecord();
+  if (!entry) {
+    setInfo('Select a splat first');
+    return null;
+  }
+  if (!entry.source) {
+    setInfo('Selected splat has no reloadable source');
+    return null;
+  }
+  try {
+    setHybridSplatOverlayStatus('loading');
+    if (hybridSplatOverlayState.handle && hybridSplatOverlayState.objectId && hybridSplatOverlayState.objectId !== entry.id) {
+      stopHybridSplatOverlay({ silent: true });
+    }
+    hybridSplatOverlayState.objectId = entry.id;
+    hybridSplatOverlayState.loadedSource = entry.source;
+    hybridSplatOverlayState.loadedFileName = entry.fileName || entry.label || null;
+    const handle = await ensureHybridSplatOverlayHandle();
+    if (splatRecordRequiresRendererCrop(entry) && !hybridSplatOverlayHandleSupportsCrop(handle)) {
+      const error = new Error('Renderer crop unsupported for cropped splat; keeping Kaminos point-cloud preview active');
+      clearHybridSplatOverlayHandle();
+      setHybridSplatOverlayStatus('error', error);
+      buildRenderHandoffV0(entry);
+      window._kaminosDirty?.();
+      setInfo(error.message);
+      return hybridSplatOverlayDebugState();
+    }
+    await handle.loadPly(entry.source, entry.fileName || entry.label || 'splat.ply');
+    applyHybridSplatOverlayCorrectionIdentity(handle, entry, splatRawAssetToPreviewMatrix(entry));
+    publishHybridSplatRendererControls(handle);
+    updateHybridSplatOverlayFrame();
+    handle.start();
+    hybridSplatOverlayState.loadedSource = entry.source;
+    hybridSplatOverlayState.loadedFileName = entry.fileName || entry.label || null;
+    hybridSplatOverlayState.loadedAt = new Date().toISOString();
+    setHybridSplatOverlayStatus('rendering');
+    buildRenderHandoffV0(entry);
+    window._kaminosDirty?.();
+    setInfo(`Hybrid renderer overlay started: ${entry.label || entry.fileName || entry.id}`);
+    return hybridSplatOverlayDebugState();
+  } catch (error) {
+    setHybridSplatOverlayStatus('error', error);
+    setInfo(`Hybrid renderer overlay failed: ${error.message}`);
+    throw error;
+  }
+}
+
+export function stopHybridSplatOverlay(options = {}) {
+  clearHybridSplatOverlayHandle();
+  hybridSplatOverlayState.objectId = null;
+  hybridSplatOverlayState.loadedSource = null;
+  hybridSplatOverlayState.loadedFileName = null;
+  hybridSplatOverlayState.loadedAt = null;
+  setHybridSplatOverlayStatus('idle');
+  const active = selectedSplatRecord();
+  if (active) buildRenderHandoffV0(active);
+  if (!options.silent) setInfo('Hybrid renderer overlay stopped');
+  return hybridSplatOverlayDebugState();
+}
+
+export async function reloadSelectedSplatHybridRenderer() {
+  stopHybridSplatOverlay({ silent: true });
+  return startSelectedSplatHybridRenderer();
+}
+
 export function renderHandoffCapabilities() {
   return hybridMeshSplatRoute.capabilities();
+}
+
+export function buildRenderHandoffV0(record) {
+  if (!record?.object) throw new Error('Render handoff requires a registered scene object');
+  camera?.updateMatrixWorld?.();
+  record.object.updateMatrixWorld?.(true);
+  const visualRoot = record.type === 'splat' ? splatVisualRootFor(record.object) : null;
+  visualRoot?.updateMatrixWorld?.(true);
+  const size = new THREE.Vector2();
+  if (renderer?.getDrawingBufferSize) {
+    renderer.getDrawingBufferSize(size);
+  } else {
+    size.set(window.innerWidth || 0, window.innerHeight || 0);
+  }
+  const handoff = {
+    schema: RENDER_HANDOFF_SCHEMA,
+    route: hybridMeshSplatRoute.id,
+    rendererRoute: hybridMeshSplatRoute.id,
+    objectId: record.id,
+    objectType: record.type,
+    source: record.source || null,
+    assetSource: record.splat?.assetSource || record.source || null,
+    fileName: record.fileName || null,
+    viewport: {
+      width: size.x,
+      height: size.y,
+      devicePixelRatio: window.devicePixelRatio || 1,
+    },
+    camera: camera ? {
+      projectionMatrix: Array.from(camera.projectionMatrix.elements),
+      viewMatrix: Array.from(camera.matrixWorldInverse.elements),
+      worldPosition: camera.getWorldPosition(new THREE.Vector3()).toArray(),
+    } : null,
+    object: {
+      worldMatrix: Array.from(record.object.matrixWorld.elements),
+      visualRootWorldMatrix: visualRoot ? Array.from(visualRoot.matrixWorld.elements) : null,
+      transform: sceneObjectTransformState(record.object),
+      sceneTransform: record.type === 'splat' ? splatSceneTransformState(record) : null,
+      splatCorrection: record.type === 'splat' ? normalizeSplatCorrection(record.splat?.correction) : null,
+    },
+    capabilities: renderHandoffCapabilities(),
+    hybridOverlay: record.type === 'splat' ? hybridSplatOverlayDebugState() : null,
+    evidence: {
+      schema: RENDER_HANDOFF_SCHEMA,
+      routeId: hybridMeshSplatRoute.id,
+      rendererId: 'kaminos-three-tsl-editor',
+      sourcePreserved: !!record.source,
+      hybridOverlayActive: hybridSplatOverlayIsRendering(),
+      cropAppliedByRenderer: hybridSplatOverlayCropAppliedByRenderer(),
+      generatedAt: new Date().toISOString(),
+    },
+  };
+  return hybridMeshSplatRoute.updateHandoff(handoff);
 }
 
 export function defaultSplatCorrection() {
@@ -661,6 +978,32 @@ export function applySplatVisualRootOffsetForObject(object, sceneTransform = {},
   visualRoot.scale.set(1, 1, 1);
   visualRoot.updateMatrixWorld?.(true);
   return anchorLocal.toArray();
+}
+
+export function applySplatCorrectionToRecord(record, correction = record?.splat?.correction) {
+  if (!record?.object || record.type !== 'splat') return;
+  const nextCorrection = normalizeSplatCorrection(correction);
+  if (record.splat) record.splat.correction = nextCorrection;
+  if (!record.sceneTransform) setSceneObjectSceneTransform(record, sceneObjectTransformState(record.object));
+  applySceneObjectTransformState(record.object, composeSplatObjectPivotTransform(record.sceneTransform, nextCorrection));
+  applySplatVisualRootOffset(record, record.sceneTransform, nextCorrection);
+  applySplatPointCloudCropPreview(record);
+  if (record.object?.userData?.kaminosSceneObject) {
+    record.object.userData.kaminosSceneObject.splat = record.splat;
+    record.object.userData.kaminosSceneObject.sceneTransform = cloneTransformState(record.sceneTransform);
+  }
+}
+
+export function syncSplatSceneTransformFromVisual(record) {
+  if (!record?.object || record.type !== 'splat') return;
+  const visual = sceneObjectTransformState(record.object);
+  const correction = normalizeSplatCorrection(record.splat?.correction);
+  setSceneObjectSceneTransform(record, {
+    position: visual.position.map((value, index) => value - correction.centroidOffset[index]),
+    rotation: visual.rotation.map((value, index) => value - correction.orientation.rotation[index]),
+    scale: visual.scale.map((value, index) => value * correction.axisFlips[index]),
+  });
+  applySplatVisualRootOffset(record, record.sceneTransform, correction);
 }
 
 export function splatAssetRouteIdentity(splat = {}) {
@@ -828,12 +1171,57 @@ export function setSplatCorrectionDraftDirty(dirty = true) {
   updateSplatCorrectionModeUi();
 }
 
+export function syncSplatCorrectionDraftFromTarget() {
+  if (!splatCorrectionMode) return null;
+  const { record, target } = splatCorrectionMode;
+  const correction = splatCorrectionFromTarget(target, record.splat?.correction, record);
+  splatCorrectionMode.draftCorrection = correction;
+  setSceneObjectSplatMetadata(record, {
+    ...record.splat,
+    correction,
+  });
+  applySplatCorrectionToRecord(record, correction);
+  buildRenderHandoffV0(record);
+  setSplatCorrectionDraftDirty(true);
+  updateSplatCorrectionPanel(record);
+  setSplatCropTargetFromCorrection(splatCorrectionMode.cropTarget, correction);
+  return correction;
+}
+
 export function setSplatCorrectionTargetFromCorrection(target, correction, record = null) {
   const normalized = normalizeSplatCorrection(correction);
   const basePosition = splatSceneTransformState(record).position;
   target.position.fromArray(basePosition.map((value, index) => value + normalized.centroidOffset[index]));
   target.rotation.set(...normalized.orientation.rotation);
   target.scale.set(1, 1, 1);
+}
+
+export function syncSplatCorrectionDraftFromCropTarget() {
+  if (!splatCorrectionMode) return null;
+  const { record, cropTarget } = splatCorrectionMode;
+  const current = normalizeSplatCorrection(record.splat?.correction);
+  const targetTransform = sceneObjectTransformState(cropTarget);
+  const correction = normalizeSplatCorrection({
+    ...current,
+    axisFlips: readSplatCorrectionFields().axisFlips,
+    crop: cropFromCenterAndSize(targetTransform.position, targetTransform.scale),
+  });
+  setSceneObjectSplatMetadata(record, {
+    ...record.splat,
+    correction,
+  });
+  applySplatCorrectionToRecord(record, correction);
+  buildRenderHandoffV0(record);
+  splatCorrectionMode.draftCorrection = correction;
+  setSplatCorrectionDraftDirty(true);
+  updateSplatCorrectionPanel(record);
+  setSplatCropTargetFromCorrection(cropTarget, correction);
+  return correction;
+}
+
+export function syncSplatCorrectionDraftFromActiveTarget() {
+  if (splatCorrectionMode?.editMode === 'crop') return syncSplatCorrectionDraftFromCropTarget();
+  return syncSplatCorrectionDraftFromTarget();
 }
 
 export function formatInspectorNumber(value, digits = 3) {
@@ -944,6 +1332,39 @@ export function kaminosSplatAssetRouteFromSearch(params = new URLSearchParams(wi
     fileName,
     label: kaminosSplatAssetRouteLabel(route.requestedPath, fileName),
   };
+}
+
+export function createSplatSceneObjectPlaceholder({ url, fileName, display, metadata = {} } = {}) {
+  const group = new THREE.Group();
+  const visualRoot = new THREE.Group();
+  visualRoot.name = 'splat-visual-root';
+  const marker = new THREE.Mesh(
+    new THREE.BoxGeometry(1.35, 1.35, 1.35),
+    new THREE.MeshStandardMaterial({
+      color: 0x5ad7ff,
+      emissive: 0x0b2730,
+      roughness: 0.5,
+      metalness: 0.0,
+      transparent: true,
+      opacity: 0.32,
+      wireframe: true,
+      envMapIntensity: sceneEnvironment.read().intensity,
+    })
+  );
+  marker.castShadow = false;
+  marker.receiveShadow = false;
+  visualRoot.add(marker);
+  group.add(visualRoot);
+  group.name = display?.title || metadata.label || fileName || 'Splat placeholder';
+  group.userData.kaminosSplatVisualRoot = visualRoot;
+  group.userData.kaminosSplatPlaceholder = {
+    schema: RENDER_HANDOFF_SCHEMA,
+    source: url || null,
+    fileName: fileName || null,
+    route: hybridMeshSplatRoute.id,
+    placeholderOnly: true,
+  };
+  return group;
 }
 
 export function applySplatPointCloudCropPreview(record) {
@@ -1072,6 +1493,46 @@ export function createSplatPointCloudObject(pointCloud, { url, fileName, display
   return group;
 }
 
+export async function createSplatSceneObjectPreview({ url, fileName, display, metadata = {} } = {}) {
+  const ext = (fileName || '').split('.').pop()?.toLowerCase();
+  if (ext === 'ply' && url) {
+    try {
+      const response = await fetch(url);
+      if (!response.ok) throw new Error(`PLY fetch failed ${response.status}`);
+      const pointCloud = parsePlyPointCloud(await response.arrayBuffer());
+      return {
+        object: createSplatPointCloudObject(pointCloud, { url, fileName, display, metadata }),
+        preview: {
+          previewKind: 'point-cloud',
+          pointCount: pointCloud.pointCount,
+          bounds: pointCloud.bounds,
+          colorSource: pointCloud.colorSource,
+          parser: 'ply-point-cloud-v0',
+          previewDepthTest: false,
+        },
+      };
+    } catch (error) {
+      console.warn('PLY point-cloud preview failed; using placeholder', error);
+      return {
+        object: createSplatSceneObjectPlaceholder({ url, fileName, display, metadata }),
+        preview: {
+          previewKind: 'placeholder',
+          pointCount: 0,
+          parseError: error?.message || 'PLY point-cloud preview failed',
+        },
+      };
+    }
+  }
+  return {
+    object: createSplatSceneObjectPlaceholder({ url, fileName, display, metadata }),
+    preview: {
+      previewKind: 'placeholder',
+      pointCount: 0,
+      parseError: ext === 'spz' ? 'SPZ decode is not implemented in Kaminos preview' : 'unsupported splat preview format',
+    },
+  };
+}
+
 export function greenroomSplatMetadata(display, fileName, url, metadata = {}) {
   const ext = (fileName || '').split('.').pop()?.toLowerCase() || 'ply';
   return {
@@ -1124,6 +1585,7 @@ window.kaminosHybridSplatOverlayDebugState = hybridSplatOverlayDebugState;
 window.kaminosHybridSplatOverlayProjectionProbe = () => hybridSplatOverlayProjectionProbe();
 window.kaminosHybridSplatRendererControlsDebugState = () => hybridSplatOverlayState.rendererControlsTelemetry;
 window.kaminosPublishHybridSplatRendererControls = publishHybridSplatRendererControls;
+window.kaminosSetHybridSplatOverlayModuleUrl = setHybridSplatOverlayModuleUrl;
 
 window.kaminosSplatPreviewDebugState = function(id = null) {
   const record = id
@@ -1175,6 +1637,31 @@ window.kaminosSplatPivotDebugState = function(id = null) {
     visualRootLocalPosition: visualRoot?.position?.toArray?.() || null,
     sceneTransform,
     correction,
+  };
+};
+
+window.kaminosRenderHandoffDebugState = function(id = null) {
+  const requested = id ? workingScene.objects.find(record => record.id === id) : null;
+  const active = workingScene.objects.find(record => record.id === workingScene.activeObjectId && record.type === 'splat');
+  const firstSplat = workingScene.objects.find(record => record.type === 'splat');
+  const target = requested || active || firstSplat || null;
+  const activeHandoff = target ? buildRenderHandoffV0(target) : null;
+  return {
+    schema: RENDER_HANDOFF_SCHEMA,
+    route: hybridMeshSplatRoute.debugState(),
+    targetObjectId: target?.id || null,
+    splatObjects: workingScene.objects
+      .filter(record => record.type === 'splat')
+      .map(record => ({
+        id: record.id,
+        source: record.source || null,
+        fileName: record.fileName || null,
+        splat: record.splat || null,
+        renderRoute: record.renderRoute || null,
+        renderCapabilities: record.renderCapabilities || null,
+        renderHandoffSchema: record.renderHandoffSchema || null,
+      })),
+    activeHandoff,
   };
 };
 }

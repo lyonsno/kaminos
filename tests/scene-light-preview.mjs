@@ -64,7 +64,7 @@ function context() {
   vm.runInContext(source('function nextGreenroomPreviewGeneration(', 'function updateGreenroomPreviewControls('), state);
   vm.runInContext(source('function removeGreenroomPreviewObject(', '\n}')+'\n}', state);
   vm.runInContext(source('async function restoreAuthoredSceneFromPreview(', 'function sceneObjectReloadabilityLabel('), state);
-  vm.runInContext(source('async function greenroomViewMesh(', 'function createSplatSceneObjectPlaceholder('), state);
+  vm.runInContext(source('async function greenroomViewMesh(', 'async function greenroomImportSplat('), state);
   vm.runInContext(source('async function importGreenroomPreviewToScene(', 'function addGreenroomMeshActions('), state);
   vm.runInContext(source('function restoreLoadedSceneRecord(', 'async function loadSceneObjects('),state);
   vm.runInContext(source('function createPageSceneLifecycle(', 'function loadTexture(').replace('const sceneLifecycle=createPageSceneLifecycle();',''),state);
