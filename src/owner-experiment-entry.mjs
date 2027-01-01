@@ -96,7 +96,15 @@ export async function installOwnerExperimentEntry({document,root,host,discover=d
     onMounted(current,context);
     onChange({id,inputs,moduleUrl:definition.moduleUrl});
     return current.read();
-   }catch(error){await close({ask:false});select.value='';onChange({id:null,inputs:null});fail(error);throw error;}
+   }catch(error){
+    // Say what went wrong before undoing anything. Disposing the experiment or announcing that nothing is open
+    // may throw as well, and that is reported without taking the place of what went wrong first.
+    fail(error);select.value='';
+    for(const undo of [()=>close({ask:false}),()=>onChange({id:null,inputs:null})]){
+     try{await undo();}catch(second){console.error('Undoing the failed open of '+definition.title+':',second);}
+    }
+    throw error;
+   }
   });},
   snapshotOpticalParticleSetup:()=>current?.id==='optical-particles'?current.snapshotInputs():null,
   read:()=>{if(!current)throw Error('No experiment open');return current.read();},
