@@ -5,8 +5,8 @@
 // State that only index.html uses stays there, and state that one feature's modules alone use belongs in that
 // feature's own module.
 //
-// Who may import this module: index.html, modules under src/page/, and capability files under
-// src/workbench-host/. Nothing else but tests. An experiment reaches the scene only through `host`.
+// Who may import this module: index.html, modules under src/page/, capability files under src/workbench-host/ and
+// wiring files under src/workbench-wiring/. Nothing else but tests. An experiment reaches the scene only through `host`.
 //
 // This module imports nothing and builds none of the state, so importing it drags nothing into a node test.
 // It holds what the page gives it.

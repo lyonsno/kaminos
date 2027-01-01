@@ -166,7 +166,7 @@ test('a page that does not parse is reported as a finding', needsParser, async (
 
 // Who imports the stage.
 
-test('a file outside the page, src/page/ and src/workbench-host/ that imports the stage is reported, however it is written', needsParser, async () => {
+test('a file outside the page and the three folders that imports the stage is reported, however it is written', needsParser, async () => {
   const report = await check({ repoRoot: checkout({
     'experiments/plain.mjs': `\nimport {volume} from '../${STAGE}';\nuse(volume);\n`,
     'experiments/from-the-root.js': `import {volume} from '/${STAGE}';\nuse(volume);\n`,
@@ -180,10 +180,11 @@ test('a file outside the page, src/page/ and src/workbench-host/ that imports th
   for (const { message } of kinds(report, 'outside-import')) assert.equal(message.includes('host'), true, message);
 });
 
-test('the three places, a test, a mention and another file called stage.mjs are not reported', needsParser, async () => {
+test('the page, the three folders, a test, a mention and another file called stage.mjs are not reported', needsParser, async () => {
   const report = await check({ repoRoot: checkout({
     'src/page/family.mjs': `import {volume} from '../workbench-state/stage.mjs';\nuse(volume);\n`,
     'src/workbench-host/flame.host.mjs': `import {volume} from '../workbench-state/stage.mjs';\nuse(volume);\n`,
+    'src/workbench-wiring/flame.wiring.mjs': `import {volume} from '../workbench-state/stage.mjs';\nuse(volume);\n`,
     'tests/family.mjs': `import {volume} from '../${STAGE}';\nuse(volume);\n`,
     'webgpu-kit/tests/inner.mjs': `import {volume} from '../../${STAGE}';\nuse(volume);\n`,
     'src/beside.test.mjs': `import {volume} from './workbench-state/stage.mjs';\nuse(volume);\n`,

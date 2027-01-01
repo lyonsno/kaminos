@@ -473,6 +473,24 @@ checked('a name the page only imports is a warning that names the file and where
   assert.equal(forms.ok,true);assert.deepEqual(forms.warnings.map(line=>/binding (\w+), .* imports from (\S+)\. Remedy/.exec(line)?.slice(1)),[['outer','./src/inner.mjs'],['space','./src/space.mjs'],['whole','./src/whole.mjs']]);
 });
 
+checked('a capability or wiring file that imports a stage name, as that warning says to, passes the page-state check too',()=>{
+  const stage="export let renderer=null;export function setRenderer(value){renderer=value;}export const stageNames=Object.freeze([]);export function publishStage(){}";
+  const files=(names,before='')=>({...bound,'src/workbench-state/stage.mjs':stage,
+    'index.html':page("import {renderer,setRenderer} from './src/workbench-state/stage.mjs';\nconst workingScene={renderer,setRenderer};\n"+BINDER),
+    'src/workbench-host/scene.host.mjs':before+capability({needs:JSON.stringify(['workingScene',...names])}),
+    'src/workbench-wiring/paint.wiring.mjs':`${before}export const needs=${JSON.stringify(names)};export const hooks=[];export const install=()=>({});`});
+  const asked=runCheck(files(['renderer'])).report;
+  assert.match(asked.warnings.join('\n'),/^Workbench host: src\/workbench-host\/scene\.host\.mjs and src\/workbench-wiring\/paint\.wiring\.mjs names the page binding renderer, .* from \.\/src\/workbench-state\/stage\.mjs\. Remedy: import it /);
+  const imported=files([],"import {renderer} from '../workbench-state/stage.mjs';\nexport const shown=()=>renderer;\n");
+  assert.deepEqual(runCheck(imported).report.warnings,[]);
+  const directory=checkout(imported);
+  try{
+    assert.equal(spawnSync('git',['init','-q',directory],{encoding:'utf8'}).status,0);
+    const run=spawnSync(process.execPath,['--expose-internals',path.join(root,'tools','page-state-writes.mjs'),'--repo-root',directory,'--json'],{encoding:'utf8',maxBuffer:64*1024*1024});
+    assert.equal(run.status,0,run.stderr);assert.deepEqual(JSON.parse(run.stdout).findings.filter(({kind})=>kind==='outside-import'||kind==='not-checked').map(({file,message})=>`${file}: ${message}`),[]);
+  }finally{fs.rmSync(directory,{recursive:true,force:true});}
+});
+
 // Wiring files (src/workbench-wiring/*.wiring.mjs) are checked without being installed: what they
 // declare is enough to say whether they compose and which page bindings they reach.
 const wiringFile=({needs="['draft']",writes='[]',hooks="['changed']",install='()=>({changed(){}})'}={})=>
