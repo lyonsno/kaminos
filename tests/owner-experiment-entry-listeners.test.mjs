@@ -28,6 +28,15 @@ test('onMounted hears each experiment once it is mounted and shown, with what op
   assert.deepEqual(events,['dispose good','mount other',['mounted','other',undefined,'other'],['change','other']]);
  }));
 
+test('inputs an experiment announces while it opens are the ones the open is announced with',()=>withEntry(
+ events=>({onChange(change){events.push(['change',change.id,change.inputs]);}}),
+ async({entry,events})=>{
+  await entry.open('settles',{size:1});
+  assert.deepEqual(events.filter(event=>event[0]==='change'),[['change','settles',{size:2}],['change','settles',{size:2}]],'the address must not go back to what was asked for');
+  events.length=0;await entry.open('good',{size:3});
+  assert.deepEqual(events.filter(event=>event[0]==='change'),[['change','good',{size:3}]],'an experiment that announces nothing keeps what it was given');
+ },[experiment('good'),experiment('settles',{create:'const {updateInputs}=arguments[0];',mount:'updateInputs({size:2});'})]));
+
 test('beforeClose is asked, and awaited, before an open experiment is disposed by close or by opening another',()=>withEntry(
  events=>({async beforeClose(study){events.push('asking '+study.id);await new Promise(resolve=>setImmediate(resolve));events.push('asked '+study.id);}}),
  async({entry,events})=>{
