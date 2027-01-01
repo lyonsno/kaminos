@@ -7,13 +7,14 @@ import * as THREE from '../../lib/three.webgpu.js';
 import { PHYSICS_APPEARANCE_UNCOUPLED_CONTROLS } from '../volume-physics-appearance.mjs';
 import { resolveVolumeEmitterInletVelocity } from '../volume-emitter-basis.mjs';
 import { REACTION_FRONT_EXTRACTOR_CONTROL_FIELDS, normalizeReactionFrontLiveView, normalizeBoundarySidecarSource, normalizeBoundarySidecarView, volumeAperturePatternValue as sharedVolumeAperturePatternValue } from '../volume-runtime-control-values.mjs';
-import { camera, scene, volumePrototype } from '../workbench-state/stage.mjs';
+import { camera, scene, volumePrototype, controls, vantageCaptureHeld } from '../workbench-state/stage.mjs';
 import { opticalSteppingConfig } from '../volume-optical-native.mjs';
 import { normalizeVolumeScene } from '../volume-scene-ontology.mjs';
 import { GRID_TUNING_FIELDS } from '../volume-grid-tuning.mjs';
 import { collectVolumeCockpitControlElements } from '../volume-cockpit-layout.mjs';
 import { FINE_COVERAGE_FIELDS, readFineCoverageControls } from '../volume-fine-coverage-controls.mjs';
 import { ADAPTIVE_MATERIAL_FIELDS, readAdaptiveMaterialControls } from '../volume-adaptive-material-controls.mjs';
+import { createVolumePrimitiveFixture, setInfo } from './shared.mjs';
 
 export const publishVolumeCockpitLayoutPhase = phase => {
   window.__kaminosVolumeCockpitLayoutReceipt = {
@@ -970,4 +971,76 @@ export function syncRaymarchSmokePresentationControls(receipt = volumePrototype?
     ? `${receipt.requestedMode} -> ${receipt.effectiveMode} / ${receipt.fallbackReason}`
     : `${receipt.requestedMode} -> ${receipt.effectiveMode}`;
   document.getElementById('volume-raymarch-smoke-target').textContent = receipt.targetIdentity || 'missing-target-identity';
+}
+
+export function normalizeVolumePrimitive(primitive) {
+  const source = primitive && typeof primitive === 'object' ? primitive : {};
+  const fixture = createVolumePrimitiveFixture();
+  const transform = source.transform && typeof source.transform === 'object' ? source.transform : fixture.transform;
+  const simulation = source.simulation && typeof source.simulation === 'object' ? source.simulation : fixture.simulation;
+  return {
+    ...fixture,
+    ...source,
+    id: String(source.id || fixture.id),
+    kind: String(source.kind || fixture.kind),
+    shape: String(source.shape || fixture.shape),
+    transform: {
+      position: Array.isArray(transform.position) ? transform.position.map(Number) : [...fixture.transform.position],
+      rotation: Array.isArray(transform.rotation) ? transform.rotation.map(Number) : [...fixture.transform.rotation],
+      scale: Array.isArray(transform.scale) ? transform.scale.map(Number) : [...fixture.transform.scale],
+    },
+    simulation: {
+      ...fixture.simulation,
+      ...simulation,
+    },
+  };
+}
+
+export async function captureVolumeReactionAtlas() {
+  const canvas = document.getElementById('volume-reaction-atlas-canvas');
+  const stateEl = document.getElementById('volume-reaction-atlas-state');
+  if (!canvas || !volumePrototype?.sampleFrame) return null;
+  try {
+    if (stateEl) stateEl.textContent = 'capturing atlas...';
+    const sample = await volumePrototype.sampleFrame();
+    const atlas = sample?.simReadback?.reactionFrontAtlas;
+    if (!sample?.ok || !atlas?.rgba || !atlas.width || !atlas.height) {
+      const reason = sample?.reason || 'missing reactionFrontAtlas';
+      if (stateEl) stateEl.textContent = `capture failed: ${reason}`;
+      setInfo(`Reaction front atlas capture failed: ${reason}`);
+      return null;
+    }
+    canvas.width = atlas.width;
+    canvas.height = atlas.height;
+    const ctx = canvas.getContext('2d');
+    const imageData = new ImageData(new Uint8ClampedArray(atlas.rgba), atlas.width, atlas.height);
+    ctx.putImageData(imageData, 0, 0);
+    window.__kaminosVolumeReactionFrontAtlasLast = {
+      capturedAt: new Date().toISOString(),
+      sampleFrame: sample.frameCount,
+      simStepCount: sample.simStepCount,
+      effectiveRoute: sample.effectiveRoute,
+      atlas,
+    };
+    if (stateEl) {
+      const shellMax = atlas.stageStats?.shellCandidate?.max;
+      stateEl.textContent = `captured frame ${sample.frameCount ?? '--'} / shell max ${Number.isFinite(shellMax) ? shellMax.toFixed(3) : '--'}`;
+    }
+    setInfo('Reaction front atlas captured from sampleFrame');
+    return atlas;
+  } catch (error) {
+    if (stateEl) stateEl.textContent = `capture failed: ${error?.message || error}`;
+    setInfo(`Reaction front atlas capture failed: ${error?.message || error}`);
+    return null;
+  }
+}
+
+export function frameVolumeCamera() {
+  if (vantageCaptureHeld) { setInfo('The agent sub is taking a picture'); return; }
+  const frame = DEFAULT_VOLUME_CAMERA_FRAME;
+  camera.position.set(...frame.position);
+  controls.target.set(...frame.target);
+  camera.up.set(0, 1, 0);
+  controls.update();
+  window._kaminosDirty?.();
 }

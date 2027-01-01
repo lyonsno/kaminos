@@ -3,13 +3,14 @@
 // on a burner control-history entry. State that only flame code uses lives here; where index.html still assigns it,
 // it calls the setter. The rest of the page's state comes from the stage.
 import { volumePrototype, workingScene } from '../workbench-state/stage.mjs';
-import { PROCEDURAL_MESH_TYPE, checkedProceduralMesh } from '../scene-geometry.mjs';
+import { PROCEDURAL_MESH_TYPE, checkedProceduralMesh, PROCEDURAL_MESH_SOURCE } from '../scene-geometry.mjs';
 import { GROUP_TYPE, checkedGroupPose } from '../scene-group.mjs';
 import { checkedFireSourceRecord } from '../scene-fire-domain.mjs';
 import { FLAME_EMITTER_TYPE, normalizeFlameDomainTranslation, normalizeFlameDomainScale, FLAME_EMITTER_ID, normalizeFlameEmitterPose } from '../scene-flame-emitter.mjs';
 import { normalizeBurner, BURNER_DEFAULTS } from '../annular-burner.mjs';
 import { setVolumeControlValue } from './volume.mjs';
 import { volumeSceneReceipt } from '../volume-scene-ontology.mjs';
+import { fireLightFieldRouteParams, makeSceneObjectId, setInfo } from './shared.mjs';
 
 export function flameSourceInsideWorld(pose){
   const world=volumePrototype?.debugState?.().worldSmoke;
@@ -173,4 +174,28 @@ export function readBurnerControlHistoryState() {
     radius: Number(document.getElementById('volume-input-radius').value),
     flow: Number(document.getElementById('volume-flow-rate').value),
   };
+}
+
+export function isFireLightFieldTimingRoute(params = fireLightFieldRouteParams()) {
+  return params.get('volume_light_field_timing') === '1';
+}
+
+// A refused flame press, shown above the volume canvas where the operator is
+// looking (the info bar paints under it).
+export function showFlameEditRefused(error) {
+  const message = `Flame edit refused: ${error.message}`;
+  setInfo(message);
+  const banner = document.getElementById('viewport-flame-settings-problems');
+  if (banner) {
+    banner.textContent = message;
+    banner.hidden = false;
+  }
+  // Some refusals pass (a replay in progress); fall back to the load state.
+  clearTimeout(showFlameEditRefused.timer);
+  showFlameEditRefused.timer = setTimeout(showFlameSettingsProblems, 4000);
+}
+
+export function newBedRecord(recipe,pose) {
+  return checkedProceduralMesh({id:makeSceneObjectId('mesh'),type:PROCEDURAL_MESH_TYPE,source:PROCEDURAL_MESH_SOURCE,fileName:'Annular bed',label:'Annular mesh',
+    createdAt:new Date().toISOString(),transform:checkedGroupPose(pose),geometry:{kind:'annular',parameters:normalizeBurner(recipe)},surface:{fieldBinding:'flame-field'}});
 }

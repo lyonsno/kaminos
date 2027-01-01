@@ -2918,7 +2918,7 @@ import { resolveSceneGIControlState, calibrateSceneGISettingsForBounds } from '.
 import {collisionVoxelInstances,createGpuCollisionVoxelMesh} from './src/scene-collision-debug.mjs';
 import {authorFireObjects,fireControlOwner,FIRE_DOMAIN_ID,projectFireSettingsToSchema,runtimeFireSettings,checkedFireSourceRecord,flameSourceInputs} from './src/scene-fire-domain.mjs';
 import { createFlameAuthoring, createFlameInspector, flameControlDisplayValue, portableFlamePreset, flamePresetRadius, flamePresetForLocalControls } from './src/flame-authoring.mjs';
-import { flameSourceInsideWorld, burnerFields, checkBurnerGraph, checkedBurnerControlHistoryState, burnerRecipe, setBurnerRecipe, primaryAuthoredFlameSource, projectAuthoredFlameSourceControls, checkedFlameDomainPose, domainTransformForPose, flameDomainTopY, describeFlameSettingsProblems, showFlameSettingsProblems, selectedBedEntry, selectedBedRecipe, syncBurnerControls, readBurnerControlHistoryState } from './src/page/flame.mjs';
+import { flameSourceInsideWorld, burnerFields, checkBurnerGraph, checkedBurnerControlHistoryState, burnerRecipe, setBurnerRecipe, primaryAuthoredFlameSource, projectAuthoredFlameSourceControls, checkedFlameDomainPose, domainTransformForPose, flameDomainTopY, describeFlameSettingsProblems, showFlameSettingsProblems, selectedBedEntry, selectedBedRecipe, syncBurnerControls, readBurnerControlHistoryState, isFireLightFieldTimingRoute, showFlameEditRefused, newBedRecord } from './src/page/flame.mjs';
 import { GRID_TUNING_FIELDS } from './src/volume-grid-tuning.mjs';
 import { REGION_CONTROL_FIELDS } from './src/volume-region-controls.mjs';
 import {FineCoverageController} from './src/volume-fine-coverage.mjs';
@@ -3006,7 +3006,7 @@ import {
 
 import { DEFAULT_VOLUME_SCENE, volumeSceneReceipt } from './src/volume-scene-ontology.mjs';
 import { VOLUME_SCENE_PRESETS, TALL_PLUME_OPERATOR_PRESETS, CANONICAL_VOLUME_MACRO_PRESETS } from './src/volume-builtin-presets.mjs';
-import { publishVolumeCockpitLayoutPhase, VOLUME_PRIMITIVE_SCHEMA, isKaminosVolumeSmokeRoute, VOLUME_RAY_BUDGET_PRESETS, DEFAULT_VOLUME_SMOKE_BASIN_URL, normalizeCanonicalVolumeSourceMode, normalizeCanonicalRenderMode, normalizeCanonicalMotionMode, normalizeCanonicalContentMode, canonicalVolumeSourceDefaults, DEFAULT_VOLUME_CAMERA_FRAME, normalizeVolumeLifecycleEffect, defaultVolumePressureIterationsForScene, volumePressureModeFromRoute, normalizeVolumeHexColor, applyVolumeRangeSavedValue, formatVolumePresetControlValue, moveVolumePyroFreezeIntoCarrierWorkbench, moveVolumePyroRadianceControlsBelowFlow, moveVolumePyroLegacyControlsBelowRadiance, hideVolumeLegacyPyroSurfaceForTopologyBranch, volumeSceneControlId, clampVolumeControlValue, volumeBasinPromotionStatus, volumeBasinDriveStatus, volumeBasinDriveDescriptorFingerprint, sha256Hex, runVolumeBasinDriveCommand, syncReactionFrontExtractorLabels, linkedVolumeEmitterInletVelocity, formatVolumeWindDirection, volumeGridHeightRatioLabel, holdVolumeRebuildControl, releaseVolumeRebuildControl, paintVolumePyroDynamicAtlas, syncVolumePresentationControls, renderVolumeEmitterReceipt, syncPhysicsAppearanceCockpit, syncIntegralGuideControls, createVolumeMainRendererBridge, volumePrimitives, setVolumePrimitives, cloneVolumePrimitive, getVolumePrimitiveState, clampVolumeValue, normalizeVolumePressureTierControls, normalizeVolumePressureMode, effectivePressureModeLabel, setVolumeRenderScaleControlValue, adoptVolumeRenderScaleSliderValue, VOLUME_RETIRED_APERTURE_PATTERNS, volumeAperturePatternValue, setVolumeControlValue, setVolumeColorControlValue, readVolumeDomControlValue, readFineCoverageSettings, readAdaptiveMaterialSettings, adaptiveMaterialRuntimeControls, readVolumeDomControls, buildVolumeAgentCaptureRoute, readVolumeSettingsValues, buildVolumeSettingsPreset, volumeSettingsPresetIndex, setVolumeSettingsPresetIndex, volumeSettingsPresetStatus, captureVolumeBasinDriveDescriptors, captureVolumeBasinDriveControlState, volumeBasinDriveTarget, applyVolumeBasinDriveControlEvent, applyVolumeBasinDriveControlState, selectedVolumeSettingsPresetEntry, selectedVolumeSettingsPresetUrl, VOLUME_REBUILD_CONTROL_IDS, volumeRebuildPending, volumeRebuildControlValue, publishVolumeGridPreview, supersedeVolumeRebuildHolds, syncRaymarchSmokePresentationControls } from './src/page/volume.mjs';
+import { publishVolumeCockpitLayoutPhase, VOLUME_PRIMITIVE_SCHEMA, isKaminosVolumeSmokeRoute, VOLUME_RAY_BUDGET_PRESETS, DEFAULT_VOLUME_SMOKE_BASIN_URL, normalizeCanonicalVolumeSourceMode, normalizeCanonicalRenderMode, normalizeCanonicalMotionMode, normalizeCanonicalContentMode, canonicalVolumeSourceDefaults, normalizeVolumeLifecycleEffect, defaultVolumePressureIterationsForScene, volumePressureModeFromRoute, normalizeVolumeHexColor, applyVolumeRangeSavedValue, formatVolumePresetControlValue, moveVolumePyroFreezeIntoCarrierWorkbench, moveVolumePyroRadianceControlsBelowFlow, moveVolumePyroLegacyControlsBelowRadiance, hideVolumeLegacyPyroSurfaceForTopologyBranch, volumeSceneControlId, clampVolumeControlValue, volumeBasinPromotionStatus, volumeBasinDriveStatus, volumeBasinDriveDescriptorFingerprint, sha256Hex, runVolumeBasinDriveCommand, syncReactionFrontExtractorLabels, linkedVolumeEmitterInletVelocity, formatVolumeWindDirection, volumeGridHeightRatioLabel, holdVolumeRebuildControl, releaseVolumeRebuildControl, paintVolumePyroDynamicAtlas, syncVolumePresentationControls, renderVolumeEmitterReceipt, syncPhysicsAppearanceCockpit, syncIntegralGuideControls, createVolumeMainRendererBridge, volumePrimitives, setVolumePrimitives, cloneVolumePrimitive, getVolumePrimitiveState, clampVolumeValue, normalizeVolumePressureTierControls, normalizeVolumePressureMode, effectivePressureModeLabel, setVolumeRenderScaleControlValue, adoptVolumeRenderScaleSliderValue, VOLUME_RETIRED_APERTURE_PATTERNS, volumeAperturePatternValue, setVolumeControlValue, setVolumeColorControlValue, readVolumeDomControlValue, readFineCoverageSettings, readAdaptiveMaterialSettings, adaptiveMaterialRuntimeControls, readVolumeDomControls, buildVolumeAgentCaptureRoute, readVolumeSettingsValues, buildVolumeSettingsPreset, volumeSettingsPresetIndex, setVolumeSettingsPresetIndex, volumeSettingsPresetStatus, captureVolumeBasinDriveDescriptors, captureVolumeBasinDriveControlState, volumeBasinDriveTarget, applyVolumeBasinDriveControlEvent, applyVolumeBasinDriveControlState, selectedVolumeSettingsPresetEntry, selectedVolumeSettingsPresetUrl, VOLUME_REBUILD_CONTROL_IDS, volumeRebuildPending, volumeRebuildControlValue, publishVolumeGridPreview, supersedeVolumeRebuildHolds, syncRaymarchSmokePresentationControls, normalizeVolumePrimitive, captureVolumeReactionAtlas, frameVolumeCamera } from './src/page/volume.mjs';
 import {
   describeVolumeSettingsPresetAppliedDifferences,
   describeVolumeSettingsPartialSave,
@@ -3200,9 +3200,6 @@ function isFireLightFieldIsolateRoute(params = fireLightFieldRouteParams()) {
   return params.get('volume_light_field_isolate') === '1';
 }
 
-function isFireLightFieldTimingRoute(params = fireLightFieldRouteParams()) {
-  return params.get('volume_light_field_timing') === '1';
-}
 import { motionPhraseControlState, renderMotionClipList, disposeMotionAgencyScene, disposeMotionDecisionScene, disposeMotionPhraseControlScene, disposeMotionTrackScene, disposeMotionOutputMapScene, disposeMotionTemporalScene, frameMotionAgencyCamera, createMotionAgencyFixtureScene, createMotionDecisionComparisonScene, MOTION_PHRASE_CONTROL_KEYS, motionPhraseControlsFromInputs, updateMotionPhraseControlLabels, renderMotionPhraseControlPresets, refreshMotionPhraseControlledPlan, createMotionPhraseControlHarnessScene, createMotionTrackHarnessScene, createGeneratedMotionTrackHarnessScene, createGeneratedPoseOutputMapScene, createGeneratedPoseTemporalScene, updateMotionAgencyFrame, updateMotionDecisionFrame, updateMotionPhraseControlFrame, updateGeneratedPoseOutputMapFrame, updateGeneratedPoseTemporalFrame, updateMotionTrackFrame, wireMotionPanelSlider, previewMotionPanelTemporalFixture, generateMotionPanelTemporalPreview, installMotionPanelWindowNames, exportMotionPanelCurrentViewFilmstrip } from './src/page/motion-panel.mjs';
 import {
   buildSceneDocument,
@@ -4572,29 +4569,6 @@ function stopHybridSplatOverlay(options = {}) {
 async function reloadSelectedSplatHybridRenderer() {
   stopHybridSplatOverlay({ silent: true });
   return startSelectedSplatHybridRenderer();
-}
-
-function normalizeVolumePrimitive(primitive) {
-  const source = primitive && typeof primitive === 'object' ? primitive : {};
-  const fixture = createVolumePrimitiveFixture();
-  const transform = source.transform && typeof source.transform === 'object' ? source.transform : fixture.transform;
-  const simulation = source.simulation && typeof source.simulation === 'object' ? source.simulation : fixture.simulation;
-  return {
-    ...fixture,
-    ...source,
-    id: String(source.id || fixture.id),
-    kind: String(source.kind || fixture.kind),
-    shape: String(source.shape || fixture.shape),
-    transform: {
-      position: Array.isArray(transform.position) ? transform.position.map(Number) : [...fixture.transform.position],
-      rotation: Array.isArray(transform.rotation) ? transform.rotation.map(Number) : [...fixture.transform.rotation],
-      scale: Array.isArray(transform.scale) ? transform.scale.map(Number) : [...fixture.transform.scale],
-    },
-    simulation: {
-      ...fixture.simulation,
-      ...simulation,
-    },
-  };
 }
 
 function volumePrimitivesInFlameDomain() {
@@ -12567,21 +12541,6 @@ function showVolumeSettingsPresetStatus() {
   );
 }
 
-// A refused flame press, shown above the volume canvas where the operator is
-// looking (the info bar paints under it).
-function showFlameEditRefused(error) {
-  const message = `Flame edit refused: ${error.message}`;
-  setInfo(message);
-  const banner = document.getElementById('viewport-flame-settings-problems');
-  if (banner) {
-    banner.textContent = message;
-    banner.hidden = false;
-  }
-  // Some refusals pass (a replay in progress); fall back to the load state.
-  clearTimeout(showFlameEditRefused.timer);
-  showFlameEditRefused.timer = setTimeout(showFlameSettingsProblems, 4000);
-}
-
 // Run the flame settings edit check on the loaded page once every control is
 // set, so invalid controls show at load instead of as sliders that ignore the
 // mouse.
@@ -13476,44 +13435,6 @@ function updateVolumeControlLabels() {
   reconstructionControlLock.sync(!!heldState?.integralEvaluation?.active);
 }
 
-async function captureVolumeReactionAtlas() {
-  const canvas = document.getElementById('volume-reaction-atlas-canvas');
-  const stateEl = document.getElementById('volume-reaction-atlas-state');
-  if (!canvas || !volumePrototype?.sampleFrame) return null;
-  try {
-    if (stateEl) stateEl.textContent = 'capturing atlas...';
-    const sample = await volumePrototype.sampleFrame();
-    const atlas = sample?.simReadback?.reactionFrontAtlas;
-    if (!sample?.ok || !atlas?.rgba || !atlas.width || !atlas.height) {
-      const reason = sample?.reason || 'missing reactionFrontAtlas';
-      if (stateEl) stateEl.textContent = `capture failed: ${reason}`;
-      setInfo(`Reaction front atlas capture failed: ${reason}`);
-      return null;
-    }
-    canvas.width = atlas.width;
-    canvas.height = atlas.height;
-    const ctx = canvas.getContext('2d');
-    const imageData = new ImageData(new Uint8ClampedArray(atlas.rgba), atlas.width, atlas.height);
-    ctx.putImageData(imageData, 0, 0);
-    window.__kaminosVolumeReactionFrontAtlasLast = {
-      capturedAt: new Date().toISOString(),
-      sampleFrame: sample.frameCount,
-      simStepCount: sample.simStepCount,
-      effectiveRoute: sample.effectiveRoute,
-      atlas,
-    };
-    if (stateEl) {
-      const shellMax = atlas.stageStats?.shellCandidate?.max;
-      stateEl.textContent = `captured frame ${sample.frameCount ?? '--'} / shell max ${Number.isFinite(shellMax) ? shellMax.toFixed(3) : '--'}`;
-    }
-    setInfo('Reaction front atlas captured from sampleFrame');
-    return atlas;
-  } catch (error) {
-    if (stateEl) stateEl.textContent = `capture failed: ${error?.message || error}`;
-    setInfo(`Reaction front atlas capture failed: ${error?.message || error}`);
-    return null;
-  }
-}
 window.__kaminosCaptureVolumeReactionAtlas = captureVolumeReactionAtlas;
 
 for (const button of document.querySelectorAll('[data-volume-presentation-mode]')) {
@@ -13772,16 +13693,6 @@ function refreshVolumeReadout() {
   reconstructionControlLock.sync(!!evaluation);
 }
 window.__kaminosRefreshVolumeReadout = refreshVolumeReadout;
-
-function frameVolumeCamera() {
-  if (vantageCaptureHeld) { setInfo('The agent sub is taking a picture'); return; }
-  const frame = DEFAULT_VOLUME_CAMERA_FRAME;
-  camera.position.set(...frame.position);
-  controls.target.set(...frame.target);
-  camera.up.set(0, 1, 0);
-  controls.update();
-  window._kaminosDirty?.();
-}
 
 let activeVolumeSettingsPresetReceipt = null;
 // Controls whose value after loading differs from the saved basin.
@@ -19964,10 +19875,6 @@ function burnerEdit(change,label) {
   try { edits.apply('@burner-graph',next,label); }
   catch(error) { if(edits.state().active)edits.cancel();throw error; }
   return result;
-}
-function newBedRecord(recipe,pose) {
-  return checkedProceduralMesh({id:makeSceneObjectId('mesh'),type:PROCEDURAL_MESH_TYPE,source:PROCEDURAL_MESH_SOURCE,fileName:'Annular bed',label:'Annular mesh',
-    createdAt:new Date().toISOString(),transform:checkedGroupPose(pose),geometry:{kind:'annular',parameters:normalizeBurner(recipe)},surface:{fieldBinding:'flame-field'}});
 }
 function bedPoseBelowSource() {
   const pose=structuredClone(flameEmitterPose),source=burnerSource(window.__kaminosVolumeEmitterReceipt);
