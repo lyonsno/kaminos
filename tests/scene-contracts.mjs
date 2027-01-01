@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { Object3D } from '../lib/three.core.js';
+import { applySceneObjectTransformState, sceneObjectTransformState, shouldClearSceneForImport } from '../src/page/shared.mjs';
 
 const root = new URL('..', import.meta.url).pathname;
 const index = readFileSync(join(root, 'index.html'), 'utf8');
@@ -13,8 +15,13 @@ assert.match(index, /from '\.\/src\/scene-persistence-core\.js'/, 'workbench imp
 assert.match(index, /function registerSceneObject\(/, 'load paths register authored objects instead of only replacing currentMesh');
 assert.match(index, /function serializeSceneObject\(/, 'scene save serializes each object independently');
 assert.match(index, /function loadSceneObjects\(/, 'scene load restores multiple objects from one scene file');
-assert.match(index, /function sceneObjectTransformState\(/, 'scene object transforms use a shared state serializer');
-assert.match(index, /function applySceneObjectTransformState\(/, 'scene object transforms use a shared state applier');
+const posed = new Object3D(), restored = new Object3D();
+posed.position.set(1, 2, 3); posed.rotation.set(0.1, 0.2, 0.3); posed.scale.set(2, 1, 0.5);
+const pose = JSON.parse(JSON.stringify(sceneObjectTransformState(posed)));
+assert.deepEqual([pose.position, pose.scale], [[1, 2, 3], [2, 1, 0.5]], 'scene object transforms use a shared state serializer');
+applySceneObjectTransformState(restored, pose);
+assert.deepEqual([restored.position.toArray(), restored.scale.toArray()], [[1, 2, 3], [2, 1, 0.5]], 'scene object transforms use a shared state applier');
+assert.ok(restored.quaternion.angleTo(posed.quaternion) < 1e-6, 'and the rotation survives the saved form');
 assert.match(index, /window\.kaminosSceneObjectDebugState/, 'browser witnesses can inspect live scene object transform state');
 assert.match(index, /window\.kaminosSetSceneObjectTransform/, 'browser witnesses can set live scene object transforms without DOM inference');
 assert.match(index, /window\.kaminosSceneGroupDebugState/, 'browser witnesses can inspect live scene group membership without DOM inference');
@@ -223,7 +230,16 @@ assert.match(index, /data-scene-object-remove-id/, 'object list exposes stable r
 assert.match(index, /event\.stopPropagation\(\);[\s\S]*window\.removeSceneObject/, 'remove controls must not also trigger row selection');
 assert.match(index, /if \(event\.target !== button\) return;[\s\S]*event\.preventDefault\(\);[\s\S]*window\.selectSceneObject/, 'row keyboard selection must ignore events from child remove controls');
 assert.match(index, /id="append-import-toggle"/, 'Assets tab exposes an explicit append import toggle for authoring multi-object scenes');
-assert.match(index, /function shouldClearSceneForImport\(/, 'direct import paths share one append-aware clear/replace decision');
+const pageDocument = globalThis.document;
+try {
+  for (const append of [true, false]) {
+    globalThis.document = { getElementById: id => (id === 'append-import-toggle' ? { checked: append } : null) };
+    assert.equal(shouldClearSceneForImport(), !append, 'direct import paths share one append-aware clear/replace decision');
+    assert.deepEqual([shouldClearSceneForImport({ clear: true }), shouldClearSceneForImport({ clear: false })], [true, false], 'and a caller that says which wins over the toggle');
+  }
+} finally {
+  if (pageDocument === undefined) delete globalThis.document; else globalThis.document = pageDocument;
+}
 assert.match(readFileSync(new URL('../src/scene-glb-loader.mjs',import.meta.url),'utf8'), /cleared = shouldClearSceneForImport\(options\);[\s\S]*if\(cleared&&!await clearScene\(\)\)/, 'GLB imports can append instead of replacing the scene');
 assert.match(index, /async function showOBJ\(objFile, mtlFile, options = \{\}\) \{[\s\S]*if \(shouldClearSceneForImport\(options\)\) clearScene\(\);/, 'OBJ imports can append instead of replacing the scene');
 assert.match(index, /async function showPBRPreview\(options = \{\}\) \{[\s\S]*if \(shouldClearSceneForImport\(options\)\) clearScene\(\);/, 'PBR material previews can append instead of replacing the scene');

@@ -86,7 +86,8 @@ test('compatibility state follows the remaining source after deleting the origin
  const remaining={...record('other',.35),emissionEnabled:false};
  const h={window:{},structuredClone,sceneObjects:[remaining],FLAME_EMITTER_ID:'flame-emitter',primaryAuthoredFlameSource:()=>remaining,authoredFlamePresent:true,
  flameEmitterPose:remaining.transform,authoredFlameSourceRecords:()=>[remaining],flameDomainTranslation:[0,0,0],flameDomainScale:1,flameDomainFollowSource:true,flameEmitterInjectionSuspended:false};
- sceneContext(h);vm.runInContext(html.slice(html.indexOf('window.kaminosFlameEmitterState ='),html.indexOf('function cloneTransformState(')),h);
+ const stateStart=html.indexOf('window.kaminosFlameEmitterState =');assert.ok(stateStart>=0);
+ sceneContext(h);vm.runInContext(html.slice(stateStart,html.indexOf('\n});',stateStart)+4),h);
  assert.equal(h.window.kaminosFlameEmitterState().registered,true);
  assert.equal(h.window.kaminosFlameEmitterState().emissionEnabled,false);
 });
