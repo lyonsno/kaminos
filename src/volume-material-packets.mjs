@@ -70,7 +70,7 @@ fn fittedKernel(first:vec4<f32>,diag:vec3<f32>,off:vec3<f32>,amount:vec4<f32>,or
  let cell=gid.x;let dims=plan.counts.yzw;let xyz=vec3<u32>(cell%dims.x,cell/dims.x%dims.y,cell/(dims.x*dims.y));let cellWidth=(bounds[1].xyz-bounds[0].xyz)/vec3<f32>(dims);let origin=bounds[0].xyz+(vec3<f32>(xyz)+.5)*cellWidth;
  var m:Moment;m.blo=vec4<f32>(3.402823e38);m.bhi=-m.blo;
  for(var at=offsets[cell]+tid;at<offsets[cell+1u];at+=64u){let p=primary[ids[at]];let radius=particleLightBaseRadius(p,optics);let fade=select(1.0,particleLifeFade(p.motion.w,optics.lifeControl.y),optics.lifeControl.x>0);let volume=radius.x*radius.y*p.shape.w*plan.measure.y;let e=max(vec3<f32>(0),particleLightIntrinsic(p)*optics.gain.x*fade)*volume;let ew=dot(e,vec3<f32>(.2126,.7152,.0722));let tw=particleLightExtinction(p,optics)*optics.material.w*optics.gain.y*fade*volume;
-  let pos=p.anchor.xyz-origin;var y=vec3<f32>(0,1,0);if(optics.raster.z>0){let v=mix(y,particleDirectionDecode(p.shape.yz),optics.raster.z);if(dot(v,v)>1e-10){y=normalize(v);}}let x=normalize(cross(y,select(vec3<f32>(0,0,1),vec3<f32>(1,0,0),abs(y.z)>.99)));let z=cross(x,y);
+  let pos=p.anchor.xyz-origin;let axes=particleFrame(p.shape.yz,optics.raster.z,radius.x!=radius.z);let x=axes[0];let y=axes[1];let z=axes[2];
   let vd=x*x*radius.x*radius.x+y*y*radius.y*radius.y+z*z*radius.z*radius.z;
   let vc=crossTerms(x)*radius.x*radius.x+crossTerms(y)*radius.y*radius.y+crossTerms(z)*radius.z*radius.z;
   m.emission+=vec4<f32>(e,ew);m.ef+=vec4<f32>(pos*ew,ew);m.ed+=vec4<f32>((pos*pos+vd)*ew,0);m.ec+=vec4<f32>((crossTerms(pos)+vc)*ew,0);

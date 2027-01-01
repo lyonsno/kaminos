@@ -54,7 +54,7 @@ fn particleDetailVertex(
  optClip:vec4<f32>,
  inverseVp:mat4x4<f32>,
  effRadius:vec3<f32>,
- axisY:vec3<f32>,
+ frame:mat3x3<f32>,
  targetEffPx:f32,
  lodRawMinorPx:f32
 )->ParticleDetailVertex{
@@ -69,14 +69,9 @@ fn particleDetailVertex(
  let wPoint=select(centerWorld,wPointH.xyz/wPointH.w,abs(wPointH.w)>1e-12);
  let spaceMode=u32(detailParams.flags.z+0.5);
 
- var ex=vec3<f32>(1.0,0.0,0.0);
- var ey=vec3<f32>(0.0,1.0,0.0);
- var ez=vec3<f32>(0.0,0.0,1.0);
- if(any(axisY!=vec3<f32>(0.0,1.0,0.0))){
-  ex=normalize(cross(axisY,select(vec3<f32>(0.0,0.0,1.0),vec3<f32>(1.0,0.0,0.0),abs(axisY.z)>.99)));
-  ey=axisY;
-  ez=cross(ex,ey);
- }
+ // Use the same transported axes as the projected footprint for both
+ // material coordinates and the world-space chord through the ellipsoid.
+ let ex=frame[0];let ey=frame[1];let ez=frame[2];
  let invR=1.0/max(effRadius,vec3<f32>(1e-5));
 
  var rayDir=vec3<f32>(0.0,0.0,1.0);

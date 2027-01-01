@@ -128,7 +128,8 @@ fn splitObserve(r:ptr<function,SplitRay>,index:u32,p:vec3<f32>,q:vec3<f32>,sigma
  if(index<2u){
   var support=vec4<f32>(lo-depth,hi-depth,hi-lo,select(0.0,pitch,splitOptions.policy.x>2.5));
   if(splitOptions.size.z==1u){
-   let extent=.5*pitch*splitOptions.flow.y;support.xy=vec2<f32>(max(lo-depth,-extent),min(hi-depth,extent));
+   let extent=.5*pitch*splitOptions.flow.y;
+   support.x=max(lo-depth,-extent);support.y=min(hi-depth,extent);
    if((*r).refreshSlot>=0){support=(*r).kept[u32((*r).refreshSlot)].support;}
   }
   (*r).fresh[index]=SplitObservation(vec4<f32>(q,sigma),vec4<f32>(p,1),support);

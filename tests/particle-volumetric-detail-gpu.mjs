@@ -63,7 +63,10 @@ function actualGrid(d,{state=[1,1,.2,3],velocity=[0,0,0]}={}){
  }
  d.queue.writeBuffer(fine,0,material);
  d.queue.writeTexture({texture:reactants},oxygen,{bytesPerRow:16,rowsPerImage:2},[2,2,2]);
- return {fine,reactants,dispose(){fine.destroy();reactants.destroy();}};
+ return {fine,reactants,setVelocity(v){
+  for(let i=0;i<8;i++)material.set(v,i*16);
+  d.queue.writeBuffer(fine,0,material);
+ },dispose(){fine.destroy();reactants.destroy();}};
 }
 
 async function detailFixture(d,run,{width=32,height=32,capacity=16,state=[1,1,.2,3],velocity=[0,0,0],eye=[0,0,2.5],transparent=false,depthZeroToOne=false,sceneDepth=1}={}){
@@ -108,7 +111,7 @@ async function detailFixture(d,run,{width=32,height=32,capacity=16,state=[1,1,.2
   read.unmap();read.destroy();
   return out;
  };
- try{await run({owner,seed,draw,setCamera,setViewProj,width,height});}
+ try{await run({owner,seed,draw,setCamera,setViewProj,setVelocity:grid.setVelocity,width,height});}
  finally{owner.dispose();births.destroy();sourceUniform.destroy();grid.dispose();target.destroy();depth.destroy();}
 }
 
@@ -203,6 +206,77 @@ test('dim trail cutoff protects a hot tail after the carrier goes dark',async()=
   const dark=await draw(2,{...cfg,shutterCutoffMicro:1500000});
   assert.ok(!dark.some((x,i)=>i%4===0&&x>0));
  },{state:[0,0,0,3],velocity:[.1,0,0],transparent:true}));
+});
+
+test('a thin carrier presents a broad face and narrow edge through the production shutter',async()=>{
+ await withKaminosGpu(async({device})=>detailFixture(device,async({seed,draw,setCamera,width})=>{
+  seed(makeBirthRow({pitch:.45}));
+  const cfg={radius:.6,stretch:1,thicknessRadius:.1,pixelFloor:0,reactionEnabled:false,opacity:0,shutterSteps:2};
+  const breadth=image=>{const columns=new Set();for(let i=0;i<image.length;i+=4)if(image[i]>1)columns.add((i/4)%width);return columns.size;};
+  const face=breadth(await draw(0,cfg));setCamera([2.5,0,0]);
+  const edge=breadth(await draw(0,cfg));
+  assert.ok(edge>0&&edge<face*.3,'thin edge must rotate into view: '+JSON.stringify({face,edge}));
+  const wide=breadth(await draw(0,{...cfg,thicknessRadius:cfg.radius}));
+  assert.ok(Math.abs(wide-face)<=2);
+ },{width:96,height:96,transparent:true}));
+});
+
+// Hold one birth at the origin. Move the camera with its transported frame
+// so the local pattern must stay fixed, including the two-tap chord.
+async function checkRibbonDetail(turns,thicknessRadius=.1){
+ await withKaminosGpu(async({device})=>detailFixture(device,async({owner,seed,draw,setVelocity,setViewProj})=>{
+  seed(makeBirthRow());
+  const cfg={flow:0,flowAlignment:1,reactionEnabled:false,radius:.5,stretch:.7,thicknessRadius,
+   detailStrength:1,detailTaps:2,detailSpace:0,detailSmokeCarve:.8,depthMode:1,depthScale:1};
+  const delta=(a,b)=>a.reduce((n,x,i)=>n+Math.abs(x-b[i]),0);
+  const first=await draw(0,cfg),contrast=delta(first,await draw(0,{...cfg,detailStrength:0}));
+  assert.ok(contrast>1000,'reference must visibly exercise the material pattern');
+  let step=0;
+  for(const [velocity,eye,up] of turns){
+   setVelocity(velocity);
+   if(eye){const cam=perspectiveLookAt(eye,[0,0,0],up);setViewProj(cam.vp,cam.inverse);}
+   const next=await draw(++step,cfg);
+   const {records}=await owner.sample();
+   assert.deepEqual(Array.from(records.slice(0,4)),[0,0,0,1+step],'the same birth must survive in slot zero');
+   if(eye)assert.ok(delta(first,next)<contrast*.05,`local detail moved by ${delta(first,next)} of ${contrast} after step ${step}`);
+  }
+ },{width:80,height:80,state:[0,0,.4,3]}));
+}
+test('material detail co-rotates through a carried quarter turn',async()=>{
+ await checkRibbonDetail([[[1,0,0]],[[0,0,1]],[[0,1,0],[-2.5,0,0],[0,1,0]]]);
+});
+test('circular detail also co-rotates through a carried quarter turn',async()=>{
+ await checkRibbonDetail([[[1,0,0]],[[0,0,1]],[[0,1,0],[-2.5,0,0],[0,1,0]]],.5);
+});
+
+for(const advance of [false,true])test('equal transverse radii retain a rolled detail pattern '+(advance?'on advance':'while held'),async()=>{
+ await withKaminosGpu(async({device})=>detailFixture(device,async({owner,seed,draw,setVelocity})=>{
+  seed(makeBirthRow());
+  const cfg={flow:0,flowAlignment:1,reactionEnabled:false,acquisitionEnabled:false,radius:.5,stretch:.7,
+   detailStrength:1,detailTaps:2,detailSpace:0,detailSmokeCarve:.8,depthMode:1,depthScale:1};
+  const render=(step,thicknessRadius)=>draw(step,{...cfg,thicknessRadius});
+  await draw(0,{...cfg,acquisitionEnabled:true,thicknessRadius:.1});
+  let step=0;
+  for(const direction of [[1,0,0],[0,0,1],[0,1,0]]){setVelocity(direction);await render(++step,.1);}
+  const before=(await owner.sample()).records;
+  const below=await render(step,.49999);
+  const delta=image=>below.reduce((n,x,i)=>n+Math.abs(x-image[i]),0);
+  const contrast=delta(await draw(step,{...cfg,thicknessRadius:.49999,detailStrength:0}));
+  assert.ok(contrast>1000,'the rolled material pattern must be visible');
+  if(advance)await draw(++step,{...cfg,thicknessRadius:.5,detailStrength:0});
+  const round=await render(step,.5),above=await render(step,.50001);
+  const after=(await owner.sample()).records;
+  assert.equal(after[3],1+step,'slot zero keeps aging without a new birth');
+  if(!advance)assert.deepEqual(after,before,'held edits must leave the carrier unchanged');
+  assert.ok(delta(above)<contrast*.01,`roll lost after crossing equality: ${delta(above)} of ${contrast}`);
+  assert.ok(delta(round)<contrast*.01,`roll lost at equality: ${delta(round)} of ${contrast}`);
+ },{width:80,height:80,state:[0,0,.4,3]}));
+});
+test('material detail crosses the old camera-axis switch without swapping width and thickness',async()=>{
+ await checkRibbonDetail([.989,.991].map(z=>{
+  const y=Math.sqrt(1-z*z);
+  return [[0,y,z],[0,-2.5*z,2.5*y],[0,y,z]];
+ }));
 });
 
 test('spark shutter changes the emission footprint without changing held material or smoke',async()=>{
@@ -641,4 +715,49 @@ test('Play-2 volumetric detail works in WebGPU zero-to-one clip depth and under 
   assert.ok(d0Ring.std>sRing.std+6,`material-locked detail under maxFootprint + zero-to-one depth must retain crisp variance (${d0Ring.std.toFixed(2)} vs ${sRing.std.toFixed(2)})`);
   assert.ok(d1Ring.std>sRing.std+6,`world-coherent detail under maxFootprint + zero-to-one depth must retain crisp variance (${d1Ring.std.toFixed(2)} vs ${sRing.std.toFixed(2)})`);
  },{width:64,height:64,state:[0,0,.4,3],depthZeroToOne:true}));
+});
+
+test('heat curves drive thickness and scale independently on a held shutter, including heat above one',async()=>{
+ await withKaminosGpu(async({device})=>detailFixture(device,async({seed,draw,setCamera,owner})=>{
+  seed(makeBirthRow({pitch:.45}));
+  const cfg={radius:.6,stretch:1,thicknessRadius:.125,pixelFloor:0,reactionEnabled:false,opacity:0,shutterSteps:2};
+  setCamera([2.5,0,0]);
+  const thin=await draw(0,cfg),before=await owner.sample();
+  assert.equal(before.records[21],1.5);
+  const peak=[[0,1],[.75,2],[1,1]],coverage={basis:'heat',heatMax:2};
+  const thick=await draw(0,{...cfg,coverage:{...coverage,thickness:peak}});
+  assert.notDeepEqual(thick,thin);
+  assert.deepEqual(thick,await draw(0,{...cfg,thicknessRadius:.25}));
+  assert.deepEqual(thin,await draw(0,{...cfg,coverage:{...coverage,heatMax:1,thickness:peak}}),'above the axis end the final knot applies');
+  const spread=await draw(0,{...cfg,coverage:{...coverage,scale:peak}});
+  assert.notDeepEqual(spread,thick);
+  assert.deepEqual(spread,await draw(0,{...cfg,particleScale:2}));
+  assert.deepEqual((await owner.sample()).records,before.records);
+ },{width:96,height:96,state:[1,1.5,.2,3],transparent:true}));
+});
+
+test('a thickness curve alone carries the same orientation as a thin ribbon through a turn',async()=>{
+ await withKaminosGpu(async({device})=>detailFixture(device,async({seed,draw,setVelocity,owner})=>{
+  const cfg={flow:0,flowAlignment:1,reactionEnabled:false,radius:.5,stretch:.7,detailStrength:0,opacity:0};
+  const directions=[.989,.991].map(z=>[0,Math.sqrt(1-z*z),z]);
+  directions.push([1,0,0],[0,0,1],[0,1,0]);
+  async function render(curved){
+   setVelocity([0,0,0]);seed(makeBirthRow({pitch:.35}));
+   const settings=curved?{...cfg,thicknessRadius:.5,coverage:{basis:'heat',thickness:[[0,1],[1,.2]]}}:{...cfg,thicknessRadius:.1};
+   await draw(0,settings);const frames=[];
+   for(const direction of directions){
+    setVelocity(direction);const step=frames.length+1;
+    const image=await draw(step,{...settings,acquisitionEnabled:false});
+    assert.equal((await owner.sample()).records[3],step+1);
+    assert.ok(image.some((x,i)=>i%4===0&&x>0));
+    frames.push(image);
+   }
+   return frames;
+  }
+  const authored=await render(false),curved=await render(true);
+  for(const i of [1,4]){
+   const delta=curved[i].reduce((v,x,j)=>v+Math.abs(x-authored[i][j]),0);
+   assert.equal(delta,0,'curve-only ribbon rotated at step '+(i+1));
+  }
+ },{width:80,height:80,state:[1,1,0,3],transparent:true}));
 });

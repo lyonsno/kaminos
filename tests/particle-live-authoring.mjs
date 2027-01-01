@@ -38,3 +38,13 @@ const authored=opticalParticleSettings({coverage:{basis:'mixing',footprint}});
 footprint[1][1]=7;
 assert.equal(authored.coverage.footprint[1][1],0,'caller edits cannot mutate a submitted curve');
 assert.equal(authored.coverage.basis,'mixing');
+
+const heatCurve={basis:'heat',heatMax:2,scale:[[0,1],[.35,1.5],[1,1]],thickness:[[0,2],[1,1]]};
+const heatSettings=opticalParticleSettings({coverage:heatCurve});
+assert.deepEqual(heatSettings.coverage, opticalParticleSettings(JSON.parse(JSON.stringify(heatSettings))).coverage);
+assert.equal(heatSettings.coverage.scale[1][0],Math.fround(.35));
+assert.equal(heatSettings.coverage.thickness[0][1],2);
+assert.equal(heatSettings.coverage.heatMax,2);
+for(const heatMax of [0,-1,Infinity,1e-60,'1'])assert.throws(()=>opticalParticleSettings({coverage:{...heatCurve,heatMax}}),/heat/i);
+assert.throws(()=>opticalParticleSettings({coverage:{scale:[[0,1],[1,1e25]]}}),/area/);
+assert.throws(()=>opticalParticleSettings({coverage:{thickness:[[0,0],[1,1]]}}),/thickness/i);

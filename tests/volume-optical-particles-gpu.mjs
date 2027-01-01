@@ -497,6 +497,70 @@ test('production support projection uses the local perspective footprint at near
   for(let i=0;i<2;i++){const d=i===0?2:4;const expected=k*k*.04/(d*d)*(1+.25*.25);assert.ok(Math.abs(result[i][0]-expected)<.001,`projected variance ${result[i][0]} differs from local footprint ${expected}`);}
  });
 });
+test('transverse axis stays continuous when flow turns through the camera direction',async()=>{
+ await withKaminosGpu(async ctx=>{
+  const matrix='1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1';
+  const rows=await evalWgslBatch(ctx,{preamble:PARTICLE_PROJECTION_WGSL,argTypes:['f32'],returnType:'vec3<f32>',
+   body:`let dir=vec3<f32>(0,sqrt(1-arg0*arg0),arg0);return particleProjectedCovariance(mat4x4<f32>(${matrix}),vec3<f32>(0),vec3<f32>(1,.5,.1),dir,vec2<f32>(2));`,
+   inputs:[[.989],[.991],[1]]});
+  for(const [xx,yy,xy] of rows)assert.ok(Math.abs(xx-1)<.001&&yy<.02&&Math.abs(xy)<.001,'width should remain on X through the turn');
+ });
+});
+test('the carried ribbon retains its roll around a closed turn, including a full reversal',async()=>{
+ await withKaminosGpu(async ctx=>{
+  // Up → right → forward → up is a spherical octant. Its parallel-transport
+  // rotation is a quarter turn, which a fresh frame from the last axis loses.
+  const rows=await evalWgslBatch(ctx,{preamble:PARTICLE_PROJECTION_WGSL,argTypes:['f32','f32'],returnType:'vec4<f32>',
+   body:`var orientation=vec2<f32>(0,1);
+    orientation=particleTurn(orientation,vec3<f32>(1,0,0));
+    orientation=particleTurn(orientation,vec3<f32>(0,0,1));
+    orientation=particleTurn(orientation,vec3<f32>(0,1,0));
+    if(arg0<0){orientation=particleTurn(orientation,vec3<f32>(0,-1,0));}
+    let frame=particleFrame(orientation,arg1,true);
+    return vec4<f32>(frame[0],frame[1].y);`,
+   inputs:[[1,1],[-1,1],[1,0],[1,.01]]});
+  for(const [i,want] of [[0,1],[1,-1]]){
+   assert.ok(Math.abs(rows[i][2])>.999&&Math.abs(rows[i][3]-want)<.001);
+  }
+  assert.deepEqual(rows[2],[1,0,0,1]);
+  assert.ok(rows[3][0]>.99,'alignment approaching zero also releases the roll');
+ });
+});
+test('half-aligned ribbon crosses a perpendicular roll without a projected width jump',async()=>{
+ await withKaminosGpu(async ctx=>{
+  // Same three turns either side of a quarter turn. The
+  // diagonal camera sees a face/edge swap if the chosen width sign flips.
+  const rows=await evalWgslBatch(ctx,{preamble:PARTICLE_PROJECTION_WGSL,argTypes:['f32'],returnType:'vec3<f32>',
+   body:`var o=particleTurn(vec2<f32>(0,1),vec3<f32>(1,0,0));
+    let a=radians(arg0);
+    o=particleTurn(o,vec3<f32>(0,cos(a),sin(a)));
+    o=particleTurn(o,vec3<f32>(0,1,0));
+    let f=particleFrame(o,.5,true);
+    let k=sqrt(.5);
+    let vp=mat4x4<f32>(k,0,k,0, 0,1,0,0, -k,0,k,0, 0,0,0,1);
+    let variance=particleFrameCovariance(vp,vec3<f32>(0),vec3<f32>(1,.5,.1),f,vec2<f32>(2));
+    return vec3<f32>(variance.x,f[0].x,f[0].z);`,
+   inputs:[[89.8],[90.2]]});
+  assert.ok(Math.abs(rows[1][0]-rows[0][0])<.01,`half-aligned width variance jumped: ${rows}`);
+  assert.ok(rows.every(([v,x,z])=>v<.011&&x>.7&&z>.7),'the accumulated quarter turn contributes half its angle');
+ });
+});
+test('half-aligned ribbon retains the sense of successive turns past 180 degrees',async()=>{
+ await withKaminosGpu(async ctx=>{
+  const rows=await evalWgslBatch(ctx,{preamble:PARTICLE_PROJECTION_WGSL,argTypes:['f32'],returnType:'vec3<f32>',
+   body:`var o=vec2<f32>(0,1);
+    for(var i=0;i<i32(arg0);i++){
+     o=particleTurn(o,vec3<f32>(1,0,0));
+     o=particleTurn(o,vec3<f32>(0,0,1));
+     o=particleTurn(o,vec3<f32>(0,1,0));
+    }
+    return particleFrame(o,.5,true)[0];`,inputs:[[1],[2],[3],[4]]});
+  for(const [i,[x,y,z]] of rows.entries()){
+   const a=(i+1)*Math.PI/4;
+   assert.ok(Math.hypot(x-Math.cos(a),y,z-Math.sin(a))<.002,`turn ${i+1} lost its roll: ${rows}`);
+  }
+ });
+});
 test('optional flow orientation reuses advection without changing particle trajectory or reaction',async()=>{
  await withKaminosGpu(async({device:d})=>opticalFixture(d,async({owner,seed,draw})=>{
   const rows=new Float32Array(16*16);rows.set([4,2,1,1,0,0,0,1,-.5,.5,1,1,4,2,1,0]);seed(rows);await draw(0);await draw(1,{flowAlignment:0});const a=(await owner.sample()).records;
@@ -556,6 +620,60 @@ test('pure emission trails submit no covered fragments in the separate current-s
    await read.mapAsync(GPUMapMode.READ);const count=new BigUint64Array(read.getMappedRange())[0];read.unmap();assert.equal(count,0n,'current-smoke pass must reject pure emitters before rasterizing their zero contribution');
   },{state:[1,1,0,3],occlusion:{query,result,read}});}finally{query.destroy();result.destroy();read.destroy();}
  });
+});
+
+test('carried heat follows the viewing camera when the optical frame stays pinned',async()=>{
+ const vp=[1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1],inverse=vp.slice();
+ await withKaminosGpu(async({device:d})=>opticalFixture(d,async({seed,draw,owner,setMaterial})=>{
+  const rows=new Float32Array(16*16);rows.set([0,0,0,.4,.1,0,0,1,-.2,.2,1,.1,0,0,0,0]);
+  setMaterial(()=>[0,.35,.4,1]);seed(rows);
+  const cfg={acquisitionMode:1,capacity:16,depthMode:1,coverage:{basis:'heat',heatMax:1},carrierView:1,lockIntegrationView:true};
+  const marker=pixels=>pixels.findIndex((v,i)=>!(i%4)&&v===67&&pixels[i+1]===143&&pixels[i+2]===196);
+  const before=marker(await draw(0,cfg)),records=(await owner.sample()).records;
+  assert.ok(before>=0);
+  vp[12]=.5;inverse[12]=-.5;
+  const moved=marker(await draw(0,cfg));
+  assert.equal(owner.read().opticalView.viewProj[12],0,'integration stays pinned');
+  assert.deepEqual((await owner.sample()).records,records);
+  assert.equal(moved,before+8*4,'half an NDC unit moves a heat marker eight pixels');
+ },{outputSize:32,vp,inverse}));
+});
+
+test('live carrier inspection shows hottest centers, isolated bands and only actual incoming soot, without changing material',async()=>{
+ await withKaminosGpu(async({device:d})=>opticalFixture(d,async({seed,draw,owner,setMaterial})=>{
+  const rows=new Float32Array(16*16);
+  rows.set([0,0,0,.4,0,0,0,1,-.2,.2,1,.1,0,0,0,0]);
+  const cfg={acquisitionMode:1,capacity:16,depthMode:1,smokeHandoff:1,smokeGridWidth:4,smokeHandoffAge:1,smokeHandoffHeat:.5,
+   reactionEnabled:false,transportEnabled:false,coverage:{basis:'heat',heatMax:1}};
+  const has=(pixels,r,g,b)=>pixels.some((v,i)=>!(i%4)&&v===r&&pixels[i+1]===g&&pixels[i+2]===b&&pixels[i+3]===255);
+  setMaterial(()=>[0,.35,.4,1]);seed(rows);
+  const optical=await draw(0,cfg),initial=(await owner.sample()).records;
+  assert.ok(initial[21]>.2&&initial[21]<.4,'seed in second heat band');
+  const map=await draw(0,{...cfg,carrierView:1});
+  assert.ok(has(map,67,143,196),'second band at heat .35');
+  assert.ok(!has(await draw(0,{...cfg,carrierView:3}),67,143,196),'isolate lower band');
+  assert.ok(has(await draw(0,{...cfg,carrierView:4}),67,143,196),'second band only');
+  assert.ok(has(await draw(0,{...cfg,carrierView:1,coverage:{basis:'heat',heatMax:.4}}),255,250,223),'follows the accepted heat axis');
+  assert.deepEqual((await owner.sample()).records,initial);
+  assert.deepEqual(await draw(0,cfg),optical);
+  const grid={...cfg,carrierView:2,birthsEnabled:false};
+  const ping=p=>has(p,255,193,82);
+  assert.equal(ping(await draw(0,grid)),false);
+  setMaterial(()=>[0,0,.4,1]);seed(rows);await draw(0,cfg);
+  assert.equal(ping(await draw(1,grid)),true,'new deposits ping');
+  const total=(await owner.smokeSnapshot()).soot;
+  assert.ok(total>0);
+  assert.equal(ping(await draw(1,grid)),true,'pause keeps last transfer');
+  assert.equal((await owner.smokeSnapshot()).soot,total);
+  assert.equal(ping(await draw(1,{...grid,smokeHandoff:0})),false,'no stale pings while disabled');
+  const stored=await draw(2,grid);
+  assert.equal(ping(stored),false,'retained grid is distinct from arrivals');
+  const peak=Math.max(...(await owner.smokeSnapshot()).records.filter((_,i)=>i%4===0));
+  assert.ok(peak>0);
+  const blue=Math.max(...stored.filter((_,i)=>i%4===2));
+  const expected=Math.round(10+229*peak/(.01+peak));
+  assert.ok(Math.abs(blue-expected)<=1,`stored soot at ${peak} should reach blue ${expected}, saw ${blue}`);
+ },{outputSize:32}));
 });
 
 test('spent soot transfers once into a persistent grid instead of vanishing with its carrier',async()=>{
@@ -639,12 +757,40 @@ test('persistent smoke follows Fine velocity after its original carrier is relea
  },{velocity:[.25,0,0],backtrace:1}));
 });
 
-test('rejecting a smoke grid resize preserves the next simulation interval',async()=>{
+test('smoke grid resizing preserves concentrated soot, heat and unfinished carrier transfer',async()=>{
+ await withKaminosGpu(async({device:d})=>opticalFixture(d,async({seed,draw,owner,setMaterial})=>{
+  setMaterial(()=>[0,.15,.4,1]);const rows=new Float32Array(16*16);
+  rows.set([0,0,0,.4,-.35,.1,.23,1,-.2,.2,1,.1,0,0,0,0]);seed(rows);
+  const cfg={acquisitionMode:1,capacity:16,depthMode:1,smokeHandoff:1,smokeGridWidth:4,smokeHandoffSteps:4,
+   reactionEnabled:false,transportEnabled:false,smokeLife:1e9,cooling:1e9};
+  await draw(0,cfg);cfg.birthsEnabled=false;
+  await draw(1,cfg);const before=await owner.smokeSnapshot(),held=await owner.sample();
+  assert.ok(before.soot>0&&before.heat>0);
+  for(const width of [8,7,3]){
+   await draw(1,{...cfg,smokeGridWidth:width,smokeHandoff:0});
+   const grid=await owner.smokeSnapshot();
+   assert.deepEqual(grid.shape,[width,width,width]);
+   for(const key of ['soot','heat'])assert.ok(Math.abs(grid[key]/before[key]-1)<1e-5,key);
+   assert.deepEqual((await owner.sample()).records,held.records);
+   if(width===8)for(let z=0;z<8;z++)for(let y=0;y<8;y++)for(let x=0;x<8;x++){
+    const old=4*((x>>1)+4*((y>>1)+4*(z>>1))),next=4*(x+8*(y+8*z));
+    assert.deepEqual(grid.records.slice(next,next+2),before.records.slice(old,old+2));
+   }
+  }
+  for(let step=2;step<=4;step++){
+   await draw(step,{...cfg,smokeGridWidth:5});
+   assert.ok(Math.abs((await owner.smokeSnapshot()).soot/before.soot-step)<1e-5,'transfer continues across resize');
+   assert.equal((await owner.sample()).records[3]>0,step<4);
+  }
+ }));
+});
+
+test('rejecting an oversized smoke grid resize preserves the next simulation interval',async()=>{
  await withKaminosGpu(async({device:d})=>opticalFixture(d,async({seed,draw,owner,setMaterial})=>{
   setMaterial(()=>[0,0,.4,1]);const rows=new Float32Array(16*16);rows.set([0,0,0,.4,0,0,0,1,-.2,.2,1,.1,0,0,0,0]);seed(rows);
   const cfg={acquisitionMode:1,capacity:16,depthMode:1,smokeHandoff:1,smokeGridWidth:4,reactionEnabled:false,transportEnabled:false,birthsEnabled:true,smokeLife:10};
   await draw(0,cfg);await draw(1,{...cfg,birthsEnabled:false});const before=await owner.smokeSnapshot();
-  await assert.rejects(draw(2,{...cfg,birthsEnabled:false,smokeGridWidth:8}),/Reset.*grid dimensions/);
+  await assert.rejects(draw(2,{...cfg,birthsEnabled:false,smokeGridWidth:1000000}),/grid exceeds effective GPU capacity/);
   await draw(2,{...cfg,birthsEnabled:false});const after=await owner.smokeSnapshot();
   assert.ok(Math.abs(after.soot/before.soot-Math.exp(-.1))<1e-5,'a rejected option edit must not consume the simulation step');
  }));
@@ -989,6 +1135,21 @@ test('emitter births use admitted supply without a ray batch, and light refresh 
     assert.ok(Math.abs(stronger.tau/limited.tau-2)<.15,'the native material extinction knob increases held dark smoke optical depth');
 
    }
+   for(const depthMode of [0,1,2]){
+    const cfg={depthMode,depthScale:1,depthSlices:4,maxFootprint:8};
+    const limited=measure(await extinctionImage(cfg));
+    const scaled=measure(await extinctionImage({...cfg,particleScale:.7}));
+    assert.ok(scaled.pixels<limited.pixels,'global scale must reach a saturated footprint');
+    assert.ok(Math.abs(scaled.tau/limited.tau-1)<.15,'shrink redistributes the same emitter weight');
+    const pulse={basis:'heat',heatMax:2,scale:[[0,1],[.5,1.5],[1,1]]};
+    const widened=measure(await extinctionImage({...cfg,coverage:pulse}));
+    assert.ok(widened.pixels>limited.pixels,'a heat pulse reaches a saturated emitter footprint');
+    assert.ok(Math.abs(widened.tau/limited.tau-1)<.15,'the same optical amount spreads over the new pixels');
+    const heavier=measure(await extinctionImage({...cfg,emitterDepthScale:2}));
+    assert.ok(Math.abs(heavier.tau/limited.tau-2)<.15,'emitter optical weight is independent of footprint');
+    assert.equal(measure(await extinctionImage({...cfg,emitterDepthScale:0})).pixels,0);
+   }
+   assert.deepEqual((await draw(2)).records,held.records,'display edits leave material, velocity direction and life intact');
    const darkMaterial={extinction:3};
    const smokeImage=(cfg={},step=2,material=darkMaterial,gain=0)=>draw(step,{radius:.12,stretch:1,pixelFloor:0,maxFootprint:5,scatteredGain:0,gain,...cfg},null,material,true);
    // Hold a dark emitter cohort. Widen without relying on light, remapping
@@ -1365,6 +1526,10 @@ test('reacting fade hides a lone luminous sooty carrier and retains an equally b
   await pixels(1);
   const held=(await owner.sample()).records;
   assert.equal(owner.read().materialHeld,false);
+  for(const [i,value] of records.entries()){
+   if(i%24===22)assert.ok(Math.abs(held[i]-value)<1e-7,'uniform soot survives the first exchange within one f32 step');
+   else assert.equal(held[i],value);
+  }
   hold();
   const hidden=await pixels(1),visible=await pixels(0),partial=await pixels(.5);
   assert.equal(owner.read().materialHeld,true);

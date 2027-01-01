@@ -108,12 +108,15 @@ test('invalid persistent smoke options reject before changing accepted Workbench
  }finally{x.owner.dispose();}
 });
 
-async function mounted({shared=false,inputs={},viewport=false,edits,preview=false,cohort=false,neighbors=false}={}){
+async function mounted({commandSearch,shared=false,inputs={},viewport=false,edits,preview=false,cohort=false,neighbors=false}={}){
  const document=new EventTarget();document.activeElement=null;
  class Element extends EventTarget{
   constructor(tag){super();this.ownerDocument=document;this.tagName=tag.toUpperCase();this.children=[];this.dataset={};this.style={};this.value='';this.min='';this.max='';const classes=new Set();this.classList={add:v=>classes.add(v),remove:v=>classes.delete(v),contains:v=>classes.has(v)};}
   append(...els){for(let el of els){if(typeof el==='string'){const node=new Element('span');node.textContent=el;el=node;}el.parentNode=this;this.children.push(el);}}
-  setAttribute(){}
+  setAttribute(k,v){(this.attrs??={})[k]=v;}
+  getAttribute(k){return this.attrs?.[k]??null;}
+  focus(){document.activeElement=this;}
+  scrollIntoView(){this.scrolled=true;}
   remove(){if(this.parentNode)this.parentNode.children=this.parentNode.children.filter(x=>x!==this);}
   fire(type,init={}){const event=new Event(type,{bubbles:true,cancelable:true});Object.assign(event,init);this.dispatchEvent(event);}
  }
@@ -129,7 +132,7 @@ async function mounted({shared=false,inputs={},viewport=false,edits,preview=fals
  for(const [key,id] of [['burnTime','volume-reactant-mixing-time'],['cooling','volume-reactant-cooling-time'],['sootYield','volume-reactant-soot-yield']]){
   const input=new Element('input'),label=new Element('span');input.value=String(reaction?.[key]??accepted[key]);input.addEventListener('input',()=>{trace.nativeEvents.push(key);runtime.setParticleSimulationReaction({[key]:Number(input.value)});});native.set(id,input);native.set(id+'-val',label);
  }
- document.defaultView={__kaminosVolumePrototype:runtime,Event,crypto:globalThis.crypto,kaminosSceneEdits:edits};
+ document.defaultView={kaminosCommandSearch:commandSearch,__kaminosVolumePrototype:runtime,Event,crypto:globalThis.crypto,kaminosSceneEdits:edits};
  let frame;
  const owner=await definition.create({host:{controls:{document,installNumberDrag:()=>({dispose(){}})},scene:{open:async()=>({onFrame:fn=>{frame=fn;return()=>{};},redraw(){trace.redraw.push(true);},dispose(){}})}},inputs:{...inputs,particles:{acquisitionMode:1,...inputs.particles}},record:r=>trace.records.push(r),updateInputs:s=>writes.push(s)});
  const root=new Element('div');owner.mount({root,document,invoke:async(op,v)=>owner.operations[op](v)});
@@ -138,6 +141,33 @@ async function mounted({shared=false,inputs={},viewport=false,edits,preview=fals
  return {owner,document,field,nodes,writes,trace,native,setOptics(value){optics=value;frame();},setTiming(value){timing=value;frame();},accepted:()=>accepted,dispose:()=>owner.dispose()};
 }
 const settle=()=>new Promise(resolve=>setTimeout(resolve,220));
+test('three independent particle axes, visible scale and emitter optical weight survive live edits and saves',async()=>{
+ const x=await mounted({inputs:{particles:{acquisitionMode:2,capacity:1024,radius:.6,stretch:.5,carryVelocity:true}}});
+ try{
+  const edit=async(key,v)=>{
+   const field=x.field(key);assert.ok(field&&!field.disabled,key+' must be editable');
+   field.value=String(v);field.fire('input');field.fire('change');await Promise.resolve();
+  };
+  const shape=()=>['radius','verticalRadius','thicknessRadius','particleScale','emitterDepthScale'].map(k=>Number(x.field(k)?.value));
+  assert.deepEqual(shape(),[.6,.3,.6,1,1],'old horizontal radius supplies both transverse axes');
+  assert.equal(x.field('fitShape').checked,false,'first open preserves the saved separate-axis ceiling');
+  x.field('fitShape').checked=true;x.field('fitShape').fire('change');await Promise.resolve();
+  assert.equal(x.accepted().fitShape,true);
+  await edit('radius',.8);assert.deepEqual(shape(),[.8,.3,.6,1,1]);
+  await edit('verticalRadius',.4);await edit('thicknessRadius',.07);
+  await edit('particleScale',.55);await edit('emitterDepthScale',1.5);
+  assert.deepEqual(shape(),[.8,.4,.07,.55,1.5]);
+  const saved=x.owner.snapshotInputs().particles;
+  assert.equal(saved.carryVelocity,true);assert.equal(saved.stretch,.5);
+  assert.deepEqual(opticalParticleSettings(saved),saved);assert.equal(x.trace.reset.length,0);
+  const restored=await mounted({inputs:{particles:saved}});
+  try{assert.deepEqual(restored.accepted(),saved);}finally{await restored.dispose();}
+  x.owner.operations.setOptions({acquisitionMode:1});
+  assert.ok(x.field('emitterDepthScale').disabled&&!x.field('depthSupport').disabled);
+  for(const patch of [{thicknessRadius:0},{particleScale:0},{particleScale:1e-35},{emitterDepthScale:-1},{emitterDepthScale:Infinity}])
+   assert.throws(()=>opticalParticleSettings(patch));
+ }finally{await x.dispose();}
+});
 test('enabling the neighborhood view requests a real simulation pause even with Look Freeze already displayed',async()=>{
  const x=await mounted();
  const calls=[];
@@ -354,6 +384,27 @@ test('budget controls are adjacent and distinguish legacy, focused and emitter a
   assert.equal(x.field('emitterBirthsPerStep').disabled,false);
   x.owner.operations.setOptions({projection:0,depthMode:0});
   assert.equal(x.field('flowAlignment').disabled,true);assert.equal(x.field('depthSlices').disabled,true);
+ }finally{await x.dispose();}
+});
+
+test('inspection follows live curve changes and stays out of saved settings',async()=>{
+ const x=await mounted({});
+ try{
+  const writes=x.writes.length;
+  x.owner.operations.setCarrierView(1);
+  assert.equal(x.accepted().carrierView,1);
+  assert.equal(x.owner.snapshotInputs().particles.carrierView,0,'Save As stays optical during inspection');
+  assert.equal(x.writes.length,writes);
+  x.owner.operations.setCoverage({...x.accepted().coverage,basis:'heat',heatMax:2});
+  assert.equal(x.accepted().carrierView,1);
+  assert.equal(x.writes.at(-1).particles.carrierView??0,0);
+  assert.throws(()=>x.owner.operations.setCarrierView(8),/carrier view/i);
+  x.owner.operations.setCarrierView(2);
+  x.owner.operations.setOptions({gain:.5});
+  assert.equal(x.accepted().carrierView,2);
+  assert.equal(x.writes.at(-1).particles.carrierView??0,0);
+  x.owner.operations.setCarrierView(0);
+  assert.equal(x.accepted().carrierView,0);
  }finally{await x.dispose();}
 });
 
@@ -602,4 +653,40 @@ test('finite air controls expose separate allocation, gas limits and persistence
   assert.ok(x.field('airEnabled').disabled&&x.field('airCapacity').disabled);
   for(const bad of [{airEnabled:1},{airVolume:1.01},{airBand:.5},{airLifetime:0},{airOxygenMin:1.1},{airCapacity:0},{airCapacity:4.5}])assert.throws(()=>opticalParticleSettings({...opts,...bad}));
  }finally{x.dispose();}
+});
+
+test('mounted particle settings expose current values in search and focus the actual editor without an edit',async()=>{
+ let catalogue;
+ const commandSearch={register(provider){catalogue=provider;return ()=>{catalogue=null;};}};
+ const x=await mounted({commandSearch,inputs:{particles:{smokeGridWidth:16}}});
+ try{
+  assert.equal(typeof catalogue,'function','mounted experiment registers the settings');
+  const grid=()=>catalogue().find(c=>c.label==='Smoke grid width (cells)');
+  const input=x.field('smokeGridWidth');
+  assert.equal(Number(grid().value),16);
+  grid().run();
+  assert.equal(x.document.activeElement,input);
+  assert.ok(input.scrolled);
+  assert.equal(x.trace.settings.length,0);
+  x.document.activeElement=null;
+  x.owner.operations.setOptions({smokeGridWidth:21});
+  assert.equal(Number(grid().value),21);
+  input.disabled=true;
+  assert.ok(grid().disabled());
+ }finally{await x.dispose();}
+ assert.equal(catalogue,null);
+});
+
+test('smoke grid drag commits once on release and can be cancelled before resampling',async()=>{
+ const x=await mounted();
+ try{
+  const input=x.field('smokeGridWidth');
+  input.classList.add('scrubbing');
+  input.value='5';input.fire('input');
+  input.value='6';input.fire('input');
+  assert.equal(x.trace.settings.length,0);
+  input.fire('pointercancel');assert.equal(Number(input.value),16);
+  input.value='19';input.fire('input');input.fire('change');await Promise.resolve();
+  assert.deepEqual(x.trace.settings.map(s=>s.smokeGridWidth),[19]);
+ }finally{await x.dispose();}
 });
