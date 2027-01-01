@@ -17,6 +17,25 @@ test('a name holds its starting value until the page hands it over', async () =>
   assert.equal(stage.scenePlacementTools, null);
 });
 
+test('a replaced name starts at the value the page used to declare it with', async () => {
+  const stage = await freshStage();
+  const replaced = Object.keys(stage).filter(name => typeof stage[setterOf(name)] === 'function');
+  const starts = { selectionCaptureSuspended: false, renderingMode: 'all', glbFileName: 'model.glb', flameDomainScale: 1, currentAngularCount: 24 };
+  for (const name of Object.keys(starts)) assert.ok(replaced.includes(name), name);
+  // Every other one started at null, or at something the page builds and sets while it loads.
+  for (const name of replaced) assert.equal(stage[name], starts[name] ?? null, name);
+});
+
+test('a setter stores the value and returns it, whatever the value is', async () => {
+  const stage = await freshStage();
+  for (const name of Object.keys(stage).filter(name => typeof stage[setterOf(name)] === 'function')) {
+    for (const value of [{ of: name }, undefined, null, false, 0]) {
+      assert.equal(stage[setterOf(name)](value), value, name);
+      assert.equal(stage[name], value, name);
+    }
+  }
+});
+
 // The setter of `name` is set + the name with its first letter capitalised.
 const setterOf = name => `set${name[0].toUpperCase()}${name.slice(1)}`;
 

@@ -27,6 +27,9 @@
 // letter capitalised (volumePrototype, setVolumePrototype), and every exported function whose name starts
 // with `set` is such a setter, so a tool can report who writes a name by looking for calls to it.
 //
+// tests/page-state-writes-contracts.mjs warns when the page assigns a created-once name a second time, or assigns
+// a replaced one without its setter.
+//
 // The worker route (?scene_worker=1) never starts the page module, so nothing on that route loads this file.
 
 // Page constants, handed over while the page module loads.
