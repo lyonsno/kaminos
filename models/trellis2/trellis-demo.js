@@ -40,7 +40,7 @@ async function describeWeights(){
   $('weights').textContent=state.complete?'The model is stored in this browser.'
     // Chrome reports at most 10 GiB free however much there is, so only a smaller number means anything.
     :free!==null&&free<Math.min(missing,10*2**30)?`The first run downloads ${gigabytes(missing)}. This browser only offers ${gigabytes(Math.max(0,free))} of storage, so it will download again each time.`
-    :`The first run downloads ${gigabytes(missing)}${state.cachedBytes?` more`:''}. It is kept in this browser, so later runs start at once. Generating uses about 10 GB of memory.`;
+    :`The first run downloads ${gigabytes(missing)}${state.cachedBytes?` more`:''}. It is kept in this browser, so later runs start at once. The sample picture peaked at about 10 GB of memory.`;
 }
 
 function show(glb,name,caption){
