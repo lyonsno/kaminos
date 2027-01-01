@@ -2,14 +2,14 @@
 // tests/helpers/page-modules.mjs: a copy of the page's modules and of the stage for each case. The cases run on a small
 // checkout of their own, so that what they mean does not depend on which real module reads the stage today.
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test, { after } from 'node:test';
 import * as sharedStage from '../src/workbench-state/stage.mjs';
 import { pageModules } from './helpers/page-modules.mjs';
 
-const root = mkdtempSync(path.join(realpathSync(os.tmpdir()), 'kaminos-page-modules-'));
+const root = mkdtempSync(path.join(os.tmpdir(), 'kaminos-page-modules-'));   // on macOS this path goes through a symbolic link
 after(() => rmSync(root, { recursive: true, force: true }));
 for (const [file, text] of Object.entries({
   'src/workbench-state/stage.mjs': `export let scene;
@@ -28,6 +28,7 @@ import { calls, readScene } from './shared.mjs';
 export const readAll = () => ({ scene: readScene(), volume, calls });
 `,
   'src/workbench-host/flame.host.mjs': "import { scene } from '../workbench-state/stage.mjs';\nexport const readScene = () => scene;\n",
+  'src/page/second-instance.mjs': "import { scene } from '../workbench-state/stage.mjs?v=1';\nexport const readScene = () => scene;\n",
   'src/thing.mjs': 'export class Thing {}\n',
 })) { mkdirSync(path.dirname(path.join(root, file)), { recursive: true }); writeFileSync(path.join(root, file), text); }
 const copy = state => pageModules(state, { root });
@@ -72,6 +73,27 @@ test('state the page replaces can be given at the start and changed later', () =
   assert.equal(readAll().scene, scene);
 });
 
+test('a checkout named through a symbolic link gives its modules the copy\'s stage all the same', () => {
+  const link = path.join(root, 'link-to-this-checkout');
+  symlinkSync(root, link, 'dir');
+  const scene = {}, volume = {}, page = pageModules({ scene, volume }, { root: link });
+  assert.deepEqual(page.load('src/page/flame.mjs').readAll(), { scene, volume, calls: 1 });
+  assert.equal(page.load('src/page/flame.mjs').readAll().scene, scene);
+  assert.equal(page.load('src/workbench-host/flame.host.mjs').readScene(), scene);
+  assert.equal(page.load('src/page/shared.mjs').calls, 2);
+});
+
+test('a module is known by where it is, however its path is written', () => {
+  const page = copy({ scene: {} });
+  assert.equal(page.load('src/page/../page/shared.mjs'), page.load('src/page/shared.mjs'));
+  assert.equal(page.load('./src/page/shared.mjs'), page.load('src/page/shared.mjs'));
+  for (const file of ['src/page/../thing.mjs', 'src/workbench-state/../../src/thing.mjs', '../src/page/shared.mjs']) assert.throws(() => page.load(file), { message: /would not be a copy/ }, file);
+});
+
+test('an import with a query, which would be a second instance that holds nothing, is refused', () => {
+  assert.throws(() => copy({ scene: {} }).load('src/page/second-instance.mjs'), { message: /second-instance.*stage\.mjs\?v=1/s });
+});
+
 test('every other module stays single, so its classes are the same everywhere', async () => {
   const one = copy().load('src/page/shared.mjs').makeThing(), two = copy().load('src/page/shared.mjs').makeThing();
   const { Thing } = await import(path.join(root, 'src/thing.mjs'));
@@ -80,6 +102,7 @@ test('every other module stays single, so its classes are the same everywhere', 
 
 test('a name the stage does not hold, and a file that would not be copied, are refused', () => {
   assert.throws(() => copy({ renderer: {} }), { message: 'The stage holds no renderer.' });
+  assert.throws(() => copy({ '': {} }), { message: 'The stage holds no .' });
   assert.throws(() => copy().load('src/thing.mjs'), { message: /^src\/thing\.mjs would not be a copy/ });
   assert.throws(() => copy().load('src/page/none.mjs'), { code: 'ENOENT' });
 });

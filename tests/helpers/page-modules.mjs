@@ -9,23 +9,26 @@
 // Only the folders that may import the stage are copied. Every other module stays single, so a class from three.js is
 // the same class in every copy. A test that needs one set of objects for the whole file can import the modules and
 // publishStage directly.
-import { readFileSync } from 'node:fs';
+import { readFileSync, realpathSync } from 'node:fs';
 import { createRequire, registerHooks } from 'node:module';
+import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const COPIED = ['src/page/', 'src/workbench-state/', 'src/workbench-host/'];
 const STAGE = 'src/workbench-state/stage.mjs';
-const roots = [];   // for each copy, the URL of the checkout it comes from
+const roots = [];   // for each copy, the URL of the checkout it comes from, at its real path, as Node resolves imports
 // A copy needs a file name of its own: Node drops a query when it loads a module synchronously.
 const copyName = /\.copy(\d+)\.mjs$/;
 const renamed = (url, copy) => url.replace(/\.mjs$/, `.copy${copy}.mjs`);
-const isCopied = (url, root) => url.endsWith('.mjs') && COPIED.some(folder => url.startsWith(root + folder));
+const isCopied = (url, root) => /\.mjs([?#]|$)/.test(url) && COPIED.some(folder => url.startsWith(root + folder));
 
 registerHooks({
   resolve(specifier, context, next) {
     if (specifier.startsWith('page-copy:')) return { url: specifier.slice('page-copy:'.length), format: 'module', shortCircuit: true };
     const found = next(specifier, context), copy = copyName.exec(context.parentURL ?? '')?.[1];
-    return copy !== undefined && isCopied(found.url, roots[copy]) ? { ...found, url: renamed(found.url, copy) } : found;
+    if (copy === undefined || !isCopied(found.url, roots[copy])) return found;
+    if (!found.url.endsWith('.mjs')) throw Error(`${context.parentURL.replace(copyName, '.mjs')} imports ${specifier}: with a query or a hash that is a second instance of the module, which holds nothing of the page's; import it without`);
+    return { ...found, url: renamed(found.url, copy) };
   },
   load(url, context, next) {
     if (!copyName.test(url)) return next(url, context);
@@ -39,14 +42,15 @@ const require = createRequire(import.meta.url);
  * alike. Returns `load(file)`, which gives the exports of one module, by its path in the repository, and the copy's
  * `stage`, to hand over an object that is built later or to change replaced state. */
 export function pageModules(state = {}, { root = fileURLToPath(new URL('../../', import.meta.url)) } = {}) {
-  const from = pathToFileURL(`${root}/`).href.replace(/\/+$/, '/'), copy = roots.push(from) - 1;
+  const checkout = realpathSync(root), from = pathToFileURL(checkout).href.replace(/\/?$/, '/'), copy = roots.push(from) - 1;
   const load = file => {
-    if (!isCopied(from + file, from)) throw Error(`${file} would not be a copy: only modules in ${COPIED.join(', ')} are; import it as usual`);
-    return require(`page-copy:${renamed(from + file, copy)}`);
+    const url = pathToFileURL(path.resolve(checkout, file)).href;
+    if (!isCopied(url, from)) throw Error(`${file} would not be a copy: only modules in ${COPIED.join(', ')} are; import it as usual`);
+    return require(`page-copy:${renamed(url, copy)}`);
   };
   const stage = load(STAGE);
   for (const [name, value] of Object.entries(state)) {
-    const set = stage[`set${name[0].toUpperCase()}${name.slice(1)}`];
+    const set = stage[`set${name.slice(0, 1).toUpperCase()}${name.slice(1)}`];
     if (set) set(value); else stage.publishStage({ [name]: value });
   }
   return { load, stage };
