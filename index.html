@@ -3310,7 +3310,7 @@ const {
   resolveFingerFluidParticleCount,
   resolveFingerFluidWaterfallOraclePreset,
 } = await loadFingerFluidBenchFeature(new URLSearchParams(window.location.search));
-import {publishStage,volumePrototype,setVolumePrototype,vantageCaptureHeld,setVantageCaptureHeld,viewportDisplay,setViewportDisplay} from './src/workbench-state/stage.mjs';
+import {publishStage,volumePrototype,setVolumePrototype,vantageCaptureHeld,setVantageCaptureHeld,viewportDisplay,setViewportDisplay,activeSceneComposition,setActiveSceneComposition,coarseSceneGroups,setCoarseSceneGroups} from './src/workbench-state/stage.mjs';
 
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import {createSceneGltfLoaderClass} from './src/scene-gltf-loader.mjs';
@@ -3680,9 +3680,7 @@ let glbSourceScene = null; // raw loaded gltf scene for export
 let glbFileName = 'model.glb';
 let modelSourceUrl = null; // URL or path used to load the current model
 let modelSourceType = null; // 'glb', 'obj', 'pbr', 'demo'
-let activeSceneComposition = null;
 let authoringBusy = false;
-// Set while the agent vantage borrows the viewport camera for a picture.
 let reconstructionEvaluationHeld = null;
 const reconstructionControlLock=createReconstructionControlLock(document);
 const authoredFireUnits=new Map();
@@ -4289,6 +4287,7 @@ const waterFeature = createAuthoredWaterFeature({
   refresh:()=>{authoredWaterControls?.refresh();refreshLocalLiquidPerformance();if(!waterFeature.host)sharedWorkbench?.update({source:waterFeature.setup?'Authored water sources':'Shared scene',status:waterFeature.setup?'Initial preview':'No water',clock:waterFeature.setup?'Release starts water':''});window._kaminosDirty?.();},
   report:setInfo,
 });
+if(typeof publishStage==='function')publishStage({waterFeature});
 const simFrameCoordinator = createSimFrameCoordinator();
 window.kaminosSimFrameCoordinator = () => simFrameCoordinator.read();
 
@@ -8837,7 +8836,7 @@ function createPageSceneLifecycle(){
     groups:{restore:setSceneGroupsFromRecords},
     selection:{set:setSceneSelection,object:setActiveSceneObject,group:setActiveSceneGroup},
     context:{retire:retireSceneFlame,beforeClear:clearSceneEditingState,clearDomains:clearSceneDomains,clearTransient:clearSceneTransient,cleared:projectClearedScene,
-      beginLoad:setup=>{sceneMaterials.write(setup.materialLibrary??{recipes:[],bindings:[]});waterFeature.setup=setup.water;activeSceneComposition=setup.flame.composition;authoredFlamePresent=setup.flame.sourcePresent;volumePrototype?.setSceneCompositionPresentation?.(Boolean(activeSceneComposition));},beforeLoad:(record,requestId)=>record.type===ASH_OBJECT_TYPE?sceneGeometryPreview?.present(requestId):undefined,
+      beginLoad:setup=>{sceneMaterials.write(setup.materialLibrary??{recipes:[],bindings:[]});waterFeature.setup=setup.water;setActiveSceneComposition(setup.flame.composition);authoredFlamePresent=setup.flame.sourcePresent;volumePrototype?.setSceneCompositionPresentation?.(Boolean(activeSceneComposition));},beforeLoad:(record,requestId)=>record.type===ASH_OBJECT_TYPE?sceneGeometryPreview?.present(requestId):undefined,
       loaded:async(setup,requestId)=>{
         sceneMaterials.sync();
         const waitingForDomains=setup.water||setup.flame.sourcePresent||workingScene.objects.some(entry=>entry.type===ASH_OBJECT_TYPE);
@@ -8905,7 +8904,7 @@ function clearSceneEditingState(){
   sceneMembership.clearHistoryTargets();
 }
 function clearSceneDomains(setup=null){
-  activeSceneComposition=null;authoredFlamePresent=false;
+  setActiveSceneComposition(null);authoredFlamePresent=false;
   volumePrototype?.setSceneCompositionPresentation?.(Boolean(setup?.flame?.composition));
   setVolumePrimitivesState({schema:VOLUME_PRIMITIVE_SCHEMA,primitives:[]});
   waterFeature.clear();
@@ -9297,9 +9296,9 @@ function frameAssetArrival(object, prepared = null) {
 let sceneLoadingStandInGroup = null;
 const lowLodStandInBytesCache = new Map();
 const activeSceneStandIns = new Map();
+if(typeof publishStage==='function')publishStage({activeSceneStandIns});
 const settledSceneStandInIds = new Set();
 let activeSceneStandInRequestId = null;
-let coarseSceneGroups=[];
 const coarseRepetition=createCoarseRepetition({previews:()=>[...activeSceneStandIns.values()],groups:()=>coarseSceneGroups});
 
 function ensureSceneLoadingStandInGroup() {
@@ -9362,7 +9361,7 @@ function clearSceneLowLodStandIns(matchRequestId = undefined) {
     return;
   }
   activeSceneStandInRequestId = null;
-  coarseSceneGroups=[];
+  setCoarseSceneGroups([]);
   settledSceneStandInIds.clear();
   for (const id of [...activeSceneStandIns.keys()]) {
     removeSceneLowLodStandIn(id, { markSettled: false });
@@ -9370,7 +9369,7 @@ function clearSceneLowLodStandIns(matchRequestId = undefined) {
 }
 
 function stageSceneLowLodStandIns(records, loadRequestId = null,groups=[]) {
-  coarseSceneGroups=groups;
+  setCoarseSceneGroups(groups);
   if (!Array.isArray(records) || !records.length || typeof fetch !== 'function' || typeof GLTFLoader !== 'function') return;
   const adoptingPrestage = activeSceneStandInRequestId === null && loadRequestId !== null;
   if (!adoptingPrestage && activeSceneStandInRequestId !== loadRequestId) {
@@ -16477,7 +16476,7 @@ async function writeFirstFlameFieldStateUnchecked(value) {
     for(const key of [...hash.keys()])if(key.startsWith('volume_light_field')||key==='volume_collision')hash.delete(key);
     for(const [key,entry] of Object.entries(value.route))hash.set(key,entry);
     url.hash=hash.toString();history.replaceState(history.state,'',url);
-    activeSceneComposition=value.composition?structuredClone(value.composition):null;
+    setActiveSceneComposition(value.composition?structuredClone(value.composition):null);
     authoredFlamePresent=value.sourcePresent;
     writeFlameSettingsState(value.settings);
     volumePrototype.setSceneCompositionPresentation(Boolean(value.composition));
@@ -19726,7 +19725,7 @@ async function collectSceneComposition() {
   const retainedHiddenField=!debug?.active&&activeSceneComposition&&debug&&!debug.error&&!isSceneItemVisible('flame-field');
   if (!debug?.active&&!retainedHiddenField&&!failedRecovery) {
     if (activeSceneComposition || isFireLightFieldRoute()) throw new Error(debug?.error || 'Authored flame is not active');
-    activeSceneComposition = null;
+    setActiveSceneComposition(null);
     return;
   }
   if (!isFireLightFieldRoute()) throw new Error('Composition saving requires the ordinary flame light-field route');
@@ -19769,13 +19768,13 @@ async function collectSceneComposition() {
   if (moduleUrl) route.composition_module_url = moduleUrl;
   route.volume_light_field_test_scene = document.getElementById('fire-light-test-scene-toggle').checked ? '1' : '0';
   route.volume_collision = isAuthoredKilnCollisionRoute() ? 'kiln' : 'off';
-  activeSceneComposition = {
+  setActiveSceneComposition({
     schema: COMPOSITION_SCHEMA,
     flame: { presetId: basin.presetId, label: basin.label, stationary: true },
     route,
     lightGainStops: Number(document.getElementById('fire-light-gain-stops').value),
     ...(burnerRecipe ? { burner: normalizeBurner(burnerRecipe) } : {}),
-  };
+  });
   return assertUnchanged;
 }
 
@@ -21495,7 +21494,7 @@ async function applySceneDocument(data, restorePlan, {requestId:loadRequestId, s
   const previousVolumePrimitiveState = getVolumePrimitiveState();
   const previousFlameDomainTranslation = [...flameDomainTranslation],previousFlameDomainScale=flameDomainScale,previousFlameDomainFollowSource=flameDomainFollowSource;
   window.kaminosViewportSettings.set({...viewportDisplay,hiddenIds:[],...restorePlan.editorDisplay});
-  activeSceneComposition = restorePlan.composition;
+  setActiveSceneComposition(restorePlan.composition);
   if (activeSceneComposition) {
     const url=new URL(location.href),hash=new URLSearchParams(url.hash.slice(1));
     for(const [key,entry] of Object.entries(activeSceneComposition.route))if(!hash.has(key))hash.set(key,entry);

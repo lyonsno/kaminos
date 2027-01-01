@@ -83,7 +83,7 @@ test('actual scene load reaches camera, postprocessing and file publication with
  Object.assign(c,{authoringBusy:false,vantageCaptureHeld:false,scenePlacementTools:null,
   sceneLoadRequests:{begin:()=>1,isCurrent:()=>true,awaitStage:async(id,promise)=>({current:true,value:await promise})},currentSceneFile:'previous',sceneSaveBlockedByFailedRestore:false,
   getVolumePrimitiveState:()=>({schema:'kaminos.volume-primitives.v0',primitives:[]}),flameDomainTranslation:[0,0,0],flameDomainScale:1,flameDomainFollowSource:true,
-  planSceneRestore,assertSceneObjectsReloadable(){},isCompositionAuthoring:()=>false,viewportDisplay:{},activeSceneComposition:null,
+  planSceneRestore,assertSceneObjectsReloadable(){},isCompositionAuthoring:()=>false,viewportDisplay:{},activeSceneComposition:null,setActiveSceneComposition:value=>{c.activeSceneComposition=value;},
   FLAME_EMITTER_TYPE:'flame-emitter',FLAME_EMITTER_ID:'flame-emitter',PROCEDURAL_MESH_TYPE:'procedural-mesh',volumePrototype:null,
   flameEmitterPose:{position:[0,0,0],rotation:[0,0,0],scale:[1,1,1]},setAnnularBurner(){},setInfo:text=>info.push(text),setFlameDomainTranslation(){},loadSceneObjects:async rows=>{for(const row of rows)c.mountSceneSpotLight(row);return true;},
   applyFlameEmitterPose(){},setVolumePrimitivesState(){},location:{search:''},URLSearchParams,

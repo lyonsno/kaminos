@@ -21,7 +21,7 @@ function source(start, end) {
 function context() {
   const scene = new THREE.Scene();
   const state = sceneContext({
-    activeSceneComposition:null,THREE, checkedSceneLightRecord, structuredClone,viewportHelpersVisible:true,sceneSelection:{ids:[],activeId:null},
+    activeSceneComposition:null,setActiveSceneComposition:value=>{state.activeSceneComposition=value;},THREE, checkedSceneLightRecord, structuredClone,viewportHelpersVisible:true,sceneSelection:{ids:[],activeId:null},
     scene, sceneObjects: [], sceneGroups: [], rimLight: new THREE.SpotLight(), RIM_LIGHT_ID: '@rim-light',
     window: { _kaminosDirty() {} }, document: { getElementById: () => ({ checked: false, classList: { remove() {} } }) },
     sceneMutationToken: 0, greenroomPreviewGeneration: 0, greenroomPreviewState: null,

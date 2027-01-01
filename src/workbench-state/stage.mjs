@@ -35,7 +35,7 @@
 // The worker route (?scene_worker=1) never starts the page module, so nothing on that route loads this file.
 
 // Page constants, handed over while the page module loads.
-export let flameFeature, workingScene;
+export let flameFeature, workingScene, waterFeature, activeSceneStandIns;
 
 // Assigned once during startup. The page declares these with no value.
 export let scene, camera, controls;
@@ -57,13 +57,25 @@ export function setVantageCaptureHeld(value) { vantageCaptureHeld = value; }
 export let viewportDisplay = null;
 export function setViewportDisplay(value) { viewportDisplay = value; }
 
+// The open scene's flame composition as its document records it: the preset, the flame route and the burner. Null when
+// the scene has no composed flame field.
+export let activeSceneComposition = null;
+export function setActiveSceneComposition(value) { activeSceneComposition = value; }
+
+// The groups of the coarse previews that stand in for a scene's objects while it loads. The previews themselves are in
+// activeSceneStandIns.
+export let coarseSceneGroups = [];
+export function setCoarseSceneGroups(value) { coarseSceneGroups = value; }
+
 // Created once: what publishStage accepts, and how it writes each binding.
 const assign = {
   flameFeature(value) { flameFeature = value; },
   workingScene(value) { workingScene = value; },
+  waterFeature(value) { waterFeature = value; },
   scene(value) { scene = value; },
   camera(value) { camera = value; },
   controls(value) { controls = value; },
+  activeSceneStandIns(value) { activeSceneStandIns = value; },
 };
 const handedOver = new Map();
 

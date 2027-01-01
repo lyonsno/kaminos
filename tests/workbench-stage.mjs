@@ -16,6 +16,8 @@ test('a name holds its starting value until the page hands it over', async () =>
   assert.equal(stage.volumePrototype, null);
   assert.equal(stage.vantageCaptureHeld, false);
   assert.equal(stage.viewportDisplay, null);
+  assert.equal(stage.activeSceneComposition, null);
+  assert.deepEqual(stage.coarseSceneGroups, []);
 });
 
 // The setter of `name` is set + the name with its first letter capitalised.
