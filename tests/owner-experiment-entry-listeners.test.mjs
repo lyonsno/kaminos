@@ -63,6 +63,28 @@ test('beforeClose is not asked about an experiment whose open failed',()=>withEn
   assert.deepEqual(events,['mount broken','dispose broken']);assert.equal(entry.state().id,null);
  },[experiment('broken',{mount:"throw Error('mount refused');"})]));
 
+// onChange rewrites the address through whatever wiring files are there, and any of them may throw. A failed
+// open still has to leave nothing open, say why in the status line, and reject with what went wrong first.
+for(const [what,{definition,onChange=()=>{},message,heard}] of Object.entries({
+ 'onChange throws when the experiment is announced, and again while the failed open is undone':{
+  definition:experiment('loud'),onChange:change=>{throw Error(change.id?'two files set one key':'the clean-up threw too');},message:'two files set one key',heard:['mount loud','dispose loud']},
+ 'the mount throws first and onChange throws while the failed open is undone':{
+  definition:experiment('loud',{mount:"throw Error('mount refused');"}),onChange:()=>{throw Error('two files set one key');},message:'mount refused',heard:['mount loud','dispose loud']},
+ 'the mount throws first and the experiment’s own disposal throws after it':{
+  definition:{id:'loud',title:'loud',moduleUrl:'data:text/javascript,'+encodeURIComponent("export default {id:'loud',title:'loud',create(){return {read(){},operations:{},mount(){throw Error('mount refused');},dispose(){globalThis.__entryEvents.push('dispose loud');throw Error('disposal threw');}};}};")},message:'mount refused',heard:['dispose loud']},
+}))test('a failed open keeps its first error when '+what,()=>{
+ const told=[],oldError=console.error;console.error=(...args)=>told.push(args);
+ return withEntry(
+  ()=>({onChange(change){told.push(change.id);onChange(change);}}),
+  async({entry,events,select,status})=>{
+   select.value='loud';await assert.rejects(entry.open('loud'),error=>error.message===message);
+   assert.equal(entry.state().id,null);assert.equal(select.value,'','the chooser does not name an experiment that is not open');
+   assert.equal(status.textContent,message,'the status line says what went wrong, not what was being opened');
+   assert.deepEqual(events,heard);assert.ok(told.includes(null),'the address is still told that nothing is open');
+   assert.ok(told.some(args=>Array.isArray(args)&&args.some(arg=>/threw|two files/.test(arg?.message??''))),'what the clean-up threw is reported and not lost');
+  },[definition]).finally(()=>{console.error=oldError;});
+});
+
 test('discovery defaults to the Workbench catalogue',async()=>{
  const asked=[];
  const fetch=async(url,options)=>{asked.push([url,options]);return {ok:true,json:async()=>({experiments:[experiment('good')]})};};
