@@ -11,6 +11,7 @@ import {createSceneCameras, cameraViewFromRecord} from '../src/scene-camera.mjs'
 import {createSceneEdits} from '../src/scene-edit-session.mjs';
 import {installScenePlacementTools} from '../src/scene-placement-tools.mjs';
 import * as THREE from '../lib/three.core.js';
+import {giveStateSetters} from './page-state-setters.mjs';
 import {PerspectiveCamera, Vector3} from '../lib/three.core.js';
 
 const HOST = 'kaminos-host-renderer-canvas', VOLUME = 'kaminos-volume-canvas';
@@ -433,7 +434,7 @@ function definition(name) {
   throw new Error(`${name} has no end`);
 }
 // Evaluates that statement with stand-ins for the page variables it reads.
-const fromIndex = (name, scope) => { sceneContext(scope); return new Function(...Object.keys(scope), `${definition(name)}\nreturn ${name};`)(...Object.values(scope)); };
+const fromIndex = (name, scope) => { giveStateSetters(sceneContext(scope)); return new Function(...Object.keys(scope), `${definition(name)}\nreturn ${name};`)(...Object.values(scope)); };
 // A `function name(` declaration in index.html, up to its closing brace.
 function declaration(name) {
   const start = INDEX.indexOf(`\nfunction ${name}(`) + 1;
@@ -452,7 +453,7 @@ function declaration(name) {
 // variable between calls. Names the scope lacks and the global object lacks
 // resolve to inert stand-ins, so a test supplies only what it observes.
 function fromIndexLive(name, scope) {
-  sceneContext(scope);
+  giveStateSetters(sceneContext(scope));
   const inert = new Proxy(function () {}, {get: (_, key) => (key === Symbol.toPrimitive ? () => 0 : inert), apply: () => inert});
   const live = new Proxy(scope, {has: (target, key) => key in target || !(key in globalThis),
     get: (target, key) => (key === Symbol.unscopables ? undefined : key in target ? target[key] : inert),

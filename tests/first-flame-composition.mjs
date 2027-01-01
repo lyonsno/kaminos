@@ -12,6 +12,7 @@ import { readFileSync } from 'node:fs';
 import * as THREE from '../lib/three.core.js';
 import vm from 'node:vm';
 import {createFireShadowCasters} from '../src/fire-shadow-casters.mjs';
+import {giveStateSetters} from './page-state-setters.mjs';
 import {resolveFlameLightingRoute} from '../src/scene-authoring.mjs';
 const source=readFileSync(new URL('../index.html',import.meta.url),'utf8');
 
@@ -37,7 +38,7 @@ test('missing saved reduced caster keeps original lighting and recovery controls
     createFireShadowSettings:()=>({operations:{},sync(){},mount(){mounted=true;}}),organizeFireRenderingPanel(){},refreshRenderingControls(){}};
   const start=source.indexOf('let sceneRadianceRouteTask='),end=source.indexOf('async function initKaminosVolumeRoute()',start);
   context.mountSceneRadianceResources=value=>mountSceneRadianceResources({...value,loadModule:async()=>context.importedModule});
-  vm.createContext(context);vm.runInContext(source.slice(start,end),context);
+  vm.createContext(giveStateSetters(context));vm.runInContext(source.slice(start,end),context);
   await context.syncSceneRadianceRoute(new URLSearchParams('volume_light_field=1&volume_light_field_shared_source=1&volume_light_field_distributed=1&volume_light_field_hybrid=1&volume_light_field_hybrid_caster_level=10k'));
   assert.equal(context.window.__kaminosSceneRadiance,consumer);assert.equal(mounted,true);assert.equal(elements.get('rendering-fire-shadows').hidden,false);
   assert.equal(casters.debugState().requested,'10k');assert.equal(casters.debugState().level,'original');assert.match(casters.debugState().error,/HTTP 404/);
@@ -55,7 +56,7 @@ test('late Add Flame passes the mounted opaque surface cache to the hybrid consu
   const start=source.indexOf('async function mountSceneRadianceRoute('),end=source.indexOf('async function initKaminosVolumeRoute()',start);
   const mount=source.slice(start,end);
   context.mountSceneRadianceResources=value=>mountSceneRadianceResources({...value,loadModule:async()=>context.importedModule});
-  vm.createContext(context);vm.runInContext(mount,context);
+  vm.createContext(giveStateSetters(context));vm.runInContext(mount,context);
   await context.mountSceneRadianceRoute(new URLSearchParams('volume_light_field=1&volume_light_field_distributed=1&volume_light_field_hybrid=1'));
   assert.equal(options.surfaceLighting,cache,'ordinary emitter must retain current main opaque irradiance reuse');
 });
@@ -93,7 +94,7 @@ test('first-field writes await lighting synchronization before resuming, includi
   const start=source.indexOf('async function writeFirstFlameFieldStateUnchecked('),end=source.indexOf('async function addFirstFlameField',start);
   context.volumePrototype.isActive=()=>events.findLast(e=>e[0]==='active')?.[1]??false;
   context.flameFeature=createAuthoredFlameFeature({runtime:()=>context.volumePrototype,visible:()=>true,composed:()=>!!context.activeSceneComposition});
-  vm.createContext(context);vm.runInContext(source.slice(start,end),context);
+  vm.createContext(giveStateSetters(context));vm.runInContext(source.slice(start,end),context);
   await context.writeFirstFlameFieldStateUnchecked({composition:{},sourcePresent:true,settings:{},route:{volume_light_field:'1'}});
   assert.deepEqual(events,[['active',false],['lighting',true],['active',true]]);
   events.length=0;
@@ -134,6 +135,7 @@ test('lighting route mounts are idempotent and serialized with undo and failed i
 
 test('the actual domain helper retires when its field is absent and survives toggles',()=>{
   let flameDomainGuide=null,activeSceneComposition={},flameDomainDraft=null,flameDomainProxy=null;
+  const setFlameDomainGuide=value=>(flameDomainGuide=value);
   const isSceneItemVisible=()=>true;
   const scene=new THREE.Scene(),selectionCaptureSuspended=false,viewportHelpersVisible=true;
   const viewportDisplay={domains:true,domainOpacity:1,domainWidth:1},transformControls=null;

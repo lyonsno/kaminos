@@ -6,6 +6,7 @@ import { createSceneEdits } from '../src/scene-edit-session.mjs';
 import { flamePoseInDomain,effectiveFlameDomainControls } from '../src/scene-flame-emitter.mjs';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
+import {giveStateSetters} from './page-state-setters.mjs';
 
 test('a placed flame source is an authored, reloadable scene object', () => {
   const source = { id: 'flame-emitter', type: 'flame-emitter', source: 'kaminos:analytic-flame',
@@ -56,7 +57,7 @@ test('moving flame beyond analytic support keeps the authored pose and suspends 
     primaryAuthoredFlameSource:()=>null,projectAuthoredFlameSourceControls:()=>{},syncAuthoredFlameSources:()=>{},sceneObjects:[],ensureAuthoredFlameEmitter:()=>{},setInfo:()=>{},renderSceneObjectList:()=>{},
     get flameEmitterPose(){return pose;},set flameEmitterPose(next){pose=next;},
     get flameEmitterInjectionSuspended(){return suspended;},set flameEmitterInjectionSuspended(next){suspended=next;}};
-  runInSceneContext(html.slice(start,end)+'\nthis.writeFlame=writeAuthoredFlameEmitterPose;',context);
+  runInSceneContext(html.slice(start,end)+'\nthis.writeFlame=writeAuthoredFlameEmitterPose;',giveStateSetters(context));
   const far={...pose,position:[2,-.76,0]};
   assert.doesNotThrow(()=>context.writeFlame(far));
   assert.equal(pose.position[0],2);
@@ -75,7 +76,7 @@ test('moving flame beyond analytic support keeps the authored pose and suspends 
 
 test('a legacy cluster composition reopens without placing an analytic source', () => {
   const html=readFileSync(new URL('../index.html',import.meta.url),'utf8');
-  const start=html.indexOf('  activeSceneComposition = restorePlan.composition;', html.indexOf('async function loadSceneFile'));
+  const start=html.indexOf('  setActiveSceneComposition(restorePlan.composition);', html.indexOf('async function loadSceneFile'));
   const end=html.indexOf("  setInfo('Loading scene...');",start);
   assert.ok(start>0 && end>start);
   let sourceWrites=0;
@@ -84,7 +85,7 @@ test('a legacy cluster composition reopens without placing an analytic source', 
     defaultFlameEmitterPose:()=>({position:[0,0,0]}),
     writeAuthoredFlameEmitterPose:()=>{sourceWrites++;throw Error('analytic source not mounted');},
     setAnnularBurner:()=>{}};
-  assert.doesNotThrow(()=>runInSceneContext(html.slice(start,end),context));
+  assert.doesNotThrow(()=>runInSceneContext(html.slice(start,end),giveStateSetters(context)));
   assert.equal(sourceWrites,0);
 });
 
@@ -100,7 +101,7 @@ test('clearing a scene removes its old flame member before the next scene saves'
     activeSceneGroupId:null,glbSourceScene:null,transformControls:null,
     document:{getElementById:()=>({classList:{remove:()=>{}}})},
     renderSceneObjectList:()=>{},updateTransformInspector:()=>{}};
-  await composePageSceneLifecycle(context,html);await context.clearScene();
+  await composePageSceneLifecycle(giveStateSetters(context),html);await context.clearScene();
   assert.equal(context.sceneObjects.length,0);
   assert.deepEqual(removed,[flame.object]);
   assert.equal(context.activeSceneComposition,null,'whole-scene clear must end the old flame domain presence');

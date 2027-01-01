@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import { readFileSync } from 'node:fs';
 import {savedSceneLocation} from '../src/scene-authoring.mjs';
+import {giveStateSetters} from './page-state-setters.mjs';
 import {fireShadowSceneRoute} from '../src/fire-shadow-scene-settings.mjs';
 
 const html=readFileSync(new URL('../index.html',import.meta.url),'utf8');
@@ -29,6 +30,7 @@ function mount({fire=true,existing=false,refused=true}={}) {
   grBrowseScenes(){},compositionRestoreUrl:(_,origin,filename)=>origin+'/#scene='+filename,
   sanitizeFileStem:s=>s,promptForFileName:async()=> 'fresh',
  });
+ giveStateSetters(c);
  vm.runInContext(fn('sceneIsEmpty')+'\n'+fn('sceneSaveIsBlocked'),c);
  vm.runInContext(section('async function collectSceneComposition()','async function withAuthoringAction('),c);
  vm.runInContext(section('async function withAuthoringAction(','async function changeCompositionBasin('),c);

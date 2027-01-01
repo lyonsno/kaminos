@@ -3,6 +3,7 @@
 // own coarse surfels. Pass policy is the GI renderer's; this only resolves, loads and places.
 import test from 'node:test';import assert from 'node:assert/strict';import fs from 'node:fs';import {createHash} from 'node:crypto';
 import * as THREE from '../lib/three.core.js';
+import {giveStateSetters} from './page-state-setters.mjs';
 import {createGiProxyRegistry} from '../src/scene-gi-proxies.mjs';
 
 const HERO='a'.repeat(64),SURF='b'.repeat(64);
@@ -148,7 +149,7 @@ test('GI-PROXY-01: the page clears the registry when it clears a scene, and rele
   const h=vm.createContext({authoredFireUnits:new Map(),createSceneLifecycle,prepareSavedSceneAssets:async()=>null,workingScene:createWorkingScene(),scene:{remove(){}},disposeObjectTree(){},setSceneObjectMounted(){},restoreLoadedSceneRecord(){},setSceneGroupsFromRecords(){},setSceneSelection(){},setActiveSceneObject(){},setActiveSceneGroup(){},
     volumePrototype:null,setVolumePrimitivesState(){},VOLUME_PRIMITIVE_SCHEMA:"kaminos.volume-primitives.v0",clearSceneEditingState(){},clearSceneTransient(){},projectClearedScene(){},sceneGiProxies:registry,waterFeature:{clear(){}},authoredAsh:new Map(),retireSceneFlame:async()=>{},flameFeature:{clear:async()=>{}},setInfo(){},sceneSpotLights:new Map()});
   const extract=name=>{const a=html.indexOf('function '+name+'('),b=html.indexOf('\n}',a)+2;assert.ok(a>=0&&b>a);return html.slice(a,b);};
-  vm.runInContext(extract('createPageSceneLifecycle')+'\n'+extract('clearSceneDomains'),h);
+  giveStateSetters(h);vm.runInContext(extract('createPageSceneLifecycle')+'\n'+extract('clearSceneDomains'),h);
   h.sceneLifecycle=h.createPageSceneLifecycle();
   const start=html.indexOf('function clearScene('),end=html.indexOf('\nfunction clearSceneEditingState(',start);
   await vm.runInContext(html.slice(start,end)+'\nclearScene();',h);

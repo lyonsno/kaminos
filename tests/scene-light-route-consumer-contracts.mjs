@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
+import {giveStateSetters} from './page-state-setters.mjs';
 import vm from 'node:vm';
 const html=readFileSync(new URL('../index.html',import.meta.url),'utf8');
 const refresh=html.slice(html.indexOf('function refreshRenderingControls()'),html.indexOf('let ordinarySceneDepthProvider'));
-const counts=html.slice(html.indexOf('let previousAngularCount='),html.indexOf("document.getElementById('rendering-angular-samples').addEventListener"));
+const counts=html.slice(html.indexOf('function selectAngularCount('),html.indexOf("document.getElementById('rendering-angular-samples').addEventListener"));
 const initStart=html.indexOf("for(const [key,id]of [['rendering_angular_pattern'");
 const init=html.slice(initStart,html.indexOf("document.getElementById('rendering-shared-gain-value').textContent = `${renderingGainStops",initStart));
 assert(refresh&&counts&&init,'actual route/consumer functions must be located');
@@ -11,7 +12,7 @@ function run(requested){
  const nodes=new Map(),calls=[];
  const node=id=>{if(!nodes.has(id))nodes.set(id,{value:id==='rendering-angular-samples'?'24':id==='rendering-angular-pattern'?'fixed':'0',checked:false,disabled:true,style:{},dataset:{},options:id==='rendering-angular-samples'?[8,10,12,16,24,48,96].map(value=>({value:String(value)})):['fixed','spatial','source','guided'].map(value=>({value}))});return nodes.get(id);};
  const context=vm.createContext({URLSearchParams,document:{getElementById:node,querySelector:node},window:{},renderingMode:'shared',renderingGainStops:0,renderingSourcePosition:null,fireLightFieldPass:null,sceneGISettings:{mode:'combined',view:'scene'},fireLightFieldRouteParams:()=>new URLSearchParams('volume_light_field_shared_source=1'),renderingChannelsForMode:()=>({shared:true,flameField:false}),renderingUrlState:new URLSearchParams(requested===null?'':`rendering_angular_pattern=guided&rendering_directions=${requested}&rendering_match_camera=1`)});
- vm.runInContext(refresh+counts+init,context);
+ giveStateSetters(Object.assign(context,{previousAngularCount:null,currentAngularCount:24}));vm.runInContext(refresh+counts+init,context);
  // Seat the real consumer only after route initialization, as the browser does.
  let effective=24,pattern='fixed';const source={debugState:()=>({identity:'distributed-volume-direct-radiance-v0',directions:effective,status:'mounted'}),setDirections:n=>{calls.push(n);effective=n;},setAngularPattern:p=>{pattern=p;}};
  for(const name of ['setGain','setSurfaceGain','setSurfaceScattering','setSmokeMode','setSourceSoftness','setSurfaceReconstruction','setReceiverSpacing','setRetainComparisons'])source[name]=()=>{};

@@ -55,12 +55,56 @@ export let samHostConfig = null, groundPlane = null, renderPipeline = null, scen
   studioKeyLight = null, studioRimLight = null, ashInspector = null, ashSourceInspector = null,
   sceneBurning = null, sceneSelectionHistory = null, selectionTransforms = null;
 
-// Replaced while the page runs. One home, here; the page writes through the setter.
-
+// Replaced while the page runs. One home, here; the page writes through the setter. A setter returns the value
+// it was given, so it can stand wherever the assignment it replaces stood. A name the page starts with something
+// it builds starts at null here, and the page sets it at the line that used to declare it.
 // The flame and smoke volume. The page builds it when a volume route starts, and clears and rebuilds it when a
 // lost GPU device is recovered.
 export let volumePrototype = null;
-export function setVolumePrototype(value) { volumePrototype = value; }
+export function setVolumePrototype(value) { return volumePrototype = value; }
+
+export let applyFlameEmitterPose = null;
+export function setApplyFlameEmitterPose(value) { return applyFlameEmitterPose = value; }
+export let flameEmitterPose = null;
+export function setFlameEmitterPose(value) { return flameEmitterPose = value; }
+export let flameDomainGuide = null;
+export function setFlameDomainGuide(value) { return flameDomainGuide = value; }
+export let localLiquidDomainGuide = null;
+export function setLocalLiquidDomainGuide(value) { return localLiquidDomainGuide = value; }
+export let worldSmokeGuide = null;
+export function setWorldSmokeGuide(value) { return worldSmokeGuide = value; }
+export let waterDomainProxy = null;
+export function setWaterDomainProxy(value) { return waterDomainProxy = value; }
+export let flameDomainScale = 1;
+export function setFlameDomainScale(value) { return flameDomainScale = value; }
+export let renderingMode = 'all';
+export function setRenderingMode(value) { return renderingMode = value; }
+export let selectionCaptureSuspended = false;
+export function setSelectionCaptureSuspended(value) { return selectionCaptureSuspended = value; }
+export let sceneGISettings = null;
+export function setSceneGISettings(value) { return sceneGISettings = value; }
+export let glbFileName = 'model.glb';
+export function setGlbFileName(value) { return glbFileName = value; }
+export let activeSceneComposition = null;
+export function setActiveSceneComposition(value) { return activeSceneComposition = value; }
+export let sceneBeautyLods = null;
+export function setSceneBeautyLods(value) { return sceneBeautyLods = value; }
+export let greenroomPreviewState = null;
+export function setGreenroomPreviewState(value) { return greenroomPreviewState = value; }
+export let sceneFireLightingHistory = null;
+export function setSceneFireLightingHistory(value) { return sceneFireLightingHistory = value; }
+export let currentAngularCount = 24;
+export function setCurrentAngularCount(value) { return currentAngularCount = value; }
+export let previousAngularCount = null;
+export function setPreviousAngularCount(value) { return previousAngularCount = value; }
+export let activeVolumeRayBudgetPreset = null;
+export function setActiveVolumeRayBudgetPreset(value) { return activeVolumeRayBudgetPreset = value; }
+export let routedVolumeRayBudgetPreset = null;
+export function setRoutedVolumeRayBudgetPreset(value) { return routedVolumeRayBudgetPreset = value; }
+export let activeCanonicalVolumeMacroPreset = null;
+export function setActiveCanonicalVolumeMacroPreset(value) { return activeCanonicalVolumeMacroPreset = value; }
+export let kaminosAssetSmokeLinkState = null;
+export function setKaminosAssetSmokeLinkState(value) { return kaminosAssetSmokeLinkState = value; }
 
 // Created once: what publishStage accepts, and how it writes each binding.
 const assign = {

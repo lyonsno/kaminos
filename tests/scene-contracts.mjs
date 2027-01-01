@@ -188,7 +188,6 @@ assert.match(index, /previewKind:\s*'placeholder'/, 'splat scene metadata record
 assert.match(index, /async function greenroomImportSplat\(/, 'Greenroom PLY/SPZ rows expose an explicit Import Splat action');
 assert.match(index, /function addGreenroomSplatActions\(/, 'Greenroom splat rows render through a dedicated action helper');
 assert.match(index, /type:\s*'splat'[\s\S]*renderHandoffSchema:\s*RENDER_HANDOFF_SCHEMA/, 'splat imports register as type=splat scene objects with handoff metadata');
-assert.match(index, /let greenroomPreviewState\s*=\s*null/, 'Greenroom View has explicit temporary preview state instead of mutating authored scene state');
 assert.match(index, /function captureAuthoredSceneStateForPreview\(/, 'Greenroom View snapshots the authored scene before entering preview mode');
 assert.match(index, /async function restoreAuthoredSceneFromPreview\(/, 'Greenroom Preview can restore the authored scene without treating preview as authored state');
 assert.match(index, /async function importGreenroomPreviewToScene\(/, 'Greenroom Preview imports back into the restored authored scene');

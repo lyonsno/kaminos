@@ -2,6 +2,7 @@
 import test from 'node:test';
 import {createSceneGlbLoader} from '../src/scene-glb-loader.mjs';
 import assert from 'node:assert/strict';
+import {giveStateSetters} from './page-state-setters.mjs';
 import vm from 'node:vm';
 import {readFileSync} from 'node:fs';
 const html=readFileSync(new URL('../index.html',import.meta.url),'utf8');
@@ -18,7 +19,7 @@ function fixture(){
   sceneEnvironment:{read:()=>({intensity:1})},applyAssetArrival:()=>null,scene:{add(){events.push('scene-add');}},
   registerSceneObject:()=>({id:'added'}),document:{getElementById:()=>({classList:{add(){}}})},setInfo(){},disposeObjectTree(){events.push('dispose');},
  };
- vm.createContext(ctx);vm.runInContext(html.slice(begin,end),ctx);
+ vm.createContext(giveStateSetters(ctx));vm.runInContext(html.slice(begin,end),ctx);
  const file=new File([new ArrayBuffer(12)],'asset.glb');
  return{ctx,events,file,release,show:ctx.showGLB,change(){generation++;}};
 }

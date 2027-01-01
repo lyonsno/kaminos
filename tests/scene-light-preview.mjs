@@ -9,6 +9,7 @@ import {createSceneGlbLoader} from '../src/scene-glb-loader.mjs';
 import vm from 'node:vm';
 import {createLoadingTelemetryTracker} from '../src/asset-arrival.mjs';
 import * as THREE from '../lib/three.core.js';
+import {giveStateSetters} from './page-state-setters.mjs';
 import { checkedSceneLightRecord } from '../src/scene-spot-light.mjs';
 
 const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
@@ -59,6 +60,7 @@ function context() {
     return object;
   };
   state.applyGiProxySetting = () => {}; state.sceneGiProxies = { release() {} };
+  giveStateSetters(state);
   vm.runInContext(source('const sceneSpotLights=new Map();', 'function groupPivotPose('), state);
   vm.runInContext(source('function greenroomPreviewIsActive()', 'function greenroomPreviewDebugState('), state);
   vm.runInContext(source('function nextGreenroomPreviewGeneration(', 'function updateGreenroomPreviewControls('), state);

@@ -276,7 +276,7 @@ test('studio look library defines curated looks and arrival rig materializes as 
     /data-arrival-rig-action/,
     'renderSceneGroupRow must not render inline Grab / Orbit action buttons in the Outliner',
   );
-  const beautyLodStart = html.indexOf('sceneBeautyLods ??= createSceneBeautyLodController({');
+  const beautyLodStart = html.indexOf('setSceneBeautyLods(createSceneBeautyLodController({');
   const beautyLodBlock = html.slice(beautyLodStart, beautyLodStart + 480);
   assert.match(
     beautyLodBlock,

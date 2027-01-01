@@ -16,8 +16,9 @@ import {sceneContext} from './helpers/scene-context.mjs';
 import {checkedSelection,changeSelection} from '../src/scene-selection.mjs';
 import {createLocalLiquidEmitterObject,createLocalLiquidEmitterSceneRecord} from '../src/local-liquid-scene-object.mjs';
 import {LOCAL_LIQUID_EMITTER_TYPE,LOCAL_LIQUID_EMITTER_SOURCE} from '../src/local-liquid-setup.mjs';
+import {giveStateSetters} from './page-state-setters.mjs';
 const html=fs.readFileSync(new URL('../index.html',import.meta.url),'utf8');
-function install(context,first,last){const a=html.indexOf(first),b=html.indexOf(last,a);assert.ok(a>=0&&b>a);vm.runInContext(html.slice(a,b),context);}
+function install(context,first,last){const a=html.indexOf(first),b=html.indexOf(last,a);assert.ok(a>=0&&b>a);giveStateSetters(context);vm.runInContext(html.slice(a,b),context);}
 function fixture(){
  const workingScene=createWorkingScene(),scene=new THREE.Scene(),calls={selection:0,exit:0,water:0};
  const context=sceneContext({createSceneGlbLoader,writeObjectBurnable(){},THREE,structuredClone,workingScene,scene,createSceneMembershipOperations,createSceneObjectRecord,

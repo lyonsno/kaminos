@@ -8,6 +8,7 @@ import { readFileSync } from 'node:fs';
 import * as authoring from '../src/scene-authoring.mjs';
 const {compositionRestoreUrl}=authoring;
 import {checkedCameraView,cameraViewsMatch} from '../src/scene-camera-views.mjs';
+import {giveStateSetters} from './page-state-setters.mjs';
 
 const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
 const section = (start, end) => html.slice(html.indexOf(start), html.indexOf(end, html.indexOf(start)));
@@ -31,6 +32,7 @@ function mounted() {
     requestAnimationFrame: callback => callback(),
     captureComposedCanvases: () => ({ image: 'data:image/png;base64,YQ==', width: 1, height: 1 }),
   });
+  giveStateSetters(context);
   vm.runInContext(section('async function withAuthoringAction(', 'async function changeCompositionBasin('), context);
   vm.runInContext(section('async function saveToServer(', 'function sceneIsEmpty()'), context);
   vm.runInContext(section('// Save: overwrite current scene file', 'function applyMaterialStateToObject('), context);

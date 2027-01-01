@@ -17,7 +17,7 @@ test('water guide follows authored bounds instead of the retired playground',()=
  waterDomainBounds:()=>bounds,acceptedWaterDomainPose:()=>({position:[2.5,4,5.5],rotation:[0,0,0],scale:[3,4,5]}),
  fingerFluidAnalyticalSupportGeometry:()=>({boundsMin:[-10,-10,-10],boundsMax:[10,10,10]}),
  transformControls:null,scene:new THREE.Scene(),isSceneItemVisible:()=>true,selectionCaptureSuspended:false,viewportHelpersVisible:true,viewportDisplay:{domains:true,domainOpacity:1},styleSimulationDomainGuide(){},styleHelperLines(){},applySceneObjectTransformState(){}};
- vm.createContext(c);vm.runInContext(grab('syncWaterDomainGuide'),c);c.syncWaterDomainGuide();
+ vm.createContext(giveStateSetters(c));vm.runInContext(grab('syncWaterDomainGuide'),c);c.syncWaterDomainGuide();
  assert.deepEqual(c.localLiquidDomainGuide.box.min.toArray(),bounds.min);assert.deepEqual(c.localLiquidDomainGuide.box.max.toArray(),bounds.max);
  bounds.min=[2,3,4];c.syncWaterDomainGuide();assert.deepEqual(c.localLiquidDomainGuide.box.min.toArray(),bounds.min,'already mounted guide must refresh');
 });
@@ -28,6 +28,7 @@ import {normalizeLocalLiquidSetup,defaultLocalLiquidSetup} from '../src/local-li
 import {authoredMlsCellSize,authoredMlsSetup} from '../src/authored-mls-water.mjs';
 import {mlsConfig} from '../src/mls-juice-contract.mjs';
 import {createSceneEdits,transformPose} from '../src/scene-edit-session.mjs';
+import {giveStateSetters} from './page-state-setters.mjs';
 const source={id:'inlet',type:'local-liquid-emitter',transform:{position:[.25,.5,0],rotation:[Math.PI/2,0,0],scale:[1,1,1]},localLiquidEmitter:{schema:'kaminos.local-liquid-emitter.v1',mode:'continuous',baseRadius:.04,strength:1,rate:240}};
 test('native pose history edits only bounds, preserving sources, sampling and evolved run',()=>{
  const sampling={spacing:1/48,particleTarget:1234,container:{min:[-.5,0,-.5],max:[.5,1,.5]}};

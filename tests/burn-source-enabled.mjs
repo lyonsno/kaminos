@@ -2,6 +2,7 @@
 import {sceneContext,runInSceneContext} from './helpers/scene-context.mjs';
 import {FIRE_DOMAIN_ID,fireControlOwner} from '../src/scene-fire-domain.mjs';
 import {test} from 'node:test';
+import {giveStateSetters} from './page-state-setters.mjs';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
@@ -18,10 +19,10 @@ test('shared fire edit retains source enablement and rejects non-boolean state',
  edit.write(edit.check({enabled:true}));assert.equal(edit.read().enabled,true);assert.equal(updates,2);
 });
 test('emitter compiler preserves a disabled source across ordinary pose/settings writes',()=>{
- const start=source.indexOf('  function applyVolumeEmitterFamilyRuntimeToCockpit('),end=source.indexOf('\n  applyFlameEmitterPose =',start);
+ const start=source.indexOf('  function applyVolumeEmitterFamilyRuntimeToCockpit('),end=source.indexOf('\n  setApplyFlameEmitterPose(',start);
  let requested;
  const context={isSceneItemVisible:()=>true,FIRE_DOMAIN_ID,fireControlOwner,readVolumeSettingsValues:()=>({domControls:{}}),syncAuthoredFlameSources(){},sceneObjects:[{id:'fire',object:{userData:{kaminosSceneObject:{}}},emissionEnabled:false}],FLAME_EMITTER_ID:'fire',FLAME_EMITTER_TYPE:'flame-emitter',authoredFlamePresent:true,flameEmitterPose:{},flameEmitterInjectionSuspended:false,flameDomainTranslation:[0,0,0],flameDomainScale:1,routeExternalEmitters:null,volumeEmitterRuntimeFrame:0,volumePrototype:{debugState:()=>({frameCount:0})},flamePoseInDomain:()=>true,effectiveFlameDomainControls:()=>({}),document:{getElementById:()=>({value:'analytic'})},performance:{now:()=>0},emitterCompilerControls:x=>x,flamePoseToDomain:x=>x,applyVolumeEmitterFamilyRuntime:input=>{requested=input;return {requested:{},effective:{}};},window:{},renderVolumeEmitterReceipt(){},ensureAuthoredFlameEmitter(){},structuredClone};
- sceneContext(context);vm.runInContext(source.match(/function primaryAuthoredFlameSource\(\)[^\n]+/)[0]+'\n'+source.slice(start,end)+';applyVolumeEmitterFamilyRuntimeToCockpit({emitterSourceLaw:"canonical"},{},{sourceEnabled:true});',context);
+ giveStateSetters(sceneContext(context));vm.runInContext(source.match(/function primaryAuthoredFlameSource\(\)[^\n]+/)[0]+'\n'+source.slice(start,end)+';applyVolumeEmitterFamilyRuntimeToCockpit({emitterSourceLaw:"canonical"},{},{sourceEnabled:true});',context);
  assert.equal(requested.sourceEnabled,false,'disabled authored source must not be re-enabled by a pose write');
  context.sceneObjects[0].emissionEnabled=true;
  runInSceneContext('applyVolumeEmitterFamilyRuntimeToCockpit({emitterSourceLaw:"canonical"},{},{sourceEnabled:true});',context);assert.equal(requested.sourceEnabled,true);

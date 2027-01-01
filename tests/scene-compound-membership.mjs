@@ -8,6 +8,7 @@ import * as THREE from '../lib/three.core.js';
 import {createWorkingScene} from '../src/working-scene.mjs';
 import {createSceneMembershipBatch} from '../src/scene-membership-batch.mjs';
 import {createSceneMembershipOperations} from '../src/scene-membership-operations.mjs';
+import {giveStateSetters} from './page-state-setters.mjs';
 import {createSceneEdits} from '../src/scene-edit-session.mjs';
 import {duplicateSceneRecord,placeSceneDuplicate} from '../src/scene-duplicate.mjs';
 import {checkedRepetition} from '../src/scene-repetition.mjs';
@@ -95,7 +96,7 @@ test('group Redo republishes restored flame sources through the production domai
  h.syncAuthoredFlameSources=()=>published.push(state.objects.filter(row=>row.type==='flame-emitter').map(row=>row.id));
  h.ensureAuthoredFlameEmitter=record=>{const row={...record,object:new THREE.Group()};h.sceneMembership.admit(row);scene.add(row.object);};
  for(const name of ['createPageSceneMembershipOperations','createPageSceneMembershipBatch','createSceneGroupForObjects','duplicateSceneObject','duplicateSceneGroup','detachSelectionMember','applyCompoundSceneRecord','restoreCompoundSceneContext']){
-   const a=html.indexOf('function '+name+'('),b=html.indexOf('\n}',a)+2;assert.ok(a>=0&&b>a);vm.runInContext(html.slice(a,b),h);
+   const a=html.indexOf('function '+name+'('),b=html.indexOf('\n}',a)+2;assert.ok(a>=0&&b>a);giveStateSetters(h);vm.runInContext(html.slice(a,b),h);
  }
  h.sceneMembership=h.createPageSceneMembershipOperations();h.sceneMembership.attachHistory(edits);
  h.ensureSceneObjectMembershipTarget=h.sceneMembership.ensureTarget;

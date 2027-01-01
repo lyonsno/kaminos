@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
+import {giveStateSetters} from './page-state-setters.mjs';
 import {migrateRetiredVolumeSettingsPresetDocument} from '../src/volume-retired-control-migration.mjs';
 
 // Bare kaminos_volume_smoke routes boot into the committed default basin
@@ -54,6 +55,7 @@ const context = vm.createContext({
   activeCanonicalVolumeMacroPreset: 'something',
   Object, JSON, Error, RegExp, Array, String, URL, URLSearchParams,
 });
+giveStateSetters(context);
 vm.runInContext(`${fnSource}; this.applyDefaultVolumeSmokeBasin = applyDefaultVolumeSmokeBasin;`, context);
 const routeParams = new URLSearchParams('kaminos_volume_smoke=1&volume_steps=90');
 const receipt = await context.applyDefaultVolumeSmokeBasin(routeParams);

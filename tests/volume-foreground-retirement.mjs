@@ -8,6 +8,7 @@ import {createAuthoredFlameFeature} from '../src/authored-flame-feature.mjs';
 import {createSceneSimulationActivity} from '../src/scene-simulation-activity.mjs';
 import {createSceneEdits} from '../src/scene-edit-session.mjs';
 import {createWorkingScene} from '../src/working-scene.mjs';
+import {giveStateSetters} from './page-state-setters.mjs';
 import {createWebGpuForegroundService} from '../webgpu-inference-kit/src/foreground-opportunity.js';
 
 // Execute the production renderer lifecycle against the exact kit service used
@@ -146,7 +147,7 @@ function authoredField(f){
   fireLightFieldRouteParams:()=>new URLSearchParams(),window:{},syncSceneRadianceRoute:async()=>{}};
  context.flameFeature=createAuthoredFlameFeature({runtime:()=>context.volumePrototype,visible:()=>true,composed:()=>!!context.activeSceneComposition});
  const start=html.indexOf('function writeFirstFlameFieldState('),end=html.indexOf('async function addFirstFlameField',start);
- vm.createContext(context);vm.runInContext(html.slice(start,end),context);
+ vm.createContext(giveStateSetters(context));vm.runInContext(html.slice(start,end),context);
  const edits=createSceneEdits({read(){},write(){}});
  edits.register('@first-flame-field',{read:context.firstFlameFieldState,write:context.writeFirstFlameFieldState,check:value=>value});
  return {context,edits,initial};

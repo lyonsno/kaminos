@@ -2965,18 +2965,17 @@ import { FLAME_EMITTER_ID, FLAME_EMITTER_TYPE, FLAME_EMITTER_SOURCE,
   updateFlameEmitterSupportOutline, flameDomainTranslationForAcceptedPose,
   flamePoseInDomain, flamePoseToDomain, normalizeFlameDomainTranslation, normalizeFlameDomainScale,
   flamePoseFromImmersedControls, immersedControlsForFlamePose, immersedRadiusBounds, immersedRadiusClamp,effectiveFlameDomainControls } from './src/scene-flame-emitter.mjs';
-let flameEmitterPose = defaultFlameEmitterPose(), applyFlameEmitterPose = null;
+setFlameEmitterPose(defaultFlameEmitterPose());
 let flameEmitterInjectionSuspended = false;
 let authoredFlamePresent = true;
 const proceduralMeshes = new Map(), groupProxies = new Map(), groupEditTargets = new Set();
 if(typeof publishStage==='function')publishStage({proceduralMeshes,groupProxies,groupEditTargets});
-let flameDomainGuide = null, localLiquidDomainGuide = null;
-let worldSmokeGuide = null, intermediateSmokeGuide = null, worldSmokeOverlayMode = 'off';
+let intermediateSmokeGuide = null, worldSmokeOverlayMode = 'off';
 function refreshWorldSmokeOverlay() {
   const state=volumePrototype?.debugState?.(),g=worldSmokeOverlayGeometry(state?.worldSmoke);
   if(volumePrototype?.setWorldSmokeOverlay && state.worldSmokeOverlay!==worldSmokeOverlayMode)volumePrototype.setWorldSmokeOverlay(worldSmokeOverlayMode);
   if(g&&worldSmokeOverlayMode!=='off'&&!worldSmokeGuide&&scene){
-    worldSmokeGuide=new THREE.Box3Helper(new THREE.Box3(),0x03a6ff);worldSmokeGuide.name='World smoke diagnostic bounds';
+    setWorldSmokeGuide(new THREE.Box3Helper(new THREE.Box3(),0x03a6ff));worldSmokeGuide.name='World smoke diagnostic bounds';
     worldSmokeGuide.userData.kaminosEditorHelper=true;worldSmokeGuide.userData.kaminosEditorOnly=true;
     worldSmokeGuide.material.depthTest=false;worldSmokeGuide.renderOrder=1000;scene.add(worldSmokeGuide);
   }
@@ -2994,9 +2993,8 @@ function refreshWorldSmokeOverlay() {
   const middle=g?.middleMin?` Green: intermediate ${state.worldSmoke.intermediate.effective}; velocity ${state.worldSmoke.intermediate.flowDims.join('×')}, material ${state.worldSmoke.intermediate.materialDims.join('×')}, pressure ${state.worldSmoke.intermediate.pressureDims.join('×')}; ${state.worldSmoke.intermediate.pressureIterations} pressure iterations.`:'';
   return {mode:worldSmokeOverlayMode,summary:!g?`Awaiting active world field. ${state?.worldSmoke?.reason??''} Overlay is view-only; not saved with the scene.`:`Orange: fine ${state.worldSmoke.fineDims.join('×')} · blue: world material ${state.worldSmoke.materialDims.join('×')} / flow ${state.worldSmoke.flowDims.join('×')} / pressure ${state.worldSmoke.pressureDims.join('×')}, ${state.worldSmoke.pressureIterations} iterations. Cell widths: fine ${n(g.finePitch)}, material ${n(g.materialPitch)} (${n(g.materialPitch/g.finePitch)}×), flow ${n(g.flowPitch)} (${n(g.flowPitch/g.finePitch)}×).${middle} World volume ${n(g.volumeRatio)}× fine. Contribution view is false-color optical support, not physical lighting or a percentage. View-only; not saved.`};
 }
-let waterDomainProxy=null;
 let flameDomainTranslation = [0, 0, 0];
-let flameDomainScale = 1, flameDomainFollowSource = true;
+let flameDomainFollowSource = true;
 let fineCoverageController=new FineCoverageController(),fineCoverageStatus={status:'off'};
 let flameDomainDraft = null, flameDomainProxy = null;
 import {
@@ -3040,7 +3038,6 @@ let compositionModule = null;
 let compositionSetupError = null;
 const importCompositionModule = url => import(url);
 let fireLightFieldPass = null;
-let renderingMode = 'all';
 const renderingUrlState = new URLSearchParams(window.location.hash.replace(/^#/, ''));
 const renderingUrlGain = Number(renderingUrlState.get('rendering_source_gain'));
 let renderingGainStops = renderingUrlState.has('rendering_source_gain') && Number.isFinite(renderingUrlGain)
@@ -3050,7 +3047,7 @@ let renderingSourcePosition = parseSceneSourcePosition(renderingUrlState.get('re
 
 function refreshRenderingControls() {
   const hasSharedRoute = fireLightFieldRouteParams().get('volume_light_field_shared_source') === '1';
-  if (!hasSharedRoute && renderingMode === 'all') renderingMode = 'flame-field';
+  if (!hasSharedRoute && renderingMode === 'all') setRenderingMode('flame-field');
   const selected = renderingChannelsForMode(renderingMode);
   const source = window.__kaminosSceneRadiance;
   const hybrid=source?.debugState().identity==='hybrid-distributed-smoke-point-surfaces-v0';
@@ -3407,6 +3404,7 @@ import { createViewProjection } from './src/view-projection.mjs';
 import { moveOrigin, separateSelection, sliceSelection } from './src/poly-separate-selection.mjs';
 import { captureSceneMembership, resolveSceneMembershipTopology } from './src/scene-membership-history.mjs';
 import {checkedAssembly,assemblyForMembers,assemblySelection,createAssemblyEditing} from './src/scene-assembly.mjs';
+import {applyFlameEmitterPose,setApplyFlameEmitterPose,flameEmitterPose,setFlameEmitterPose,flameDomainGuide,setFlameDomainGuide,localLiquidDomainGuide,setLocalLiquidDomainGuide,worldSmokeGuide,setWorldSmokeGuide,waterDomainProxy,setWaterDomainProxy,flameDomainScale,setFlameDomainScale,renderingMode,setRenderingMode,selectionCaptureSuspended,setSelectionCaptureSuspended,sceneGISettings,setSceneGISettings,glbFileName,setGlbFileName,activeSceneComposition,setActiveSceneComposition,sceneBeautyLods,setSceneBeautyLods,greenroomPreviewState,setGreenroomPreviewState,sceneFireLightingHistory,setSceneFireLightingHistory,currentAngularCount,setCurrentAngularCount,previousAngularCount,setPreviousAngularCount,activeVolumeRayBudgetPreset,setActiveVolumeRayBudgetPreset,routedVolumeRayBudgetPreset,setRoutedVolumeRayBudgetPreset,activeCanonicalVolumeMacroPreset,setActiveCanonicalVolumeMacroPreset,kaminosAssetSmokeLinkState,setKaminosAssetSmokeLinkState} from './src/workbench-state/stage.mjs';
 import {createSceneComponentEdit} from './src/scene-component-edit.mjs';
 import { installSceneControlHistory, installRelativeNumberDrag } from './src/scene-control-history.mjs';
 import { installLegacyRangeFields } from './src/legacy-range-field.mjs';
@@ -3543,7 +3541,7 @@ if(typeof publishStage==='function')publishStage({assemblyGuides,assemblyOutletC
 let sceneExposureControls=null;
 let viewportGizmosVisible=true;
 let viewportDisplay=checkedViewportDisplay();
-let selectionFeedback=null,selectionCaptureSuspended=false,viewportBoundsVisible=false,authoringAssets=null,authoringAssetsUI=null,authoringGenerator=null,authoringImageGenerator=null,authoringImageUI=null,authoringPromptExpansion=null,authoringPromptUI=null,authoringForegroundHandoff=null,authoringTrellisGenerator=null,authoringMeshModel=null,authoringGenerateLayout=null,authoringBrowseLayout=null,authoringImageHistory=null,authoringImageHistoryUI=null;
+let selectionFeedback=null,viewportBoundsVisible=false,authoringAssets=null,authoringAssetsUI=null,authoringGenerator=null,authoringImageGenerator=null,authoringImageUI=null,authoringPromptExpansion=null,authoringPromptUI=null,authoringForegroundHandoff=null,authoringTrellisGenerator=null,authoringMeshModel=null,authoringGenerateLayout=null,authoringBrowseLayout=null,authoringImageHistory=null,authoringImageHistoryUI=null;
 function attachViewportGizmo(target) {
   if(window.kaminosSceneVisibility&&readSceneSelection().ids.some(id=>!isSceneItemEditable(id))){transformControls.detach();return;}
   const directEmitter=workingScene.selection.ids.length===1&&selectedSceneObjectEntry()?.type===FLAME_EMITTER_TYPE;
@@ -3737,7 +3735,7 @@ const authoringParameterTargets = new Map();
 let sceneRaycaster, scenePointerNdc;
 let postProcessing = null;
 let aoPass = null, aoIntensity = null, renderPipeline = null, scenePass = null;
-let sceneGISettings = resolveSceneGIControlState();
+setSceneGISettings(resolveSceneGIControlState());
 let sceneBloom=null,bloomControls=null;
 let updateSceneGI = null;
 let backdropMesh = null;
@@ -3749,10 +3747,8 @@ let receipt = null;
 
 let currentEnvMap = null;
 let glbSourceScene = null; // raw loaded gltf scene for export
-let glbFileName = 'model.glb';
 let modelSourceUrl = null; // URL or path used to load the current model
 let modelSourceType = null; // 'glb', 'obj', 'pbr', 'demo'
-let activeSceneComposition = null;
 let authoringBusy = false;
 // Set while the agent vantage borrows the viewport camera for a picture.
 let vantageCaptureHeld = false;
@@ -4229,8 +4225,7 @@ let sceneAssetPreparationActive=false,sceneAssetPreparationOwner=null;
 function setSceneAssetPreparationActive(value){sceneAssetPreparationActive=value;sceneBeautyLods?.setPreparation(value);}
 let sceneArrivalState={phase:'idle',coarseObjects:0,expectedCoarseObjects:0};
 window.kaminosSceneArrivalState=()=>({...sceneArrivalState,sourcePreparation:fullSceneAssetPool.state(),lodPreparation:sceneLodAssetPool.state()});
-let sceneBeautyLods = null;
-const ensureSceneBeautyLods = () => (sceneBeautyLods ??= createSceneBeautyLodController({
+const ensureSceneBeautyLods = () => (sceneBeautyLods ?? setSceneBeautyLods(createSceneBeautyLodController({
   THREE,
   scene,
   giProxies: sceneGiProxies,
@@ -4239,7 +4234,7 @@ const ensureSceneBeautyLods = () => (sceneBeautyLods ??= createSceneBeautyLodCon
   parseGlb: async bytes => {const root=(await new GLTFLoader().parseAsync(bytes, '')).scene;prepareArrivedMeshMaterials(root,{maxAnisotropy:16});return root;},
   onRungLoaded:()=>sceneMaterials.sync(),onRepresentationChanged:()=>sceneMaterials.sync(),onRepresentationReleased:(_root,representation)=>sceneMaterials.releaseObject(representation),canDisplayRung:sceneMaterials.canDisplay,
   onUpdate: () => window._kaminosDirty?.(),
-}));
+})));
 window.kaminosSceneLodBudget = {
   read: () => sceneBeautyLods?.read() ?? null,
   setSettings: patch => { const res = sceneBeautyLods?.setSettings(patch) ?? null; if (typeof syncSceneLodReadout === 'function') syncSceneLodReadout(); window._kaminosDirty?.(); return res; },
@@ -4405,7 +4400,6 @@ window.kaminosSimFrameCoordinator = () => simFrameCoordinator.read();
 let sceneRepetitionController=null,sceneRepetitionInspector=null;
 const repetitionEditTargets=new Set();
 
-let greenroomPreviewState = null;
 let greenroomPreviewGeneration = 0;
 
 let viewportPointerDown = null;
@@ -5743,7 +5737,7 @@ function flameDomainEditObject() {
 function refreshFlameDomainPreview() {
   // Bounds belong to the simulation field, including a field with no emitter.
   if (!flameDomainGuide && scene && activeSceneComposition) {
-    flameDomainGuide = new THREE.Box3Helper(new THREE.Box3(), 0x5bd8f5);
+    setFlameDomainGuide(new THREE.Box3Helper(new THREE.Box3(), 0x5bd8f5));
     flameDomainGuide.name = 'Flame simulation bounds';
     flameDomainGuide.userData.kaminosEditorHelper = true;
     flameDomainGuide.material.transparent = true;
@@ -5781,11 +5775,11 @@ function setFlameDomainTranslation(next, scale = flameDomainScale) {
   next=normalizeFlameDomainTranslation(next);scale=normalizeFlameDomainScale(scale);
   if (scale===flameDomainScale && next.every((value, index) => value === flameDomainTranslation[index])) return false;
   const previous = flameDomainTranslation, previousScale=flameDomainScale;
-  flameDomainTranslation = next;flameDomainScale=scale;
+  flameDomainTranslation = next;setFlameDomainScale(scale);
   try {
     volumePrototype?.relocateOrdinaryDomain?.(next, volumePrimitivesInFlameDomain(), scale);
   } catch (error) {
-    flameDomainTranslation = previous;flameDomainScale=previousScale;
+    flameDomainTranslation = previous;setFlameDomainScale(previousScale);
     volumePrototype?.relocateOrdinaryDomain?.(previous, volumePrimitivesInFlameDomain(), previousScale);
     throw error;
   }
@@ -5854,7 +5848,7 @@ function writeAuthoredFlameEmitterPose(value,id=null) {
     applyFlameEmitterPose(next, { sourceEnabled: false });
     flameEmitterInjectionSuspended = true;
   }
-  flameEmitterPose = next;
+  setFlameEmitterPose(next);
   if(entry)applySceneObjectTransformState(entry.object,next);
   ensureAuthoredFlameEmitter();
   syncAuthoredFlameSources();
@@ -6433,7 +6427,7 @@ async function restoreAuthoredSceneFromPreview(options = {}) {
     removeGreenroomPreviewObject({ dispose: options.disposePreview !== false });
   }}))return false;
   if(greenroomPreviewState!==state)return false;
-  greenroomPreviewState=null;
+  setGreenroomPreviewState(null);
   updateGreenroomPreviewControls();
   if (!options.silent) setInfo('Returned to scene');
   return true;
@@ -11129,7 +11123,7 @@ async function initScene() {
   if (typeof syncArrivalStudioLighting === 'function') syncArrivalStudioLighting();
   window.kaminosGISourceComparison=sceneGI.sourceComparison;
   window.__kaminosSurfaceLighting=sceneGI.surfaceLighting;
-  sceneBeautyLods ??= createSceneBeautyLodController({
+  sceneBeautyLods ?? setSceneBeautyLods(createSceneBeautyLodController({
     onRepresentationChanged:()=>sceneMaterials.sync(),onRepresentationReleased:(_root,representation)=>sceneMaterials.releaseObject(representation),canDisplayRung:sceneMaterials.canDisplay,
     onRungLoaded: (root,rungRoot) => {
       sceneMaterials.sync();
@@ -11143,7 +11137,7 @@ async function initScene() {
   loadLevel:async level=>{const root=await loadPreparedLod(level);prepareArrivedMeshMaterials(root,{maxAnisotropy:16});return root;},
     parseGlb: async bytes => {const root=(await new GLTFLoader().parseAsync(bytes, '')).scene;prepareArrivedMeshMaterials(root,{maxAnisotropy:16});return root;},
     onUpdate: () => { if (typeof syncSceneLodReadout === 'function') syncSceneLodReadout(); window._kaminosDirty?.(); },
-  });
+  }));
   const borrowViewportAndBeautyVisibility = () => {
     const restoreVis = borrowViewportVisibility(viewportVisibilityObjects(), isSceneItemVisible);
     const restoreBeauty = sceneBeautyLods?.borrowFrame(camera, currentBeautyFrameOptions());
@@ -11220,7 +11214,7 @@ async function initScene() {
     const rebuild = next.mode !== sceneGISettings.mode || (next.denoise>0)!==(sceneGISettings.denoise>0) || next.temporal!==sceneGISettings.temporal || (sceneBloom.read().settings.enabled&&(next.view==='scene')!==(sceneGISettings.view==='scene'));
     sceneGI.setSettings(next);
     sceneGI.setEstimatorSettings(next.estimator);
-    sceneGISettings = next;
+    setSceneGISettings(next);
     if (rebuild) rebuildSceneGIOutput();
     document.body.dataset.sceneGiDiagnostic = String(next.mode === 'combined' && next.view !== 'scene');
     refreshRenderingControls();
@@ -12021,9 +12015,9 @@ async function initScene() {
     const hidden=[],helper=transformControls?.getHelper(),helperVisible=helper?.visible,keep=object=>{if(object)hidden.push([object,object.visible]);};
     if(all){scene.traverse(object=>{if(object.userData.kaminosEditorHelper||object.userData.kaminosEditorOnly)keep(object);});for(const entry of workingScene.objects)if([FLAME_EMITTER_TYPE,LOCAL_LIQUID_EMITTER_TYPE].includes(entry.type))keep(entry.object);}
     for(const id of hide)keep(workingScene.objects.find(entry=>entry.id===id)?.object);
-    if(all){if(helper)helper.visible=false;selectionCaptureSuspended=true;selectionFeedback?.suspend(true);for(const box of selectionBoxes.values())box.visible=false;}
+    if(all){if(helper)helper.visible=false;setSelectionCaptureSuspended(true);selectionFeedback?.suspend(true);for(const box of selectionBoxes.values())box.visible=false;}
     for(const [object] of hidden)object.visible=false;
-    return ()=>{for(const [object,visible] of hidden)object.visible=visible;if(all){if(helper)helper.visible=helperVisible;selectionCaptureSuspended=false;selectionFeedback?.suspend(false);updateSelectionFeedback();}window._kaminosDirty?.();};
+    return ()=>{for(const [object,visible] of hidden)object.visible=visible;if(all){if(helper)helper.visible=helperVisible;setSelectionCaptureSuspended(false);selectionFeedback?.suspend(false);updateSelectionFeedback();}window._kaminosDirty?.();};
   };
   // A pick map draws only the scene: editor drawing and the named objects are hidden for that one
   // synchronous draw and put back exactly, without touching selection feedback.
@@ -12269,7 +12263,7 @@ function createPageSceneLifecycle(){
     groups:{restore:setSceneGroupsFromRecords},
     selection:{set:setSceneSelection,object:setActiveSceneObject,group:setActiveSceneGroup},
     context:{retire:retireSceneFlame,beforeClear:clearSceneEditingState,clearDomains:clearSceneDomains,clearTransient:clearSceneTransient,cleared:projectClearedScene,
-      beginLoad:setup=>{sceneMaterials.write(setup.materialLibrary??{recipes:[],bindings:[]});waterFeature.setup=setup.water;activeSceneComposition=setup.flame.composition;authoredFlamePresent=setup.flame.sourcePresent;volumePrototype?.setSceneCompositionPresentation?.(Boolean(activeSceneComposition));},beforeLoad:(record,requestId)=>record.type===ASH_OBJECT_TYPE?sceneGeometryPreview?.present(requestId):undefined,
+      beginLoad:setup=>{sceneMaterials.write(setup.materialLibrary??{recipes:[],bindings:[]});waterFeature.setup=setup.water;setActiveSceneComposition(setup.flame.composition);authoredFlamePresent=setup.flame.sourcePresent;volumePrototype?.setSceneCompositionPresentation?.(Boolean(activeSceneComposition));},beforeLoad:(record,requestId)=>record.type===ASH_OBJECT_TYPE?sceneGeometryPreview?.present(requestId):undefined,
       loaded:async(setup,requestId)=>{
         sceneMaterials.sync();
         const waitingForDomains=setup.water||setup.flame.sourcePresent||workingScene.objects.some(entry=>entry.type===ASH_OBJECT_TYPE);
@@ -12286,7 +12280,7 @@ function createPageSceneLifecycle(){
         if(transformControls){transformControls.detach();transformControls.visible=false;}
         renderSceneObjectList();updateTransformInspector();
       },
-      restorePreview(authored){sceneDocument.resume(authored.documentSession);modelSourceUrl=authored.modelSourceUrl;modelSourceType=authored.modelSourceType;glbFileName=authored.glbFileName;setVolumePrimitivesState(authored.volumePrimitives);},
+      restorePreview(authored){sceneDocument.resume(authored.documentSession);modelSourceUrl=authored.modelSourceUrl;modelSourceType=authored.modelSourceType;setGlbFileName(authored.glbFileName);setVolumePrimitivesState(authored.volumePrimitives);},
       async previewResumed(authored,{isCurrent}){if(!workingScene.objects.length){renderSceneObjectList();document.getElementById('transform-bar').classList.remove('visible');}await restoreSceneFlame({present:authored.flamePresent,composition:!!activeSceneComposition,isCurrent},new URLSearchParams(authored.flameRoute));},
     },
   });
@@ -12326,19 +12320,19 @@ function clearSceneEditingState(){
   for(const id of groupEditTargets)scenePlacementTools?.edits.unregister(id);
   groupEditTargets.clear();
   proceduralMeshes.clear();
-  if(waterDomainProxy){waterDomainProxy.removeFromParent();waterDomainProxy=null;}
-  if(localLiquidDomainGuide){scene.remove(localLiquidDomainGuide);disposeObjectTree(localLiquidDomainGuide);localLiquidDomainGuide=null;}
+  if(waterDomainProxy){waterDomainProxy.removeFromParent();setWaterDomainProxy(null);}
+  if(localLiquidDomainGuide){scene.remove(localLiquidDomainGuide);disposeObjectTree(localLiquidDomainGuide);setLocalLiquidDomainGuide(null);}
   if (flameDomainGuide) {
     scene.remove(flameDomainGuide);
     disposeObjectTree(flameDomainGuide);
-    flameDomainGuide = null;
+    setFlameDomainGuide(null);
   }
-  if(worldSmokeGuide){worldSmokeGuide.removeFromParent();disposeObjectTree(worldSmokeGuide);worldSmokeGuide=null;}
+  if(worldSmokeGuide){worldSmokeGuide.removeFromParent();disposeObjectTree(worldSmokeGuide);setWorldSmokeGuide(null);}
   sceneMembershipBatch.clearHistoryTargets();
   sceneMembership.clearHistoryTargets();
 }
 function clearSceneDomains(setup=null){
-  activeSceneComposition=null;authoredFlamePresent=false;
+  setActiveSceneComposition(null);authoredFlamePresent=false;
   volumePrototype?.setSceneCompositionPresentation?.(Boolean(setup?.flame?.composition));
   setVolumePrimitivesState({schema:VOLUME_PRIMITIVE_SCHEMA,primitives:[]});
   waterFeature.clear();
@@ -12360,7 +12354,7 @@ function clearSceneDomains(setup=null){
 function clearSceneTransient(registeredObjects){
   if (greenroomPreviewState) {
     removeGreenroomPreviewObject({ dispose: true });
-    greenroomPreviewState = null;
+    setGreenroomPreviewState(null);
     updateGreenroomPreviewControls();
   }
   if (currentMesh && !registeredObjects.has(currentMesh)) {
@@ -12475,7 +12469,7 @@ async function showPBRPreview(options = {}) {
   const metadata = options.metadata || {};
   modelSourceUrl = metadata.source ?? modelSourceUrl ?? 'material-preview';
   modelSourceType = 'pbr';
-  glbFileName = metadata.fileName ?? glbFileName ?? 'pbr-material-preview';
+  setGlbFileName(metadata.fileName ?? glbFileName ?? 'pbr-material-preview');
   const albedoFile = loadedFiles['albedo.png'];
   const roughnessFile = loadedFiles['roughness.png'];
   const metallicFile = loadedFiles['metallic.png'];
@@ -13053,7 +13047,7 @@ async function showGLB(file, options = {}) {
     shouldClearSceneForImport,clearScene:(...args)=>clearScene(...args),resolveAssetArrivalMode,loadingTelemetry,
     origin:()=>window.location?.origin||'http://127.0.0.1',
     sourceChanged(value){
-      if(Object.hasOwn(value,'file')){if(value.file?.name)glbFileName=value.file.name;modelSourceUrl=value.source;modelSourceType=value.type;}
+      if(Object.hasOwn(value,'file')){if(value.file?.name)setGlbFileName(value.file.name);modelSourceUrl=value.source;modelSourceType=value.type;}
       if(Object.hasOwn(value,'scene'))glbSourceScene=value.scene;
     },
     mountSingleAssetLowLodStandIn:typeof mountSingleAssetLowLodStandIn==='function'?mountSingleAssetLowLodStandIn:undefined,greenroomPreviewIsActive,
@@ -13088,7 +13082,7 @@ function checkWaterDomainPose(pose){
  return checkedWaterDomainPose(pose,authoredMlsCellSize(localLiquidEmitterRecords(),waterFeature.setup??{}));
 }
 function waterDomainEditObject(){
- if(!waterDomainProxy){waterDomainProxy=new THREE.Object3D();waterDomainProxy.userData.kaminosEditorHelper=true;waterDomainProxy.userData.kaminosSceneObject={label:'Water simulation volume'};scene.add(waterDomainProxy);}
+ if(!waterDomainProxy){setWaterDomainProxy(new THREE.Object3D());waterDomainProxy.userData.kaminosEditorHelper=true;waterDomainProxy.userData.kaminosSceneObject={label:'Water simulation volume'};scene.add(waterDomainProxy);}
  if(!transformControls?.dragging)applySceneObjectTransformState(waterDomainProxy,acceptedWaterDomainPose());
  return waterDomainProxy;
 }
@@ -13335,7 +13329,7 @@ async function showOBJ(objFile, mtlFile, options = {}) {
   if (cleared&&!await clearScene()) return null;
   const arrival = resolveAssetArrivalMode({ arrival: options.arrival, normalize: options.normalize, cleared });
   const objUrl = URL.createObjectURL(objFile);
-  glbFileName = objFile.name;
+  setGlbFileName(objFile.name);
   modelSourceUrl = objFile.name;
   modelSourceType = 'obj';
 
@@ -13605,7 +13599,7 @@ for (const name of ['rendering', 'mix']) {
   document.getElementById(`right-tab-${name}`).addEventListener('click', () => setRightPanelTab(name));
 }
 document.getElementById('rendering-light-mode').addEventListener('change', event => {
-  renderingMode = event.target.value;
+  setRenderingMode(event.target.value);
   refreshRenderingControls();
 });
 document.getElementById('rendering-shared-gain').addEventListener('input', event => {
@@ -13613,23 +13607,21 @@ document.getElementById('rendering-shared-gain').addEventListener('input', event
   document.getElementById('rendering-shared-gain-value').textContent = `${renderingGainStops >= 0 ? '+' : ''}${renderingGainStops.toFixed(2)}`;
   refreshRenderingControls();
 });
-let sceneFireLightingHistory=null;
 // Restored controls apply document state; only user edits enter scene history.
 const editFireLighting=(name,value,fallback)=>sceneFireLightingHistory&&sceneDocument.state().phase!=='applying'
   ?sceneFireLightingHistory.run(name,value).catch(error=>{syncFireLightingControls();setInfo(error.message);})
   :fallback();
 function syncFireLightingControls(){
   const state=window.__kaminosSceneRadiance?.debugState();if(!state)return;
-  if(state.directions!==currentAngularCount){previousAngularCount=currentAngularCount;currentAngularCount=state.directions;}
+  if(state.directions!==currentAngularCount){setPreviousAngularCount(currentAngularCount);setCurrentAngularCount(state.directions);}
   document.getElementById('rendering-angular-swap').disabled=previousAngularCount===null;
   document.getElementById('rendering-angular-swap').textContent=previousAngularCount===null?'Swap previous direction count':`Swap to ${previousAngularCount} directions`;
   document.getElementById('rendering-angular-samples').value=String(state.directions);
   document.getElementById('rendering-angular-pattern').value=state.angularPattern;
   window.kaminosFireLightingSettings?.sync(true);window._kaminosDirty?.();
 }
-let previousAngularCount=null,currentAngularCount=24;
 function selectAngularCount(value) {
-  if(value!==currentAngularCount){previousAngularCount=currentAngularCount;currentAngularCount=value;}
+  if(value!==currentAngularCount){setPreviousAngularCount(currentAngularCount);setCurrentAngularCount(value);}
   document.getElementById('rendering-angular-samples').value=String(value);
   document.getElementById('rendering-angular-swap').disabled=previousAngularCount===null;
   document.getElementById('rendering-angular-swap').textContent=previousAngularCount===null?'Swap previous direction count':`Swap to ${previousAngularCount} directions`;
@@ -13682,7 +13674,7 @@ for(const [key,id]of [['rendering_angular_pattern','rendering-angular-pattern'],
   if(![...select.options].some(o=>o.value===value))throw new Error(`unsupported requested ${key}: ${value}`);
   select.value=value;
 }
-currentAngularCount=Number(document.getElementById('rendering-angular-samples').value);
+setCurrentAngularCount(Number(document.getElementById('rendering-angular-samples').value));
 if(renderingUrlState.has('rendering_match_camera')){
   const value=renderingUrlState.get('rendering_match_camera');if(!['0','1'].includes(value))throw new Error('invalid requested camera match');
   document.getElementById('rendering-match-flame-camera').checked=value==='1';
@@ -16013,9 +16005,9 @@ const DEFAULT_VOLUME_CAMERA_FRAME = {
 };
 
 let {
-  activeVolumeRayBudgetPreset,
-  routedVolumeRayBudgetPreset,
-  activeCanonicalVolumeMacroPreset,
+  activeVolumeRayBudgetPreset: startingActiveVolumeRayBudgetPreset,
+  routedVolumeRayBudgetPreset: startingRoutedVolumeRayBudgetPreset,
+  activeCanonicalVolumeMacroPreset: startingActiveCanonicalVolumeMacroPreset,
   routedCanonicalSourceMode,
   routedCanonicalRenderMode,
   routedCanonicalMotionMode,
@@ -16036,6 +16028,9 @@ let {
   routedVolumeQualityReason,
   routedBonfireAblationControls
 }=createInitialVolumeRuntimeRoute();
+setActiveVolumeRayBudgetPreset(startingActiveVolumeRayBudgetPreset);
+setRoutedVolumeRayBudgetPreset(startingRoutedVolumeRayBudgetPreset);
+setActiveCanonicalVolumeMacroPreset(startingActiveCanonicalVolumeMacroPreset);
 const DEFAULT_BONFIRE_ABLATION_CONTROLS={...routedBonfireAblationControls};
 
 function clampVolumeValue(value, min, max) {
@@ -16364,10 +16359,10 @@ function applyVolumeScenePreset(scene, options = {}) {
     setVolumeControlValue(volumeSceneControlId(key), typeof value === 'number' ? value.toFixed(2) : value);
   }
   if (!options.keepBudgetPreset) {
-    activeVolumeRayBudgetPreset = '';
-    routedVolumeRayBudgetPreset = '';
+    setActiveVolumeRayBudgetPreset('');
+    setRoutedVolumeRayBudgetPreset('');
   }
-  activeCanonicalVolumeMacroPreset = '';
+  setActiveCanonicalVolumeMacroPreset('');
   return normalizedScene;
 }
 
@@ -16413,7 +16408,7 @@ async function applyDefaultVolumeSmokeBasin(routeParams, url = DEFAULT_VOLUME_SM
       applied += 1;
     }
   }
-  activeCanonicalVolumeMacroPreset = '';
+  setActiveCanonicalVolumeMacroPreset('');
   const receipt = { presetId: artifact.presetId, label: artifact.initialLabel || null, source: url, applied, missing };
   window.__kaminosDefaultVolumeSmokeBasin = receipt;
   return receipt;
@@ -16428,10 +16423,10 @@ function applyTallPlumeOperatorPreset(name, options = {}) {
     setVolumeControlValue(volumeSceneControlId(key), formatVolumePresetControlValue(key, value));
   }
   if (!options.keepBudgetPreset) {
-    activeVolumeRayBudgetPreset = '';
-    routedVolumeRayBudgetPreset = '';
+    setActiveVolumeRayBudgetPreset('');
+    setRoutedVolumeRayBudgetPreset('');
   }
-  activeCanonicalVolumeMacroPreset = '';
+  setActiveCanonicalVolumeMacroPreset('');
   return true;
 }
 
@@ -17628,9 +17623,9 @@ function applyVolumeControlsSnapshot(controlsSnapshot = {}) {
     setVolumeControlValue(volumeSceneControlId(key), formatVolumePresetControlValue(key, controlsSnapshot[key]));
   }
   if (controlsSnapshot.pressureMode) setVolumeControlValue('volume-pressure-mode', controlsSnapshot.pressureMode);
-  activeCanonicalVolumeMacroPreset = '';
-  activeVolumeRayBudgetPreset = '';
-  routedVolumeRayBudgetPreset = '';
+  setActiveCanonicalVolumeMacroPreset('');
+  setActiveVolumeRayBudgetPreset('');
+  setRoutedVolumeRayBudgetPreset('');
 }
 
 window.kaminosApplyVolumeControlsSnapshot = function kaminosApplyVolumeControlsSnapshot(controlsSnapshot = {}) {
@@ -17690,7 +17685,7 @@ function applyCanonicalVolumeMacroPreset(name) {
   routedCanonicalRenderMode = normalizeCanonicalRenderMode(preset.renderMode || routedCanonicalRenderMode);
   routedCanonicalMotionMode = normalizeCanonicalMotionMode(preset.motionMode || routedCanonicalMotionMode);
   routedCanonicalContentMode = normalizeCanonicalContentMode(preset.contentMode || routedCanonicalContentMode);
-  activeCanonicalVolumeMacroPreset = name;
+  setActiveCanonicalVolumeMacroPreset(name);
   return true;
 }
 
@@ -17701,8 +17696,8 @@ function applyRayBudgetPreset(name, options = {}) {
   const preset = VOLUME_RAY_BUDGET_PRESETS[name];
   if (!preset) return false;
   setVolumeControlValue('volume-steps', preset.raySteps);
-  activeVolumeRayBudgetPreset = name;
-  routedVolumeRayBudgetPreset = options.route ? name : '';
+  setActiveVolumeRayBudgetPreset(name);
+  setRoutedVolumeRayBudgetPreset(options.route ? name : '');
   return true;
 }
 
@@ -18580,7 +18575,7 @@ async function mountSceneRadianceRoute(params) {
     window.__kaminosSceneRadianceSetup = {status:'mounting'};
     const distributed=params.get('volume_light_field_distributed')==='1';
     const hybrid=distributed&&params.get('volume_light_field_hybrid')==='1';
-    if(distributed)renderingMode='shared';
+    if(distributed)setRenderingMode('shared');
     window.__kaminosSceneRadiance=await mountSceneRadianceResources({params,readResources:()=>({renderer,scene,prototype:volumePrototype,device:sharedGpu.device,
       surfaceLighting:window.__kaminosSurfaceLighting,shadowSettings:hybrid?readFireShadowSceneSettings(params):undefined,
       rebuild:{hold:value=>sceneLightingPreparation.setExternalHold(value),prepare:change=>window.kaminosCompileSceneLighting(change)},
@@ -18633,7 +18628,7 @@ async function mountSceneRadianceRoute(params) {
       if(hybrid){
         const settings=createFireShadowSettings({document,applyInitial:false,session:{onFrame:workbenchSceneFrames.onFrame,redraw:()=>window._kaminosDirty?.(),dispose(){}}});
         const panel=document.getElementById('rendering-fire-shadows');panel.hidden=false;
-        sceneFireLightingHistory??=createFireLightingHistory({edits:scenePlacementTools.edits,getSource:()=>window.__kaminosSceneRadiance,sync:syncFireLightingControls});
+        sceneFireLightingHistory ?? setSceneFireLightingHistory(createFireLightingHistory({edits:scenePlacementTools.edits,getSource:()=>window.__kaminosSceneRadiance,sync:syncFireLightingControls}));
         scenePlacementTools.addHistoryScope(document.getElementById('rendering-fire-controls'));
         const invoke=async(name,value)=>{const result=await (sceneFireLightingHistory.supports(name)?sceneFireLightingHistory.run(name,value):settings.operations[name](value));settings.sync();return result;};
         let statusKey='';
@@ -18977,8 +18972,8 @@ async function initKaminosVolumeRoute() {
   if(params.has('volume_raymarch_mode'))params.set('volume_raymarch_mode',opticalSteppingConfig({mode:params.get('volume_raymarch_mode')}).mode);
   if (params.has('volume_steps') && Number.isFinite(routeRaySteps)) {
     document.getElementById('volume-steps').value = String(Math.max(1, Math.min(160, routeRaySteps)));
-    activeVolumeRayBudgetPreset = '';
-    routedVolumeRayBudgetPreset = '';
+    setActiveVolumeRayBudgetPreset('');
+    setRoutedVolumeRayBudgetPreset('');
   }
   const routeOccupancySkip = Number(params.get('volume_occupancy_skip'));
   if (params.has('volume_occupancy_skip') && Number.isFinite(routeOccupancySkip)) {
@@ -19204,12 +19199,12 @@ async function initKaminosVolumeRoute() {
       primary.object.userData.kaminosSceneObject.emission=primary.emission;
     }
     renderVolumeEmitterReceipt(receipt);
-    if (receipt.effective.worldEmitterPose) flameEmitterPose = structuredClone(receipt.effective.worldEmitterPose);
+    if (receipt.effective.worldEmitterPose) setFlameEmitterPose(structuredClone(receipt.effective.worldEmitterPose));
     ensureAuthoredFlameEmitter();
     syncAuthoredFlameSources();
     return receipt;
   }
-  applyFlameEmitterPose = (pose, options) => applyVolumeEmitterFamilyRuntimeToCockpit(readVolumeControls(), pose, options);
+  setApplyFlameEmitterPose((pose, options) => applyVolumeEmitterFamilyRuntimeToCockpit(readVolumeControls(), pose, options));
   const requestedVolumePresentation = params.get('volume_presentation') || 'beauty';
   window.__kaminosVolumePresentationReceipt = volumePrototype.setVolumePresentationMode?.(requestedVolumePresentation) || null;
   syncVolumePresentationControls(window.__kaminosVolumePresentationReceipt);
@@ -19226,7 +19221,7 @@ async function initKaminosVolumeRoute() {
   }
 
   if (readVolumeControls().emitterSourceLaw === 'immersed-source') {
-    flameEmitterPose=flamePoseFromImmersedControls(readVolumeControls(),flameDomainTranslation,flameEmitterPose,flameDomainScale);
+    setFlameEmitterPose(flamePoseFromImmersedControls(readVolumeControls(),flameDomainTranslation,flameEmitterPose,flameDomainScale));
   }
   applyVolumeEmitterFamilyRuntimeToCockpit(readVolumeControls());
   void activateFingerFluidPyroComposition().catch(error => {
@@ -19271,18 +19266,18 @@ async function initKaminosVolumeRoute() {
     if (event?.target?.id === 'volume-scene') {
       applyVolumeScenePreset(event.target.value);
     } else if (event?.target?.id) {
-      activeCanonicalVolumeMacroPreset = '';
+      setActiveCanonicalVolumeMacroPreset('');
     }
     if (rayBudgetPresetOwnedControls.has(event?.target?.id)) {
-      activeVolumeRayBudgetPreset = '';
-      routedVolumeRayBudgetPreset = '';
+      setActiveVolumeRayBudgetPreset('');
+      setRoutedVolumeRayBudgetPreset('');
     }
     updateVolumeControlLabels();
     const controlsSnapshot = readVolumeControls();
     const selectedEmitterFamily = document.getElementById('emitter-assay-family').value;
     if (controlsSnapshot.emitterSourceLaw === 'immersed-source') {
       if (/^volume-immersed-(centre-[xyz]|yaw|pitch)$/.test(event?.target?.id||'')) {
-        flameEmitterPose=flamePoseFromImmersedControls(controlsSnapshot,flameDomainTranslation,flameEmitterPose,flameDomainScale);
+        setFlameEmitterPose(flamePoseFromImmersedControls(controlsSnapshot,flameDomainTranslation,flameEmitterPose,flameDomainScale));
       }
       applyVolumeEmitterFamilyRuntimeToCockpit(controlsSnapshot);
     } else if (emitterMorphologyControls.has(event?.target?.id)) {
@@ -19571,7 +19566,7 @@ async function handleFiles(files, options = {}) {
     if (Object.prototype.hasOwnProperty.call(options, 'clear')) previewOptions.clear = options.clear;
     modelSourceUrl = metadata.source ?? 'material-preview';
     modelSourceType = 'pbr';
-    glbFileName = metadata.fileName ?? 'pbr-material-preview';
+    setGlbFileName(metadata.fileName ?? 'pbr-material-preview');
     return showPBRPreview(previewOptions);
   } else {
     const glb = Object.keys(loadedFiles).find(f => f.endsWith('.glb'));
@@ -19928,7 +19923,7 @@ function writeFlameSettingsState(state) {
     if(control?.type==='range')applyVolumeRangeSavedValue(control,Number(descriptor.rawValue??descriptor.value));
     else setVolumeControlValue(id,descriptor.rawValue??descriptor.value);
   }
-  activeCanonicalVolumeMacroPreset='';activeVolumeRayBudgetPreset='';routedVolumeRayBudgetPreset='';
+  setActiveCanonicalVolumeMacroPreset('');setActiveVolumeRayBudgetPreset('');setRoutedVolumeRayBudgetPreset('');
   updateVolumeControlLabels();
   // One complete source update, preserving its authored world pose and domain.
   applyFlameEmitterPose(state.sourcePose||flameEmitterPose);
@@ -19997,7 +19992,7 @@ async function writeFirstFlameFieldStateUnchecked(value) {
     for(const key of [...hash.keys()])if(key.startsWith('volume_light_field')||key==='volume_collision')hash.delete(key);
     for(const [key,entry] of Object.entries(value.route))hash.set(key,entry);
     url.hash=hash.toString();history.replaceState(history.state,'',url);
-    activeSceneComposition=value.composition?structuredClone(value.composition):null;
+    setActiveSceneComposition(value.composition?structuredClone(value.composition):null);
     authoredFlamePresent=value.sourcePresent;
     writeFlameSettingsState(value.settings);
     volumePrototype.setSceneCompositionPresentation(Boolean(value.composition));
@@ -20848,7 +20843,7 @@ function setSceneGIControls(value, {preserveInput=null, autoCalibrated=false}={}
   }
   const settings = resolveSceneGIControlState(value);
   if (updateSceneGI) updateSceneGI(settings);
-  else sceneGISettings = settings;
+  else setSceneGISettings(settings);
   const {estimator,...basic} = settings;
   for (const [key,value] of Object.entries({...basic,...estimator})) {
     const control = document.getElementById(`scene-gi-${key}`);
@@ -21812,7 +21807,7 @@ function greenroomMeshMetadata(display, fileName, source) {
   };
 }
 
-let kaminosAssetSmokeLinkState = {
+setKaminosAssetSmokeLinkState({
   schema: 'kaminos.asset-smoke-link.v0',
   assetType: null,
   status: 'idle',
@@ -21824,7 +21819,7 @@ let kaminosAssetSmokeLinkState = {
   registeredObjectId: null,
   registeredAt: null,
   error: null,
-};
+});
 
 function cloneKaminosAssetSmokeLinkState() {
   return {
@@ -21976,7 +21971,7 @@ function kaminosImageAssetRouteFromSearch(params = new URLSearchParams(window.lo
 
 async function loadKaminosMeshAssetRoute(route = kaminosMeshAssetRouteFromSearch()) {
   if (!route) return false;
-  kaminosAssetSmokeLinkState = {
+  setKaminosAssetSmokeLinkState({
     schema: 'kaminos.asset-smoke-link.v0',
     assetType: 'mesh',
     status: 'loading',
@@ -21988,7 +21983,7 @@ async function loadKaminosMeshAssetRoute(route = kaminosMeshAssetRouteFromSearch
     registeredObjectId: null,
     registeredAt: null,
     error: null,
-  };
+  });
   window._kaminosDirty?.();
   setInfo(`Loading mesh asset: ${route.label}`);
   try {
@@ -22010,23 +22005,23 @@ async function loadKaminosMeshAssetRoute(route = kaminosMeshAssetRouteFromSearch
     if (!registered?.id) {
       throw new Error('GLB loaded but no scene object registration was recorded');
     }
-    kaminosAssetSmokeLinkState = {
+    setKaminosAssetSmokeLinkState({
       ...kaminosAssetSmokeLinkState,
       status: 'loaded',
       registeredObjectId: registered.id,
       registeredAt: new Date().toISOString(),
       error: null,
-    };
+    });
     let surfelAsset=false;model?.traverse?.(o=>{if(o.isTrellisSurfelRoot)surfelAsset=true;});
     setInfo(`${surfelAsset?'Surfel asset':'Mesh asset'} loaded: ${route.label}`);
     window._kaminosDirty?.();
     return true;
   } catch (error) {
-    kaminosAssetSmokeLinkState = {
+    setKaminosAssetSmokeLinkState({
       ...kaminosAssetSmokeLinkState,
       status: 'failed',
       error: error?.message || String(error),
-    };
+    });
     console.error('Mesh asset link load failed:', error);
     setInfo(`Mesh asset link failed: ${kaminosAssetSmokeLinkState.error}`);
     window._kaminosDirty?.();
@@ -22036,7 +22031,7 @@ async function loadKaminosMeshAssetRoute(route = kaminosMeshAssetRouteFromSearch
 
 async function loadKaminosSplatAssetRoute(route = kaminosSplatAssetRouteFromSearch()) {
   if (!route) return false;
-  kaminosAssetSmokeLinkState = {
+  setKaminosAssetSmokeLinkState({
     schema: 'kaminos.asset-smoke-link.v0',
     assetType: 'splat',
     status: 'loading',
@@ -22048,7 +22043,7 @@ async function loadKaminosSplatAssetRoute(route = kaminosSplatAssetRouteFromSear
     registeredObjectId: null,
     registeredAt: null,
     error: null,
-  };
+  });
   window._kaminosDirty?.();
   setInfo(`Loading splat asset: ${route.label}`);
   try {
@@ -22085,22 +22080,22 @@ async function loadKaminosSplatAssetRoute(route = kaminosSplatAssetRouteFromSear
     if (!registered?.id) {
       throw new Error('PLY loaded but no scene object registration was recorded');
     }
-    kaminosAssetSmokeLinkState = {
+    setKaminosAssetSmokeLinkState({
       ...kaminosAssetSmokeLinkState,
       status: 'loaded',
       registeredObjectId: registered.id,
       registeredAt: new Date().toISOString(),
       error: null,
-    };
+    });
     setInfo(`Splat asset loaded: ${route.label}`);
     window._kaminosDirty?.();
     return true;
   } catch (error) {
-    kaminosAssetSmokeLinkState = {
+    setKaminosAssetSmokeLinkState({
       ...kaminosAssetSmokeLinkState,
       status: 'failed',
       error: error?.message || String(error),
-    };
+    });
     console.error('Splat asset link load failed:', error);
     setInfo(`Splat asset link failed: ${kaminosAssetSmokeLinkState.error}`);
     window._kaminosDirty?.();
@@ -22110,7 +22105,7 @@ async function loadKaminosSplatAssetRoute(route = kaminosSplatAssetRouteFromSear
 
 async function loadKaminosImageAssetRoute(route = kaminosImageAssetRouteFromSearch()) {
   if (!route) return false;
-  kaminosAssetSmokeLinkState = {
+  setKaminosAssetSmokeLinkState({
     schema: 'kaminos.asset-smoke-link.v0',
     assetType: 'image',
     status: 'loading',
@@ -22122,7 +22117,7 @@ async function loadKaminosImageAssetRoute(route = kaminosImageAssetRouteFromSear
     registeredObjectId: null,
     registeredAt: null,
     error: null,
-  };
+  });
   window._kaminosDirty?.();
   setInfo(`Loading image asset: ${route.label}`);
   try {
@@ -22157,22 +22152,22 @@ async function loadKaminosImageAssetRoute(route = kaminosImageAssetRouteFromSear
     if (!registered?.id) {
       throw new Error('Image loaded but no scene object registration was recorded');
     }
-    kaminosAssetSmokeLinkState = {
+    setKaminosAssetSmokeLinkState({
       ...kaminosAssetSmokeLinkState,
       status: 'loaded',
       registeredObjectId: registered.id,
       registeredAt: new Date().toISOString(),
       error: null,
-    };
+    });
     setInfo(`Image asset loaded: ${route.label}`);
     window._kaminosDirty?.();
     return true;
   } catch (error) {
-    kaminosAssetSmokeLinkState = {
+    setKaminosAssetSmokeLinkState({
       ...kaminosAssetSmokeLinkState,
       status: 'failed',
       error: error?.message || String(error),
-    };
+    });
     console.error('Image asset link load failed:', error);
     setInfo(`Image asset link failed: ${kaminosAssetSmokeLinkState.error}`);
     window._kaminosDirty?.();
@@ -22181,19 +22176,19 @@ async function loadKaminosImageAssetRoute(route = kaminosImageAssetRouteFromSear
 }
 
 async function greenroomViewMesh(url, fileName, display) {
-  glbFileName = fileName;
+  setGlbFileName(fileName);
   const metadata = greenroomMeshMetadata(display, fileName, url);
   const authored = greenroomPreviewState?.authored || captureAuthoredSceneStateForPreview();
   const previewGeneration = nextGreenroomPreviewGeneration();
   // Retain the authored snapshot before retirement changes runtime presence.
   // A newer View shares it, and Back can cancel even while entry is draining.
-  const state = greenroomPreviewState = {
+  const state = setGreenroomPreviewState({
     authored,
     preview: { url, fileName, display, metadata },
     previewGeneration,
     loading: true,
     previewObject: greenroomPreviewState?.previewObject ?? null,
-  };
+  });
   updateGreenroomPreviewControls();
   setInfo(`Greenroom preview: ${display?.title || fileName}`);
   try {
@@ -22247,7 +22242,7 @@ async function greenroomImportMesh(url, fileName, display) {
   if (greenroomPreviewIsActive()) {
     if(!await restoreAuthoredSceneFromPreview({ silent: true }))return null;
   }
-  glbFileName = fileName;
+  setGlbFileName(fileName);
   const imported = await showGLB(url, {
     clear: false,
     metadata: greenroomMeshMetadata(display, fileName, url),
@@ -22571,7 +22566,7 @@ async function importGreenroomPreviewToScene() {
   const preview = greenroomPreviewState.preview;
   const transformState = previewTransformState(greenroomPreviewState.previewObject);
   if(!await restoreAuthoredSceneFromPreview({ silent: true }))return false;
-  glbFileName = preview.fileName;
+  setGlbFileName(preview.fileName);
   const imported = await showGLB(preview.url, {
     clear: false,
     metadata: preview.metadata,
@@ -22861,7 +22856,7 @@ async function grBrowse() {
             const filePath = (grCurrentPath ? grCurrentPath + '/' : '') + entry.name + '/' + glb;
             const url = `/api/read?root=${grCurrentRoot}&path=${encodeURIComponent(filePath)}`;
             showGLB(url);
-            glbFileName = glb;
+            setGlbFileName(glb);
             setInfo(`${md.name || entry.name} (${md.job_type || ''}${params.seed ? ' s:' + params.seed : ''})`);
           };
           div.appendChild(btn);
@@ -22934,7 +22929,7 @@ async function grBrowse() {
         const filePath = grCurrentPath ? grCurrentPath + '/' + entry.name : entry.name;
         const url = `/api/read?root=${grCurrentRoot}&path=${encodeURIComponent(filePath)}`;
         showOBJ(url, entry.name);
-        glbFileName = entry.name;
+        setGlbFileName(entry.name);
         setInfo(`${grCurrentRoot}: ${entry.display?.title || entry.name}`);
       };
       div.appendChild(btn);
@@ -23503,7 +23498,7 @@ async function collectSceneComposition() {
   const retainedHiddenField=!debug?.active&&activeSceneComposition&&debug&&!debug.error&&!isSceneItemVisible('flame-field');
   if (!debug?.active&&!retainedHiddenField&&!failedRecovery) {
     if (activeSceneComposition || isFireLightFieldRoute()) throw new Error(debug?.error || 'Authored flame is not active');
-    activeSceneComposition = null;
+    setActiveSceneComposition(null);
     return;
   }
   if (!isFireLightFieldRoute()) throw new Error('Composition saving requires the ordinary flame light-field route');
@@ -23546,13 +23541,13 @@ async function collectSceneComposition() {
   if (moduleUrl) route.composition_module_url = moduleUrl;
   route.volume_light_field_test_scene = document.getElementById('fire-light-test-scene-toggle').checked ? '1' : '0';
   route.volume_collision = isAuthoredKilnCollisionRoute() ? 'kiln' : 'off';
-  activeSceneComposition = {
+  setActiveSceneComposition({
     schema: COMPOSITION_SCHEMA,
     flame: { presetId: basin.presetId, label: basin.label, stationary: true },
     route,
     lightGainStops: Number(document.getElementById('fire-light-gain-stops').value),
     ...(burnerRecipe ? { burner: normalizeBurner(burnerRecipe) } : {}),
-  };
+  });
   return assertUnchanged;
 }
 
@@ -23602,7 +23597,7 @@ window.captureComposition = ({ result = false, cameraView = null, cameraObject=n
   let data;
   try {
     if (helper) helper.visible = false;
-    selectionCaptureSuspended=true;selectionFeedback?.suspend(true);
+    setSelectionCaptureSuspended(true);selectionFeedback?.suspend(true);
     for(const box of selectionBoxes.values())box.visible=false;
     for(const [object] of captureHelpers)object.visible=false;
     controls.enabled=false;
@@ -23628,7 +23623,7 @@ window.captureComposition = ({ result = false, cameraView = null, cameraObject=n
     if(cameraOriginal){data.camera=cameraOriginal.camera;data.viewport=cameraOriginal.viewport;}
   } finally {
     if (helper) helper.visible = visible;
-    selectionCaptureSuspended=false;selectionFeedback?.suspend(false);
+    setSelectionCaptureSuspended(false);selectionFeedback?.suspend(false);
     updateSelectionFeedback();
     for(const [object,wasVisible] of captureHelpers)object.visible=wasVisible;
     controls.enabled=controlsEnabled;
@@ -24528,7 +24523,7 @@ function styleSimulationDomainGuide(guide,id){
 }
 function syncWaterDomainGuide(){
   if(waterFeature.setup&&!localLiquidDomainGuide){
-    localLiquidDomainGuide=new THREE.Box3Helper(new THREE.Box3(),0x5bd8f5);
+    setLocalLiquidDomainGuide(new THREE.Box3Helper(new THREE.Box3(),0x5bd8f5));
     localLiquidDomainGuide.name='Water simulation bounds';localLiquidDomainGuide.userData.kaminosEditorHelper=true;localLiquidDomainGuide.userData.kaminosEditorOnly=true;
     localLiquidDomainGuide.material.depthTest=false;localLiquidDomainGuide.material.depthWrite=false;localLiquidDomainGuide.renderOrder=1000;scene.add(localLiquidDomainGuide);
   }
@@ -24613,7 +24608,7 @@ function applyCompoundSceneRecord(entry,record){
 function restoreCompoundSceneContext(value){
   const restoredFlameSource=primaryAuthoredFlameSource();
   authoredFlamePresent=!!restoredFlameSource;
-  if(restoredFlameSource)flameEmitterPose=sceneObjectTransformState(restoredFlameSource.object);
+  if(restoredFlameSource)setFlameEmitterPose(sceneObjectTransformState(restoredFlameSource.object));
   setFlameDomainTranslation(value.domain,value.domainScale??1);flameDomainFollowSource=value.domainFollowSource??true;
   if(authoredFlamePresent&&applyFlameEmitterPose&&window.__kaminosVolumeEmitterReceipt?.effective?.family!=='cluster')writeAuthoredFlameEmitterPose(flameEmitterPose);
   else syncAuthoredFlameSources();
@@ -24623,7 +24618,7 @@ function readSelectionMembership(){return sceneMembershipBatch.capture();}
 function checkSelectionMembership(raw){return sceneMembershipBatch.check(raw);}
 function detachSelectionMember(id){
   const source=workingScene.objects.find(record=>record.id===id&&record.type===FLAME_EMITTER_TYPE);
-  if(source){scene.remove(source.object);workingScene.retain(source);workingScene.forget(source.id);authoredFlamePresent=workingScene.objects.some(record=>record.type===FLAME_EMITTER_TYPE);const primary=primaryAuthoredFlameSource();if(primary){flameEmitterPose=sceneObjectTransformState(primary.object);projectAuthoredFlameSourceControls(primary);}applyFlameEmitterPose?.(flameEmitterPose,{sourceEnabled:authoredFlamePresent});syncAuthoredFlameSources();pruneSceneGroups();return;}
+  if(source){scene.remove(source.object);workingScene.retain(source);workingScene.forget(source.id);authoredFlamePresent=workingScene.objects.some(record=>record.type===FLAME_EMITTER_TYPE);const primary=primaryAuthoredFlameSource();if(primary){setFlameEmitterPose(sceneObjectTransformState(primary.object));projectAuthoredFlameSourceControls(primary);}applyFlameEmitterPose?.(flameEmitterPose,{sourceEnabled:authoredFlamePresent});syncAuthoredFlameSources();pruneSceneGroups();return;}
   removeSceneObjectInternal(id,{recordHistory:false,preserveForMembershipHistory:true});
 }
 
@@ -24890,7 +24885,7 @@ function writeBurnerGraphUnchecked(next) {
       if(!entry||JSON.stringify([entry.geometry,entry.surface])!==JSON.stringify([record.geometry,record.surface]))mountProceduralMesh(record);
       else applySceneObjectTransformState(entry.object,record.transform);
     }else{
-      ensureAuthoredFlameEmitter(record);if(primaryAuthoredFlameSource()?.id===record.id)flameEmitterPose=structuredClone(record.transform);
+      ensureAuthoredFlameEmitter(record);if(primaryAuthoredFlameSource()?.id===record.id)setFlameEmitterPose(structuredClone(record.transform));
     }
     const entry=workingScene.objects.find(entry=>entry.id===record.id);
     Object.assign(entry,{label:record.label,createdAt:record.createdAt??entry.createdAt});
@@ -25287,7 +25282,7 @@ async function applySceneDocument(data, restorePlan, {requestId:loadRequestId, s
   const previousVolumePrimitiveState = getVolumePrimitiveState();
   const previousFlameDomainTranslation = [...flameDomainTranslation],previousFlameDomainScale=flameDomainScale,previousFlameDomainFollowSource=flameDomainFollowSource;
   window.kaminosViewportSettings.set({...viewportDisplay,hiddenIds:[],...restorePlan.editorDisplay});
-  activeSceneComposition = restorePlan.composition;
+  setActiveSceneComposition(restorePlan.composition);
   if (activeSceneComposition) {
     const url=new URL(location.href),hash=new URLSearchParams(url.hash.slice(1));
     for(const [key,entry] of Object.entries(activeSceneComposition.route))if(!hash.has(key))hash.set(key,entry);
@@ -25298,7 +25293,7 @@ async function applySceneDocument(data, restorePlan, {requestId:loadRequestId, s
   window.kaminosOrdinaryDepthSetEnabled?.(fireLightFieldRouteParams().get('volume_light_field_scene_depth') === '1' || isAuthoredKilnCollisionRoute());
   authoredFlamePresent=restorePlan.flameSourcePresent;
   if (activeSceneComposition && !objectRecords.some(record => record.type === FLAME_EMITTER_TYPE)) {
-    flameEmitterPose = defaultFlameEmitterPose();
+    setFlameEmitterPose(defaultFlameEmitterPose());
     flameEmitterInjectionSuspended = false;
     if (window.__kaminosVolumeEmitterReceipt?.effective?.family !== 'cluster') {
       applyFlameEmitterPose?.(flameEmitterPose);

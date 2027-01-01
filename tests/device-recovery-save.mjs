@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
+import {giveStateSetters} from './page-state-setters.mjs';
 import {sceneContext} from './helpers/scene-context.mjs';
 const source=readFileSync(new URL('../index.html',import.meta.url),'utf8');
 const start=source.indexOf('async function collectSceneComposition()');
@@ -15,7 +16,7 @@ const context=sceneContext({deviceRecovery:{state:()=>({phase})},window:{kaminos
  activeVolumeSettingsPresetReceipt:null,burnerRecipe:null,COMPOSITION_SCHEMA:'test',
  document:{getElementById:()=>({value:'0',checked:false})},location:{hash:''},
 });
-vm.runInContext(collect,context);
+giveStateSetters(context);vm.runInContext(collect,context);
 await vm.runInContext('collectSceneComposition()',context);
 assert.equal(context.activeSceneComposition.flame.presetId,'current-authored','failed recovery must still save the authored flame settings');
 assert.equal(context.activeSceneComposition.route.volume_light_field_hybrid_shadow_resolution,'64');
