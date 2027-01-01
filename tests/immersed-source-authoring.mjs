@@ -1,9 +1,4 @@
 // kaminos-test: node
-import {rayHistorySettings} from '../src/volume-history-allocation.mjs';
-import {WORLD_CALIBRATION_FIELDS,SIMULATION_LEVER_FIELDS,readWorldCalibrationControls as readCalibration,resolveWorldCalibration,resolveSimulationLevers} from '../src/volume-world-calibration.mjs';
-const readWorldCalibrationControls=controls=>readCalibration({...Object.fromEntries([...WORLD_CALIBRATION_FIELDS,...SIMULATION_LEVER_FIELDS].map(f=>[f.id,{value:f.value}])),...controls});
-import {GRID_TUNING_FIELDS} from '../src/volume-grid-tuning.mjs';
-import {readAdaptiveMaterialControls,ADAPTIVE_MATERIAL_FIELDS} from '../src/volume-adaptive-material-controls.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { applyVolumeEmitterFamilyRuntime, resolveVolumeCoreEmitterSource } from '../src/volume-emitter-runtime.mjs';
@@ -88,21 +83,18 @@ test('new source properties exclude old analytic knobs, while legacy source cont
 // warned about, never a reason to refuse the basin, so the check passes and the
 // clamp list names the scaled radius that will actually run.
 test('whole-settings check clamps apertures outside the scaled source contract and reports them', async () => {
-  const {readFileSync}=await import('node:fs');const vm=await import('node:vm');
-  const {normalizeFlameEmitterPose,immersedControlsForFlamePose,immersedRadiusClamp}=await import('../src/scene-flame-emitter.mjs');
-  const html=readFileSync(new URL('../index.html',import.meta.url),'utf8');
-  const grab=name=>html.slice(html.indexOf(`function ${name}(`)).split('\n}')[0]+'\n}';
-  let current;const controls={'volume-emitter-source-law':{tagName:'SELECT',options:[{value:'immersed-source'}]},'volume-immersed-radius':{tagName:'INPUT',type:'range',min:'.02',max:'.5'}};
-  Object.assign(controls,Object.fromEntries(ADAPTIVE_MATERIAL_FIELDS.map(f=>[f.id,{tagName:'INPUT',type:f.type}])));
-  const context=vm.createContext({rayHistorySettings,readWorldCalibrationControls,resolveWorldCalibration,resolveSimulationLevers,GRID_TUNING_FIELDS,readAdaptiveMaterialControls,document:{getElementById:id=>controls[id]},flameSettingsState:()=>current,normalizeFlameEmitterPose,immersedControlsForFlamePose,immersedRadiusClamp,flamePoseToDomain,flameDomainTranslation:[0,0,0],flameDomainScale:1,flameEmitterPose:{position:[0,0,0],rotation:[0,0,0],scale:[1,1,1]},authoredFlamePresent:true,VOLUME_RETIRED_APERTURE_PATTERNS:[]});
-  vm.runInContext(grab('flameSettingsStateProblems')+'\n'+grab('flameSettingsStateClamps')+'\n'+grab('checkFlameSettingsState')+'\nthis.check=checkFlameSettingsState;this.clamps=flameSettingsStateClamps;',context);
+  const {checkFlameSettingsState,flameSettingsState,flameSettingsStateClamps}=await import('../src/page/flame.mjs');
+  const {checkedControls,cockpitControl,cockpitDocument}=await import('./fixtures/cockpit-document.mjs');
+  globalThis.window={};
+  globalThis.document=cockpitDocument([...checkedControls(),cockpitControl('volume-emitter-source-law','immersed-source',{tagName:'SELECT',type:'select-one',options:[{value:'immersed-source'}]}),
+    cockpitControl('volume-immersed-radius',.2,{min:'.02',max:'.5'})]);
   for(const [scale,valid,outside,applied] of [[.8,.5,.02,.02],[2,.2,.3,null],[1,.2,135.764753512356,null]]){
-    current={domControls:{...Object.fromEntries(ADAPTIVE_MATERIAL_FIELDS.map(f=>[f.id,{value:f.value}])), 'volume-emitter-source-law':{value:'immersed-source'},'volume-immersed-radius':{value:valid}},rendererControls:{},presentationControls:{},sourcePose:{position:[0,0,0],rotation:[0,0,0],scale:[scale,scale,scale]}};
-    assert.equal(context.check(current),current);
-    assert.deepEqual(JSON.parse(JSON.stringify(context.clamps(current))),[]);
+    const current=Object.assign(flameSettingsState(),{sourcePose:{position:[0,0,0],rotation:[0,0,0],scale:[scale,scale,scale]}});current.domControls['volume-immersed-radius'].value=valid;
+    assert.equal(checkFlameSettingsState(current),current);
+    assert.deepEqual(flameSettingsStateClamps(current),[]);
     const wide=structuredClone(current);wide.domControls['volume-immersed-radius'].value=outside;
-    assert.equal(context.check(wide),wide,'an out-of-range aperture is not refused');
-    const listed=JSON.parse(JSON.stringify(context.clamps(wide)));
+    assert.equal(checkFlameSettingsState(wide),wide,'an out-of-range aperture is not refused');
+    const listed=flameSettingsStateClamps(wide);
     if(applied===null){assert.deepEqual(listed,[],'large radii need no adjustment');continue;}
     assert.equal(listed.length,1,'the radius floor is reported once, as the scaled aperture');
     const [clamp]=listed;

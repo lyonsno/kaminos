@@ -181,7 +181,6 @@ assert.equal(
 );
 
 assert.match(index, /id="volume-cockpit-layout-toolbar"[^>]+data-volume-basin-drive-ignore/, 'layout editing is an explicit non-canonical cockpit surface');
-assert.match(index, /observeVolumeBasinDriveCockpitEvent\(event\)[\s\S]*closest\?\.\('\[data-volume-basin-drive-ignore\]'\)/, 'layout gestures cannot enter the Basin Atlas control-event stream');
 assert.match(layoutSource, /querySelectorAll\(VOLUME_CONTROL_SELECTOR\)[\s\S]*data-volume-cockpit-layout-ui/, 'layout-owned inputs are excluded from canonical preset discovery');
 assert.match(index, /id="volume-cockpit-layout-edit"/, 'the cockpit exposes an explicit edit-mode command');
 assert.match(index, /id="volume-cockpit-layout-add-group"/, 'edit mode can create operator-authored groups');

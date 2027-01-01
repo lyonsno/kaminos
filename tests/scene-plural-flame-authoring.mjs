@@ -115,7 +115,7 @@ for(const follow of [true,false])for(const toolbar of [false,true])test('ordinar
   readVolumeControls:()=>({emitterSourceLaw:'immersed-source'}),volumePrototype:{setImmersedSources:rows=>{supply=rows.map(row=>row.id);}},
  });
  h.window.kaminosBurnerAuthoring={remove:()=>assert.fail('rollback submitted a new burner edit')};
- vm.runInContext(html.match(/^function setFlameDomainFollowSource\([^\n]+/m)[0]+'\n'+block('createPageSceneMembershipOperations','shouldIgnoreSceneObjectDeleteShortcut')
+ vm.runInContext('function setFlameDomainFollowSource(value){flameDomainFollowSource=value;}\n'+block('createPageSceneMembershipOperations','shouldIgnoreSceneObjectDeleteShortcut')
   +html.slice(html.indexOf('function canDuplicateObject('),html.indexOf('const sceneMembershipBatch=createPageSceneMembershipBatch()'))
   +html.slice(html.indexOf('function duplicateSceneSelection('),html.indexOf('async function importSceneMesh('))
   +block('duplicateSelectedSceneObjects','groupSelectedObjects')

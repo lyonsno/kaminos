@@ -1,8 +1,8 @@
 // Volume and pyro code of the Kaminos page: route values and their defaults, control-row layout, the readouts that
-// paint the cockpit, reading and writing the cockpit's controls, settings presets and basin drives, the hold on a
-// control that rebuilds the fluid, and the bridge that draws the volume into the main renderer. State that only
-// volume code uses lives here; where index.html still assigns it, it calls the setter. The rest of the page's state
-// comes from the stage.
+// paint the cockpit, reading and writing the cockpit's controls, listing, saving and promoting settings presets,
+// recording and replaying basin drives, the hold on a control that rebuilds the fluid, and the bridge that draws the
+// volume into the main renderer. State that only volume code uses lives here; where index.html still assigns it, it
+// calls the setter. The rest of the page's state comes from the stage.
 import * as THREE from '../../lib/three.webgpu.js';
 import { PHYSICS_APPEARANCE_UNCOUPLED_CONTROLS } from '../volume-physics-appearance.mjs';
 import { resolveVolumeEmitterInletVelocity } from '../volume-emitter-basis.mjs';
@@ -22,6 +22,11 @@ import { fineGridPlan } from '../volume-fine-grid.mjs';
 import { resolveGridHeight } from '../volume-grid-shape.mjs';
 import { pressureResolutionPlan } from '../volume-pressure-resolution.mjs';
 import { syncReconstructionFilterAvailability } from '../volume-reconstruction-pause.mjs';
+import { describeFlameSettingsProblems, flameDomainScale, flameDomainTranslation, flameEmitterPose } from './flame.mjs';
+import { describeVolumeSettingsPartialSave, describeVolumeSettingsPresetAppliedDifferences, describeVolumeSettingsPresetProjection, describeVolumeSettingsSaveOutcome, validateVolumeSettingsPresetIndex, volumeSettingsPresetAppliedDifferences, volumeSettingsPresetLabelReuseBlock } from '../volume-settings-preset-contract.mjs';
+import { flamePoseToDomain } from '../scene-flame-emitter.mjs';
+import { flamePresetForLocalControls, portableFlamePreset } from '../flame-authoring.mjs';
+import { parseVolumeBasinDriveSession, replayVolumeBasinDriveSession } from '../volume-basin-drive-session.mjs';
 
 export const publishVolumeCockpitLayoutPhase = phase => {
   window.__kaminosVolumeCockpitLayoutReceipt = {
@@ -1466,3 +1471,528 @@ export function updateVolumeControlLabels() {
   syncReconstructionFilterAvailability(document,heldState?.integralEvaluation?.active?heldState.integralEvaluation.view??c.integralReconstruction:c.integralReconstruction,c);
   reconstructionControlLock.sync(!!heldState?.integralEvaluation?.active);
 }
+
+// The page starts the cockpit's layout while it loads and hands over the promise on the next line.
+let volumeCockpitLayoutReady;
+export function receiveVolumeCockpitLayoutReady(ready) { volumeCockpitLayoutReady = ready; }
+
+// The loaded basin's report: what was requested, what loaded, and anything the
+// server changed to make it load on this branch.
+export function activeVolumeSettingsPresetStatus() {
+  const receipt = activeVolumeSettingsPresetReceipt;
+  if (!receipt) return { text: '', warning: false };
+  const projection = describeVolumeSettingsPresetProjection(receipt.serverProjection);
+  const applied = describeVolumeSettingsPresetAppliedDifferences(activeVolumeSettingsPresetApplied);
+  const continuous = window.__kaminosVolumeControlStepsMadeContinuous || [];
+  return {
+    text: `${receipt.label || receipt.presetId} | requested ${receipt.requestedPresetRef} | effective ${receipt.presetId} | ${receipt.schemaIdentity} | ${receipt.storePath}${projection.text ? ` | ${projection.text}` : ''}${applied.text ? ` | ${applied.text}` : ''}${continuous.length ? ` | ${continuous.length} slider${continuous.length === 1 ? '' : 's'} made continuous to hold saved precision: ${continuous.map(entry => entry.id).join(', ')}` : ''}`,
+    warning: projection.warning || applied.warning,
+  };
+}
+
+// The last preset-index summary, kept so every status update shows it
+// alongside the loaded basin's report whichever of the two arrives last.
+export let volumeSettingsPresetIndexSummary = null;
+
+export function showVolumeSettingsPresetStatus() {
+  const problems = describeFlameSettingsProblems();
+  const active = activeVolumeSettingsPresetStatus();
+  const summary = volumeSettingsPresetIndexSummary;
+  volumeSettingsPresetStatus(
+    [problems.text, active.text, summary?.text].filter(Boolean).join(' || '),
+    problems.warning || active.warning || Boolean(summary?.warning),
+  );
+}
+
+// Read the controls back once the route has set them all, so a basin whose
+// values the page could not hold (clamped ranges, missing options, route
+// fallbacks) says so instead of passing for the saved one.
+export function recordVolumeSettingsPresetApplied() {
+  activeVolumeSettingsPresetApplied = Object.freeze([]);
+  if (activeVolumeSettingsPresetReceipt) {
+    try {
+      activeVolumeSettingsPresetApplied = volumeSettingsPresetAppliedDifferences(flamePresetForLocalControls(activeVolumeSettingsPresetReceipt.preset,flamePoseToDomain(flameEmitterPose,flameDomainTranslation,flameDomainScale).scale[0]), buildVolumeSettingsPreset());
+    } catch (error) {
+      console.error('Volume settings preset readback failed:', error);
+    }
+    showVolumeSettingsPresetStatus();
+  }
+  window.__kaminosVolumeSettingsPresetApplied = activeVolumeSettingsPresetApplied;
+  return activeVolumeSettingsPresetApplied;
+}
+
+export async function refreshVolumeSettingsPresetList(selectedPresetId = null) {
+  const select = document.getElementById('settings-preset-select');
+  try {
+    let index;
+    while (true) {
+      const requestEpoch = refreshVolumeSettingsPresetList.epoch || 0;
+      if (!refreshVolumeSettingsPresetList.inFlight || refreshVolumeSettingsPresetList.inFlightEpoch !== requestEpoch) {
+        const promise = (async () => {
+          try {
+            const response = await fetch('/api/volume-settings-presets', { cache: 'no-store' });
+            const parsed = await response.json();
+            if (!response.ok) throw new Error(parsed.error || `preset index failed: ${response.status}`);
+            validateVolumeSettingsPresetIndex(parsed);
+            return parsed;
+          } finally {
+            if (refreshVolumeSettingsPresetList.inFlight === promise) {
+              refreshVolumeSettingsPresetList.inFlight = null;
+            }
+          }
+        })();
+        refreshVolumeSettingsPresetList.inFlight = promise;
+        refreshVolumeSettingsPresetList.inFlightEpoch = requestEpoch;
+      }
+      try {
+        index = await refreshVolumeSettingsPresetList.inFlight;
+      } catch (error) {
+        if ((refreshVolumeSettingsPresetList.epoch || 0) !== requestEpoch) {
+          if (refreshVolumeSettingsPresetList.settledEpoch === (refreshVolumeSettingsPresetList.epoch || 0)) {
+            return refreshVolumeSettingsPresetList.settledIndex;
+          }
+          continue;
+        }
+        throw error;
+      }
+      if ((refreshVolumeSettingsPresetList.epoch || 0) === requestEpoch) break;
+      if (refreshVolumeSettingsPresetList.settledEpoch === (refreshVolumeSettingsPresetList.epoch || 0)) {
+        return refreshVolumeSettingsPresetList.settledIndex;
+      }
+    }
+    refreshVolumeSettingsPresetList.settledEpoch = refreshVolumeSettingsPresetList.epoch || 0;
+    refreshVolumeSettingsPresetList.settledIndex = index;
+    setVolumeSettingsPresetIndex(index);
+    const unavailable = index.unavailableEntries || [];
+    // Earlier versions of a label, and other stores' pointers for it, stay
+    // selectable: a label follows its newest save without hiding the rest.
+    const earlierVersions = index.earlierVersions || [];
+    if (select) {
+      const previous = selectedPresetId || activeVolumeSettingsPresetReceipt?.presetId || select.value;
+      select.replaceChildren();
+      if (!index.entries.length) {
+        select.add(new Option(unavailable.length ? 'No compatible presets' : 'No saved presets', ''));
+        select.value = '';
+      } else {
+        for (const entry of index.entries) {
+          const projected = entry.carriedControls?.length || entry.unsupportedValuesDefaulted?.length;
+          const option = new Option(`${entry.label} | ${entry.presetId.slice(0, 16)}${projected ? ' | from another branch' : ''}`, entry.presetId);
+          option.title = `${entry.label} | alias ${entry.alias} | ${entry.presetId}${projected ? ` | ${describeVolumeSettingsPresetProjection({
+            carriedControls: entry.carriedControls || [], unsupportedValuesDefaulted: entry.unsupportedValuesDefaulted || [],
+          }).text}` : ''}`;
+          select.add(option);
+        }
+        select.value = index.entries.some(entry => entry.presetId === previous) ? previous : index.entries[0].presetId;
+      }
+      for (const entry of earlierVersions) {
+        const projected = entry.carriedControls?.length || entry.unsupportedValuesDefaulted?.length;
+        const when = [String(entry.publishedAt || '').slice(0, 10), entry.source?.branch].filter(Boolean).join(' ');
+        const kind = entry.reason === 'held-label' ? 'held' : 'earlier';
+        const option = new Option(`${entry.label} | ${kind} ${when} | ${entry.presetId.slice(0, 16)}${projected ? ' | from another branch' : ''}`, entry.presetId);
+        option.title = `${entry.label} | alias ${entry.alias} | ${entry.presetId} | ${entry.reason === 'other-store-label'
+          ? 'another store points this label here; the library label is current'
+          : entry.reason === 'held-label' ? 'the label did not follow this version' : 'earlier version of this label'}`;
+        select.add(option);
+        if (entry.presetId === previous) select.value = previous;
+      }
+      for (const entry of unavailable) {
+        // A damaged artifact is not a version difference; say which it is.
+        const option = new Option(`${entry.label} | ${entry.reason === 'invalid-artifact' ? 'unreadable artifact' : 'unavailable on this version'}`, entry.presetId);
+        option.disabled = true;
+        option.title = `${entry.label} | alias ${entry.alias} | ${entry.presetId} | ${entry.error}`;
+        select.add(option);
+      }
+    }
+    const unreadable = unavailable.filter(entry => entry.reason === 'invalid-artifact').length;
+    const skewed = unavailable.length - unreadable;
+    const invalidAliases = index.invalidAliases || [];
+    const invalidHistoryRows = index.invalidHistoryRows || [];
+    volumeSettingsPresetIndexSummary = {
+      text: `${index.entries.length} presets${earlierVersions.length ? ` | ${earlierVersions.length} earlier version${earlierVersions.length === 1 ? '' : 's'}` : ''}${skewed ? ` | ${skewed} unavailable on this version` : ''}${unreadable ? ` | ${unreadable} unreadable` : ''}${invalidAliases.length ? ` | ${invalidAliases.length} malformed label${invalidAliases.length === 1 ? '' : 's'}` : ''}${invalidHistoryRows.length ? ` | ${invalidHistoryRows.length} malformed history row${invalidHistoryRows.length === 1 ? '' : 's'}` : ''} | ${index.controlCount} basin + ${index.rendererControlCount} renderer + ${index.presentationControlCount} presentation controls | ${index.storePath}`,
+      warning: unavailable.length > 0 || invalidAliases.length > 0 || invalidHistoryRows.length > 0,
+    };
+    showVolumeSettingsPresetStatus();
+    return index;
+  } catch (error) {
+    setVolumeSettingsPresetIndex(null);
+    if (select) select.replaceChildren(new Option('Preset index failed', ''));
+    volumeSettingsPresetStatus(`PRESET INDEX FAILED | ${error.message || error}`, true);
+    throw error;
+  }
+}
+
+export async function saveVolumeSettingsPreset({ preset: suppliedPreset, label: suppliedLabel, sceneSnapshot = false } = {}) {
+  const labelInput = document.getElementById('settings-preset-label');
+  const label = String(suppliedLabel ?? labelInput?.value ?? '').trim()
+    || `Basin ${new Date().toISOString().replace(/[:.]/g, '-')}`;
+  volumeSettingsPresetStatus(`saving ${label}...`);
+  try {
+    if (!sceneSnapshot) {
+      const reuseBlock = volumeSettingsPresetLabelReuseBlock(activeVolumeSettingsPresetReceipt, label, activeVolumeSettingsPresetApplied);
+      if (reuseBlock) throw new Error(reuseBlock);
+    }
+    await volumeCockpitLayoutReady;
+    const rawPreset = suppliedPreset || buildVolumeSettingsPreset();
+    const preset = sceneSnapshot || suppliedPreset ? rawPreset : portableFlamePreset(rawPreset,flamePoseToDomain(flameEmitterPose,flameDomainTranslation,flameDomainScale).scale[0]);
+    const response = await fetch('/api/volume-settings-presets', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ label, preset, ...(sceneSnapshot ? {publishAlias:false} : {}) }),
+    });
+    const result = await response.json();
+    refreshVolumeSettingsPresetList.epoch = (refreshVolumeSettingsPresetList.epoch || 0) + 1;
+    refreshVolumeSettingsPresetList.inFlight = null;
+    if (result.partial && result.sharedPublication?.published) {
+      // The library took the basin but this server's store did not.
+      try { await refreshVolumeSettingsPresetList(result.sharedPublication.presetId); } catch { /* the partial report stands */ }
+      const partial = new Error(describeVolumeSettingsPartialSave(result));
+      partial.partialSave = true;
+      throw partial;
+    }
+    if (!response.ok || !result.ok) throw new Error(result.error || `preset save failed: ${response.status}`);
+    if (result.identity !== 'kaminos-volume-settings-preset-write-receipt-v1'
+      || result.effective?.schemaIdentity !== 'kaminos-volume-settings-preset-schema-v2'
+      || Number(result.effective?.controlCount) !== preset.controlCount
+      || Number(result.effective?.rendererControlCount) !== preset.rendererControlCount
+      || Number(result.effective?.presentationControlCount) !== preset.presentationControlCount
+      || (sceneSnapshot && (result.effective?.publishAlias !== false || result.effective?.alias !== null))) {
+      throw new Error('preset write receipt identity or schema mismatch');
+    }
+    await refreshVolumeSettingsPresetList(result.effective.presetId);
+    if (labelInput && !sceneSnapshot) labelInput.value = result.effective.label;
+    const outcome = describeVolumeSettingsSaveOutcome(result);
+    volumeSettingsPresetStatus(
+      `${result.effective.label} | ${result.effective.presetId} | ${result.effective.controlCount} basin + ${result.effective.rendererControlCount} renderer + ${result.effective.presentationControlCount} presentation controls | ${result.effective.storePath}${outcome.text ? ` | ${outcome.text}` : ''}`,
+      outcome.warning,
+    );
+    console.log(JSON.stringify(result, null, 2));
+    setInfo(`Volume settings preset saved: ${result.effective.label}`);
+    return result;
+  } catch (error) {
+    volumeSettingsPresetStatus(`${error.partialSave ? 'PRESET SAVE PARTIAL' : 'PRESET SAVE FAILED'} | ${error.message || error}`, true);
+    setInfo(`Volume settings preset failed: ${error.message || error}`);
+    throw error;
+  }
+}
+
+export function buildVolumeBasinPromotionEffectiveState() {
+  const debug = volumePrototype?.debugState?.() || {};
+  const settingsPreset = buildVolumeSettingsPreset();
+  const route = new URL(settingsPreset.route, window.location.href);
+  const settingsPresetId = activeVolumeSettingsPresetReceipt?.presetId
+    || debug.sourceSettingsPresetId
+    || null;
+  const settingsPresetAuthority = activeVolumeSettingsPresetReceipt?.sourcePresetAuthority
+    || debug.sourceSettingsPresetAuthority
+    || 'live-cockpit-effective-state-v0';
+  return {
+    schema: 'kaminos.volume.effective-basin-state.v0',
+    capturedAt: new Date().toISOString(),
+    simulator: {
+      identity: debug.volumeSceneAuthority?.effective || debug.volumeScene || 'unknown',
+      grid: debug.simGrid || null,
+      simStepCount: debug.simStepCount ?? debug.frameCount ?? null,
+      frameCount: debug.frameCount ?? null,
+      routeIdentity: debug.routeIdentity || 'native-3d-compute-fluid-raymarch-v0',
+    },
+    renderer: {
+      identity: debug.routeIdentity || 'native-3d-compute-fluid-raymarch-v0',
+      backend: debug.backend || 'unknown',
+      active: debug.active === true,
+      fallbackReason: debug.error || null,
+      renderScale: debug.controls?.renderScale ?? null,
+      raySteps: debug.controls?.raySteps ?? null,
+      adaptiveRays: debug.controls?.adaptiveRays ?? null,
+    },
+    presentation: {
+      volumePresentation: debug.volumePresentationReceipt?.effectiveMode || debug.volumePresentationModeEffective || 'beauty',
+      raymarchSmoke: debug.raymarchSmokePresentationReceipt?.effectiveMode || debug.raymarchSmokePresentationModeEffective || 'on',
+    },
+    source: {
+      requestedSource: debug.requestedSource || null,
+      effectiveSource: debug.effectiveSource || null,
+      settingsPresetId,
+    },
+    initialization: {
+      authority: settingsPresetAuthority,
+      settingsPresetId,
+      routeActivation: route.searchParams.get('kaminos_volume_smoke') || null,
+    },
+    route: {
+      requestedPath: route.pathname || '/',
+      effectivePath: route.pathname || '/',
+      targetOrigin: window.location.origin,
+      href: route.toString(),
+    },
+    backend: {
+      requested: 'WebGPU',
+      effective: debug.backend || 'unknown',
+    },
+    composition: {
+      requested: 'ordinary-live-prototype',
+      effective: 'ordinary-live-prototype',
+      fallbackReason: null,
+    },
+    schemaIdentity: settingsPreset.schemaIdentity,
+    controls: {
+      basinControlCount: settingsPreset.controlCount,
+      rendererControlCount: settingsPreset.rendererControlCount,
+    },
+  };
+}
+
+export async function exportBasinPromotionPackage() {
+  const labelInput = document.getElementById('settings-preset-label');
+  const handleInput = document.getElementById('basin-promotion-handle');
+  const promotionRootInput = document.getElementById('basin-promotion-root');
+  const label = String(labelInput?.value || handleInput?.value || '').trim()
+    || `Basin ${new Date().toISOString().replace(/[:.]/g, '-')}`;
+  const handle = String(handleInput?.value || label).trim();
+  const promotionRoot = String(promotionRootInput?.value || '').trim();
+  volumeBasinPromotionStatus(`exporting ${handle}...`);
+  try {
+    if (!promotionRoot) throw new Error('promotion root is required');
+    const reuseBlock = volumeSettingsPresetLabelReuseBlock(activeVolumeSettingsPresetReceipt, label, activeVolumeSettingsPresetApplied);
+    if (reuseBlock) throw new Error(reuseBlock);
+    await volumeCockpitLayoutReady;
+    const preset = buildVolumeSettingsPreset();
+    const effectiveState = buildVolumeBasinPromotionEffectiveState();
+    const response = await fetch('/api/volume-basin-promotions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        label,
+        handle,
+        promotionRoot,
+        preset,
+        effectiveState,
+      }),
+    });
+    const result = await response.json();
+    if (!response.ok || !result.ok) throw new Error(result.error || `basin promotion export failed: ${response.status}`);
+    const promotion = result.promotion;
+    const outcome = describeVolumeSettingsSaveOutcome({ effective: result.settingsPreset, sharedPublication: result.sharedPublication });
+    volumeBasinPromotionStatus(`${promotion.handle} | ${promotion.revision} | ${promotion.packagePath}${promotion.channelPath ? ` | ${promotion.channelPath}` : ''}${outcome.text ? ` | ${outcome.text}` : ''}`, outcome.warning);
+    if (handleInput) handleInput.value = promotion.handle;
+    console.log(JSON.stringify(result, null, 2));
+    setInfo(`Basin promotion exported: ${promotion.stableRef}`);
+    return result;
+  } catch (error) {
+    volumeBasinPromotionStatus(`PROMOTION EXPORT FAILED | ${error.message || error}`, true);
+    setInfo(`Basin promotion export failed: ${error.message || error}`);
+    throw error;
+  }
+}
+
+export let activeVolumeBasinDriveRecorder = null;
+export let activeVolumeBasinDriveSessionId = null;
+export let volumeBasinDrivePreviousDescriptors = null;
+export let volumeBasinDriveGeneration = 0;
+export let volumeBasinDriveStarting = false;
+export let volumeBasinDriveSaving = false;
+export let volumeBasinDriveReplaying = false;
+export let pendingVolumeBasinDriveSession = null;
+export let lastVolumeBasinDriveArtifactId = null;
+export let lastVolumeBasinDriveArtifactPath = null;
+
+export function syncVolumeBasinDriveCommands() {
+  const recording = activeVolumeBasinDriveRecorder !== null;
+  const persistencePending = pendingVolumeBasinDriveSession !== null;
+  const busy = volumeBasinDriveStarting || volumeBasinDriveSaving || volumeBasinDriveReplaying;
+  const record = document.getElementById('basin-drive-record');
+  const mark = document.getElementById('basin-drive-mark');
+  const stop = document.getElementById('basin-drive-stop');
+  const replay = document.getElementById('basin-drive-replay');
+  if (record) record.disabled = recording || persistencePending || busy;
+  if (mark) mark.disabled = !recording || busy;
+  if (stop) stop.disabled = (!recording && !persistencePending) || busy;
+  if (replay) replay.disabled = recording || persistencePending || busy || !lastVolumeBasinDriveArtifactId;
+}
+
+export function observeVolumeBasinDriveCockpitEvent(event) {
+  if (!activeVolumeBasinDriveRecorder || volumeBasinDriveReplaying) return;
+  if (event.target?.closest?.('[data-volume-basin-drive-ignore]')) return;
+  if (['pointerdown', 'pointermove', 'keydown'].includes(event.type)
+) return;
+  const generation = volumeBasinDriveGeneration;
+  const before = volumeBasinDrivePreviousDescriptors || captureVolumeBasinDriveDescriptors();
+  const direct = volumeBasinDriveTarget(event, before);
+  const eventType = event.type;
+  const trusted = event.isTrusted === true;
+  queueMicrotask(() => {
+    if (!activeVolumeBasinDriveRecorder || volumeBasinDriveReplaying || generation !== volumeBasinDriveGeneration) return;
+    const after = captureVolumeBasinDriveDescriptors();
+    const changed = [];
+    for (const key of Object.keys(after).sort()) {
+      const previous = before[key];
+      const effective = after[key];
+      if (!previous || volumeBasinDriveDescriptorFingerprint(previous) === volumeBasinDriveDescriptorFingerprint(effective)) continue;
+      const targeted = key === direct.descriptorKey;
+      changed.push({
+        axis: effective.axis,
+        controlId: effective.id,
+        param: effective.param,
+        inputType: effective.type,
+        requested: targeted ? direct.requested : effective.requestedValue,
+        effective: effective.effectiveValue,
+        gesture: {
+          eventType,
+          targetId: direct.targetId,
+          targeted,
+          trusted,
+          commandDriven: !targeted,
+        },
+      });
+    }
+    if (changed.length) {
+      activeVolumeBasinDriveRecorder.recordControls(changed, {
+        transactionId: `${activeVolumeBasinDriveSessionId}:${generation}:${activeVolumeBasinDriveRecorder.eventCount}`,
+      });
+    }
+    volumeBasinDrivePreviousDescriptors = after;
+    volumeBasinDriveStatus(`recording ${activeVolumeBasinDriveSessionId} | ${activeVolumeBasinDriveRecorder.eventCount} events`);
+  });
+}
+
+export function markVolumeBasinDriveSession() {
+  if (!activeVolumeBasinDriveRecorder) throw new Error('no basin drive session is recording');
+  const labelInput = document.getElementById('basin-drive-mark-label');
+  const label = String(labelInput?.value || '').trim() || `mark-${activeVolumeBasinDriveRecorder.eventCount + 1}`;
+  activeVolumeBasinDriveRecorder.mark({ label, state: captureVolumeBasinDriveControlState() });
+  if (labelInput) labelInput.value = '';
+  volumeBasinDriveStatus(`recording ${activeVolumeBasinDriveSessionId} | ${activeVolumeBasinDriveRecorder.eventCount} events | marked ${label}`);
+  return activeVolumeBasinDriveRecorder.eventCount;
+}
+
+export async function stopVolumeBasinDriveSession() {
+  if (volumeBasinDriveStarting || volumeBasinDriveSaving || volumeBasinDriveReplaying) {
+    throw new Error('basin drive recorder is busy');
+  }
+  if (activeVolumeBasinDriveRecorder) {
+    const currentDescriptors = captureVolumeBasinDriveDescriptors();
+    const unexplained = Object.keys(currentDescriptors).filter(key => (
+      volumeBasinDriveDescriptorFingerprint(currentDescriptors[key])
+      !== volumeBasinDriveDescriptorFingerprint(volumeBasinDrivePreviousDescriptors?.[key])
+    ));
+    if (unexplained.length) throw new Error(`unrecorded final control delta: ${unexplained.join(',')}`);
+    volumeBasinDriveGeneration += 1;
+    pendingVolumeBasinDriveSession = activeVolumeBasinDriveRecorder.finish({
+      finalState: captureVolumeBasinDriveControlState(),
+      endedAt: new Date().toISOString(),
+    });
+    activeVolumeBasinDriveRecorder = null;
+    volumeBasinDrivePreviousDescriptors = null;
+  }
+  if (!pendingVolumeBasinDriveSession) throw new Error('no basin drive session is awaiting persistence');
+  const sessionToPersist = pendingVolumeBasinDriveSession;
+  volumeBasinDriveSaving = true;
+  syncVolumeBasinDriveCommands();
+  volumeBasinDriveStatus(`saving ${sessionToPersist.sessionId} | ${sessionToPersist.eventCount} events...`);
+  try {
+    const response = await fetch('/api/volume-basin-drive-sessions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ session: sessionToPersist }),
+    });
+    const receipt = await response.json();
+    if (!response.ok || !receipt.ok) throw new Error(receipt.error || `basin drive save failed: ${response.status}`);
+    if (receipt.identity !== 'kaminos.volume.basin-drive-session-write-receipt.v0'
+      || receipt.effective?.sessionId !== sessionToPersist.sessionId
+      || Number(receipt.effective?.eventCount) !== sessionToPersist.eventCount
+      || receipt.effective?.sourceCommit !== sessionToPersist.source.commit
+      || receipt.effective?.storePath !== sessionToPersist.runtime.effectiveStorePath
+      || !receipt.effective?.artifactPath) {
+      throw new Error('basin drive write receipt identity or effective state mismatch');
+    }
+    lastVolumeBasinDriveArtifactId = receipt.effective.artifactId;
+    lastVolumeBasinDriveArtifactPath = receipt.effective.artifactPath;
+    if (pendingVolumeBasinDriveSession === sessionToPersist) pendingVolumeBasinDriveSession = null;
+    volumeBasinDriveStatus(`${receipt.effective.sessionId} | ${receipt.effective.eventCount} events | ${receipt.effective.artifactPath}`);
+    return receipt;
+  } catch (error) {
+    volumeBasinDriveStatus(`BASIN DRIVE SAVE FAILED | ${error.message || error}`, true);
+    throw error;
+  } finally {
+    volumeBasinDriveSaving = false;
+    syncVolumeBasinDriveCommands();
+  }
+}
+
+export async function replayLastVolumeBasinDriveSession() {
+  if (!lastVolumeBasinDriveArtifactId || activeVolumeBasinDriveRecorder || pendingVolumeBasinDriveSession
+    || volumeBasinDriveStarting || volumeBasinDriveSaving || volumeBasinDriveReplaying) {
+    throw new Error('basin drive recorder is not available for replay');
+  }
+  const debug = volumePrototype?.debugState?.();
+  if (!debug || debug.active !== true || debug.error || !debug.backend || ['unknown', 'inactive'].includes(debug.backend)) {
+    throw new Error('active fallback-free Volume runtime required for replay');
+  }
+  volumeBasinDriveReplaying = true;
+  syncVolumeBasinDriveCommands();
+  volumeBasinDriveStatus(`loading ${lastVolumeBasinDriveArtifactId}...`);
+  try {
+    const response = await fetch(`/api/volume-basin-drive-session?id=${encodeURIComponent(lastVolumeBasinDriveArtifactId)}`, { cache: 'no-store' });
+    const artifact = await response.json();
+    if (!response.ok) throw new Error(artifact.error || `basin drive lookup failed: ${response.status}`);
+    if (artifact.identity !== 'kaminos.volume.basin-drive-session-artifact.v0'
+      || artifact.artifactId !== lastVolumeBasinDriveArtifactId
+      || artifact.artifactPath !== lastVolumeBasinDriveArtifactPath) {
+      throw new Error('basin drive artifact identity or effective path mismatch');
+    }
+    const compatibility = artifact.replayCompatibility;
+    if (compatibility?.identity !== 'kaminos.volume.basin-drive-replay-compatibility.v0'
+      || compatibility.compatible !== true) {
+      throw new Error(`basin drive replay incompatible: ${compatibility?.reasons?.join(', ') || 'missing compatibility receipt'}; capture is preserved; use its recorded source/schema`);
+    }
+    const session = parseVolumeBasinDriveSession(`${JSON.stringify(artifact.session)}\n`);
+    let replayStartedAt = null;
+    const receipt = await replayVolumeBasinDriveSession(session, {
+      async applyInitialState(state) {
+        const observed = await applyVolumeBasinDriveControlState(state);
+        replayStartedAt = performance.now();
+        return observed;
+      },
+      async waitUntilElapsed(elapsedMs) {
+        if (replayStartedAt === null) throw new Error('replay timing began before initial state was established');
+        const remainingMs = elapsedMs - (performance.now() - replayStartedAt);
+        if (remainingMs > 0) await new Promise(resolve => setTimeout(resolve, remainingMs));
+      },
+      applyControl: applyVolumeBasinDriveControlEvent,
+      captureState: captureVolumeBasinDriveControlState,
+    });
+    volumeBasinDriveStatus(`replayed ${receipt.sessionId} | ${receipt.eventCount} events | ${artifact.artifactPath}`);
+    return { ...receipt, artifactId: artifact.artifactId, artifactPath: artifact.artifactPath };
+  } catch (error) {
+    volumeBasinDriveStatus(`BASIN DRIVE REPLAY FAILED | ${error.message || error}`, true);
+    throw error;
+  } finally {
+    volumeBasinDriveReplaying = false;
+    syncVolumeBasinDriveCommands();
+  }
+}
+
+export let activeVolumeSettingsPresetReceipt = null;
+// Controls whose value after loading differs from the saved basin.
+export let activeVolumeSettingsPresetApplied = Object.freeze([]);
+
+export function reportKaminosVolumeRouteInitFailure(error) {
+  const params = new URLSearchParams(window.location.search);
+  const message = error?.message || String(error);
+  if (params.has('settings_preset') || params.has('settings_preset_authority')) {
+    activeVolumeSettingsPresetReceipt = null;
+    window.__kaminosVolumeSettingsPresetReceipt = null;
+    volumeSettingsPresetStatus(`PRESET LOAD FAILED | ${message}`, true);
+    const toggle = document.getElementById('volume-toggle');
+    if (toggle) toggle.disabled = true;
+  }
+  console.error('Volume route initialization failed:', error);
+  setInfo(`Volume route initialization failed: ${message}`);
+}
+
+// For the page code that still assigns these.
+export function setActiveVolumeBasinDriveRecorder(value) { activeVolumeBasinDriveRecorder = value; }
+export function setActiveVolumeBasinDriveSessionId(value) { activeVolumeBasinDriveSessionId = value; }
+export function setVolumeBasinDrivePreviousDescriptors(value) { volumeBasinDrivePreviousDescriptors = value; }
+export function setVolumeBasinDriveGeneration(value) { volumeBasinDriveGeneration = value; }
+export function setVolumeBasinDriveStarting(value) { volumeBasinDriveStarting = value; }
+export function setActiveVolumeSettingsPresetReceipt(value) { activeVolumeSettingsPresetReceipt = value; }
