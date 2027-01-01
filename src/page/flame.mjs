@@ -1,16 +1,24 @@
-// Flame and fire code of the Kaminos page: whether a source sits inside the world field, the flame's domain pose,
-// the report of invalid flame settings, the burner's field table and controls, and the checks on a burner graph and
-// on a burner control-history entry. State that only flame code uses lives here; where index.html still assigns it,
-// it calls the setter. The rest of the page's state comes from the stage.
+// Flame and fire code of the Kaminos page: the emitter's pose and the flame's domain, whether a source sits inside the
+// world field, the flame settings with their checks, clamps and report, the burner's field table and controls, and the
+// checks on a burner graph and on a burner control-history entry. State that only flame code uses lives here; where
+// index.html still assigns it, it calls the setter. The rest of the page's state comes from the stage.
+import * as THREE from '../../lib/three.webgpu.js';
 import { volumePrototype, workingScene } from '../workbench-state/stage.mjs';
 import { PROCEDURAL_MESH_TYPE, checkedProceduralMesh, PROCEDURAL_MESH_SOURCE } from '../scene-geometry.mjs';
 import { GROUP_TYPE, checkedGroupPose } from '../scene-group.mjs';
 import { checkedFireSourceRecord } from '../scene-fire-domain.mjs';
-import { FLAME_EMITTER_TYPE, normalizeFlameDomainTranslation, normalizeFlameDomainScale, FLAME_EMITTER_ID, normalizeFlameEmitterPose } from '../scene-flame-emitter.mjs';
-import { normalizeBurner, BURNER_DEFAULTS } from '../annular-burner.mjs';
-import { setVolumeControlValue } from './volume.mjs';
-import { volumeSceneReceipt } from '../volume-scene-ontology.mjs';
+import { FLAME_EMITTER_TYPE, normalizeFlameDomainTranslation, normalizeFlameDomainScale, FLAME_EMITTER_ID, normalizeFlameEmitterPose, defaultFlameEmitterPose, flamePoseToDomain, immersedControlsForFlamePose, immersedRadiusBounds, immersedRadiusClamp } from '../scene-flame-emitter.mjs';
+import { normalizeBurner, BURNER_DEFAULTS, burnerSource } from '../annular-burner.mjs';
+import { setVolumeControlValue, VOLUME_RETIRED_APERTURE_PATTERNS, activeVolumeSettingsPresetReceipt, readVolumeSettingsValues, showVolumeSettingsPresetStatus } from './volume.mjs';
+import { volumeSceneReceipt, DEFAULT_VOLUME_SCENE } from '../volume-scene-ontology.mjs';
 import { fireLightFieldRouteParams, makeSceneObjectId, setInfo } from './shared.mjs';
+import { COMPOSITION_SCHEMA } from '../scene-authoring.mjs';
+import { GRID_TUNING_FIELDS } from '../volume-grid-tuning.mjs';
+import { flamePresetRadius } from '../flame-authoring.mjs';
+import { opticalSteppingConfig } from '../volume-optical-native.mjs';
+import { rayHistorySettings } from '../volume-history-allocation.mjs';
+import { readAdaptiveMaterialControls } from '../volume-adaptive-material-controls.mjs';
+import { readWorldCalibrationControls, resolveSimulationLevers, resolveWorldCalibration } from '../volume-world-calibration.mjs';
 
 export function flameSourceInsideWorld(pose){
   const world=volumePrototype?.debugState?.().worldSmoke;
@@ -199,3 +207,199 @@ export function newBedRecord(recipe,pose) {
   return checkedProceduralMesh({id:makeSceneObjectId('mesh'),type:PROCEDURAL_MESH_TYPE,source:PROCEDURAL_MESH_SOURCE,fileName:'Annular bed',label:'Annular mesh',
     createdAt:new Date().toISOString(),transform:checkedGroupPose(pose),geometry:{kind:'annular',parameters:normalizeBurner(recipe)},surface:{fieldBinding:'flame-field'}});
 }
+
+export let flameEmitterPose = defaultFlameEmitterPose();
+export let flameDomainTranslation = [0, 0, 0];
+export let flameDomainScale = 1, flameDomainFollowSource = true;
+
+export function setFlameDomainFollowSource(value){flameDomainFollowSource=value;}
+
+// Run the flame settings edit check on the loaded page once every control is
+// set, so invalid controls show at load instead of as sliders that ignore the
+// mouse.
+export function recordFlameSettingsProblems() {
+  try {
+    const state = flameSettingsState();
+    window.__kaminosFlameSettingsProblems = Object.freeze(flameSettingsStateProblems(state));
+    window.__kaminosFlameSettingsClamps = Object.freeze(flameSettingsStateClamps(state));
+  } catch (error) {
+    window.__kaminosFlameSettingsProblems = Object.freeze([{ id: 'flame-settings', message: `flame settings check failed: ${error.message}` }]);
+    window.__kaminosFlameSettingsClamps = Object.freeze([]);
+  }
+  if (window.__kaminosFlameSettingsClamps.length) console.warn('Flame settings clamped:', window.__kaminosFlameSettingsClamps);
+  if (window.__kaminosFlameSettingsProblems.length) console.warn('Flame settings problems:', window.__kaminosFlameSettingsProblems);
+  showVolumeSettingsPresetStatus();
+  showFlameSettingsProblems();
+  return window.__kaminosFlameSettingsProblems;
+}
+
+export function flameSettingsState(preset=readVolumeSettingsValues(),source=activeVolumeSettingsPresetReceipt,options={}) {
+  if(options.sourceSize && !['preset','current'].includes(options.sourceSize))throw Error('Unknown preset source-size choice');
+  const state=structuredClone({domControls:preset.domControls,rendererControls:preset.rendererControls,
+    presentationControls:preset.presentationControls,
+    sourcePose:flameEmitterPose});
+  // The applied controls may be remapped below; the immutable source receipt
+  // must remain separate even when its preset shares the input control graph.
+  state.source=source ? structuredClone({presetId:source.presetId,label:source.label,preset:source.preset,...(source.runtimeFallback?{runtimeFallback:source.runtimeFallback}:{}),...(source.serverProjection?{serverProjection:source.serverProjection}:{}),...(source.sourceSizeRecovery?{sourceSizeRecovery:source.sourceSizeRecovery}:{})}) : null;
+  state.volumeSceneRequested=source?.serverProjection?.sceneMigration?.requested
+    ?? (arguments.length ? DEFAULT_VOLUME_SCENE : document.getElementById('volume-scene').dataset.volumeSceneRequest || DEFAULT_VOLUME_SCENE);
+  // Applying a look preset keeps the source where the author put it. Its feed
+  // coefficients are replaced; preset centre/aim are only startup defaults.
+  if(arguments.length && state.domControls['volume-emitter-source-law']?.value==='immersed-source') {
+    if(options.sourceSize==='current') {
+      state.domControls['volume-immersed-radius']=structuredClone(readVolumeSettingsValues().domControls['volume-immersed-radius']);
+      if(state.source)state.source.sourceSizeRecovery='current-emitter-size';
+    } else if(preset.sourceRadiusSpace) {
+      const radius=flamePresetRadius(preset,flamePoseToDomain(state.sourcePose,flameDomainTranslation,flameDomainScale).scale[0]);
+      const d=state.domControls['volume-immersed-radius'];d.value=radius;d.rawValue=String(radius);
+    }
+    const pose=flamePoseToDomain(state.sourcePose,flameDomainTranslation,flameDomainScale);
+    const descriptor=state.domControls['volume-immersed-radius'],radius=Number(descriptor.rawValue??descriptor.value);
+    if(!Number.isFinite(radius))throw Error('Preset emitter radius must be finite');
+    const bounds=immersedRadiusBounds(pose),held=Math.max(bounds.min,bounds.max===null?radius:Math.min(bounds.max,radius));
+    if(held!==radius) {
+      descriptor.value=held;descriptor.rawValue=String(held);
+      if(state.source)state.source.sourceSizeRecovery='clamped-to-valid-range';
+    }
+    const mapped=immersedControlsForFlamePose({immersedRadius:held},pose,false);
+    for(const [suffix,key] of [['centre-x','immersedCentreX'],['centre-y','immersedCentreY'],['centre-z','immersedCentreZ'],['yaw','immersedYaw'],['pitch','immersedPitch']]) {
+      const id=`volume-immersed-${suffix}`;
+      // Pose-derived doubles have not passed through a browser range input,
+      // unlike saved basin values. Use the same DOM representation as runtime
+      // readback without touching the live control or rounding any feed data.
+      const range=document.getElementById(id).cloneNode();
+      range.step='any';if(suffix.startsWith('centre-')){range.min=String(Math.min(Number(range.min),mapped[key]));range.max=String(Math.max(Number(range.max),mapped[key]));}range.value=String(mapped[key]);
+      const descriptor=state.domControls[id];descriptor.value=Number(range.value);descriptor.rawValue=range.value;
+    }
+  }
+  return state;
+}
+
+// Every reason the flame settings edit would be refused, in the order the
+// check meets them. The edit session refuses a press on any flame control
+// while one exists, so the loaded page lists them all (recordFlameSettingsProblems).
+export function flameSettingsStateProblems(state) {
+  const problems=[];
+  const current=flameSettingsState();
+  for(const axis of ['domControls','rendererControls','presentationControls']) {
+    const wanted=state[axis];
+    if(!wanted || Object.keys(wanted).sort().join()!==Object.keys(current[axis]).sort().join()){problems.push({id:axis,message:`Incomplete flame ${axis}`});continue;}
+    for(const [id,descriptor] of Object.entries(wanted)) {
+      const problem=message=>problems.push({id,message});
+      if(!descriptor||typeof descriptor!=='object'){problem(`Invalid flame setting ${id}`);continue;}
+      if(axis==='presentationControls') {if(!['on','off'].includes(descriptor.value))problem('Invalid smoke presentation');continue;}
+      const source=document.getElementById(id),value=descriptor.rawValue??descriptor.value;
+      if(!source){problem(`Missing flame setting ${id}`);continue;}
+      if(source.tagName==='SELECT') {
+        const retired=id==='volume-emitter-aperture-pattern'&&VOLUME_RETIRED_APERTURE_PATTERNS.includes(String(value));
+        const gridNumber=GRID_TUNING_FIELDS.some(([,key])=>key===id)&&!['volume-world-smoke','volume-world-smoke-intermediate','volume-world-smoke-join'].includes(id)&&Number.isFinite(Number(value));
+        if(!retired&&!gridNumber&&![...source.options].some(option=>option.value===String(value)))problem(`Unsupported ${id}: ${value}`);}
+      else if(source.type==='checkbox') {if(typeof value!=='boolean'&&!['0','1','true','false'].includes(String(value)))problem(`Invalid ${id}`);}
+      else if(['range','number'].includes(source.type)) {
+        if(!Number.isFinite(Number(value))){problem(`Nonfinite ${id}`);continue;}
+        // Out-of-range values are clamped, not refused: flameSettingsStateClamps.
+      } else if(source.type==='color'&&!/^#[0-9a-f]{6}$/i.test(value))problem(`Invalid color ${id}`);
+    }
+  }
+  if(state.domControls?.['volume-emitter-source-law']?.value==='immersed-source') {
+    try {
+      const radius=state.domControls['volume-immersed-radius'];
+      immersedControlsForFlamePose({immersedRadius:Number(radius?.rawValue??radius?.value)},
+        flamePoseToDomain(state.sourcePose||flameEmitterPose,flameDomainTranslation,flameDomainScale),false);
+    } catch(error) {problems.push({id:'volume-immersed-radius',message:error.message});}
+  }
+  if(state.rendererControls?.['volume-optical-tolerance']) {
+    try{opticalSteppingConfig({mode:state.rendererControls['volume-raymarch-mode'].value,
+      tolerance:Number(state.rendererControls['volume-optical-tolerance'].rawValue??state.rendererControls['volume-optical-tolerance'].value)});}
+    catch(error){problems.push({id:'volume-optical-tolerance',message:error.message});}
+  }
+  try{rayHistorySettings({
+    influence:Number(state.rendererControls?.['volume-history-influence']?.rawValue??state.rendererControls?.['volume-history-influence']?.value??1),
+    window:Number(state.rendererControls?.['volume-history-window']?.rawValue??state.rendererControls?.['volume-history-window']?.value??1)});}
+  catch(error){problems.push({id:'volume-history-window',message:error.message});}
+  return problems;
+}
+
+// Values outside a control's range, and an immersed radius below its positive
+// numerical floor. Operator, 2026-10-18: an out-of-range basin value
+// is not a reason to ban the basin; it is clamped where it is applied (range
+// inputs clamp on write, the source clamps its radius) and the page says so.
+export function flameSettingsStateClamps(state) {
+  const clamps=[];
+  for(const axis of ['domControls','rendererControls']) {
+    for(const [id,descriptor] of Object.entries(state?.[axis]||{})) {
+      if(!descriptor||typeof descriptor!=='object'||id==='volume-render-scale')continue;
+      // An immersed source's radius is reported once, below, as the scaled aperture.
+      if(id==='volume-immersed-radius')continue;
+      const source=document.getElementById(id);
+      if(!source||!['range','number'].includes(source.type))continue;
+      const value=Number(descriptor.rawValue??descriptor.value);
+      if(!Number.isFinite(value))continue;
+      const min=source.min===''?-Infinity:Number(source.min),max=source.max===''?Infinity:Number(source.max);
+      if(value<min||value>max)clamps.push({id,message:`${id} ${value} is outside ${source.min} to ${source.max}; clamped to ${value<min?source.min:source.max}`});
+    }
+  }
+  if(state?.domControls?.['volume-emitter-source-law']?.value==='immersed-source') {
+    const radius=state.domControls['volume-immersed-radius'];
+    const clamp=immersedRadiusClamp({immersedRadius:Number(radius?.rawValue??radius?.value)},
+      flamePoseToDomain(state.sourcePose||flameEmitterPose,flameDomainTranslation,flameDomainScale));
+    if(clamp)clamps.push({id:'volume-immersed-radius',message:`scaled immersed source radius ${+clamp.requested.toFixed(4)} is below 0.02; clamped to ${clamp.applied}`});
+  }
+  return clamps;
+}
+
+// A copy of state with out-of-range values set to the nearest bound, in the
+// control's own representation, so a basin is written already clamped and the
+// readback after the write matches it. The radius control's bounds follow the
+// source scale (syncFlameRangeBounds), so this clamps the scaled aperture too.
+export function clampedFlameSettingsState(state) {
+  const next=structuredClone(state);
+  for(const axis of ['domControls','rendererControls']) {
+    for(const [id,descriptor] of Object.entries(next?.[axis]||{})) {
+      if(!descriptor||typeof descriptor!=='object'||id==='volume-render-scale')continue;
+      const source=document.getElementById(id);
+      if(!source||!['range','number'].includes(source.type))continue;
+      const value=Number(descriptor.rawValue??descriptor.value);
+      if(!Number.isFinite(value))continue;
+      const bounds=id==='volume-immersed-radius'?immersedRadiusBounds(flamePoseToDomain(next.sourcePose||flameEmitterPose,flameDomainTranslation,flameDomainScale)):null;
+      const min=bounds?bounds.min:source.min===''?-Infinity:Number(source.min),max=bounds?.max===null?Infinity:source.max===''?Infinity:Number(source.max);
+      if(value>=min&&value<=max)continue;
+      let raw=String(value<min?min:max);
+      if(typeof source.cloneNode==='function'){const probe=source.cloneNode();probe.step='any';if(bounds)probe.min=String(min);probe.value=raw;raw=probe.value;}
+      descriptor.value=Number(raw);if('rawValue' in descriptor||source.type==='range')descriptor.rawValue=raw;
+    }
+  }
+  return next;
+}
+
+export function checkFlameSettingsState(state) {
+  const cal=readWorldCalibrationControls(state.domControls);
+  resolveWorldCalibration(cal);
+  resolveSimulationLevers(cal);
+  readAdaptiveMaterialControls(state.domControls);
+  const problems=flameSettingsStateProblems(state);
+  if(problems.length)throw Error(problems[0].message);
+  if(state.sourcePose)normalizeFlameEmitterPose(state.sourcePose);
+  return state;
+}
+
+export function checkFirstFlameFieldState(value) {
+  if(!value||typeof value.sourcePresent!=='boolean'||!value.route||typeof value.route!=='object')throw Error('Invalid first flame field state');
+  if(value.composition) {
+    if(value.composition.schema!==COMPOSITION_SCHEMA||value.route.volume_light_field!=='1')throw Error('Flame composition route is incomplete');
+    checkFlameSettingsState(value.settings);
+  }
+  return structuredClone(value);
+}
+
+export function bedPoseBelowSource() {
+  const pose=structuredClone(flameEmitterPose),source=burnerSource(window.__kaminosVolumeEmitterReceipt);
+  const axis=new THREE.Vector3(0,1,0).applyEuler(new THREE.Euler(...pose.rotation));
+  pose.position=new THREE.Vector3(...pose.position).addScaledVector(axis,-(source?.axialHalfExtent||.01)-.003).toArray();
+  return pose;
+}
+
+// For the page code that still assigns these.
+export function setFlameEmitterPose(value) { flameEmitterPose = value; }
+export function assignFlameDomainTranslation(value) { flameDomainTranslation = value; }
+export function setFlameDomainScale(value) { flameDomainScale = value; }

@@ -1,6 +1,5 @@
 // kaminos-test: node
 import test from 'node:test';
-import {runInNewContext} from 'node:vm';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {readFileSync,mkdtempSync,rmSync} from 'node:fs';
@@ -8,6 +7,8 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {validateBasinPromotionPackage,mountBasinPromotionPackage,writeBasinPromotionPackage} from '../tools/volume-basin-promotion-package.mjs';
 import {mountPromotedFireActor} from '../tools/volume-fire-actor-mount.mjs';
+import {cockpitDocument} from './fixtures/cockpit-document.mjs';
+import {pageModules} from './helpers/page-modules.mjs';
 const root=new URL('../artifacts/basin-promotions/big-raymarch-hero-flamebowl-cotangent-covariance/',import.meta.url);
 const channelPath=new URL('current.json',root),channel=JSON.parse(readFileSync(channelPath));
 const packagePath=new URL(channel.current.packageRelativePath,root),raw=readFileSync(packagePath),document=JSON.parse(raw);
@@ -54,12 +55,9 @@ test('fire actor activation exposes retired splat intent and requests the retain
 });
 
 test('cockpit promotion records the live renderer controls used by actor policy',()=>{
- const index=readFileSync(new URL('../index.html',import.meta.url),'utf8');
- const start=index.indexOf('function buildVolumeBasinPromotionEffectiveState()');
- const end=index.indexOf('async function exportBasinPromotionPackage()',start);
  const debug={active:true,error:null,routeIdentity:'native-3d-compute-fluid-raymarch-v0',backend:'WebGPU:test',simGrid:8,frameCount:9,simStepCount:11,controls:{renderScale:.5,raySteps:8,adaptiveRays:0}};
- const context={URL,window:{location:{href:'http://localhost/',origin:'http://localhost'}},volumePrototype:{debugState:()=>debug},currentVolumeSettingsPresetRendererState:()=>debug,activeVolumeSettingsPresetReceipt:null,buildVolumeSettingsPreset:()=>({route:'/?kaminos_volume_smoke=1',schemaIdentity:'test',controlCount:1,rendererControlCount:0})};
- const state=runInNewContext(index.slice(start,end)+'\nbuildVolumeBasinPromotionEffectiveState()',context);
+ Object.assign(globalThis,{window:{location:{href:'http://localhost/',origin:'http://localhost'}},document:cockpitDocument()});
+ const state=pageModules({volumePrototype:{debugState:()=>debug}}).load('src/page/volume.mjs').buildVolumeBasinPromotionEffectiveState();
  assert.equal(state.renderer.renderScale,.5);assert.equal(state.renderer.raySteps,8);assert.equal(state.renderer.adaptiveRays,0);assert.equal(state.renderer.active,true);assert.equal(state.simulator.grid,8);
 });
 

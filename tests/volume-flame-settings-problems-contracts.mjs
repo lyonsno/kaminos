@@ -1,96 +1,80 @@
 // kaminos-test: node
-import {rayHistorySettings} from '../src/volume-history-allocation.mjs';
-import {WORLD_CALIBRATION_FIELDS,SIMULATION_LEVER_FIELDS,readWorldCalibrationControls as readCalibration,resolveWorldCalibration,resolveSimulationLevers} from '../src/volume-world-calibration.mjs';
-const readWorldCalibrationControls=controls=>readCalibration({...Object.fromEntries([...WORLD_CALIBRATION_FIELDS,...SIMULATION_LEVER_FIELDS].map(f=>[f.id,{value:f.value}])),...controls});
-import {GRID_TUNING_FIELDS} from '../src/volume-grid-tuning.mjs';
-import {readAdaptiveMaterialControls,ADAPTIVE_MATERIAL_FIELDS} from '../src/volume-adaptive-material-controls.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import nodeVm from 'node:vm';
-import { describeFlameSettingsProblems, flameSettingsProblemLabel, showFlameEditRefused, showFlameSettingsProblems } from '../src/page/flame.mjs';
-import { volumeSceneReceipt } from '../src/volume-scene-ontology.mjs';
-const vm = {
-  ...nodeVm,
-  runInNewContext: (code, context) => nodeVm.runInNewContext(code, {
-    readWorldCalibrationControls,resolveWorldCalibration,resolveSimulationLevers,volumeSceneReceipt,rayHistorySettings, document: { getElementById: () => null }, ...context,
-  }),
-};
+import { checkFlameSettingsState, clampedFlameSettingsState, describeFlameSettingsProblems, flameSettingsProblemLabel, flameSettingsState, flameSettingsStateClamps,
+  flameSettingsStateProblems, recordFlameSettingsProblems, showFlameEditRefused, showFlameSettingsProblems } from '../src/page/flame.mjs';
+import { checkedControls, cockpitControl, cockpitDocument, statusLine } from './fixtures/cockpit-document.mjs';
 
 // One invalid flame control makes the edit session refuse every flame-control
 // press (begin validates the whole state). The page lists every invalid control
 // when it loads, using the same check the edit session runs, so the warning
 // fires exactly when edits would be refused.
 const index = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
-const grab = head => index.match(new RegExp(`${head.replace(/[()]/g, '\\$&')}[^]*?\\n\\}`))?.[0];
-const problemsSource = grab('function flameSettingsStateProblems(');
-const checkSource = grab('function checkFlameSettingsState(');
-const clampsSource = grab('function flameSettingsStateClamps(');
-const clampSource = grab('function clampedFlameSettingsState(');
-assert.ok(clampSource, 'a clamping copy exists');
-assert.ok(clampsSource, 'a clamp lister exists');
-assert.ok(problemsSource, 'a problem lister exists');
-assert.ok(checkSource, 'the edit check exists');
-
-const controls = {
-  'volume-reaction-live-view': { tagName: 'SELECT', type: 'select-one', options: [{ value: 'shell' }, { value: 'thermal' }] },
-  'volume-emitter-aperture-pattern': { tagName: 'SELECT', type: 'select-one', options: [{ value: 'shape' }, { value: 'jets' }] },
-  'volume-density': { tagName: 'INPUT', type: 'range', min: '0', max: '2' },
-  'volume-render-scale': { tagName: 'INPUT', type: 'range', min: '0.1', max: '0.3' },
+const select = (id, value, options) => cockpitControl(id, value, { tagName: 'SELECT', type: 'select-one', options: options.map(option => ({ value: option })) });
+const settingControls = ({ view = 'shell', density = 1 } = {}) => [...checkedControls(),
+  select('volume-reaction-live-view', view, ['shell', 'thermal']), select('volume-emitter-aperture-pattern', 'shape', ['shape', 'jets']),
+  cockpitControl('volume-density', density, { min: '0', max: '2' }), cockpitControl('volume-render-scale', 1, { min: '0.1', max: '0.3' })];
+globalThis.window = {};
+globalThis.document = cockpitDocument(settingControls());
+// The cockpit's state with these values written over it, as a loaded basin or an undone edit gives it to the check.
+const state = (changed = {}, smoke = 'on') => {
+  const result = flameSettingsState();
+  for (const [id, value] of Object.entries(changed)) result.domControls[id] = { value };
+  result.presentationControls = { 'raymarch-smoke-presentation': { value: smoke } };
+  return result;
 };
-Object.assign(controls,Object.fromEntries(ADAPTIVE_MATERIAL_FIELDS.map(f=>[f.id,{tagName:'INPUT',type:f.type}])));
-const state = (dom, smoke = 'on') => ({
-  domControls: Object.fromEntries(Object.entries({...Object.fromEntries(ADAPTIVE_MATERIAL_FIELDS.map(f=>[f.id,f.value])),...dom}).map(([id, value]) => [id, { value }])),
-  rendererControls: {},
-  presentationControls: { 'raymarch-smoke-presentation': { value: smoke } },
-});
-let current = state({ 'volume-reaction-live-view': 'shell', 'volume-emitter-aperture-pattern': 'shape', 'volume-density': 1, 'volume-render-scale': 1 });
-const context = vm.createContext({rayHistorySettings,readWorldCalibrationControls,resolveWorldCalibration,resolveSimulationLevers,GRID_TUNING_FIELDS,readAdaptiveMaterialControls,
-  document: { getElementById: id => controls[id] || null },
-  flameSettingsState: () => current,
-  VOLUME_RETIRED_APERTURE_PATTERNS: ['concentric', 'spiral'],
-  Object, Number, String, Error, structuredClone,
-});
-vm.runInContext(`${problemsSource}\n${clampsSource}\n${clampSource}\n${checkSource}\nthis.problems = flameSettingsStateProblems; this.check = checkFlameSettingsState; this.clamps = flameSettingsStateClamps; this.clamped = clampedFlameSettingsState;`, context);
 
-const good = current;
-assert.deepEqual(JSON.parse(JSON.stringify(context.problems(good))), [], 'a valid state has no problems');
-assert.equal(context.check(good), good, 'the edit check passes a valid state through');
+const good = state();
+assert.deepEqual(flameSettingsStateProblems(good), [], 'a valid state has no problems');
+assert.equal(checkFlameSettingsState(good), good, 'the edit check passes a valid state through');
 
-current = state({ 'volume-reaction-live-view': '', 'volume-emitter-aperture-pattern': 'spiral', 'volume-density': 3, 'volume-render-scale': 1 }, 'maybe');
-assert.deepEqual(JSON.parse(JSON.stringify(context.problems(current))), [
+const current = state({ 'volume-reaction-live-view': '', 'volume-emitter-aperture-pattern': 'spiral', 'volume-density': 3, 'volume-render-scale': 1 }, 'maybe');
+assert.deepEqual(flameSettingsStateProblems(current), [
   { id: 'volume-reaction-live-view', message: 'Unsupported volume-reaction-live-view: ' },
   { id: 'raymarch-smoke-presentation', message: 'Invalid smoke presentation' },
 ], 'every invalid control is listed with the message the edit check gives; a kept retired pattern and Full render scale are valid');
 // Operator, 2026-10-18: an out-of-range value is clamped and warned about, never a refusal.
-assert.deepEqual(JSON.parse(JSON.stringify(context.clamps(current))), [
+assert.deepEqual(flameSettingsStateClamps(current), [
   { id: 'volume-density', message: 'volume-density 3 is outside 0 to 2; clamped to 2' },
 ], 'an out-of-range value is a clamp, not a problem');
 // A basin is clamped before it is written, so the page's readback after the
 // write matches what was applied instead of failing as a substitution.
-const clamped = context.clamped(current);
+const clamped = clampedFlameSettingsState(current);
 assert.equal(Number(clamped.domControls['volume-density'].value), 2);
-assert.equal(String(clamped.domControls['volume-density'].rawValue), '2');
+assert.equal(clamped.domControls['volume-density'].rawValue, '2');
 assert.equal(current.domControls['volume-density'].value, 3, 'the original state is not modified');
-assert.deepEqual(JSON.parse(JSON.stringify(context.clamps(clamped))), [], 'a clamped state has nothing left to clamp');
-assert.throws(() => context.check(current), /^Error: Unsupported volume-reaction-live-view: $/, 'the edit check still refuses with the first problem');
+assert.deepEqual(flameSettingsStateClamps(clamped), [], 'a clamped state has nothing left to clamp');
+assert.throws(() => checkFlameSettingsState(current), /^Error: Unsupported volume-reaction-live-view: $/, 'the edit check still refuses with the first problem');
 
-current = { domControls: { 'volume-density': null }, rendererControls: {}, presentationControls: { 'raymarch-smoke-presentation': null } };
-assert.deepEqual(JSON.parse(JSON.stringify(context.problems(current))).map(p => p.message), ['Invalid flame setting volume-density', 'Invalid flame setting raymarch-smoke-presentation'],
+const malformed = state();
+malformed.domControls['volume-density'] = malformed.presentationControls['raymarch-smoke-presentation'] = null;
+assert.deepEqual(flameSettingsStateProblems(malformed).map(p => p.message), ['Invalid flame setting volume-density', 'Invalid flame setting raymarch-smoke-presentation'],
   'a malformed descriptor is a listed problem, not a crash');
 
-current = { domControls: {}, rendererControls: {}, presentationControls: {} };
-assert.deepEqual(JSON.parse(JSON.stringify(context.problems(state({ 'volume-density': 1 })))).map(p => p.message)[0], 'Incomplete flame domControls',
+const partial = state();
+delete partial.domControls['volume-density'];
+assert.deepEqual(flameSettingsStateProblems(partial).map(p => p.message), ['Incomplete flame domControls'],
   'a state missing controls is reported as incomplete');
 
 // The route lists problems once every control is set, and the status line
 // shows them first, as a warning.
 const routeInit = index.slice(index.indexOf('async function initKaminosVolumeRoute('));
 assert.match(routeInit, /recordVolumeSettingsPresetApplied\(\);\n\s*recordFlameSettingsProblems\(\);/, 'the route records flame problems after the readback');
-const recorder = grab('function recordFlameSettingsProblems(');
-assert.match(recorder, /const state = flameSettingsState\(\);[\s\S]*flameSettingsStateProblems\(state\)[\s\S]*flameSettingsStateClamps\(state\)/, 'the recorder runs the edit check and the clamp list on the loaded state');
-assert.match(recorder, /window\.__kaminosFlameSettingsProblems = /, 'the problems are exposed for witnesses');
-const show = grab('function showVolumeSettingsPresetStatus(');
-assert.match(show, /describeFlameSettingsProblems\(\)/, 'the status line includes the problems');
+{
+  const status = statusLine(), warning = { hidden: true };
+  globalThis.document = cockpitDocument(settingControls({ view: '', density: 3 }), { others: { 'volume-settings-preset-state': status, 'volume-flame-settings-problems': warning } });
+  for (const control of ['volume-reaction-live-view', 'volume-density']) document.getElementById(control).classList = { add() {}, remove() {}, contains: () => false };
+  const problems = [{ id: 'volume-reaction-live-view', message: 'Unsupported volume-reaction-live-view: ' }];
+  const { warn } = console, warned = [];
+  console.warn = (...args) => warned.push(args);
+  try { assert.deepEqual(recordFlameSettingsProblems(), problems, 'the recorder runs the edit check on the loaded state'); } finally { console.warn = warn; }
+  assert.deepEqual(window.__kaminosFlameSettingsProblems, problems, 'the problems are exposed for witnesses');
+  assert.deepEqual(window.__kaminosFlameSettingsClamps, [{ id: 'volume-density', message: 'volume-density 3 is outside 0 to 2; clamped to 2' }], 'and the clamp list');
+  assert.deepEqual(warned.map(([message]) => message), ['Flame settings clamped:', 'Flame settings problems:']);
+  const text = 'FLAME EDITS REFUSED: 1 invalid control (volume-reaction-live-view); Unsupported volume-reaction-live-view:  || Clamped to range: volume-density 3 is outside 0 to 2; clamped to 2';
+  assert.deepEqual(status.shown, [[text, true]], 'the status line includes the problems');
+  assert.deepEqual([warning.hidden, warning.textContent], [false, text], 'the recorder shows the warning');
+}
 // The report reads the page's window and document; each case below sets the ones it needs.
 const noControls = { getElementById: () => null };
 const describeWith = pageWindow => { globalThis.window = pageWindow; globalThis.document = noControls; return describeFlameSettingsProblems(); };
@@ -133,7 +117,6 @@ assert.equal(els['volume-density'].classList.contains('volume-control-invalid'),
 win.__kaminosFlameSettingsProblems = [];
 showWith(win, fakeDoc);
 assert.deepEqual([banner.hidden, els['volume-wind-model'].classList.contains('volume-control-invalid'), els['volume-wind-model'].title], [true, false, 'Wind model'], 'a clean load hides the warning, clears outlines and restores the hover text');
-assert.match(recorder, /showFlameSettingsProblems\(\);/, 'the recorder shows the warning');
 assert.match(index, /\.volume-control-invalid\s*\{[^}]*outline:/, 'invalid controls have a visible outline');
 // The Workbench is hidden in the Authoring workspace, and the info bar paints
 // under the volume canvas, so the warning also shows in the viewport above the

@@ -3,12 +3,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import {readFileSync} from 'node:fs';
-import {DEFAULT_VOLUME_SCENE} from '../src/volume-scene-ontology.mjs';
-import {flamePoseToDomain,immersedControlsForFlamePose,immersedRadiusBounds} from '../src/scene-flame-emitter.mjs';
+import {flameSettingsState,setFlameEmitterPose} from '../src/page/flame.mjs';
 const observed=JSON.parse(readFileSync(new URL('./fixtures/immersed-basin-pose-readback.json',import.meta.url)));
 const html=readFileSync(new URL('../index.html',import.meta.url),'utf8');
-const start=html.indexOf('function flameSettingsState(');
-const code=html.slice(start,html.indexOf('\n}\n',start)+3);
 
 test('basin loading canonicalizes numeric boundary noise even without a warning',async()=>{
  const begin=html.indexOf('async function loadAuthoredFlameBasin(');
@@ -32,9 +29,9 @@ test('basin pose projection uses browser-representable values without changing f
  const before=structuredClone(preset);let clones=0;
  // Replay the observed browser range contract, not a general floating-point
  // tolerance. Native conformance exercises this same projection with real DOM.
- const context=vm.createContext({structuredClone,DEFAULT_VOLUME_SCENE,flameEmitterPose:observed.sourcePose,flameDomainTranslation:[0,0,0],flameDomainScale:1,activeVolumeSettingsPresetReceipt:null,flamePoseToDomain,immersedControlsForFlamePose,immersedRadiusBounds,
-  document:{getElementById:id=>({cloneNode(){clones++;return{step:'any',set value(value){assert.equal(Number(value),observed.expected[id].value);},get value(){return String(observed.observed[id].value);}};}})}});
- vm.runInContext(code,context);const state=context.flameSettingsState(preset,{preset});
+ setFlameEmitterPose(observed.sourcePose);
+ globalThis.document={getElementById:id=>({cloneNode(){clones++;return{step:'any',set value(value){assert.equal(Number(value),observed.expected[id].value);},get value(){return String(observed.observed[id].value);}};}})};
+ const state=flameSettingsState(preset,{preset});
  for(const [id,descriptor] of Object.entries(observed.observed)){
   assert.equal(state.domControls[id].value,descriptor.value,id);
   assert.equal(Number(state.domControls[id].rawValue),descriptor.value,id);

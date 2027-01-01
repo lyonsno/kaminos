@@ -1,6 +1,8 @@
 import { applyVolumeRangeSavedValue, setVolumeControlValue, volumeAperturePatternValue } from '../src/page/volume.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { flameSettingsState, flameSettingsStateProblems } from '../src/page/flame.mjs';
+import { cockpitControl, cockpitDocument } from './fixtures/cockpit-document.mjs';
 import { volumeSettingsPresetAppliedDifferences, volumeSettingsPresetControlValuesEqual } from '../src/volume-settings-preset-contract.mjs';
 
 // A saved basin loads with the values it was saved with, as far as the
@@ -9,7 +11,6 @@ import { volumeSettingsPresetAppliedDifferences, volumeSettingsPresetControlValu
 // an in-range value keeps its saved precision instead of snapping to the step
 // grid; a select takes any option it offers.
 const index = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
-const grab = head => index.match(new RegExp(`${head.replace(/[()]/g, '\\$&')}[^]*?\\n\\}`))?.[0];
 assert.equal(typeof applyVolumeRangeSavedValue, 'function', 'a saved-value range setter exists');
 
 const continuous = [];
@@ -43,8 +44,15 @@ assert.match(fieldLoop.slice(0, 600), /if \(el\?\.type === 'range'\) applyVolume
 // A retired aperture pattern (spiral, concentric) is kept as the basin's
 // request beside the shape fallback. The flame settings check accepts it, and
 // writing it back (undo) restores the request instead of blanking the select.
-const check = grab('function flameSettingsStateProblems('); // the edit check's rules (checkFlameSettingsState throws its first problem)
-assert.match(check, /VOLUME_RETIRED_APERTURE_PATTERNS\.includes\(String\(value\)\)/, 'the flame check accepts a kept retired aperture pattern');
+{
+  globalThis.document = cockpitDocument([cockpitControl('volume-emitter-aperture-pattern', 'shape',
+    { tagName: 'SELECT', type: 'select-one', options: [{ value: 'shape' }, { value: 'jets' }], dataset: { volumeRetiredPatternRequest: 'spiral' } })]);
+  const loaded = flameSettingsState(), kept = loaded.domControls['volume-emitter-aperture-pattern'];
+  assert.equal(kept.value, 'spiral');
+  assert.deepEqual(flameSettingsStateProblems(loaded), [], 'the flame check accepts a kept retired aperture pattern');
+  kept.value = 'never-offered';
+  assert.deepEqual(flameSettingsStateProblems(loaded).map(problem => problem.message), ['Unsupported volume-emitter-aperture-pattern: never-offered']);
+}
 const pattern = { id: 'volume-emitter-aperture-pattern', tagName: 'SELECT', type: 'select-one', value: 'shape', dataset: {} };
 globalThis.document = { getElementById: id => (id === pattern.id ? pattern : null) };
 setVolumeControlValue(pattern.id, 'spiral');
@@ -59,7 +67,8 @@ assert.equal(volumeAperturePatternValue({ value: 'jets', dataset: { volumeRetire
 assert.equal(volumeAperturePatternValue({ value: 'ring', dataset: {} }), 'ring');
 const volumeModule = readFileSync(new URL('../src/page/volume.mjs', import.meta.url), 'utf8');
 assert.ok(volumeModule.includes(String(volumeAperturePatternValue)), 'one reader decides the aperture pattern value');
-assert.doesNotMatch(index + volumeModule.replace(String(volumeAperturePatternValue), ''), /\.dataset\.volumeRetiredPatternRequest(?! =)(?!;)(?! \?)/,
+const flameModule = readFileSync(new URL('../src/page/flame.mjs', import.meta.url), 'utf8');
+assert.doesNotMatch(index + flameModule + volumeModule.replace(String(volumeAperturePatternValue), ''), /\.dataset\.volumeRetiredPatternRequest(?! =)(?!;)(?! \?)/,
   'no reader outside volumeAperturePatternValue consults the request directly');
 // Observed Chrome for Testing 154 range readback (native004): the accepted
 // temperature reference is serialized to 15 significant digits by the DOM.

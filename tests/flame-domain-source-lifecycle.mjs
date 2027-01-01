@@ -9,6 +9,8 @@ import * as THREE from '../lib/three.core.js';
 import {flameDomainTopY,checkedFlameDomainPose,domainTransformForPose,primaryAuthoredFlameSource,projectAuthoredFlameSourceControls} from '../src/page/flame.mjs';
 import {publishStage} from '../src/workbench-state/stage.mjs';
 import {normalizeFlameEmitterPose,normalizeFlameDomainTranslation,normalizeFlameDomainScale,effectiveFlameDomainControls} from '../src/scene-flame-emitter.mjs';
+// The page writes this state through the flame module's setters; in this context they write the context's own.
+const flameSetters='function assignFlameDomainTranslation(value){flameDomainTranslation=value;}function setFlameDomainScale(value){flameDomainScale=value;}function setFlameDomainFollowSource(value){flameDomainFollowSource=value;}';
 const html=fs.readFileSync(new URL('../index.html',import.meta.url),'utf8');
 const grab=name=>{const start=html.indexOf(`function ${name}(`);assert.ok(start>=0,name);const line=html.slice(start).split('\n')[0];return (html.slice(start-6,start)==='async '?'async ':'')+(line.endsWith('}')?line:html.slice(start,html.indexOf('\n}',start)+2));};
 // The flame module reads the scene from the stage; it follows whichever fixture is running.
@@ -21,7 +23,7 @@ function fixture(family='ring'){
  transformControls:null,document:{getElementById:()=>null},window:{__kaminosVolumeEmitterReceipt:{effective:{family}}},setInfo(){},volumePrimitivesInFlameDomain:()=>[],applyFlameEmitterPose(){throw Error('analytic source must not be invoked');},
  authoredFlamePresent:true,flameEmitterPose:{position:[0,-.76,0],rotation:[0,0,0],scale:[1,1,1]},flameEmitterInjectionSuspended:false,
  volumePrototype:{relocateOrdinaryDomain(){}},isFireLightFieldRoute:()=>true,disposeObjectTree(){},sceneSelectionMembers:()=>[],syncAuthoredFlameSources(){},pruneSceneGroups(){},pruneSceneSelection(){},renderSceneObjectList(){},updateTransformInspector(){},setSceneSelection(){},ensureGroupTarget(){},applySceneObjectTransformState(o,p){o.position.fromArray(p.position);o.scale.fromArray(p.scale);}};
- c.resolveSceneMembershipTopology=resolveSceneMembershipTopology;c.readSelectionMembership=()=>({objects:[],liveIds:[],groups:[]});page=sceneContext(c);globalThis.window=c.window;globalThis.document=c.document;vm.runInContext(['acceptedFlameDomainPose','refreshFlameDomainPreview','writeFlameDomainPreview','setFlameDomainTranslation','settleAuthoredFlameDomain','writeAuthoredFlameEmitterPose','ensureAuthoredFlameEmitter','writeSelectionMembership'].map(grab).join('\n'),c);return c;
+ c.resolveSceneMembershipTopology=resolveSceneMembershipTopology;c.readSelectionMembership=()=>({objects:[],liveIds:[],groups:[]});page=sceneContext(c);globalThis.window=c.window;globalThis.document=c.document;vm.runInContext(flameSetters+['acceptedFlameDomainPose','refreshFlameDomainPreview','writeFlameDomainPreview','setFlameDomainTranslation','settleAuthoredFlameDomain','writeAuthoredFlameEmitterPose','ensureAuthoredFlameEmitter','writeSelectionMembership'].map(grab).join('\n'),c);return c;
 }
 test('cluster membership replay and domain resize never invoke analytic placement',async()=>{
  const c=fixture('cluster');c.detachSelectionMember=()=>{};await composePageMembershipBatch(c,html);await c.writeSelectionMembership({objects:[],groups:[],selection:{ids:[],activeId:null},domain:[0,0,0]});
@@ -43,7 +45,7 @@ test('following a domain the runtime has moved does not ask it to move again',()
  const log=[],c={flameDomainTranslation:[0,0,0],flameDomainFollowSource:true,flameDomainDraft:{},flameEmitterPose:{scale:[1,1,1]},
   writeAuthoredFlameEmitterPose:pose=>log.push(['pose',pose,[...c.flameDomainTranslation]]),refreshFlameDomainPreview:()=>log.push(['preview']),
   volumePrimitivesInFlameDomain:()=>['primitive',...c.flameDomainTranslation],volumePrototype:{relocateOrdinaryDomain:()=>log.push(['relocate'])}};
- vm.createContext(c);vm.runInContext(grab('followFlameDomain'),c);
+ vm.createContext(c);vm.runInContext(flameSetters+grab('followFlameDomain'),c);
  const translation=[1,2,3],answer=c.followFlameDomain(translation);assert.deepEqual([...answer],['primitive',1,2,3],'the primitives are read after the move');
  translation[0]=9;assert.deepEqual([...c.flameDomainTranslation],[1,2,3],'the page keeps its own copy');
  assert.equal(c.flameDomainFollowSource,false);assert.equal(c.flameDomainDraft,null);
@@ -55,7 +57,7 @@ for(const [name,failing] of [['placing the source',{pose:1}],['redrawing the box
  const c={flameDomainTranslation:[4,5,6],flameDomainFollowSource:true,flameDomainDraft:draft,flameEmitterPose:{scale:[1,1,1]},
   writeAuthoredFlameEmitterPose(){fail('pose');placed.push([...c.flameDomainTranslation]);},refreshFlameDomainPreview(){fail('preview');},
   volumePrimitivesInFlameDomain(){fail('primitives');return [];}};
- vm.createContext(c);vm.runInContext(grab('followFlameDomain'),c);
+ vm.createContext(c);vm.runInContext(flameSetters+grab('followFlameDomain'),c);
  const [step,times]=Object.entries(failing)[0];
  assert.throws(()=>c.followFlameDomain([1,2,3]),{message:`${step} failed, ${times-1} left`});
  assert.deepEqual([...c.flameDomainTranslation],[4,5,6]);assert.equal(c.flameDomainFollowSource,true);assert.equal(c.flameDomainDraft,draft);

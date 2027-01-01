@@ -11,6 +11,8 @@ import vm from 'node:vm';
 // The flame module reads the scene from the stage; it follows whichever fixture is running.
 let page;publishStage({workingScene:{get objects(){return page.workingScene.objects;}}});
 
+// The page writes this state through the flame module's setters; in this context they write the context's own.
+const flameSetters='function setFlameEmitterPose(value){flameEmitterPose=value;}';
 test('a placed flame source is an authored, reloadable scene object', () => {
   const source = { id: 'flame-emitter', type: 'flame-emitter', source: 'kaminos:analytic-flame',
     label: 'Flame source', transform: {position:[.3,-.45,.1],rotation:[0,0,.2],scale:[1,1,1]} };
@@ -60,7 +62,7 @@ test('moving flame beyond analytic support keeps the authored pose and suspends 
     primaryAuthoredFlameSource:()=>null,projectAuthoredFlameSourceControls:()=>{},syncAuthoredFlameSources:()=>{},sceneObjects:[],ensureAuthoredFlameEmitter:()=>{},setInfo:()=>{},renderSceneObjectList:()=>{},
     get flameEmitterPose(){return pose;},set flameEmitterPose(next){pose=next;},
     get flameEmitterInjectionSuspended(){return suspended;},set flameEmitterInjectionSuspended(next){suspended=next;}};
-  runInSceneContext(html.slice(start,end)+'\nthis.writeFlame=writeAuthoredFlameEmitterPose;',context);
+  runInSceneContext(flameSetters+html.slice(start,end)+'\nthis.writeFlame=writeAuthoredFlameEmitterPose;',context);
   const far={...pose,position:[2,-.76,0]};
   assert.doesNotThrow(()=>context.writeFlame(far));
   assert.equal(pose.position[0],2);
@@ -88,7 +90,7 @@ test('a legacy cluster composition reopens without placing an analytic source', 
     defaultFlameEmitterPose:()=>({position:[0,0,0]}),
     writeAuthoredFlameEmitterPose:()=>{sourceWrites++;throw Error('analytic source not mounted');},
     setActiveSceneComposition:value=>{context.activeSceneComposition=value;},setAnnularBurner:()=>{}};
-  assert.doesNotThrow(()=>runInSceneContext(html.slice(start,end),context));
+  assert.doesNotThrow(()=>runInSceneContext(flameSetters+html.slice(start,end),context));
   assert.equal(sourceWrites,0);
 });
 

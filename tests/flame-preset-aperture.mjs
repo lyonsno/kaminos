@@ -3,20 +3,19 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
-import {DEFAULT_VOLUME_SCENE} from '../src/volume-scene-ontology.mjs';
+import {flameSettingsState,setFlameEmitterPose} from '../src/page/flame.mjs';
+import {cockpitControl,cockpitDocument} from './fixtures/cockpit-document.mjs';
 import * as aperture from '../src/flame-authoring.mjs';
 import {volumeSettingsPresetControlValuesEqual,volumeSettingsPresetAppliedDifferences} from '../src/volume-settings-preset-contract.mjs';
-import {flamePoseToDomain,immersedControlsForFlamePose,immersedRadiusBounds} from '../src/scene-flame-emitter.mjs';
 const html=readFileSync(new URL('../index.html',import.meta.url),'utf8');
 // Exercise the actual authored consumer, with only DOM representation mocked.
-const source=html.slice(html.indexOf('function flameSettingsState('),html.indexOf('// Every reason the flame settings'));
 function load(radius,options={},space,scale=1){
  const preset={domControls:{'volume-emitter-source-law':{value:'immersed-source'},'volume-immersed-radius':{value:radius,rawValue:String(radius)},...Object.fromEntries(['centre-x','centre-y','centre-z','yaw','pitch'].map(x=>['volume-immersed-'+x,{value:0}]))},rendererControls:{},presentationControls:{}};
  if(space)preset.sourceRadiusSpace=space;
- const current=structuredClone(preset);current.domControls['volume-immersed-radius']={value:.2/scale,rawValue:String(.2/scale)};
- const context={structuredClone,DEFAULT_VOLUME_SCENE,readVolumeSettingsValues:()=>current,activeVolumeSettingsPresetReceipt:null,flameEmitterPose:{position:[0,0,0],rotation:[0,0,0],scale:[scale,scale,scale]},flameDomainTranslation:[0,0,0],flameDomainScale:1,
- flamePoseToDomain,immersedControlsForFlamePose,immersedRadiusBounds,flamePresetRadius:aperture.flamePresetRadius,document:{getElementById:()=>({cloneNode:()=>({value:0})})}};
- vm.createContext(context);vm.runInContext(source+';this.run=flameSettingsState',context);return context.run(preset,{presetId:'legacy-test',label:'Original',preset},options);
+ globalThis.window={};
+ globalThis.document=cockpitDocument(Object.entries(preset.domControls).map(([id,{value}])=>cockpitControl(id,id==='volume-immersed-radius'?.2/scale:value,id==='volume-emitter-source-law'?{tagName:'SELECT',type:'select-one'}:{})));
+ setFlameEmitterPose({position:[0,0,0],rotation:[0,0,0],scale:[scale,scale,scale]});
+ return flameSettingsState(preset,{presetId:'legacy-test',label:'Original',preset},options);
 }
 test('explicit legacy recovery retains current aperture rather than clamping saved radius',()=>{
  const state=load(135.764753512356,{sourceSize:'current'});
