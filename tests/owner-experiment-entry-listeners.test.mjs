@@ -45,9 +45,12 @@ test('a beforeClose that throws refuses the close: the experiment stays open and
    await entry.open('good');events.length=0;
    select.value='';await assert.rejects(entry.close(),/Finish the stroke first/);
    assert.equal(entry.state().id,'good');assert.equal(select.value,'good','the chooser goes back to the experiment that is still open');
-   assert.match(status.textContent,/Finish the stroke first/);assert.deepEqual(events,[],'nothing was disposed and no change was announced');
+   assert.equal(status.textContent,'good','whoever asked for the close is told by the rejection; the status line is the chooser’s to write');assert.deepEqual(events,[],'nothing was disposed and no change was announced');
    select.value='other';await assert.rejects(entry.open('other'),/Finish the stroke first/);
    assert.equal(entry.state().id,'good');assert.equal(select.value,'good');assert.deepEqual(events,[]);
+   assert.match(status.textContent,/Finish the stroke first/,'an open that could not close what was open says why, as every failed open does');
+   select.value='';select.listeners.change();await new Promise(resolve=>setImmediate(resolve));
+   assert.match(status.textContent,/Finish the stroke first/,'a close refused from the chooser is shown beside it');assert.equal(select.value,'good');
    assert.deepEqual(await entry.read(),{id:'good'});
    refuse=false;await entry.open('other');assert.deepEqual(events,['dispose good','mount other',['change','other']]);
   });
