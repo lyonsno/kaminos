@@ -87,7 +87,9 @@ const kinds = (report, kind) => report.findings.filter(finding => finding.kind =
 
 const pages = path.join(scratch, 'pages');
 write(pages, { [STAGE]: stage(['camera', 'scene', 'overlay']) });
-const found = async body => (await check({ repoRoot: pages, page: page(body) })).findings.map(({ kind, name, lines }) => ({ kind, name, lines }));
+// What a page hands over is a test of its own; the other pages hand over every name, after their own lines.
+const HANDS_OVER = `import {publishStage as handOver} from './${STAGE}';\nhandOver({burning, camera, scene, overlay});`;
+const found = async (body, after = HANDS_OVER) => (await check({ repoRoot: pages, page: page(`${body}\n${after}`) })).findings.map(({ kind, name, lines }) => ({ kind, name, lines }));
 // Asked of the command, not the worker: awaiting here would let node:test run the hooks above before the tests below.
 const available = !command({ repoRoot: pages, page: '' }).unavailable;
 const needsParser = { skip: !available };
@@ -160,6 +162,23 @@ test('a name that starts at one value in the page and another in the stage is re
   assert.deepEqual(await found('let burning;\nlet camera = null;'), [{ kind: 'start-differs', name: 'burning', lines: [3] }, { kind: 'start-differs', name: 'camera', lines: [4] }]);
 });
 
+test('a created-once name that the page declares and does not hand over is reported, at its declaration', needsParser, async () => {
+  const names = 'let burning = null, camera;\nconst scene = make();\n', missing = (name, line) => ({ kind: 'not-handed-over', name, lines: [line] });
+  const from = `import {publishStage} from './${STAGE}';\n`;
+  assert.deepEqual(await found(names, `${from}publishStage({burning});\nif (typeof publishStage === 'function') publishStage({camera, scene});`), []);
+  assert.deepEqual(await found(names, `${from}publishStage({burning, scene: scene});`), [missing('camera', 3)]);
+  assert.deepEqual(await found(names, `${from}publishStage({burning});\n// publishStage({camera});\nconst text = 'publishStage({scene})', f = publishStage => publishStage({scene});`), [missing('camera', 3), missing('scene', 4)]);
+  for (const other of ['function publishStage() {}', `import {publishStage} from './vendor/${STAGE}';`]) {
+    assert.deepEqual(await found(names, `${other}\npublishStage({burning, camera, scene});`), [missing('burning', 3), missing('camera', 3), missing('scene', 4)], other);
+  }
+  const { findings: [{ message }] } = await check({ repoRoot: pages, page: page(`${names}${from}publishStage({burning, scene});`) });
+  assert.equal(message.includes('publishStage({camera})'), true, message);
+});
+
+test('a hand-over whose names are not written out is not guessed at', needsParser, async () => {
+  for (const given of ['state', '{...state}', '{[key]: value}']) assert.deepEqual(await found('let camera;', `import {publishStage} from './${STAGE}';\npublishStage(${given});`), [], given);
+});
+
 test('a page that does not parse is reported as a finding', needsParser, async () => {
   assert.deepEqual((await found('let = ;')).map(finding => finding.kind), ['parse-error']);
 });
@@ -202,6 +221,38 @@ test('in a page beside index.html, only script blocks that hold code are read', 
     'demos/classic.html': `<!doctype html>\n${block('type="importmap"', data)}${block('', `import('../${STAGE}').then(use);`)}`,
   }) });
   assert.deepEqual(report.findings.map(({ kind, file, lines }) => ({ kind, file, lines })), [{ kind: 'outside-import', file: 'demos/classic.html', lines: [3] }]);
+});
+
+// Who imports a page module.
+
+test('a file outside the page and the three folders that imports a page module is reported, however it is written', needsParser, async () => {
+  const report = await check({ repoRoot: checkout({
+    'src/page/splat.mjs': 'export const crop = 1;\n',
+    'experiments/plain.mjs': "\nimport {f} from '../src/page/shared.mjs';\nimport '../src/page/splat.mjs';\nuse(f);\n",
+    'experiments/from-the-root.js': "import {f} from '/src/page/shared.mjs?v=1';\nuse(f);\n",
+    'src/passes-it-on.mjs': "export * from './page/shared.mjs';\nexport const again = () => import('./page/shared.mjs');\n",
+    'src/workbench-state/other.mjs': "export const load = () => import('../page/shared.mjs');\n",
+    'demos/other.html': "<!doctype html>\n<script type=\"module\">\nimport {f} from '../src/page/shared.mjs';\nuse(f);\n</script>\n",
+  }) });
+  assert.deepEqual(report.findings.map(({ kind, file, lines, imports }) => `${kind} ${file}:${lines} ${imports}`).sort(), ['demos/other.html:3', 'experiments/from-the-root.js:1', 'experiments/plain.mjs:2', 'src/passes-it-on.mjs:1,2', 'src/workbench-state/other.mjs:1']
+    .map(at => `outside-import ${at} src/page/shared.mjs`).concat('outside-import experiments/plain.mjs:3 src/page/splat.mjs').sort());
+  for (const { message, imports } of report.findings) assert.equal(message.includes(imports), true, message);
+});
+
+test('the page, the three folders, a test, a mention and another folder called page may have a page module\'s path', needsParser, async () => {
+  const use = from => `import {f} from '${from}';\nuse(f);\n`;
+  const report = await check({ repoRoot: checkout({
+    'index.html': page(`${IMPORT}\nimport {f} from './src/page/shared.mjs';`),
+    'src/page/family.mjs': use('./shared.mjs'),
+    'src/workbench-host/flame.host.mjs': use('../page/shared.mjs'),
+    'src/workbench-wiring/flame.wiring.mjs': use('../page/shared.mjs'),
+    'tests/family.mjs': use('../src/page/shared.mjs'),
+    'src/beside.test.mjs': use('./page/shared.mjs'),
+    'experiments/mentions.mjs': "// import {f} from '../src/page/shared.mjs';\nexport const text = \"import('../src/page/shared.mjs')\";\n",
+    'experiments/book/reader.mjs': use('./page/shared.mjs'),
+    'experiments/book/page/shared.mjs': 'export const f = 1;\n',
+  }) });
+  assert.deepEqual(report.findings, []);
 });
 
 // Who reads each name.

@@ -14,7 +14,7 @@ import { createRequire, registerHooks } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
-const COPIED = ['src/page/', 'src/workbench-state/', 'src/workbench-host/'];
+const COPIED = ['src/page/', 'src/workbench-state/', 'src/workbench-host/', 'src/workbench-wiring/'];
 const STAGE = 'src/workbench-state/stage.mjs';
 const roots = [];   // for each copy, the URL of the checkout it comes from, at its real path, as Node resolves imports
 // A copy needs a file name of its own: Node drops a query when it loads a module synchronously.

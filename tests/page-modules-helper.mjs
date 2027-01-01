@@ -27,6 +27,7 @@ export const makeThing = () => new Thing();
 import { calls, readScene } from './shared.mjs';
 export const readAll = () => ({ scene: readScene(), volume, calls });
 `,
+  'src/workbench-wiring/flame.wiring.mjs': "export { readScene } from '../page/shared.mjs';\n",
   'src/workbench-host/flame.host.mjs': "import { scene } from '../workbench-state/stage.mjs';\nexport const readScene = () => scene;\n",
   'src/page/second-instance.mjs': "import { scene } from '../workbench-state/stage.mjs?v=1';\nexport const readScene = () => scene;\n",
   'src/thing.mjs': 'export class Thing {}\n',
@@ -61,6 +62,7 @@ test('the modules of one copy share its stage and each other', () => {
 test('a capability file, which may import the stage too, reads the copy\'s', () => {
   const scene = {};
   assert.equal(copy({ scene }).load('src/workbench-host/flame.host.mjs').readScene(), scene);
+  assert.equal(copy({ scene }).load('src/workbench-wiring/flame.wiring.mjs').readScene(), scene);
 });
 
 test('state the page replaces can be given at the start and changed later', () => {

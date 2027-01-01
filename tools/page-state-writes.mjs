@@ -5,11 +5,12 @@
 // - created once: the page declares and assigns it, and hands it over with publishStage. A second assignment in the
 //   page leaves every module that imported the name with the first object.
 // - replaced: the page imports it and writes it through its setter. Assigning an import throws.
-// It also compares what a created-once name starts at in the page with what it starts at in the stage.
+// It also compares what a created-once name starts at in the page with what it starts at in the stage, and reports one
+// that the page declares and never hands over: every module that imports it reads the starting value for good.
 //
 // Around the page it reports two more things:
-// - a file that imports the stage and is not index.html, in src/page/, in src/workbench-host/ or in
-//   src/workbench-wiring/ (or a test);
+// - a file that imports the stage or a module in src/page/ and is not index.html, in src/page/, in
+//   src/workbench-host/ or in src/workbench-wiring/ (or a test);
 // - names in the stage that no module outside the page reads, when this branch adds them or takes their last reader
 //   away. What main already had without a reader is a note.
 // It notes each name that one family's module alone reads, and each module that takes the stage as a whole object, so
@@ -38,9 +39,12 @@ export const STAGE = 'src/workbench-state/stage.mjs';
 const PAGE = 'index.html';
 // Code that several families share, and so no family's own module.
 const SHARED = 'src/page/shared.mjs';
-// The folders whose files may import the stage: the page's modules, and the files the page's Workbench is composed from.
-// Those ask the page by name only for what it declares itself; tools/workbench-host-check.mjs sends them here for the rest.
-const PLACES = ['src/page/', 'src/workbench-host/', 'src/workbench-wiring/'];
+const PAGE_MODULES = 'src/page/';
+// What a file's text must hold for it to import the stage, or a page module from outside src/page/.
+const MENTIONS = ['stage.mjs', PAGE_MODULES, './page/'];
+// The folders whose files may import both: the page's modules, and the files the page's Workbench is composed from. Those
+// ask the page by name only for what it declares itself, and tools/workbench-host-check.mjs sends them here for the rest.
+const PLACES = [PAGE_MODULES, 'src/workbench-host/', 'src/workbench-wiring/'];
 const mayImport = file => file === PAGE || file === STAGE || PLACES.some(place => file.startsWith(place));
 const isTest = file => /(^|\/)tests\//.test(file) || /\.test\.\w+$/.test(file);
 
@@ -79,6 +83,22 @@ function usesOfModuleNames(program) {
   return { writes, reads };
 }
 
+// The names a program gives to the stage's publishStage, or null when a call does not write them out.
+function handedOver(program, reads) {
+  const names = new Set(), calls = new Set();
+  for (const statement of program.body) {
+    if (statement.type !== 'ImportDeclaration' || importedPath(PAGE, statement.source) !== STAGE) continue;
+    for (const { imported, local } of statement.specifiers) if (imported?.name === 'publishStage') for (const at of reads.get(local.name) ?? []) calls.add(at);
+  }
+  for (const node of nodes(program)) {
+    if (node.type !== 'CallExpression' || node.callee.type !== 'Identifier' || !calls.has(node.callee.start)) continue;
+    const given = node.arguments[0];
+    if (given?.type !== 'ObjectExpression' || given.properties.some(property => property.type !== 'Property' || property.computed)) return null;
+    for (const { key } of given.properties) names.add(key.name ?? key.value);
+  }
+  return names;
+}
+
 /** Every finding in the module scripts of `html`, in the order of their first line, and how many of the stage's names
  * the scripts declare or import: a name the page no longer has is not checked here. */
 export function findStateWrites(html, { createdOnce, replaced }, { acorn = loadAcorn(), file = PAGE } = {}) {
@@ -89,7 +109,7 @@ export function findStateWrites(html, { createdOnce, replaced }, { acorn = loadA
     let program;
     try { program = acorn.parse(html.slice(script.start, script.end), { ecmaVersion: 'latest', sourceType: 'module' }); }
     catch (error) { add('parse-error', null, [line(error.pos ?? 0)], at => `the module at ${at} does not parse, so it was not checked: ${error.message}; fix the script`); continue; }
-    const { writes } = usesOfModuleNames(program);
+    const { writes, reads } = usesOfModuleNames(program), declaredHere = new Map();
 
     for (const statement of program.body) {
       if (statement.type === 'ImportDeclaration' && importedPath(PAGE, statement.source) === STAGE) {
@@ -105,7 +125,7 @@ export function findStateWrites(html, { createdOnce, replaced }, { acorn = loadA
       for (const { id, init } of statement.declarations) {
         if (id.type !== 'Identifier' || !createdOnce.has(id.name)) continue;
         const name = id.name, at = writes.get(name) ?? [];
-        declared.add(name);
+        declared.add(name); declaredHere.set(name, id.start);
         const empty = !init || (init.type === 'Identifier' && init.name === 'undefined');
         const plain = statement.kind === 'let' && (empty || init.type === 'Literal');   // started empty, assigned later
         const assigned = plain ? at : [id.start, ...at];
@@ -115,6 +135,9 @@ export function findStateWrites(html, { createdOnce, replaced }, { acorn = loadA
         if (!Object.is(starts, createdOnce.get(name))) add('start-differs', name, [line(id.start)], where => `${name} starts at ${show(starts)} at ${where} and at ${show(createdOnce.get(name))} in ${STAGE}; start it at the same value there`);
       }
     }
+    const handed = handedOver(program, reads);
+    if (handed) for (const [name, start] of declaredHere) if (!handed.has(name)) add('not-handed-over', name, [line(start)], where => `${where} declares ${name}, which ${STAGE} holds as created once, and the page never hands it over, so `
+      + `code that imported it always reads ${show(createdOnce.get(name))}; call publishStage({${name}}) after the line that creates it`);
   }
   return { findings: findings.sort((a, b) => a.lines[0] - b.lines[0]), declared: declared.size, imported: imported.size };
 }
@@ -133,13 +156,13 @@ function* nodes(node) {
 }
 
 /** How one file uses the stage: the lines that import it, the names it reads from it, and whether it takes the stage as
- * a whole object, so that the names are not known. */
+ * a whole object, so that the names are not known. Also the page modules it imports: path -> lines. */
 export function stageUse(file, text, { acorn = loadAcorn() } = {}) {
-  const lines = [], reads = new Set(); let whole = false;
+  const lines = [], reads = new Set(), pageModules = new Map(); let whole = false;
   const scripts = file.endsWith('.html') ? scanHtml(text).scripts.filter(({ kind }) => kind === 'module' || kind === 'classic') : [{ start: 0, end: text.length }];
   for (const { start, end } of scripts) {
     const source = text.slice(start, end);
-    if (!source.includes('stage.mjs')) continue;
+    if (!MENTIONS.some(text => source.includes(text))) continue;
     let program;
     try { program = acorn.parse(source, { ecmaVersion: 'latest', sourceType: 'module' }); }
     catch (error) {
@@ -148,8 +171,11 @@ export function stageUse(file, text, { acorn = loadAcorn() } = {}) {
     }
     let used;
     for (const node of nodes(program)) {
-      if (!/^(Import(Declaration|Expression)|Export(Named|All)Declaration)$/.test(node.type) || importedPath(file, node.source) !== STAGE) continue;
-      lines.push(lineAt(text, start + node.start));
+      if (!/^(Import(Declaration|Expression)|Export(Named|All)Declaration)$/.test(node.type)) continue;
+      const imports = importedPath(file, node.source), line = lineAt(text, start + node.start);
+      if (imports?.startsWith(PAGE_MODULES)) pageModules.set(imports, [...pageModules.get(imports) ?? [], line]);
+      if (imports !== STAGE) continue;
+      lines.push(line);
       if (node.type === 'ImportExpression' || node.type === 'ExportAllDeclaration') whole = true;
       else if (node.type === 'ExportNamedDeclaration') for (const { local } of node.specifiers) reads.add(local.name ?? local.value);
       else for (const specifier of node.specifiers) {
@@ -158,7 +184,7 @@ export function stageUse(file, text, { acorn = loadAcorn() } = {}) {
       }
     }
   }
-  return { file, lines, reads, whole };
+  return { file, lines, reads, whole, pageModules };
 }
 
 function git(root, args) {
@@ -167,17 +193,17 @@ function git(root, args) {
   return { status: run.status, stdout: run.stdout ?? '', why: run.error?.message ?? (run.stderr.trim().split('\n')[0] || `git ${args[0]} exited ${run.status}`) };
 }
 
-// Every file but the page, the stage and the tests that mentions the stage's file name: in the working tree, committed
-// or not, or in one commit. `unchecked` are those that do not parse.
+// Every file but the page, the stage and the tests that imports the stage: in the working tree, committed or not, or in
+// one commit. In the working tree, those that import a page module too. `unchecked` are those that do not parse.
 function stageUsers(root, commit, acorn) {
-  const found = git(root, ['grep', '-l', '-z', '-F', ...(commit ? [] : ['--untracked']), 'stage.mjs', ...(commit ? [commit] : []), '--', '*.mjs', '*.js', '*.cjs', '*.html']);
+  const found = git(root, ['grep', '-l', '-z', '-F', ...(commit ? [] : ['--untracked']), ...(commit ? MENTIONS.slice(0, 1) : MENTIONS).flatMap(text => ['-e', text]), ...(commit ? [commit] : []), '--', '*.mjs', '*.js', '*.cjs', '*.html']);
   if (found.status !== 0 && found.status !== 1) throw Error(found.why);
   const users = [], unchecked = [];
   for (const entry of found.stdout.split('\0').filter(Boolean)) {
     const file = commit ? entry.slice(commit.length + 1) : entry;
     if (file === PAGE || file === STAGE || isTest(file)) continue;
     const text = commit ? git(root, ['show', `${commit}:${file}`]).stdout : fs.readFileSync(path.join(root, file), 'utf8');
-    try { const use = stageUse(file, text, { acorn }); if (use.lines.length) users.push(use); }
+    try { const use = stageUse(file, text, { acorn }); if (use.lines.length || use.pageModules.size) users.push(use); }
     catch (error) { unchecked.push({ file, line: error.line, why: error.message }); }
   }
   return { users, unchecked };
@@ -204,11 +230,13 @@ export async function findStageUse(root, stage, { acorn = loadAcorn() } = {}) {
   const findings = [], notes = [], names = namesOf(stage);
   let users, unchecked;
   try { ({ users, unchecked } = stageUsers(root, null, acorn)); }
-  catch (error) { return { findings: [{ kind: 'not-checked', message: `the files that import ${STAGE} were not checked: ${error.message}; run this in a Git checkout` }], notes, read: null }; }
-  for (const { file, line, why } of unchecked) findings.push({ kind: 'parse-error', file, lines: [line], message: `${file}:${line} does not parse, so what it does with ${STAGE} was not checked: ${why}; fix the file` });
-  for (const { file, lines } of users.filter(user => !mayImport(user.file))) {
-    findings.push({ kind: 'outside-import', file, lines, message: `${lines.map(line => `${file}:${line}`).join(' and ')} imports ${STAGE}, which only ${[PAGE, ...PLACES.slice(0, -1)].join(', ')} and ${PLACES.at(-1)} may; `
-      + 'in an experiment, reach the scene through host; in any other module, take what it needs as an argument' });
+  catch (error) { return { findings: [{ kind: 'not-checked', message: `the files that import ${STAGE} or a page module were not checked: ${error.message}; run this in a Git checkout` }], notes, read: null }; }
+  for (const { file, line, why } of unchecked) findings.push({ kind: 'parse-error', file, lines: [line], message: `${file}:${line} does not parse, so what it imports from ${STAGE} or ${PAGE_MODULES} was not checked: ${why}; fix the file` });
+  for (const { file, lines, pageModules } of users.filter(user => !mayImport(user.file))) {
+    for (const [imports, at] of [...(lines.length ? [[STAGE, lines]] : []), ...pageModules]) {
+      findings.push({ kind: 'outside-import', file, lines: at, imports, message: `${at.map(line => `${file}:${line}`).join(' and ')} imports ${imports}, which only ${[PAGE, ...PLACES.slice(0, -1)].join(', ')} and ${PLACES.at(-1)} may; `
+        + 'in an experiment, reach the scene through host; in any other module, take what it needs as an argument' });
+    }
   }
   const readers = allowed(users), unread = withoutReader(names, readers);
   if (unread.length) {

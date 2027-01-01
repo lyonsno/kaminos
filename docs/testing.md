@@ -68,7 +68,8 @@ Three warnings are measured from the checkout itself, in every run that includes
 - a name handed to the stage as created once that the page assigns a second time, which leaves every module that imported it with the first object;
 - a direct assignment to a name the page imports from the stage, which throws when the line runs and has to be a call to the name's setter;
 - a created-once name that starts at one value in the page and another in the stage;
-- a file that imports the stage and is not `index.html`, in `src/page/`, in `src/workbench-host/` or in `src/workbench-wiring/` (tests may);
+- a created-once name that the page declares and never hands over with `publishStage`, for example after a merge dropped that line: every module that imports it reads the starting value for good;
+- a file that imports the stage or a module in `src/page/` and is not `index.html`, in `src/page/`, in `src/workbench-host/` or in `src/workbench-wiring/` (tests may);
 - names in the stage that no module outside the page reads, in one line, when the branch adds them or removes their last reader. A file that may not import the stage does not count as a reader.
 
 The page loads and passes the unresolved-names check with any of these. The test's log also has notes, which are no warnings: names main already had without a reader, names that one family's module alone reads, and a module that takes the stage as a whole object, which hides what it reads. `node tools/page-state-writes.mjs --repo-root .` prints the same. The check reads source text, so it does not see an assignment made from another file through an accessor, or an import whose path is computed.
