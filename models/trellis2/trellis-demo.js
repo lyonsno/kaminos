@@ -3,8 +3,10 @@ import {createTrellisHostedCheckpoints,TRELLIS_HOSTED_WEIGHTS} from './hosted-ch
 import {createTrellisViewer} from './trellis-viewer.js';
 
 const $=id=>document.getElementById(id),asset=name=>new URL(`./assets/${name}`,import.meta.url).href;
-const EXAMPLE={glb:asset('diving-helmet.glb'),caption:'Made with this page from the sample picture. Yours appears here.'};
+const EXAMPLE={glb:'https://huggingface.co/BasinShapers/trellis2-webgpu/resolve/ec90d6ee8e93fd7073242dd86d64550bb37c429d/examples/diving-helmet.glb',caption:'Made with this page from the sample picture. Yours appears here.'};
 const SAMPLES=[['diving-helmet.jpg','diving helmet'],['teapot.jpg','teapot']];
+// The largest single buffer seen in a 512 run was 553 MB.
+const LARGEST_BUFFER=600e6;
 const gigabytes=n=>(n/1e9).toFixed(n>=1e10?1:2)+' GB';
 const clock=ms=>{const s=Math.round(ms/1000);return s<60?`${s}s`:`${Math.floor(s/60)}m ${String(s%60).padStart(2,'0')}s`;};
 const STAGES=[['Read the image',/^(image-preparation|checkpoint-loading|load-dinov3|dinov3)/],
@@ -34,7 +36,7 @@ async function describeWeights(){
   $('weights').textContent=state.complete?'The model is stored in this browser.'
     // Chrome reports at most 10 GiB free however much there is, so only a smaller number means anything.
     :free!==null&&free<Math.min(missing,10*2**30)?`The first run downloads ${gigabytes(missing)}. This browser only offers ${gigabytes(Math.max(0,free))} of storage, so it will download again each time.`
-    :`The first run downloads ${gigabytes(missing)}${state.cachedBytes?` more`:''}. It is kept in this browser, so later runs start at once.`;
+    :`The first run downloads ${gigabytes(missing)}${state.cachedBytes?` more`:''}. It is kept in this browser, so later runs start at once. Generating peaks at about 19 GB of memory.`;
 }
 
 function show(glb,name,caption){
@@ -141,6 +143,7 @@ async function start(){
   restore().then(async had=>{if(had||running)return;const r=await fetch(EXAMPLE.glb);if(r.ok&&!running&&!saved)await show(await r.arrayBuffer(),null,EXAMPLE.caption);}).catch(()=>{});
   // Say so before an 11 GB download, not after it.
   if(!adapter.features.has('shader-f16')){$('go').textContent='This GPU is not supported';fail('TRELLIS.2 needs 16-bit shader support (shader-f16), which this GPU or browser does not offer.');return;}
+  if(Math.min(adapter.limits.maxBufferSize,adapter.limits.maxStorageBufferBindingSize)<LARGEST_BUFFER){$('go').textContent='This GPU is not supported';fail(`TRELLIS.2 needs GPU buffers of ${gigabytes(LARGEST_BUFFER)}; this GPU or browser allows ${gigabytes(Math.min(adapter.limits.maxBufferSize,adapter.limits.maxStorageBufferBindingSize))}.`);return;}
   weights=await createTrellisHostedCheckpoints(weightSource);await describeWeights();ready();
 }
 start().catch(error=>{$('go').textContent='Could not start';fail(error.message);console.error(error);});
