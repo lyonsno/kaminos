@@ -24,7 +24,7 @@
 // they would make it count this file as one more reader of the page.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -303,6 +303,47 @@ test('a module under src/page/ that cannot be read stops the measurement, and th
   assert.equal(report.current, null);
   assert.deepEqual(report.lines, ['page debt not measured: src/page/family.mjs could not be read: ENOENT; node tools/page-debt.mjs --repo-root . reruns the count']);
   assert.deepEqual(report.warnings, report.lines);
+});
+
+// The same for a folder of modules. src/page and the folder below it are both on main here, so names left out would be
+// reported as gone. Only a checkout with no src/page at all has no modules.
+test('a folder of page modules that cannot be read, or is a link, stops the measurement too; no src/page at all does not', async t => {
+  const repo = await checkout(t), folder = path.join(repo, 'src', 'page'), below = path.join(folder, 'below'), aside = path.join(repo, 'aside');
+  await mkdir(below, { recursive: true });
+  await writeFile(path.join(below, 'family.mjs'), 'window.kaminosBelow = 1;\n');
+  git(repo, 'add', '-A');
+  git(repo, 'commit', '-q', '-m', 'a family in a folder of its own');
+  const stops = (name, why) => {
+    const report = pageDebtReport({ repoRoot: repo });
+    assert.deepEqual([report.current, report.lines], [null, [`page debt not measured: ${why}; node tools/page-debt.mjs --repo-root . reruns the count`]], name);
+    assert.deepEqual(report.warnings, report.lines, name);
+  };
+  assert.deepEqual(pageDebtReport({ repoRoot: repo }).current.windowNamesOutsidePage, ['kaminosBelow']);
+  // Permissions do not stop root.
+  if (process.getuid?.() !== 0) for (const [at, name] of [[path.join(below, 'family.mjs'), 'src/page/below/family.mjs'], [below, 'src/page/below'], [folder, 'src/page']]) {
+    await chmod(at, 0);
+    try { stops(`${name} is closed`, `${name} could not be read: EACCES`); } finally { await chmod(at, 0o755); }
+  }
+  // git records a link as a link, so the modules behind one are in no commit.
+  await rename(below, aside);
+  await symlink(aside, below);
+  stops('a folder below is a link', 'src/page/below is a link to a folder');
+  await rm(below);
+  await symlink('nowhere', below);
+  stops('a folder below is a link to nothing', 'src/page/below could not be read: ENOENT');
+  await rm(folder, { recursive: true });
+  await symlink(aside, folder);
+  stops('src/page is a link', 'src/page is a link to a folder');
+  await rm(folder);
+  await symlink('nowhere', folder);
+  stops('src/page is a link to nothing', 'src/page could not be read: ENOENT');
+  await rm(folder);
+  await writeFile(folder, '');
+  stops('src/page is a file', 'src/page could not be read: ENOTDIR');
+  await rm(folder);
+  const report = pageDebtReport({ repoRoot: repo });
+  assert.deepEqual([report.current.windowNamesOutsidePage, report.warnings], [[], []]);
+  assert.match(report.lines[2], /: gone window\.kaminosBelow$/);
 });
 
 test('origin/main is the main compared with when the checkout has one; a lane\'s local main may be stale', async t => {

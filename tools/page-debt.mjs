@@ -211,9 +211,30 @@ function walk(root, relative, out) {
   return out;
 }
 
+// The page's modules as they are on disk. Nothing is skipped here: a module or
+// a folder left out would make its window names look gone, so what cannot be
+// read throws. A linked folder is refused, because git, which has the other side
+// of the comparison, records the link and not what is behind it. Only a
+// checkout with no src/page at all has no modules.
+function pageModules(root) {
+  const found = [], isLinkToFolder = at => fs.lstatSync(at).isSymbolicLink() && fs.statSync(at).isDirectory();
+  const visit = folder => {
+    for (const entry of fs.readdirSync(path.join(root, folder), { withFileTypes: true })) {
+      const child = `${folder}/${entry.name}`, at = path.join(root, child);
+      if (isLinkToFolder(at)) throw new Error(`${child} is a link to a folder`);
+      if (entry.isDirectory()) visit(child);
+      else if (PAGE_CODE_SOURCE.test(child)) found.push({ path: child, text: fs.readFileSync(at, 'utf8') });
+    }
+  };
+  const top = path.join(root, PAGE_CODE);
+  if (!fs.lstatSync(top, { throwIfNoEntry: false })) return found;
+  if (isLinkToFolder(top)) throw new Error(`${PAGE_CODE} is a link to a folder`);
+  visit(PAGE_CODE);
+  return found;
+}
+
 // The page, its modules and the test sources as they are on disk, committed or
-// not. A module that cannot be read stops the measurement: left out, its window
-// names would look gone.
+// not.
 function workingTree(root) {
   const page = fs.readFileSync(path.join(root, PAGE), 'utf8');
   const names = walk(root, 'tests', []);
@@ -222,8 +243,7 @@ function workingTree(root) {
     // A name that cannot be read (a dangling link) is not a test source.
     try { tests.push({ path: name, text: fs.readFileSync(path.join(root, name), 'utf8') }); } catch {}
   }
-  const pageFiles = walk(root, PAGE_CODE, []).filter(name => PAGE_CODE_SOURCE.test(name)).map(name => ({ path: name, text: fs.readFileSync(path.join(root, name), 'utf8') }));
-  return { page, pageFiles, tests };
+  return { page, pageFiles: pageModules(root), tests };
 }
 
 // The same files as one commit has them, read in a single git process.
