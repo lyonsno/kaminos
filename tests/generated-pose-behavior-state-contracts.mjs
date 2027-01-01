@@ -9,6 +9,8 @@ import {
   normalizeGeneratedPoseTemporalRegistry,
   sampleGeneratedPoseTemporalMotion,
 } from '../src/motion-core.js';
+import { makeMotionDecisionVisual, motionTemporalState, setMotionTemporalState, updateGeneratedPoseTemporalFrame } from '../src/page/motion-panel.mjs';
+import { Mesh, MeshBasicMaterial, TorusGeometry } from '../lib/three.webgpu.js';
 
 const root = new URL('..', import.meta.url).pathname;
 const registryPath = join(root, 'fixtures/generated-pose-temporal/kimodo-matrix.v0.json');
@@ -42,7 +44,15 @@ assert.ok(state.evidence?.effort >= 0, 'behavior state exposes effort evidence')
 assert.equal(state.visibility, 'inspectable-not-canvas-label', 'state labels are inspection/debug scaffolding, not mandatory canvas text');
 
 const index = readFileSync(indexPath, 'utf8');
-assert.match(index, /buildGeneratedPoseTemporalBehaviorState/, 'browser imports generated temporal behavior-state builder');
+// One frame of the temporal route, on a state like the one the page builds.
+globalThis.window = globalThis;
+globalThis.document = { getElementById: () => null };
+const visual = makeMotionDecisionVisual({ id: 'sneak', label: 'Sneak', color: '#f0b184', origin: [0, 0, 0], plan: null });
+visual.compressionRing = new Mesh(new TorusGeometry(0.28, 0.01, 8, 72), new MeshBasicMaterial());
+setMotionTemporalState({ active: true, track: harness.track, visual, duration: harness.duration, startedAt: 0, frameCount: 0, maxEffort: 0, horizontalDisplayScale: 2, verticalDisplayScale: 5,
+  targetContext: { id: 'stage-attention-target', kind: 'attention-anchor' }, anchorContext: { id: 'stage-home-anchor', kind: 'spawn-anchor' } });
+updateGeneratedPoseTemporalFrame(2.4);
+assert.deepEqual(motionTemporalState.lastBehaviorState, state, 'the browser route takes its behavior state from the generated temporal builder');
 assert.match(index, /behaviorState/, 'browser temporal actor debug exposes behavior state');
 assert.match(index, /inspectable-not-canvas-label/, 'browser preserves the no-main-canvas-label visibility contract');
 
