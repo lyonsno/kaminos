@@ -123,8 +123,8 @@ test('retiring in a bundle fetch retains the upload until disposal actually succ
   await host.retire();
 });
 
-for (const Base of [KleinPipeline, Flux3Pipeline]) {
-  test(Base.name + ' holds a failed reference upload through fence and disposal retries', async t => {
+for (const Base of [KleinPipeline, Flux3Pipeline]) for (const failAt of [2, 4]) {
+  test(Base.name + ' retains reference write ' + failAt + ' through fence and disposal retries', async t => {
     const write = Error('reference write'), fence = Error('reference fence'), cleanup = Error('reference release');
     const buffers = [], draws = [];
     let writes = 0, pending, refuse = true, failRelease = true;
@@ -147,7 +147,7 @@ for (const Base of [KleinPipeline, Flux3Pipeline]) {
     const queue = {
       submit() {},
       writeBuffer() {
-        if (++writes === 2) { pending = draw('pending'); throw write; }
+        if (++writes === failAt) { pending = draw('pending'); throw write; }
       },
       async onSubmittedWorkDone() { if (writes && refuse) throw fence; },
     };
@@ -172,24 +172,25 @@ for (const Base of [KleinPipeline, Flux3Pipeline]) {
     const open = () => createKleinApp({ session, foreground: host, routeId: 'image', Pipeline,
       pipelineOptions: { cacheWeights: false, encoderUrl: 'ref', textEncoderUrl: 'te', transformerUrl: 'dit', vaeUrl: 'vae' } });
     const app = await open();
-    const error = await app.generate({ reference: { width: 16, height: 16 } }).catch(e => e);
-    assert.equal(writes, 2, error?.stack);
+    const error = await app.generate({ reference: { width: 16, height: 16, rgb: new Float32Array(16 * 16 * 3) } }).catch(e => e);
+    assert.equal(writes, failAt, error?.stack);
+    assert.ok(failAt === 2 ? buffers.length === 2 : buffers.length > 2);
     assert.equal(error.gpuRouteHeld, true);
-    assert.deepEqual(buffers.map(b => b.released), [0, 0]);
+    assert.ok(buffers.every(b => b.released === 0));
     const causes = error.errors.flatMap(e => e.errors ?? [e]);
     assert.ok(causes.includes(write) && causes.includes(fence));
-    assert.equal(app.pipeline.referenceEncoder, undefined);
+    assert.equal(!!app.pipeline.referenceEncoder, failAt === 4);
     device.queue = { async onSubmittedWorkDone() {} };
     await assert.rejects(app.destroy(), { gpuRouteHeld: true });
     for (const receipt of await Promise.all([pending, draw('later')])) assert.equal(receipt.submissionCount, 1);
     assert.deepEqual(draws, ['pending', 'later']);
-    assert.deepEqual(buffers.map(b => b.released), [0, 0]);
+    assert.ok(buffers.every(b => b.released === 0));
     device.queue = queue;
     refuse = false;
     await assert.rejects(app.destroy(), e => e === cleanup || e.errors?.includes(cleanup));
     await assert.rejects(host.retire(), { gpuRouteHeld: true });
     await app.destroy();
-    assert.deepEqual(buffers.map(b => b.released), [1, 1]);
+    assert.ok(buffers.every(b => b.released === 1));
     const replacement = await open();
     assert.equal(await replacement.generate({}), 'replacement');
     await replacement.destroy();

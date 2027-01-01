@@ -1,3 +1,4 @@
+import { assertRelease } from './buffer-group.js';
 import { createWebGpuInferenceSession } from './inference-session.js';
 import { createSam31BrowserTrackerPackageCache, loadSam31BrowserTrackerModelPackageRuntime } from './sam31-browser-tracker-package-runtime.js';
 import { createSam31ResidentModelResources } from './sam31-resident-model-resources.js';
@@ -71,7 +72,7 @@ async function createTracker(options, dependencies) {
   async function release() {
     if (driver) { await driver.close(); driver = null; }
     if (resources) {
-      const released = await resources.release();
+      const released = assertRelease(await resources.release());
       closeResult.modelReleased = released?.status === 'released' || released?.status === 'already-released';
       resources = null;
     }
@@ -110,7 +111,7 @@ async function createTracker(options, dependencies) {
       },
       () => { if (listenerAttached) device.removeEventListener?.('uncapturederror', onError); },
       async () => {
-        if (!borrowed) closeResult.sessionClosed = (await session.close())?.status === 'closed';
+        if (!borrowed) closeResult.sessionClosed = assertRelease(await session.close())?.status === 'closed';
         return closeResult;
       },
     ]);

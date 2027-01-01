@@ -160,7 +160,7 @@ test('cancelling after encoding releases the unused timestamp set and starts the
   const controller = new AbortController();
   await encode({ signal: controller.signal });
   controller.abort();
-  await assert.rejects(ops.flush(), { name: 'AbortError' });
+  await assert.rejects(ops.flush(), error => error === controller.signal.reason);
   await ops.discard();
   assert.deepEqual(events, ['fence']);
   assert.deepEqual(destroyed.sort(), ['query', 'supermat.params']);
@@ -391,7 +391,7 @@ test('a stop during the foreground turn settles the encoded descriptor without s
     settleCommandDuty(d, result) { events.push([d.phase, result.status]); },
   };
   await encode({ runtime, signal: controller.signal });
-  await assert.rejects(ops.flush(), { name: 'AbortError' });
+  await assert.rejects(ops.flush(), error => error === controller.signal.reason);
   assert.deepEqual(events, [['flush', 'encoded']]);
   await ops.discard();
   assert.deepEqual(destroyed, ['supermat.params']);

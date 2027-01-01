@@ -592,7 +592,9 @@ export function createWebGpuForegroundService(input = {}) {
         return () => {
           if (current !== run) throw new Error('foreground run is no longer held');
           run.finishing = Promise.resolve(interlock.finish());
-          current = null;
+          // A wrapper can still reject handback. Keep serving idle draws, but
+          // do not admit another model until the whole handback succeeds.
+          return () => { if (current === run) current = null; };
         };
       }
     }
@@ -650,9 +652,10 @@ export function createWebGpuForegroundService(input = {}) {
     schema: WEBGPU_FOREGROUND_SERVICE_SCHEMA, routeId: options.routeId,
     device: options.device, queue: options.queue,
     request, beginRun, snapshot, dispose,
-    [observeForegroundRun](id) {
+    [observeForegroundRun](id, routeId) {
       const before = current;
-      return () => current !== before && current?.runId === id ? current.frames : null;
+      return () => current && current !== before && (current.runId === id || current.routeId === routeId)
+        ? current.frames : null;
     },
   });
 }

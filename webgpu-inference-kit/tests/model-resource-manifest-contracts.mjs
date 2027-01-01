@@ -770,7 +770,7 @@ let lossBufferDestroyCount = 0;
 const lossSession = await kit.createWebGpuInferenceSession({
   sessionId: 'loss-during-model-create',
   device: {
-    queue: { writeBuffer() {} },
+    queue: { writeBuffer() {}, async onSubmittedWorkDone() {} },
     createBuffer() {
       lossDuringCreate.resolve({ reason: 'lost-during-create', message: 'fixture loss' });
       return {

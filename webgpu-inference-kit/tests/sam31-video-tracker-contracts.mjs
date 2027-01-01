@@ -243,14 +243,14 @@ test('a direct tracker cannot return its resources on a missing queue completion
   assert.deepEqual(await tracker.close(), borrowedClose);
 });
 
-async function sharedHost() {
+async function sharedHost(now) {
   const f = fixture();
   const { device } = f.session;
   device.lost = new Promise(() => {});
   device.destroy = () => assert.fail('the borrowed device belongs to the host');
   device.queue.submit = () => f.events.push('submitted');
   const host = createAppGpuHost({ sharedGpu: { device },
-    kit: { createWebGpuInferenceSession, createWebGpuForegroundService },
+    kit: { createWebGpuInferenceSession: input => createWebGpuInferenceSession({ ...input, now }), createWebGpuForegroundService },
     host: { setForegroundServiceActive() {}, runForegroundFrame: work => work() },
     frameOwner: () => ({ setForegroundOpportunityRequester() {} }) });
   const session = { ...await host.session() };
@@ -284,6 +284,43 @@ function useResidentWeights({ packageRuntime, deps, session, events }) {
 function containsError(error, wanted) {
   return error === wanted || (error instanceof AggregateError && error.errors.some(cause => containsError(cause, wanted)));
 }
+
+test('a failed second package write keeps the first SAM weight until the upload fence recovers', async () => {
+  const f = await sharedHost();
+  useResidentWeights(f);
+  const { queue } = f.session;
+  let writes = 0;
+  queue.writeBuffer = () => { if (++writes === 2) throw Error('second upload failed'); };
+  queue.onSubmittedWorkDone = async () => { throw Error('fence unavailable'); };
+  const failure = await f.create().catch(error => error);
+  assert.equal(writes, 2);
+  assert.equal(failure.gpuRouteHeld, true);
+  assert.equal(f.session.snapshot().residency.activeLeaseCount, 1);
+  assert.ok(!f.events.includes('buffer-destroyed'));
+  queue.onSubmittedWorkDone = async () => {};
+  await failure.retryCleanup();
+  assert.equal(f.session.snapshot().residency.activeLeaseCount, 0);
+  const replacement = await f.create();
+  assert.equal((await replacement.initialize(seed())).frameIndex, 0);
+  await replacement.close();
+  await f.host.retire();
+});
+
+test('SAM retains only the failed package release and retries it before detach', async () => {
+  let fail = false;
+  const f = await sharedHost(() => {
+    if (fail) { fail = false; throw Error('release clock failed'); }
+    return performance.now();
+  });
+  useResidentWeights(f);
+  const tracker = await f.create();
+  fail = true;
+  await assert.rejects(tracker.close(), /release clock failed/);
+  assert.equal(f.session.snapshot().residency.activeLeaseCount, 1);
+  assert.deepEqual(await tracker.close(), borrowedClose);
+  assert.equal(f.session.snapshot().residency.activeLeaseCount, 0);
+  await f.host.retire();
+});
 
 test('SAM failed setup retains both uploads until the original queue recovers, then the host can track again', async () => {
   const f = await sharedHost();

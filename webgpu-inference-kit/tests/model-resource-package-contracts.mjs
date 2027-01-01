@@ -57,7 +57,7 @@ function deviceFixture() {
   const buffers = [];
   const lost = deferred();
   const device = {
-    queue: { writeBuffer() {} },
+    queue: { writeBuffer() {}, async onSubmittedWorkDone() {} },
     features: new Set(),
     limits: {},
     lost: lost.promise,

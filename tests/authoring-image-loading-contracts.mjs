@@ -757,12 +757,43 @@ test('a stopped editor swap must report an independent AbortError from the queue
  await h.operation.destroy();
 });
 
-for(const fail of [false,true])test('a wrapped inner service hands back the actual run, adapter throws '+fail,async t=>{
+test('a second service on the same device cannot release the host during a failed fence',async t=>{
+ const h=await fixture(t),foreground=kit.createWebGpuForegroundService({device:h.app.device,routeId:'other'});
+ const model=await createSuperMatApp({session:h.session,foreground,Adapter:async()=>({release(){},run(){}})});
+ h.app.queue.onSubmittedWorkDone=async()=>{throw Error('held');};
+ await assert.rejects(model.infer({cooperative:false}),{gpuRouteHeld:true});
+ await assert.rejects(h.app.retire(),{gpuRouteHeld:true});
+ h.app.queue.onSubmittedWorkDone=async()=>{};
+ await model.destroy();
+ await foreground.dispose();
+ assert.deepEqual(h.app.unsettledRuns(),[]);
+});
+
+test('a second failed handback cannot readmit a run before the wrapper succeeds',async t=>{
+ const h=await fixture(t);
+ let failed=0;
+ const foreground={...h.app,async beginRun(...args){
+  const run=await h.app.beginRun(...args);
+  return {...run,async finish(){
+   if(failed++<2)throw Error('handoff failed');
+   return run.finish();
+  }};
+ }};
+ const model=await createSuperMatApp({session:h.session,foreground,Adapter:async()=>({release(){},run(){}})});
+ await assert.rejects(model.infer({cooperative:false}),{gpuRouteHeld:true});
+ await assert.rejects(model.destroy(),{gpuRouteHeld:true});
+ assert.ok(h.app.foreground.snapshot().activeRun);
+ await model.destroy();
+ assert.equal(h.app.foreground.snapshot().activeRun,null);
+ assert.deepEqual(h.app.unsettledRuns(),[]);
+});
+
+for(const rename of [false,true])for(const fail of [false,true])test(`wrapped inner run, renamed ${rename}, adapter throws ${fail}`,async t=>{
  const h=await fixture(t),service=h.app.foreground,draws=[];
  const draw=requestId=>h.app.requester({requestId,run:service=>{service.submit([requestId]);draws.push(requestId);}}).completion;
  let pending,ran=false;
  const foreground={...service,async beginRun(id,{routeId}){
-  const run=await service.beginRun(id,{routeId});
+  const run=await service.beginRun(rename?'wrapped:'+id:id,{routeId});
   pending=draw('pending');
   if(fail)throw Error('forwarding failed');
   return run;
@@ -778,6 +809,22 @@ for(const fail of [false,true])test('a wrapped inner service hands back the actu
  if(fail)assert.match(result.message,/forwarding failed/);
  assert.equal(ran,!fail);
  await h.app.retire();
+});
+
+test('Klein Stop at a real command boundary still means stopped in the editor',async t=>{
+ let stop=true;
+ const controller=new AbortController();
+ const h=await fixture(t,{afterDispatch:async()=>{
+  const scheduler=h.pipelines[0].sched;
+  if(!scheduler.cooperative||!stop)return;
+  stop=false;
+  controller.abort();
+  await scheduler.boundary('step0',{force:true});
+ }});
+ assert.equal(await h.operation.run({...request,signal:controller.signal}),null);
+ assert.equal(h.operation.read().status,'stopped');
+ await h.operation.run(request);
+ assert.equal(h.saved.length,1);
 });
 
 test('a stale wrapper cannot invent a run without an acquisition',async t=>{

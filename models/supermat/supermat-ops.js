@@ -293,6 +293,7 @@ export function createSuperMatOps(device, options = {}) {
   function throwIfStopped() {
     const signal = schedule?.signal;
     if (!signal?.aborted) return;
+    if (signal.reason?.name === 'AbortError') throw signal.reason;
     const error = new Error(String(signal.reason?.message ?? signal.reason ?? 'SuperMat stopped'));
     error.name = 'AbortError';
     throw error;

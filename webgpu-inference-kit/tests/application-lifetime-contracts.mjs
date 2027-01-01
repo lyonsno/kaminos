@@ -1,6 +1,37 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createWebGpuApplicationRunner, createWebGpuForegroundService, createWebGpuInferenceSession } from '../src/core.js';
+import { createWebGpuAllocationScope, createWebGpuBufferGroup, createWebGpuApplicationRunner, createWebGpuForegroundService, createWebGpuInferenceSession } from '../src/core.js';
+
+test('a fence settles only groups still owned and last allocated before its prefix', async () => {
+  const events = [];
+  const device = {
+    queue: {
+      writeBuffer(buffer) { events.push('write ' + buffer.label); },
+      async onSubmittedWorkDone() { events.push('fence'); },
+    },
+    createBuffer({ label }) { return { label, destroy() { events.push('destroy ' + label); } }; },
+  };
+  const scope = createWebGpuAllocationScope(device);
+  const group = () => createWebGpuBufferGroup(device, scope);
+  const upload = (buffers, label) => device.queue.writeBuffer(buffers.createBuffer({ label, size: 4 }), 0, new Uint8Array(4));
+  const growing = group(), resident = group();
+  upload(group(), 'early');
+  upload(growing, 'first');
+  upload(resident, 'resident');
+  const settlement = scope.settle();
+  resident.publish();
+  upload(group(), 'late');
+  upload(growing, 'second');
+  await settlement;
+  assert.deepEqual(events, ['write early', 'write first', 'write resident', 'fence', 'write late', 'write second', 'destroy early']);
+  assert.equal(scope.pending, true);
+  events.length = 0;
+  await scope.settle();
+  assert.equal(events.shift(), 'fence');
+  assert.deepEqual(events.sort(), ['destroy first', 'destroy late', 'destroy second']);
+  assert.equal(scope.pending, false);
+  resident.destroy();
+});
 
 async function fixture(t, options = {}) {
   const calls = [];

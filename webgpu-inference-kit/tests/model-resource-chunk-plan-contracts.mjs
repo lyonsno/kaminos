@@ -44,6 +44,7 @@ function deviceFixture(input = {}) {
   const writes = [];
   const device = {
     queue: {
+      async onSubmittedWorkDone() {},
       writeBuffer(buffer, bufferOffset, data, dataOffset = 0, size = undefined) {
         const view = data instanceof ArrayBuffer
           ? new Uint8Array(data)

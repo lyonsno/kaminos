@@ -48,6 +48,35 @@ async function weightHost(t, { fetchWeight, now } = {}) {
   return { dev, host, session, options, resources, writes, check };
 }
 
+await test('destroy during real weight fetch returns the application cancellation', async t => {
+  const started = deferred(), gate = deferred();
+  const { options, host } = await weightHost(t, { fetchWeight() { started.resolve(); return gate.promise; } });
+  const app = await createSuperMatApp(options);
+  const loading = app.load().catch(e => e);
+  await started.promise;
+  const retirement = app.destroy();
+  gate.resolve(new Response(new Uint8Array(4)));
+  const error = await loading;
+  await retirement;
+  await host.retire();
+  assert.equal(error.name, 'AbortError');
+  assert.equal(error.message, 'SuperMat app destroyed');
+});
+
+await test('standalone SuperMat retries a failed managed disposal before finishing destruction', async t => {
+  const { dev, host, options } = await weightHost(t);
+  let attempts = 0;
+  dev.createBuffer = () => ({ destroy() { if (++attempts === 1) throw Error('weight disposal interrupted'); } });
+  const app = await createSuperMatApp({ device: dev, weightsUrl: options.weightsUrl });
+  await assert.rejects(app.destroy(), /weight disposal interrupted/);
+  assert.equal(app.session.snapshot().residency.invalidation.managedDisposal.failedCount, 1);
+  await app.destroy();
+  assert.equal(app.session.snapshot().residency.invalidation.managedDisposal.failedCount, 0);
+  assert.equal(attempts, 3, 'only the failed weight gets a second attempt');
+  assert.equal(dev.destroyed, 0);
+  await host.retire();
+});
+
 await test('SuperMat validates device features before uploading weights', async t => {
   const { options, host, writes, check } = await weightHost(t);
   const app = await createSuperMatApp({ ...options, adapterOptions: { profile: true } });

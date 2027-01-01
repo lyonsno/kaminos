@@ -57,6 +57,7 @@ export class WebGpuCommandDutyScheduler {
   throwIfStopped() {
     const signal = this.schedule?.signal;
     if (!signal?.aborted) return;
+    if (signal.reason?.name === 'AbortError') throw signal.reason;
     const error = new Error(String(signal.reason?.message ?? signal.reason ?? `${this.label} stopped`));
     error.name = 'AbortError';
     throw error;

@@ -51,7 +51,14 @@ export function createAppGpuHost({sharedGpu,host,kit,frameOwner,install=null,ses
     // actual handback on the reservation, never on a reusable display ID.
     [Symbol.for('kaminos.webgpu.observeForegroundRun')](id){
       const before=unsettled.get(id);
-      return ()=>{const token=unsettled.get(id);return token!==before?token?.frames:null;};
+      return acquired=>{
+        const token=unsettled.get(id);
+        if(token!==before&&token?.frames)return token.frames;
+        // A forwarding adapter may change the display ID. Only follow a
+        // reservation whose actual foreground capability matches.
+        const frames=acquired&&unsettled.get(acquired.runId)?.frames;
+        return frames&&frames.foregroundOpportunities===acquired.foregroundOpportunities?frames:null;
+      };
     },
     async beginRun(runId,{routeId,onAcquired}={}){
       requireOpen();starting++;

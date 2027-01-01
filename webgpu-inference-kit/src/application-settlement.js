@@ -1,5 +1,5 @@
 import { observeForegroundRun, quarantineForegroundRun } from './foreground-opportunity.js';
-import { bindAllocationScope, createWebGpuAllocationScope } from './buffer-group.js';
+import { assertRelease, bindAllocationScope, createWebGpuAllocationScope } from './buffer-group.js';
 import { captureQueuePrefix } from './queue-prefix.js';
 
 // A retry resumes at the first unfinished action, including async model callbacks.
@@ -7,7 +7,7 @@ function cleanup(steps) {
   let index = 0, result;
   return async () => {
     while (index < steps.length) {
-      result = await steps[index]();
+      result = assertRelease(await steps[index]());
       index++;
     }
     return result;
@@ -74,15 +74,15 @@ export function createApplicationLifetime({ session, device = session.device, fo
         const observe = (host ?? foreground)[observeForegroundRun]?.(runId);
         // A forwarding adapter can enter the service without passing through
         // host.beginRun. Recover that acquisition even if the adapter throws.
-        const inner = host?.foreground?.[observeForegroundRun]?.(runId);
+        const inner = host?.foreground?.[observeForegroundRun]?.(runId, routeId);
         let frames;
         try {
           frames = await foreground.beginRun(runId, { routeId, onAcquired: value => { run.frames = value; } });
         } finally {
-          const tracked = observe?.();
-          const untracked = !tracked && inner?.();
-          run.frames = tracked || untracked || run.frames;
-          if (untracked) run.releaseReservation = host.retainUpload(runId);
+          const acquired = inner?.();
+          const tracked = observe?.(acquired);
+          run.frames = tracked || acquired || run.frames;
+          if (host && !tracked && run.frames) run.releaseReservation = host.retainUpload(runId);
         }
         if (observe && !run.frames) throw Error('foreground run was not acquired');
         if (!frames?.foregroundOpportunities || typeof frames.finish !== 'function' || typeof frames.withForeground !== 'function') {
@@ -173,11 +173,10 @@ export function createApplicationLifetime({ session, device = session.device, fo
     catch (error) { failures.push(error); throw error; }
     finally {
       try {
-        if (!held?.quarantined) await captureQueuePrefix(queue);
+        if (!held?.quarantined) await allocations.settle(() => !held && !releaseAll);
         // On failure the partial model is still ours until its teardown
         // succeeds, or explicit retirement retries that same callback.
         if (!held && !releaseAll) {
-          allocations.release();
           if (failures.length) await discard?.();
           releaseUpload?.();
           releaseUpload = null;
@@ -230,9 +229,8 @@ export function createApplicationLifetime({ session, device = session.device, fo
             // allocations if destruction has taken over or the fence is invalid.
             if (!releaseAll) {
               try {
-                await captureQueuePrefix(queue);
+                await allocations.settle(() => !releaseAll);
                 if (!releaseAll) {
-                  allocations.release();
                   await releaseWeights();
                   releaseWeights = null;
                 }
@@ -295,9 +293,12 @@ export function createApplicationLifetime({ session, device = session.device, fo
 
   async function recover() {
     try {
-      await captureQueuePrefix(queue);
-      allocations.release();
-      await held?.recover();
+      await allocations.settle();
+      await held?.recover(() => {
+        // The run reservation ends with handback; the remaining resident
+        // disposal is still ours even if a model's destroy later fails.
+        releaseUpload ??= host?.retainUpload('retirement:' + crypto.randomUUID());
+      });
       held = null;
     } catch (error) {
       const causes = held ? [held.error, error] : [error];
@@ -352,15 +353,19 @@ function createRunSettlement({ session, queue, allocations, settle, message, onF
     throw heldError;
   }
 
-  async function handback(run) {
+  async function handback(run, beforeFinish) {
     if (run.detachModel) {
       await run.detachModel();
       run.detachModel = null;
     }
-    resume?.();
-    resume = null;
+    beforeFinish?.();
+    if (resume) {
+      run.endQuarantine = resume();
+      resume = null;
+    }
     if (run.finishWrapper) await run.finishWrapper();
     await run.frames.finish();
+    run.endQuarantine?.();
     run.releaseReservation?.();
   }
 
@@ -369,9 +374,9 @@ function createRunSettlement({ session, queue, allocations, settle, message, onF
     pendingAdmission = null;
   }
 
-  async function recover() {
+  async function recover(beforeFinish) {
     if (pendingAdmission) await releaseAdmission();
-    if (retained) await handback(retained);
+    if (retained) await handback(retained, beforeFinish);
     retained = null;
   }
 
@@ -392,11 +397,11 @@ function createRunSettlement({ session, queue, allocations, settle, message, onF
         await hook;
       } catch (error) { errors.push(error); }
     }
-    try { await captureQueuePrefix(queue); } catch (error) { errors.push(error); }
+    try { await allocations.settle(() => !errors.length); } catch (error) { errors.push(error); }
     // Unregistering can destroy runtime buffers. Neither it nor the host's
     // frame handback is safe while GPU work is outstanding.
     if (!errors.length) {
-      try { allocations.release(); await handback(run); } catch (error) { errors.push(error); }
+      try { await handback(run); } catch (error) { errors.push(error); }
     }
     if (errors.length) await hold(run);
   }

@@ -182,6 +182,7 @@ function byteView(data) {
 }
 
 function abortError(reason) {
+  if (reason?.name === 'AbortError') return reason;
   const message = reason == null ? 'model resource load aborted' : `model resource load aborted: ${String(reason)}`;
   if (typeof DOMException === 'function') return new DOMException(message, 'AbortError');
   const error = new Error(message);
@@ -647,24 +648,29 @@ export function releaseLeases(leases, retry) {
   });
 }
 
+export function createRetryableRelease(leases, exhausted, attempt) {
+  return function release() {
+    if (!leases.length) return deepFreeze({ ...exhausted, status: 'already-released' });
+    const retry = [];
+    const result = attempt(leases, retry);
+    leases = retry;
+    return deepFreeze(result);
+  };
+}
+
 export function createModelLeaseRelease(leases, identity, routeId) {
   const header = { schema: WEBGPU_MODEL_RESOURCE_LEASE_SCHEMA, identity, routeId };
-  return function release() {
-    if (!leases.length) {
-      return deepFreeze({ ...header, status: 'already-released', releasedLeaseCount: 0 });
-    }
-    const retry = [];
-    const cleanup = releaseLeases(leases, retry);
-    // releaseLeases unwinds in reverse. Restore acquisition order for the next attempt.
-    leases = retry.reverse();
-    return deepFreeze({
+  return createRetryableRelease(leases, { ...header, releasedLeaseCount: 0 }, (pending, retry) => {
+    const cleanup = releaseLeases(pending, retry);
+    retry.reverse(); // releaseLeases unwinds in reverse acquisition order.
+    return {
       ...header,
       status: cleanup.failedReleaseCount > 0
         ? 'release-failed'
         : (cleanup.invalidatedLeaseCount > 0 ? 'invalidated' : 'released'),
       ...cleanup,
-    });
-  };
+    };
+  });
 }
 
 function modelAllocationDescriptor(manifest, allocation) {

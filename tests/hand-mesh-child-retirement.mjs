@@ -28,6 +28,27 @@ function model(id) {
 }
 const mesh = model('mobrecon'), tinyDetector = model('wilor-hand-detector');
 
+for (const [name, source, load] of [
+  ['mesh', mesh.source, (await import('../models/mobrecon/mobrecon-route.js')).loadMobRecon],
+  ['detector', tinyDetector.source, (await import('../models/wilor-hand-detector/detector-route.js')).loadHandDetector],
+]) test('direct registered ' + name + ' upload is held until its own fence recovers', async () => {
+  const { host, weights } = await fixture();
+  const session = await host.session(), route = await session.registerRoute({ routeId: name });
+  host.queue.writeBuffer = () => { throw Error('weight upload'); };
+  host.queue.onSubmittedWorkDone = async () => { throw Error('queue unavailable'); };
+  const failure = await load({ route, packageSource: source }).catch(e => e);
+  assert.equal(weights.length, 1);
+  assert.equal(weights[0].destroyed, 0);
+  assert.equal(failure.gpuRouteHeld, true);
+  assert.throws(() => session.unregisterRoute(name), /upload/);
+  assert.throws(() => session.close(), /upload/);
+  host.queue.onSubmittedWorkDone = async () => {};
+  await failure.retryCleanup();
+  assert.equal(weights[0].destroyed, 1);
+  session.unregisterRoute(name);
+  await host.retire();
+});
+
 async function retryDetector() {
   const root = process.env.KAMINOS_TEST_HAND_MODELS;
   if (!root) return tinyDetector;

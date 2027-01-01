@@ -33,6 +33,7 @@ function canonicalJson(value) {
 }
 
 function abortError(reason) {
+  if (reason?.name === 'AbortError') return reason;
   const message = reason == null ? 'resource request aborted' : `resource request aborted: ${String(reason)}`;
   return new DOMException(message, 'AbortError');
 }

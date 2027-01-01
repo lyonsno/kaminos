@@ -49,6 +49,7 @@ function canonicalJson(value) {
 }
 
 function abortError(signal) {
+  if (signal?.reason?.name === 'AbortError') return signal?.reason;
   const error = new Error(String(signal?.reason || 'model resource chunk load aborted'));
   error.name = 'AbortError';
   return error;
