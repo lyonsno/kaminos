@@ -105,6 +105,24 @@ test('a conflicting source stays with the author, then staged resolutions drive 
   assert.equal(git('status', '--porcelain'), linked);
 });
 
+test('a stop on index.html names the command that carries a page change, where the checkout has it', t => {
+  const {git, put, commit, build, integrate} = fixture(t);
+  put('index.html', '<input id="dial" value="current">');
+  build(); commit('main page');
+  git('switch', '-q', 'feature');
+  put('index.html', '<input id="dial" value="feature">');
+  build(); commit('feature page');
+  const named = /node tools\/page-module-carry\.mjs --repo-root "\$PWD" --continue/;
+  const without = integrate('--rebase', 'main');
+  assert.notEqual(without.status, 0);
+  assert.match(without.stderr, /index\.html/);
+  assert.doesNotMatch(without.stderr, named);
+  put('tools/page-module-carry.mjs', '');
+  const withIt = integrate('--continue');
+  assert.notEqual(withIt.status, 0);
+  assert.match(withIt.stderr, named);
+});
+
 test('a pre-move bundle modified on a branch is retired only after a successful build', t => {
   const {root, git, put, commit, integrate, values} = fixture(t, true);
   git('mv', legacy, bundle);

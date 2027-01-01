@@ -32,7 +32,11 @@ function integrate(options) {
   function stage() {
     const unresolved = conflicts();
     const sources = unresolved.filter(path => path !== bundle && path !== legacy);
-    if (sources.length) throw Error('Stage the resolved source files and retry. Leave the generated worker to this command.\n' + sources.join('\n'));
+    // A branch cut before the page's module left index.html conflicts there over
+    // the whole module, and a resolution by hand can drop the branch's change.
+    const carry = sources.includes('index.html') && existsSync(join(root, 'tools/page-module-carry.mjs'))
+      ? '\nDo not resolve index.html by hand if this branch was cut before its module moved to legacy-page-remainder.mjs. Run this instead, which also finishes the rebase:\n  node tools/page-module-carry.mjs --repo-root "$PWD" --continue' : '';
+    if (sources.length) throw Error('Stage the resolved source files and retry. Leave the generated worker to this command.\n' + sources.join('\n') + carry);
     // A pre-move branch may modify the deleted root file. Only retire that
     // exact conflict when the destination is the tracked src/ bundle.
     const obsolete = unresolved.includes(legacy);
