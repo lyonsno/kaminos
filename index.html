@@ -17498,9 +17498,7 @@ function volumeGridHeightRatioLabel(ratio) {
 // restore supersedes the pending edit (review GH-R4-01).
 const VOLUME_REBUILD_CONTROL_IDS = ['volume-grid-height-ratio'];
 const volumeRebuildApplied = new Map();
-if(typeof publishStage==='function')publishStage({volumeRebuildApplied});
 const volumeRebuildPending = new Map();
-if(typeof publishStage==='function')publishStage({volumeRebuildPending});
 function volumeRebuildControlValue(id) {
   if (volumeRebuildPending.has(id)) return volumeRebuildPending.get(id);
   const value = document.getElementById(id).value;
