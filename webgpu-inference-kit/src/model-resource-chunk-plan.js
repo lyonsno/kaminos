@@ -2,8 +2,10 @@ import {
   WEBGPU_MODEL_RESOURCE_LEASE_SCHEMA,
   WEBGPU_MODEL_RESOURCE_SHARING_POLICIES,
   WEBGPU_MODEL_RESOURCE_TENSOR_SCHEMA,
+  createModelLeaseRelease,
   createModelUpload,
   destroyResidentModelBuffer,
+  releaseLeases,
   validateWebGpuModelResourceManifest,
 } from './model-resource-manifest.js';
 import {
@@ -461,38 +463,6 @@ function assertRoute(route) {
   }
 }
 
-function releaseLeases(leases) {
-  const releases = [];
-  const failures = [];
-  for (const lease of [...leases].reverse()) {
-    try {
-      const release = lease.release();
-      releases.push(release);
-      if (release?.status === 'release-failed') {
-        failures.push({
-          resourceId: lease.resourceId,
-          message: String(release.message || 'lease release failed'),
-        });
-      }
-    } catch (error) {
-      failures.push({ resourceId: lease.resourceId, message: String(error?.message || error) });
-    }
-  }
-  const invalidatedLeaseCount = releases.filter(release => release?.status === 'invalidated').length;
-  const releasedLeaseCount = releases.filter(release => (
-    release?.status == null
-    || release.status === 'released'
-    || release.status === 'already-released'
-  )).length;
-  return deepFreeze({
-    releasedLeaseCount,
-    invalidatedLeaseCount,
-    failedReleaseCount: failures.length,
-    releases,
-    failures,
-  });
-}
-
 function errorWithChunkReport(cause, report) {
   const error = cause instanceof Error ? cause : new Error(String(cause));
   if (!Object.hasOwn(error, 'chunkReport')) {
@@ -810,7 +780,6 @@ export async function loadWebGpuModelResourceChunksFromSources(input = {}) {
     cleanup: null,
   });
 
-  let released = false;
   const lease = Object.freeze({
     schema: WEBGPU_MODEL_RESOURCE_LEASE_SCHEMA,
     identity: plan.identity,
@@ -830,28 +799,7 @@ export async function loadWebGpuModelResourceChunksFromSources(input = {}) {
     allocations: Object.freeze(allocations),
     tensors: Object.freeze(tensors),
     chunkReport: report,
-    release() {
-      if (released) {
-        return deepFreeze({
-          schema: WEBGPU_MODEL_RESOURCE_LEASE_SCHEMA,
-          identity: plan.identity,
-          routeId: input.route.routeId,
-          status: 'already-released',
-          releasedLeaseCount: 0,
-        });
-      }
-      released = true;
-      const cleanup = releaseLeases(leases);
-      return deepFreeze({
-        schema: WEBGPU_MODEL_RESOURCE_LEASE_SCHEMA,
-        identity: plan.identity,
-        routeId: input.route.routeId,
-        status: cleanup.failedReleaseCount > 0
-          ? 'release-failed'
-          : (cleanup.invalidatedLeaseCount > 0 ? 'invalidated' : 'released'),
-        ...cleanup,
-      });
-    },
+    release: createModelLeaseRelease(leases, plan.identity, input.route.routeId),
   });
   return upload.complete(lease);
 }

@@ -17,12 +17,13 @@ function device() { return { features: new Set(), limits: {}, lost: new Promise(
 
 // Real adapter construction, package loader, leases and borrowed host. Only
 // transport and the device are fixtures. No inference is required for setup.
-async function weightHost(t, fetchWeight) {
+async function weightHost(t, { fetchWeight, now } = {}) {
   const dev = device(), bytes = new Uint8Array(4);
   const writes = [];
   dev.createBuffer = ({ label }) => ({ label, destroy() {} });
   dev.queue.writeBuffer = buffer => writes.push(buffer.label);
-  const host = createAppGpuHost({ sharedGpu: { device: dev }, kit: { createWebGpuForegroundService, createWebGpuInferenceSession } });
+  const host = createAppGpuHost({ sharedGpu: { device: dev }, kit: { createWebGpuForegroundService,
+    createWebGpuInferenceSession: input => createWebGpuInferenceSession({ ...input, now }) } });
   const session = await host.session();
   const resources = ['first', 'second'].map(name => ({
     resourceId: name, file: name, manifest: {
@@ -112,15 +113,55 @@ await test('SuperMat holds partial weights through failed fences and permits rep
   assert.equal(dev.destroyed, 0);
 });
 
+for (const weightLoading of ['bundle', 'chunks']) {
+  await test(`SuperMat retries failed ${weightLoading} release before the first replacement on the same host`, async t => {
+    let failRelease = false;
+    const { dev, host, options, resources, writes, check } = await weightHost(t, { now() {
+      if (failRelease) {
+        failRelease = false;
+        throw Error('weight release clock failed');
+      }
+      return performance.now();
+    } });
+    resources.pop();
+    const [row] = resources;
+    row.chunks = { files: { one: 'one' }, allocations: [{ allocationId: 'weights',
+      chunks: [{ chunkId: 'one', byteOffset: 0, byteLength: 4, sha256: row.manifest.bundle.sha256 }] }] };
+    const open = () => createSuperMatApp({ ...options, load: true, adapterOptions: { weightLoading } });
+    const app = await open();
+    assert.equal(app.adapter.identity.weightLoading, weightLoading);
+    check(1, 0);
+    failRelease = true;
+    await assert.rejects(app.destroy(), error => {
+      assert.match(error.message, /weight release clock failed/);
+      assert.equal(error.cause.status, 'release-failed');
+      assert.equal(error.cause.failedReleaseCount, 1);
+      return true;
+    });
+    check(1, 0);
+    await app.destroy();
+    check(0, 0);
+    const replacement = await open();
+    assert.equal(replacement.snapshot().loaded, true);
+    assert.equal(replacement.adapter.identity.weightLoading, weightLoading);
+    check(1, 0);
+    assert.equal(writes.length, 1, 'replacement reuses the resident weight');
+    await replacement.destroy();
+    check(0, 0);
+    await host.retire();
+    assert.equal(dev.destroyed, 0);
+  });
+}
+
 for (const mode of ['second chunk', 'first write', 'second allocation']) {
   await test(`SuperMat retains unpublished weights on failed ${mode} through recovery and host reuse`, async t => {
     const bytes = new Uint8Array(8), half = bytes.subarray(0, 4);
     const sha = data => createHash('sha256').update(data).digest('hex');
     let failing = true;
-    const { dev, host, options, resources, check } = await weightHost(t, path => {
+    const { dev, host, options, resources, check } = await weightHost(t, { fetchWeight(path) {
       if (path === '/tail' && failing) return new Response(null, { status: 503 });
       return new Response(path === '/first' ? bytes : half);
-    });
+    } });
     const [row, other] = resources;
     resources.pop();
     row.manifest.bundle = { byteLength: 8, sha256: sha(bytes) };

@@ -612,7 +612,7 @@ function assertRoute(route) {
   }
 }
 
-function releaseLeases(leases, retry) {
+export function releaseLeases(leases, retry) {
   const releases = [];
   const failures = [];
   for (const lease of [...leases].reverse()) {
@@ -645,6 +645,26 @@ function releaseLeases(leases, retry) {
     releases,
     failures,
   });
+}
+
+export function createModelLeaseRelease(leases, identity, routeId) {
+  const header = { schema: WEBGPU_MODEL_RESOURCE_LEASE_SCHEMA, identity, routeId };
+  return function release() {
+    if (!leases.length) {
+      return deepFreeze({ ...header, status: 'already-released', releasedLeaseCount: 0 });
+    }
+    const retry = [];
+    const cleanup = releaseLeases(leases, retry);
+    // releaseLeases unwinds in reverse. Restore acquisition order for the next attempt.
+    leases = retry.reverse();
+    return deepFreeze({
+      ...header,
+      status: cleanup.failedReleaseCount > 0
+        ? 'release-failed'
+        : (cleanup.invalidatedLeaseCount > 0 ? 'invalidated' : 'released'),
+      ...cleanup,
+    });
+  };
 }
 
 function modelAllocationDescriptor(manifest, allocation) {
@@ -736,30 +756,7 @@ function createModelResourceLease({ manifest, route, verification, residentReuse
     residentReuseReport: residentReuseReport ?? null,
     allocations: Object.freeze(allocations),
     tensors: Object.freeze(tensors),
-    release() {
-      if (!leases.length) {
-        return deepFreeze({
-          schema: WEBGPU_MODEL_RESOURCE_LEASE_SCHEMA,
-          identity: manifest.identity,
-          routeId: route.routeId,
-          status: 'already-released',
-          releasedLeaseCount: 0,
-        });
-      }
-      // Only unsuccessful leases remain, in their original acquisition order.
-      const retry = [];
-      const cleanup = releaseLeases(leases, retry);
-      leases = retry.reverse();
-      return deepFreeze({
-        schema: WEBGPU_MODEL_RESOURCE_LEASE_SCHEMA,
-        identity: manifest.identity,
-        routeId: route.routeId,
-        status: cleanup.failedReleaseCount > 0
-          ? 'release-failed'
-          : (cleanup.invalidatedLeaseCount > 0 ? 'invalidated' : 'released'),
-        ...cleanup,
-      });
-    },
+    release: createModelLeaseRelease(leases, manifest.identity, route.routeId),
   });
 }
 
