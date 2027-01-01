@@ -76,3 +76,24 @@ JSON with schema `kaminos.landing-receipt.v2` (v2 replaced v1's `ci.dispatch` wi
 - `startedAt`, `finishedAt`, and the effective `git`, `gh` and poll interval.
 
 The receipt is written whenever it can be, for a landing, a refusal, an error or an interruption alike; if writing it fails, the summary still prints, the error goes to stderr, and the exit code is 3. `tests/land-contracts.mjs` runs the tool against a bare origin, a clone and the stub `gh` in `tests/land-gh-stub.mjs`, on a clock the contracts control.
+
+## Carrying a page change across the module's move
+
+The page's application module used to be text inside `index.html`. It is now `legacy-page-remainder.mjs` at the repository root: the same lines, unchanged, started by `src/scene-page-entry.mjs`. A branch cut before that move, with its own edits to the module, stops on `index.html` when it takes main, with one conflict over the whole region: git sees main deleting 24,000 lines the branch edited. Do not resolve that by hand. `tools/page-module-port.mjs` re-expresses the branch's page change against the two files. It comes with main, so it is in the checkout as soon as the merge or rebase has started.
+
+Merging main into the branch, when the merge stops on `index.html`:
+
+```sh
+out=$(mktemp -d)
+node tools/page-module-port.mjs --base "$(git merge-base HEAD MERGE_HEAD)" --branch HEAD --out "$out" --check
+git checkout --theirs index.html
+git merge-file index.html "$out/moved-base/index.html" "$out/index.html"
+git merge-file legacy-page-remainder.mjs "$out/moved-base/legacy-page-remainder.mjs" "$out/legacy-page-remainder.mjs"
+git add index.html legacy-page-remainder.mjs
+```
+
+Rebasing onto main, at each commit that stops on `index.html`: the same, with `--base REBASE_HEAD~1 --branch REBASE_HEAD` and `git checkout --ours index.html` (in a rebase, "ours" is main with the commits replayed so far), then `git rebase --continue`.
+
+The tool prints `identical: N hunks (M to legacy-page-remainder.mjs, K to index.html)` and exits 0 when the change was carried; `--check` makes it also move the branch's own page and require the same bytes. It exits 1 and says why when it cannot carry the change; stop there and ask, because a hand resolution of that conflict is how a page change gets lost. `git merge-file` exits with the number of conflicts it left. Zero is the usual answer. A positive number is a conflict the branch had with main before the move too, now marked in the file its text lives in; resolve it there as any other.
+
+A merge that does not stop on `index.html` has nothing to carry. Tests keep reading the page through `readPageSource()` (see [testing.md](testing.md)); a tool or witness that records `index.html` among its sources records `legacy-page-remainder.mjs` beside it.
