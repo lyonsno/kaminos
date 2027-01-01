@@ -17,10 +17,17 @@ test('a name holds its starting value until the page hands it over', async () =>
   assert.equal(stage.scenePlacementTools, null);
 });
 
-test('stageNames lists exactly the names the module exports as state', async () => {
+// The setter of `name` is set + the name with its first letter capitalised.
+const setterOf = name => `set${name[0].toUpperCase()}${name.slice(1)}`;
+
+test('every exported name is created-once state, replaced state with its setter, or the hand-over itself', async () => {
   const stage = await freshStage();
   const exported = Object.keys(stage).filter(name => name !== 'publishStage' && name !== 'stageNames');
-  assert.deepEqual(exported.sort(), [...stage.stageNames].sort());
+  const setters = exported.filter(name => typeof stage[name] === 'function' && name.startsWith('set'));
+  const replaced = exported.filter(name => !setters.includes(name) && !stage.stageNames.includes(name));
+  assert.deepEqual(replaced.map(setterOf).sort(), setters.sort());
+  assert.ok(replaced.includes('volumePrototype'));
+  assert.deepEqual(exported.filter(name => !setters.includes(name) && !replaced.includes(name)).sort(), [...stage.stageNames].sort());
   assert.equal(new Set(stage.stageNames).size, stage.stageNames.length);
   assert.ok(Object.isFrozen(stage.stageNames));
   for (const name of ['scene', 'camera', 'controls', 'workingScene']) assert.ok(stage.stageNames.includes(name), name);
@@ -84,4 +91,22 @@ test('a call with one refused name hands over none of its names', async () => {
   assert.throws(() => stage.publishStage({ controls: {}, camera: {} }), { message: /^camera was already handed/ });
   assert.equal(stage.controls, undefined);
   assert.equal(stage.camera, camera);
+});
+
+test('state the page replaces is written through its setter, any number of times', async () => {
+  const stage = await freshStage();
+  assert.equal(stage.volumePrototype, null);
+  const first = {}, second = {};
+  stage.setVolumePrototype(first);
+  assert.equal(stage.volumePrototype, first);
+  stage.setVolumePrototype(second);
+  assert.equal(stage.volumePrototype, second);
+  stage.setVolumePrototype(null);
+  assert.equal(stage.volumePrototype, null);
+});
+
+test('state the page replaces cannot be handed over as if it were created once', async () => {
+  const stage = await freshStage();
+  assert.throws(() => stage.publishStage({ volumePrototype: {} }), { message: 'The stage holds no volumePrototype.' });
+  assert.equal(stage.volumePrototype, null);
 });
