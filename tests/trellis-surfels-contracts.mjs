@@ -173,10 +173,8 @@ test('TS-05: the fallback mesh carries linear vertex colour, like the plugin',as
 });
 
 test('TS-03: framing and Snap Ground read the surfel proxy, so a grounded surfel asset rests on the ground',async()=>{
-  const fs=await import('node:fs');const {snapGroundWorldDelta}=await import('../src/asset-resting-plane.mjs');
-  const source=fs.readFileSync(new URL('../index.html',import.meta.url),'utf8');
-  const start=source.indexOf('function sceneObjectWorldGeometry(');const end=source.indexOf('function sceneObjectWorldPoints(',start);
-  const readGeometry=new Function('THREE',source.slice(start,end)+'return sceneObjectWorldGeometry;')(THREE);
+  const {snapGroundWorldDelta}=await import('../src/asset-resting-plane.mjs');
+  const {sceneObjectWorldGeometry:readGeometry}=await import('../src/asset-geometry-preparation.mjs');
   // the encoded node matrix plus an authored transform, around an asymmetric, offset field
   const object=createSurfelObject(THREE,offsetField()),node=new THREE.Group();
   node.matrix.fromArray([1,0,0,0, 0,0,-1,0, 0,1,0,0, 0,0,0,1]);node.matrixAutoUpdate=false;node.add(object);
