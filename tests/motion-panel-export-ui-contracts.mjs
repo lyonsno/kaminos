@@ -5,6 +5,9 @@ const index = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
 
 import * as motionPanel from '../src/page/motion-panel.mjs';
 import { publishStage, setRenderer } from '../src/workbench-state/stage.mjs';
+import { DEFAULT_KIMODO_BOW_TEMPORAL_POSE_FIXTURE } from '../src/motion-core.js';
+import { Scene } from '../lib/three.webgpu.js';
+import { pageModules } from './helpers/page-modules.mjs';
 
 assert.match(index, /id="motion-panel-export-view"/, 'motion panel exposes a current-view export button');
 assert.match(index, /id="motion-panel-export-resolution"/, 'motion panel exposes an export resolution selector');
@@ -105,8 +108,8 @@ const strip = canvases.at(-1);
 assert.deepEqual([strip.width, strip.height], [1440, 2 * (405 + 46)], 'two columns of 720-wide tiles in the canvas\'s proportions, each with a label band');
 assert.deepEqual(strip.drawn.map(([url, , , , , x, y, w, h]) => [url.split(',')[1], x, y, w, h]),
   [['frame-0', 0, 46, 720, 405], ['frame-1', 720, 46, 720, 405], ['frame-2', 0, 497, 720, 405]], 'the frames fill the strip in the order they were taken');
-assert.deepEqual(strip.text.map(([line, x, y]) => [line.split('  ')[0], x, y]),
-  [['frame 00', 10, 7], ['current view', 10, 25], ['frame 01', 730, 7], ['current view', 730, 25], ['frame 02', 10, 458], ['current view', 10, 476]], 'each tile is labelled with its frame and state');
+assert.deepEqual(strip.text, [['frame 00  source live', 10, 7], ['current view', 10, 25], ['frame 01  source live', 730, 7], ['current view', 730, 25],
+  ['frame 02  source live', 10, 458], ['current view', 10, 476]], 'each tile is labelled with its frame and state, and with no clip playing its source is the live view');
 assert.deepEqual(clicked, [{ href: 'data:image/png;base64,strip', download: 'kaminos-motion-current-view-wave-then-bow.png', attached: true }], 'current-view export downloads one shareable PNG named after the prompt');
 const { settings, camera, ...evidence } = exported;
 assert.deepEqual(evidence, { schema: 'kaminos.motion-panel-current-view-filmstrip.v0', prompt: 'Wave, then bow!', referenceMode: 'overlay', effectiveReferenceMode: 'overlay',
@@ -120,3 +123,16 @@ assert.equal(status.textContent, 'Exported 3 current-view frames');
 picture = () => 'data:,'; await assert.rejects(noExport, /did not produce a PNG data URL/, 'an empty capture is refused');
 picture = () => 'data:image/png;base64,broken'; await assert.rejects(noExport, /Failed to load captured current-view frame/, 'and so is a frame that cannot be read back');
 assert.equal(clicked.length, 1, 'a failed export downloads nothing');
+
+// With a clip playing, a tile names the source frame it shows, the first one included. This copy of the module has a
+// stage with a real scene, and the clip is drawn at its start.
+const playing = pageModules({ scene: new Scene(), camera: {}, renderer: { domElement: { width: 160, height: 90, toDataURL: () => 'data:image/png;base64,frame' } } }).load('src/page/motion-panel.mjs');
+const createStrip = document.createElement;
+document.createElement = tag => { const element = createStrip(tag), getContext = element.getContext; if (getContext) element.getContext = () => Object.assign(getContext(), { clearRect() {}, strokeRect() {} }); return element; };
+globalThis.location = { search: '' }; controls['info-bar'] = {};
+const clip = await playing.createGeneratedPoseTemporalScene({ generatedInput: DEFAULT_KIMODO_BOW_TEMPORAL_POSE_FIXTURE });
+clip.startedAt = 0; playing.updateGeneratedPoseTemporalFrame(0);
+assert.equal(clip.lastActors[0].sourceFrame, 0, 'the clip is at its first source frame');
+controls['motion-panel-export-frames'] = { value: '1' };
+await playing.exportMotionPanelCurrentViewFilmstrip();
+assert.equal(canvases.at(-1).text[0][0], 'frame 00  source 0.0', 'source frame zero is a source frame, not the live view');
