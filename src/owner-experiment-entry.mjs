@@ -99,14 +99,16 @@ export async function installOwnerExperimentEntry({document,root,host,discover=d
    const definition=definitions.find(d=>d.id===id);if(!definition)throw Error('Unknown experiment: '+id);if(definition.error||definition.unavailable)throw Error(definition.error||definition.unavailable);
    try{await close();}catch(error){fail(error);throw error;}
    status.textContent='Opening '+definition.title+'…';
+   // An experiment may settle on other inputs while it opens; those are the ones to announce.
+   let currentInputs=inputs;
    try{
     await onOpen(definition,inputs);
-    current=await openExperiment(definition,{host,inputs,onInputsChange:value=>onChange({id,inputs:value,moduleUrl:definition.moduleUrl})});
+    current=await openExperiment(definition,{host,inputs,onInputsChange:value=>{currentInputs=value;onChange({id,inputs:value,moduleUrl:definition.moduleUrl});}});
     selected=id;currentModuleUrl=definition.moduleUrl;
     await current.mount({root:content,document});
     select.value=id;status.textContent=definition.title;
     onMounted(current,context);
-    onChange({id,inputs,moduleUrl:definition.moduleUrl});
+    onChange({id,inputs:currentInputs,moduleUrl:definition.moduleUrl});
     return current.read();
    }catch(error){
     // Say what went wrong before undoing anything. Disposing the experiment or announcing that nothing is open
