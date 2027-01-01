@@ -47,6 +47,10 @@ export let scene, camera, controls;
 export let volumePrototype = null;
 export function setVolumePrototype(value) { volumePrototype = value; }
 
+// True while an agent's sub view takes its picture with the viewport camera; nothing else may move the camera then.
+export let vantageCaptureHeld = false;
+export function setVantageCaptureHeld(value) { vantageCaptureHeld = value; }
+
 // Created once: what publishStage accepts, and how it writes each binding.
 const assign = {
   flameFeature(value) { flameFeature = value; },

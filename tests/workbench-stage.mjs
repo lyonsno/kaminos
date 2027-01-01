@@ -14,6 +14,7 @@ test('a name holds its starting value until the page hands it over', async () =>
   assert.equal(stage.workingScene, undefined);
   // The page used to declare volumePrototype as null, and code compares it with null.
   assert.equal(stage.volumePrototype, null);
+  assert.equal(stage.vantageCaptureHeld, false);
 });
 
 // The setter of `name` is set + the name with its first letter capitalised.
