@@ -6,11 +6,28 @@ import {bindParticleNumber} from "../src/particle-number-control.mjs";
 import {opticalParticleSettings,showingSeedNeighbors} from '../src/volume-optical-particles.mjs';
 import {createSceneEdits} from '../src/scene-edit-session.mjs';
 
-test('spent-smoke tuning leads the cockpit and does not veto small carriers by default',async()=>{
+test('lighting folds above spent smoke without interrupting edits or resetting particles',async()=>{
  assert.equal(opticalParticleSettings().smokeHandoffSupport,0);
  const x=await mounted();
- try{assert.deepEqual(x.nodes().filter(el=>el.tagName==='LEGEND').slice(0,3).map(el=>el.textContent),['Persistent spent smoke','Overdraw and support bounds','Material-dependent representation survival']);}
- finally{x.owner.dispose();}
+ try{
+  const [root]=x.nodes(),light=root.children[0];
+  assert.equal(light.tagName,'DETAILS');
+  assert.equal(light.children[0].tagName,'SUMMARY');
+  assert.equal(light.children[0].textContent,'Lighting');
+  assert.equal(!!light.open,false);
+  const groups=parent=>parent.children.filter(el=>el.tagName==='FIELDSET').map(el=>el.children[0].textContent);
+  assert.deepEqual(groups(light),['Captured light','Moving light slice','Whole-volume light history','Packet illumination']);
+  assert.deepEqual(groups(root).slice(0,3),['Persistent spent smoke','Overdraw and support bounds','Material-dependent representation survival']);
+  for(const key of ['lightRefreshEvery','scatteredGain','scatteredLife'])assert.equal(x.field(key).parentNode.parentNode.parentNode,light,key);
+  assert.equal(x.field('smokeLife').parentNode.parentNode.parentNode,root);
+  light.open=true;
+  const gain=x.field('scatteredGain');gain.value='2';gain.fire('input');gain.fire('change');
+  await Promise.resolve();
+  light.open=false;
+  assert.equal(x.accepted().scatteredGain,2);
+  assert.equal(x.owner.snapshotInputs().particles.scatteredGain,2);
+  assert.equal(x.trace.reset.length,0);
+ }finally{await x.dispose();}
 });
 
 test('persistent smoke controls preserve the transfer thresholds and expose a stop-new-transfers switch',async()=>{
