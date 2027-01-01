@@ -20,6 +20,8 @@ import * as fire from '../src/workbench-host/fire.host.mjs';
 import * as atmosphere from '../src/workbench-host/atmosphere.host.mjs';
 import * as rendering from '../src/workbench-host/rendering.host.mjs';
 import * as flame from '../src/workbench-host/flame.host.mjs';
+import {installRelativeNumberDrag} from '../src/scene-control-history.mjs';
+import {BoxGeometry,Mesh,PerspectiveCamera,Vector3} from '../lib/three.core.js';
 import {resolveChain,binderReaches} from '../tools/workbench-host-check.mjs';
 
 const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
@@ -106,10 +108,10 @@ test('loading discovers, imports and composes, and says which file failed',async
 });
 
 test('controls hands out the page’s own controls',()=>{
-  const mountObject=()=>{},drag=()=>{},document={},registered=[];
-  const page={document,installRelativeNumberDrag:drag,sceneOwnerControls:{mount:mountObject},transformPreferences:{orientation:'world',pivot:'median'},sceneComponents:{register:(...args)=>registered.push(args)}};
+  const mountObject=()=>{},document={},registered=[];
+  const page={document,sceneOwnerControls:{mount:mountObject},transformPreferences:{orientation:'world',pivot:'median'},sceneComponents:{register:(...args)=>registered.push(args)}};
   const group=one(controls,page);
-  assert.equal(group.document,document);assert.equal(group.installNumberDrag,drag);assert.equal(group.mountObject,mountObject);
+  assert.equal(group.document,document);assert.equal(group.installNumberDrag,installRelativeNumberDrag);assert.equal(group.mountObject,mountObject);
   const settings=group.transformSettings();assert.deepEqual(settings,{orientation:'world',pivot:'median'});assert.notEqual(settings,page.transformPreferences);
   const adapter={};group.components.register('rig',adapter);assert.deepEqual(registered,[['rig',adapter]]);
 });
@@ -123,12 +125,12 @@ test('fluid.open waits for the viewer, opens the water experiment, then shows it
 
 test('scene wraps the working scene, its materials and the viewport',async()=>{
   const {log,record}=calls();
-  const camera={},orbit={},ground={position:{x:1,y:.5,z:-2},visible:true},objects=[{id:'a'}],session={};
+  const camera=new PerspectiveCamera(50,1,.1,100),orbit={target:new Vector3(0,0,-5),update:record('controls')},ground={position:{x:1,y:.5,z:-2},visible:true},objects=[{id:'a'}],session={};
   const page={workbenchViewerReady:Promise.resolve(),workbenchSceneHost:{open:()=>session,rendering:()=>'context'},setActiveTab:record('tab'),
     refreshWorkbenchAssetPresentation(){},isSceneItemVisible:id=>id==='a',renderer:'renderer',workingScene:{objects},
     window:{selectSceneObject:id=>'selected '+id,kaminosSetSceneObjectTransform:(id,pose)=>[id,pose],_kaminosDirty:record('dirty')},
     materialInspector:{create:options=>['create',options],edit:(id,patch)=>['edit',id,patch]},sceneMaterials:{read:()=>'materials'},
-    scenePlacementTools:{edits:{subscribe:fn=>['subscribed',fn]}},groundPlane:ground,frameObjects:record('frame'),camera,controls:orbit,authoringWorkspace:{setMode:record('mode')}};
+    scenePlacementTools:{edits:{subscribe:fn=>['subscribed',fn]}},groundPlane:ground,camera,controls:orbit,authoringWorkspace:{setMode:record('mode')}};
   const group=one(scene,page);
   assert.equal(await group.open(),session);assert.deepEqual(log,[['tab','assets']]);
   assert.equal(group.refreshPresentation,page.refreshWorkbenchAssetPresentation);
@@ -137,21 +139,21 @@ test('scene wraps the working scene, its materials and the viewport',async()=>{
   assert.deepEqual(group.materials.create({kind:'glaze'}),['create',{kind:'glaze'}]);assert.deepEqual(group.materials.edit('m',{name:'n'}),['edit','m',{name:'n'}]);
   assert.equal(group.materials.read(),'materials');const listener=()=>{};assert.deepEqual(group.materials.subscribe(listener),['subscribed',listener]);
   assert.deepEqual(group.ground(),{center:[1,.5,-2],height:.5,radius:5,visible:true});
-  log.length=0;const roots=[{}];group.frame(roots);assert.deepEqual(log,[['frame',roots,camera,orbit],['dirty']]);
+  log.length=0;const framed=new Mesh(new BoxGeometry(2,2,2));framed.position.set(3,0,0);group.frame([framed]);
+  assert.deepEqual(orbit.target.toArray(),[3,0,0],'the page’s view controls turn about what was framed');assert.ok(camera.position.distanceTo(framed.position)>2);assert.deepEqual(log,[['controls'],['dirty']]);
   assert.deepEqual(group.setTransform('a',{position:[0,1,0]}),['a',{position:[0,1,0]}]);
   log.length=0;group.enterWorkbench();assert.deepEqual(log,[['mode','workbench'],['tab','assets',{reveal:false}]]);
   page.workbenchSceneHost=null;await assert.rejects(group.open(),/Shared scene host unavailable/);
 });
 
 test('volume.followObject moves the flame domain with the object it follows',()=>{
-  class Vector3{toArray(){return [4,5,6];}}
   const {log,record}=calls();let binding;
-  const page={ownerVolumeReady:'loading',volumePrototype:{bindFollowingDomain(options){binding=options;return 'bound';}},THREE:{Vector3},
+  const page={ownerVolumeReady:'loading',volumePrototype:{bindFollowingDomain(options){binding=options;return 'bound';}},
     writeAuthoredFlameEmitterPose:record('pose'),flameEmitterPose:{scale:[1,1,1]},refreshFlameDomainPreview:record('preview'),volumePrimitivesInFlameDomain:()=>'primitives',
     flameDomainTranslation:[0,0,0],flameDomainFollowSource:true,flameDomainDraft:{}};
   const group=one(volume,page);
   assert.equal(group.ready,'loading');page.ownerVolumeReady='loaded';assert.equal(group.ready,'loaded');assert.equal(group.get(),page.volumePrototype);
-  assert.equal(group.followObject({getWorldPosition:target=>target}),'bound');assert.deepEqual(binding.getPosition(),[4,5,6]);
+  assert.equal(group.followObject({getWorldPosition:target=>target.set(4,5,6)}),'bound');assert.deepEqual(binding.getPosition(),[4,5,6]);
   const translation=[1,2,3];assert.equal(binding.onTranslation(translation),'primitives');
   assert.deepEqual(page.flameDomainTranslation,[1,2,3]);assert.notEqual(page.flameDomainTranslation,translation);
   assert.equal(page.flameDomainFollowSource,false);assert.equal(page.flameDomainDraft,null);
@@ -364,7 +366,7 @@ checked('the check passes a sound checkout and fails each faulty one for its own
   assert.deepEqual(bindingProblems(assigned),[['unwritable','working']],'an import cannot be assigned; a function and a let can');
 
   const imported=runCheck({'src/workbench-host/scene.host.mjs':capability({needs:"['working','window']"}).replace('page.workingScene','page.working')}).report;
-  assert.equal(imported.ok,true,JSON.stringify(imported.warnings));
+  assert.equal(imported.ok,true,'a name the page imports still resolves; it is a warning and not a failure');
 
   const twice=runCheck({'src/workbench-host/scene.more.host.mjs':capability()}).report;
   assert.equal(twice.ok,false);assert.match(twice.composition.error,/scene\.objects is provided by both src\/workbench-host\/scene\.host\.mjs and src\/workbench-host\/scene\.more\.host\.mjs/);
@@ -403,6 +405,17 @@ checked('the check counts the page bindings reached by name',()=>{
   const {report,text}=runCheck({'src/workbench-host/more.host.mjs':capability({needs:"['workingScene','window']",writes:"['draft']",members:"{count:{kind:'snapshot',returns:'a count',pageOnly:false}}",install:'page=>({count:()=>page.workingScene.objects.length})'})},{json:false,both:true});
   assert.deepEqual(report.bridge,{count:3,names:['draft','window','workingScene']});
   assert.match(text,/^page bridge  3 distinct page bindings are reached by name through needs and writes$/m);
+});
+
+checked('a name the page only imports is a warning that names the file and where to import it from, and does not fail the check',()=>{
+  const {status,report,text}=runCheck({'src/workbench-host/scene.host.mjs':capability({needs:"['working','window']"}).replace('page.workingScene','page.working'),
+    'src/workbench-wiring/paint.wiring.mjs':"export const needs=['working','draft'];export const hooks=[];export const install=()=>{};"},{json:false,both:true});
+  assert.equal(status,0);assert.equal(report.ok,true);assert.equal(report.warnings.length,1,JSON.stringify(report.warnings));
+  assert.match(report.warnings[0],/^Workbench host: src\/workbench-host\/scene\.host\.mjs and src\/workbench-wiring\/paint\.wiring\.mjs names the page binding working, which the page itself imports from \.\/src\/working-scene\.mjs\. Remedy: import it /);
+  assert.match(text,/^  Workbench host: .*the page itself imports from/m);assert.match(text,/^OK$/m);
+  const forms=runCheck({'index.html':page("import whole from './src/whole.mjs';\nimport * as space from './src/space.mjs';\nimport {inner as outer} from './src/inner.mjs';\nconst workingScene={whole,space,outer};\n"+BINDER),
+    'src/workbench-host/scene.host.mjs':capability({needs:"['workingScene','whole','space','outer']"})}).report;
+  assert.equal(forms.ok,true);assert.deepEqual(forms.warnings.map(line=>/binding (\w+), .* imports from (\S+)\. Remedy/.exec(line)?.slice(1)),[['outer','./src/inner.mjs'],['space','./src/space.mjs'],['whole','./src/whole.mjs']]);
 });
 
 // Wiring files (src/workbench-wiring/*.wiring.mjs) are checked without being installed: what they
@@ -450,6 +463,26 @@ checked('an entry of needs or writes that is not a binding name is the wiring fi
   }
 });
 
+checked('files that answer one hook are printed in the order they run, and a hook with one answer warns',()=>{
+  const both=name=>({[WIRING+name+'.wiring.mjs']:wiringFile({hooks:"['changed','selectedAfter']",install:'()=>({changed(){},selectedAfter(){}})'})});
+  const {status,report,text}=runCheck({...both('inspection'),...both('context')},{json:false,both:true});
+  assert.equal(status,0);assert.equal(report.ok,true,'two files may answer one hook');
+  assert.match(text,/^  changed runs src\/workbench-wiring\/context\.wiring\.mjs, then src\/workbench-wiring\/inspection\.wiring\.mjs$/m);
+  assert.match(text,/^  selectedAfter runs src\/workbench-wiring\/context\.wiring\.mjs, then /m);
+  assert.equal(report.warnings.length,1,'every file that hears a change is told; only one selected context is used');
+  assert.match(report.warnings[0],/^Workbench wiring: src\/workbench-wiring\/context\.wiring\.mjs and src\/workbench-wiring\/inspection\.wiring\.mjs both answer selectedAfter, which uses the first answer that is set, so src\/workbench-wiring\/context\.wiring\.mjs is asked first because of its name\. Remedy: /);
+  const alone=runCheck(both('context'),{json:false,both:true});
+  assert.deepEqual(alone.report.warnings,[]);assert.doesNotMatch(alone.text,/ runs src/);
+});
+
+checked('window names assigned from wiring files are counted as the page’s own are',()=>{
+  const {status,report,text}=runCheck({[WIRING+'paint.wiring.mjs']:wiringFile({needs:"['window']",hooks:'[]',install:'page=>{page.window.kaminosPaint={};page.window.kaminosPaint=page.window.other===1;window.kaminosStudies=2;}'}),
+    [WIRING+'library.wiring.mjs']:wiringFile({needs:"['window']",hooks:'[]',install:'page=>{page.window.kaminosLibrary=1;page.window.kaminosPaint.open();}'})},{json:false,both:true});
+  assert.equal(status,0,JSON.stringify(report.warnings));assert.deepEqual(report.windowNames,{count:3,names:['kaminosLibrary','kaminosPaint','kaminosStudies']});
+  assert.match(text,/^window names  3 assigned from wiring files: kaminosLibrary, kaminosPaint, kaminosStudies$/m);
+  const none=runCheck({},{json:false,both:true});assert.deepEqual(none.report.windowNames,{count:0,names:[]});assert.match(none.text,/^window names  0 assigned from wiring files$/m);
+});
+
 checked('wiring files that cannot be composed fail the check, each for its own reason',()=>{
   const failing=(change,warnings=1)=>{const {status,report}=runCheck(change);assert.equal(status,1);assert.equal(report.ok,false);assert.equal(report.wiring.ok,false);assert.equal(report.warnings.length,warnings,JSON.stringify(report.warnings));return report;};
   const claimed=failing({[WIRING+'a.wiring.mjs']:wiringFile({hooks:"['firstOpen']",install:'()=>({firstOpen(){}})'}),[WIRING+'b.wiring.mjs']:wiringFile({hooks:"['firstOpen']",install:'()=>({firstOpen(){}})'})});
@@ -471,7 +504,7 @@ checked('the check runs on this checkout and reports what it finds as warnings',
   const run=parser;
   let report;try{report=JSON.parse(run.stdout);}catch{assert.fail(`the check printed no report (exit ${run.status}): ${run.stderr||run.stdout}`);}
   assert.equal(report.schema,'kaminos.workbench-host-check.v1');assert.equal(run.status,report.ok?0:1);
-  assert.equal(report.ok,report.warnings.length===0,'every problem the check has is one of its warnings');
+  assert.ok(report.ok||report.warnings.length>0,'every problem the check has is one of its warnings');
   assert.equal(typeof report.wiring?.ok,'boolean','the wiring files were checked');
   for(const warning of report.warnings)console.log('kaminos-test-warning: '+warning);
   if(!report.composition.ok)return;

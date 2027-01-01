@@ -19,9 +19,9 @@
 // `writes`, so the two lists stay the whole account of what a capability takes
 // from the page and what it changes there.
 //
-// Page bindings are the bridge to what still lives in the page. A capability
-// imports from src/ whatever can be imported and names a page binding only for
-// the rest, so the bridge shrinks as regions leave the page.
+// Page bindings are the bridge to what the page module itself declares. A name
+// the page only imports is imported here too, from the same place, and never
+// asked of the page, so the bridge shrinks as regions leave the page.
 import {checkMember} from './contract.mjs';
 
 const IDENTIFIER=/^[A-Za-z_$][\w$]*$/;

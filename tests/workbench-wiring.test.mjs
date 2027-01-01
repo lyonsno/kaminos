@@ -43,7 +43,7 @@ test('with no wiring files a change rewrites the address and the first open is t
   assert.equal(new URLSearchParams(preset.location.hash.slice(1)).get('experiment'),'x');
   const none=compose([]);assert.equal(await none.wiring.firstOpen(),null);assert.deepEqual(none.api.log,[]);
   assert.equal(wiring.selected(()=>'placement'),'placement');assert.equal(wiring.selected(()=>undefined),undefined);
-  wiring.listeners.onMounted({id:'other'},'context');await wiring.listeners.beforeClose({id:'other'});await wiring.installed();
+  wiring.listeners.onMounted({id:'other'},'context');await wiring.listeners.beforeClose({id:'other'});
 });
 
 test('every file’s change listener hears each change after the address is rewritten, in file order',()=>{
@@ -138,16 +138,6 @@ test('firstOpenSettled hears every first open once it is over: made, refused or 
   assert.match(told[0][1].error.message,/Close authored water/,'the failure is handed to the listener and still rejects');
 });
 
-test('installed runs once per file with the experiments, in file order, each awaited',async()=>{
-  const order=[];
-  const {wiring,api}=compose([
-    file('paint',['installed'],()=>({installed(experiments){order.push(['paint',experiments===api]);}})),
-    file('library',['installed'],()=>({async installed(experiments){order.push('library:start');await new Promise(resolve=>setImmediate(resolve));order.push(['library',experiments===api]);}})),
-  ]);
-  await wiring.installed();
-  assert.deepEqual(order,['library:start',['library',true],['paint',true]]);
-});
-
 test('mount and close listeners from every file hear the experiment',async()=>{
   const heard=[];const study={id:'study'};
   const listener=(name,refuse=false)=>file(name,['mounted','beforeClose'],()=>({
@@ -184,10 +174,10 @@ test('needs and writes are the whole account of what a wiring file takes from th
   const page={controls:{name:'controls'},draft:1};
   const reads=file('library',['changed'],p=>({changed(){return p.controls;}}));
   assert.throws(()=>compose([reads],{page}).wiring.listeners.onChange({id:'x',inputs:{}}),/Workbench wiring: \/src\/workbench-wiring\/library\.wiring\.mjs reads the page binding controls without naming it in needs/);
-  const named=file('library',['installed'],p=>({installed(){p.draft=p.controls.name;}}),{needs:['controls'],writes:['draft']});
-  await compose([named],{page}).wiring.installed();assert.equal(page.draft,'controls');
-  const assigns=file('library',['installed'],p=>({installed(){p.draft=2;}}),{needs:['draft']});
-  await assert.rejects(compose([assigns],{page}).wiring.installed(),/library\.wiring\.mjs assigns the page binding draft without naming it in writes/);
+  const named=file('library',['changed'],p=>({changed(){p.draft=p.controls.name;}}),{needs:['controls'],writes:['draft']});
+  compose([named],{page}).wiring.listeners.onChange({id:'x',inputs:{}});assert.equal(page.draft,'controls');
+  const assigns=file('library',['changed'],p=>({changed(){p.draft=2;}}),{needs:['draft']});
+  assert.throws(()=>compose([assigns],{page}).wiring.listeners.onChange({id:'x',inputs:{}}),/library\.wiring\.mjs assigns the page binding draft without naming it in writes/);
   assert.throws(()=>compose([file('library',[],()=>{},{needs:['missingThing']})],{page}),/Workbench wiring: \/src\/workbench-wiring\/library\.wiring\.mjs needs the page binding missingThing/);
 });
 
@@ -221,7 +211,7 @@ test('what a file declares and what it installs must be the same hooks',()=>{
   refuses({source:'/src/workbench-wiring/paint.wiring.mjs',module:{hooks:[],install(){}}},/must export needs/);
   refuses({source:'/src/workbench-wiring/paint.wiring.mjs',module:{needs:[],install(){}}},/must export hooks/);
   refuses({source:'/src/workbench-wiring/paint.wiring.mjs',module:{needs:[],writes:'draft',hooks:[],install(){}}},/exports writes, which must be a list of page bindings/);
-  assert.deepEqual([...WIRING_HOOKS].sort(),['address','allowFirstOpen','beforeClose','changed','firstOpen','firstOpenSettled','firstOpened','installed','mounted','selectedAfter','selectedBefore']);
+  assert.deepEqual([...WIRING_HOOKS].sort(),['address','allowFirstOpen','beforeClose','changed','firstOpen','firstOpenSettled','firstOpened','mounted','selectedAfter','selectedBefore']);
 });
 
 test('a file with no hooks is a step that runs once when the entry is wired, with the host and a way to open',async()=>{

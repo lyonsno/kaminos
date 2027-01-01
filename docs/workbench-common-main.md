@@ -190,11 +190,14 @@ export function install(page){return {camera:()=>page.camera};}
 ```
 
 - Naming page bindings is a bridge to code that has not left the page yet, not
-  the way capabilities are meant to get their dependencies. Use `needs` only
-  for what cannot be imported. When a region of the page becomes a module, the
-  capabilities that named its bindings import from it instead and drop those
-  names, so the bridge shrinks as the page does. The check below prints how
-  many distinct page bindings are reached this way.
+  the way capabilities are meant to get their dependencies. `needs` and
+  `writes` are for names the page module itself declares; `needs` may also hold
+  `window` and `document`. A name the page only imports is imported by the file
+  that wants it, from the same place. When a region of the page becomes a
+  module, the capabilities that named its bindings import from it instead and
+  drop those names, so the bridge shrinks as the page does. The check below
+  prints how many distinct page bindings are reached this way, and warns about
+  a name in `needs` that the page only imports.
 - `needs` names every page binding the file reads. `page.<name>` is the live
   binding, read at the moment of use; reading a name that is not in `needs`
   throws. A binding has to be declared at the top level of the page's module
@@ -235,7 +238,7 @@ checkouts that each hold one fault.
 ### Adding a step at the entry
 
 What happens around the experiment entry — a listener for each change, a step
-after the entry is installed, what is told when an experiment is mounted or
+when the entry is wired, what is told when an experiment is mounted or
 about to close, another answer for the owner controls' selected context, what
 the first open is — is composed from the `*.wiring.mjs` files under
 `src/workbench-wiring/`. To add a step, add a file there; leave
@@ -261,16 +264,17 @@ export function install(page,entry){
   before the experiment entry is installed. A file with no hooks is a step
   that runs then.
 - `page` is what a capability file gets: `needs` and `writes` are the whole
-  account of what the file takes from the page, and the same advice applies.
+  account of what the file takes from the page, and the same rule applies: a
+  name the page only imports, an installer for instance, is imported here.
 - `entry` holds `host`, `document`, `root` (where the entry is mounted),
   `location`, `history`, `experiments()` (the experiment entry's API, `null`
   until it is installed) and `open(id, inputs, context)`.
-- Within one hook, files run in the order of their names.
+- Within one hook, files run in the order of their names. The check prints the
+  order for every hook that more than one file takes.
 
 | Hook | When, and what the answer does |
 | --- | --- |
 | `selectedBefore()`, `selectedAfter()` | Asked for the owner controls' selected context, before and after the page's own placement selection. The first answer that is not `null` or `undefined` is used; with none, the last one asked. |
-| `installed(experiments)` | Once, when the experiment entry is installed and before anything opens. Awaited. |
 | `allowFirstOpen()` | Return `false` to refuse the first open. Any file may. |
 | `firstOpen({id, inputsText, open})` | Decides what the first open is. `id` and `inputsText` are what the address names (`id` is `null` when it names nothing) and `open()` opens that. One file only. |
 | `firstOpened({id})` | After a first open that was allowed and did not fail. `id` is the experiment that is open, or `null`. |
@@ -286,7 +290,15 @@ Two decisions have one answer, and the rule for each is fixed:
   `changed` still runs, with `rewritten` false.
 - Only one file may take `firstOpen`. Two is an error that names both, raised
   before any file is installed. Refusing the first open is `allowFirstOpen`,
-  which any number of files may take alongside the one that decides it.
+  which any number of files may take alongside the one that decides it. A
+  refusal wins: the file that decides the first open is then not asked. This
+  rule was set on 2027-01-01 by the owner of the campaign that is breaking up
+  the page; ask them if your feature needs it otherwise.
+
+Two files may both take `selectedBefore`, or both `selectedAfter`, and only the
+first answer that is set is used, so their names decide which is asked first.
+The check warns about it. If that order is not the one wanted, rename a file; if
+it is, the files' owners say so here.
 
 Two files that put the same key into `state` are refused when the address is
 next rewritten, with a message that names both and the key.
@@ -298,11 +310,14 @@ entry can listen the same way.
 `node tools/workbench-host-check.mjs --repo-root "$PWD"` also loads the wiring
 files. It reports a file that does not load, names a hook the entry does not
 have or leaves out `needs`, `hooks` or `install`; two files that claim the
-first open; and a page binding a wiring file names that the page does not
-declare or cannot assign. It does not install them, since installing a wiring
-file does its work, so a file whose `install` returns different hooks from the
-ones it declares is refused in the browser when the entry is wired, and by a
-test of that file.
+first open; an entry of `needs` or `writes` that could not be a binding's name;
+and a page binding a wiring file names that the page does not declare or cannot
+assign. It also prints how many `window` names wiring files assign, counted as
+`tools/page-debt.mjs` counts the page's own, so a name moved out of the page
+into a wiring file is still seen. It does not install them, since installing a
+wiring file does its work, so a file whose `install` returns different hooks
+from the ones it declares is refused in the browser when the entry is wired,
+and by a test of that file.
 
 ## Application API
 
