@@ -1,6 +1,7 @@
 import { observeForegroundRun, quarantineForegroundRun } from './foreground-opportunity.js';
 import { assertRelease, bindAllocationScope, createWebGpuAllocationScope } from './buffer-group.js';
 import { captureQueuePrefix } from './queue-prefix.js';
+import { createWebGpuInferenceControl } from './inference-control.js';
 
 // A retry resumes at the first unfinished action, including async model callbacks.
 function cleanup(steps) {
@@ -21,6 +22,21 @@ function detach(session, route) {
 function loadingCauses(signal, ...errors) {
   if (signal.aborted) errors.unshift(signal.reason);
   return [...new Set(errors)];
+}
+
+// A private route owns the only enqueue. Its receipt serializes failures, so
+// preserve the original exception (in particular, the exact Stop reason).
+async function enqueueInvocation(route, jobId, execute) {
+  let failure;
+  const result = await route.enqueue({ jobId, async execute(invocation) {
+    try { return await execute(invocation); }
+    catch (error) { failure = error; throw error; }
+  } }).completion;
+  if (failure) throw failure;
+  if (result.status !== 'succeeded') {
+    throw Object.assign(Error(result.failure?.message ?? result.status), { name: result.failure?.name ?? 'Error' });
+  }
+  return result.output;
 }
 
 // One owner per model instance. Runs come and go; the submitting queue and any
@@ -56,11 +72,26 @@ export function createApplicationLifetime({ session, device = session.device, fo
     if (flight) throw Error('a model operation is already admitted');
     const run = {
       queuedModel: direct,
-      async register(runtimeOptions) {
-        run.modelRoute = await session.registerRoute({ routeId, runtimeOptions });
+      async invoke(runtimeLabel, scheduling, work) {
+        const { frames } = run;
+        run.modelRoute = await session.registerRoute({ routeId,
+          runtimeOptions: { runtimeLabel, foregroundOpportunities: frames.foregroundOpportunities } });
         checkRoute(run.modelRoute);
         signal.throwIfAborted();
-        return run.modelRoute;
+        // CPU work, readbacks and pause all borrow the same foreground window.
+        // Each caller sees its own outcome; settlement waits for the whole line.
+        run.windows = Promise.resolve();
+        const withForeground = (phase, task) => {
+          if (!run.windows) return Promise.reject(Error('foreground run is finishing or finished'));
+          const window = run.windows.then(() => frames.withForeground(phase, task));
+          run.windows = window.catch(() => {});
+          return window;
+        };
+        const control = run.control = createWebGpuInferenceControl({ queue, signal, withForeground });
+        const { runtime } = run.modelRoute;
+        const invoke = invocation => work({ ...scheduling, runtime, invocation, control, signal, withForeground });
+        return direct ? enqueueInvocation(run.modelRoute, runId, invoke)
+          : runtime.runInvocation({ invocationId: runId }, invoke);
       },
     };
     const settlement = createRunSettlement({ session, queue, allocations, settle, message, onFatal, signal });
@@ -389,6 +420,11 @@ function createRunSettlement({ session, queue, allocations, settle, message, onF
     }
     try { await run.control?.close(); } catch (error) { errors.push(error); }
     run.control = null;
+    // An early Promise.all rejection can leave another window running. Seal
+    // admission before waiting, and close pause first so it can relinquish one.
+    const windows = run.windows;
+    run.windows = null;
+    if (windows) await windows;
     // A caller hook can add work or fail, never certify this queue by itself.
     if (settle) {
       try {

@@ -23,7 +23,6 @@ async function harness(t,{gpu=null,gate=null,failSave=false,destroyFails=0,encod
   const appHost=gpu??{queue:device.queue,session:()=>session,unsettledRuns:()=>[],beginRun:async()=>({foregroundOpportunities:{},withForeground:async(_phase,work)=>work(),finish:async()=>{finished++;}})};
   const png=Uint8Array.from(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==','base64'));
   const options={context:()=>({sharedGpu:{device}}),appHost:()=>appHost,weights:async()=>'/weights',
-    kit:async()=>({createWebGpuInferenceControl:()=>({close:async()=>{}})}),
     createPipeline:()=>({load:async()=>{loads++;},destroy:async()=>{destroyed++;if(destroyFails-->0)throw Error('pipeline retirement failed');},generate:async value=>{
       request=value;if(gpu)device.queue.submit([]);started.resolve();value.onStep(1,4);if(gate)await gate.promise;
       return {width:value.width,height:value.height,rgba:new Uint8ClampedArray(value.width*value.height*4),timings:{}};

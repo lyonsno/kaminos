@@ -68,6 +68,75 @@ async function publicKlein(h){
  return createKleinApp({session:h.session,foreground:h.app,load:false,Pipeline:WarmupProducer,pipelineOptions:deferred()});
 }
 
+test('editor pause waits behind a weight window; Stop then returns the device for another image',async t=>{
+ const h=await fixture(t),entered=deferred(),release=deferred();
+ await h.operation.run(request);
+ const pipeline=h.pipelines[0];
+ let pause,control;
+ pipeline.afterDispatch=async()=>{
+  const schedule=pipeline.sched.schedule;
+  control=schedule.control;
+  const reload=schedule.withForeground('klein-weight-swap',async()=>{entered.resolve();await release.promise;});
+  pause=control.pause().catch(error=>error);
+  await reload;
+  schedule.signal.throwIfAborted();
+ };
+ const result=h.operation.run(request).catch(error=>error);
+ await entered.promise;await tick();
+ const during=control.snapshot().status;
+ const stopped=h.operation.stop();
+ release.resolve();
+ const output=await result;
+ assert.equal(during,'pausing');
+ assert.equal(stopped,true);
+ assert.equal(await pause,control.signal.reason);
+ assert.equal(output,null);
+ assert.equal(h.operation.read().status,'stopped');
+ assert.equal(h.saved.length,1);
+ assert.deepEqual(h.app.unsettledRuns(),[]);
+ pipeline.afterDispatch=null;
+ await h.operation.run(request);
+ assert.equal(h.saved.length,2);
+});
+
+for(const consumer of ['editor','Klein','SuperMat'])
+test(consumer+' settles the second foreground window when the first rejects',async t=>{
+ const h=await fixture(t),entered=deferred(),release=deferred(),failure=Error('first window failed');
+ const order=[];
+ async function overlap(schedule){
+  return Promise.all([
+   schedule.withForeground('first',async()=>{order.push('first');entered.resolve();throw failure;}),
+   schedule.withForeground('second',async()=>{order.push('second');await release.promise;order.push('drained');}),
+  ]);
+ }
+ let run,destroy;
+ if(consumer==='SuperMat'){
+  const model=await createSuperMatApp({session:h.session,foreground:h.app,
+   Adapter:async()=>({release(){},run:({schedule})=>overlap(schedule)})});
+  run=model.infer({});destroy=model.destroy;
+ }else{
+  const model=consumer==='editor'?null:await publicKlein(h);
+  if(model)await model.load();else await h.operation.run(request);
+  const pipeline=model?.pipeline??h.pipelines[0];
+  pipeline.afterDispatch=()=>overlap(pipeline.sched.schedule);
+  run=model?model.generate(request):h.operation.run(request);
+  destroy=model?.destroy;
+ }
+ const result=run.catch(error=>error).finally(()=>order.push('returned'));
+ await entered.promise;await tick();
+ release.resolve();
+ const error=await result;
+ assert.deepEqual(order,['first','second','drained','returned']);
+ assert.equal(error,failure);
+ await destroy?.();
+ assert.deepEqual(h.app.unsettledRuns(),[]);
+ assert.deepEqual(h.session.snapshot().routes,[]);
+ if(h.pipelines[0])h.pipelines[0].afterDispatch=null;
+ const before=h.saved.length;
+ await h.operation.run(request);
+ assert.equal(h.saved.length,before+1);
+});
+
 for(const mode of ['throw','reject','missing'])test(`public Klein retains an unfenced generation and serves frames: ${mode}`,async t=>{
  const h=await fixture(t),klein=await publicKlein(h);
  await klein.load();

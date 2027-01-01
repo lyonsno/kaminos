@@ -1,5 +1,6 @@
 // kaminos-test: node
 import test from 'node:test';import assert from 'node:assert/strict';
+import {getEventListeners} from 'node:events';
 import * as module from '../src/authoring-image-generation.mjs';
 const {kleinDeviceRequirements,composeDeviceRequirements,createForegroundHandoff,createKleinAuthoringImageGeneration,kleinImageName}=module;
 const tick=()=>new Promise(r=>setImmediate(r));
@@ -67,11 +68,10 @@ test('release returns the kiln to its private loop so SF3D can install its reque
 function kitDouble(log){
  return {
   createWebGpuInferenceSession:async options=>({options,device:options.device,queue:options.device.queue,registerRoute:async({routeId,runtimeOptions})=>{log.push(`route:${routeId}`);return{routeId,runtime:{device:options.device,queue:options.device.queue,label:runtimeOptions.runtimeLabel},
-   enqueue:({jobId,execute})=>({completion:(async()=>{try{return{status:'succeeded',output:await execute({jobId})};}catch(error){return{status:error.name==='AbortError'?'canceled':'failed',failure:{name:error.name,message:error.message}};}})()}),
+   enqueue:({jobId,execute})=>({completion:(async()=>{log.push(`enqueue:${routeId}`);try{return{status:'succeeded',output:await execute({jobId})};}catch(error){return{status:error.name==='AbortError'?'canceled':'failed',failure:{name:error.name,message:error.message}};}})()}),
    drain:async()=>log.push('drain')};},unregisterRoute:id=>log.push(`unregister:${id}`)}),
   createWebGpuForegroundService:({routeId,device})=>({routeId,device,request:input=>({requestId:input.requestId,completion:Promise.resolve({status:'completed'})}),
-   beginRun:async runId=>{log.push(`begin:${runId.split(':')[0]}`);return{foregroundOpportunities:{},withForeground:fn=>fn(),finish:async()=>log.push('finish')};}}),
-  createWebGpuInferenceControl:({signal})=>({signal,close:async()=>log.push('close'),snapshot:()=>({status:'running'})}),
+   beginRun:async runId=>{log.push(`begin:${runId.split(':')[0]}`);return{foregroundOpportunities:{},withForeground:(_phase,work)=>work(),finish:async()=>log.push('finish')};}}),
  };
 }
 
@@ -127,6 +127,11 @@ test('a prompt becomes a saved image on the shared device while the kiln stays o
  assert.deepEqual(module.readPngProvenance(new Uint8Array(await h.delivered[0].file.arrayBuffer())),h.delivered[0].provenance,'the stored file itself carries the provenance');
  assert.deepEqual((({elapsed,...rest})=>rest)(h.delivered[0].provenance),{schema:'kaminos.image-generation.v1',route:'flux2-klein.text-to-image.authoring-shared-device.v0',model:'FLUX.2 [klein] 4B',prompt:'A bronze lantern',seed:42,width:512,height:512,weights:'/klein-weights',aspect:'square',weightsLevel:'4-bit',transformer:'/klein-weights/dit',timings:{totalMs:5}});
  assert.ok(h.log.includes('owner:klein'),'denoising runs while klein owns the kiln foreground');
+ assert.deepEqual(h.log.filter(row=>row.startsWith('enqueue:')),[`enqueue:${h.delivered[0].provenance.route}`]);
+ const {schedule}=h.generations[0];
+ assert.equal(schedule.control.snapshot().status,'closed');
+ assert.equal(schedule.maxInFlight,2);assert.equal(schedule.targetDutyMs,12);
+ await assert.rejects(schedule.withForeground('late',()=>assert.fail('stale window ran')),/finished/);
  assert.equal(h.handoff.owner(),'sf3d','after the image the kiln returns to SF3D so mesh generation keeps interleaving frames');
  assert.ok(h.log.indexOf('finish')>h.log.indexOf('drain'),'route drains before the foreground run finishes');
  assert.equal(h.generations[0].textLength,'fit16');assert.equal(h.generations[0].steps,undefined,'klein keeps its own step count');
@@ -205,7 +210,10 @@ test('Stop during denoising leaves no image, settles the route, and gives the ki
  assert.equal(h.service.stop(),true);assert.equal(h.service.read().status,'stopping');
  gate.resolve();assert.equal(await run,null);
  assert.equal(h.service.read().status,'stopped');assert.equal(h.delivered.length,0);
- assert.ok(h.log.includes('drain')&&h.log.includes('finish')&&h.log.includes('close'));assert.equal(h.handoff.owner(),'sf3d');
+ assert.ok(h.log.includes('drain')&&h.log.includes('finish'));assert.equal(h.handoff.owner(),'sf3d');
+ const {control,signal}=h.generations[0].schedule;
+ assert.equal(control.snapshot().status,'cancelled');
+ assert.deepEqual(getEventListeners(signal,'abort'),[],'control detached its abort listener');
  assert.equal(h.service.busy(),false);
 });
 
@@ -399,7 +407,7 @@ test('with the app GPU host, klein borrows its session without page prototype or
  const appHost={queue:device.queue,session:async()=>{log.push('host-session');return session;},beginRun:async(runId,{routeId})=>{log.push(`begin:${routeId}`);return {foregroundOpportunities:{},withForeground:fn=>fn(),finish:async()=>log.push('finish')};}};
  const service=createKleinAuthoringImageGeneration({
   context:()=>({sharedGpu:{device,queue:device.queue}}),appHost:async()=>appHost,
-  kit:async()=>({createWebGpuInferenceSession:async()=>{throw Error('no private session with an app host');},createWebGpuForegroundService:()=>{throw Error('no private foreground service with an app host');},createWebGpuInferenceControl:()=>({close:async()=>{}})}),
+  kit:async()=>{throw Error('no private Kit setup with an app host');},
   weights:async()=>'/klein-weights',
   createPipeline:()=>({load:async()=>{},generate:async r=>({rgba:new Uint8ClampedArray(r.width*r.height*4),width:r.width,height:r.height,timings:{}})}),
   encodePng:async()=>new Blob([Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=='),c=>c.charCodeAt(0))],{type:'image/png'}),

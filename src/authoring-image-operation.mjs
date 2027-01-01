@@ -162,15 +162,16 @@ export function createKleinAuthoringImageGeneration({context,deliver,weights,
   async function load(level,model){
     const spec=imageModel(model);
     const {sharedGpu}=context();
-    const core=await kit(),device=sharedGpu.device,root=await weights(model);
+    const device=sharedGpu.device,root=await weights(model);
     if(typeof root!=='string'||!root.trim())throw Error(`No weights configured for ${spec.name}`);
     const base=root.replace(/\/$/,'');
     await releaseLoaded();
     const app=appHost?await appHost():null;
+    const core=app?null:await kit();
     const session=app?await app.session():await core.createWebGpuInferenceSession({sessionId:`kaminos-klein:${crypto.randomUUID()}`,device,adapterName:sharedGpu.adapter?.info?.description||'kaminos-shared-device',deviceOwnership:'borrowed'});
     const foreground=app?null:core.createWebGpuForegroundService({routeId:spec.routeId,device});
     const owner=createApplicationLifetime({session,device,foreground:app??foreground,onFatal:error=>{heldError=error;}});
-    const resource={core,session,foreground,owner,pipeline:null,base,app,level,model};
+    const resource={session,foreground,owner,pipeline:null,base,app,level,model};
     try{
     const pipeline=resource.pipeline=await createPipeline(device,{textEncoderUrl:`${base}/te`,transformerUrl:`${base}/${KLEIN_WEIGHT_LEVELS[level]}`,vaeUrl:`${base}/vae`},model,owner.allocations);
     await owner.prepare(spec.routeId+':load',()=>pipeline.load((part,name,{loadedBytes,totalBytes})=>{
@@ -278,7 +279,7 @@ export function createKleinAuthoringImageGeneration({context,deliver,weights,
           loaded.level=level;
           if(abort.signal.aborted)throw abort.signal.reason;
         }
-        const {core,foreground,pipeline,base,app,owner}=loaded;
+        const {foreground,pipeline,base,app}=loaded;
         // The kiln of the scene loaded now; a reloaded scene has a new prototype and handoff.
         const current=context();handoff=current.handoff;const host=current.host;
         if(!app&&(!current.prototype?.foregroundGpuContext||!host||!handoff))throw Error('Image generation needs the Kaminos shared GPU device and its frame owner.');
@@ -291,7 +292,7 @@ export function createKleinAuthoringImageGeneration({context,deliver,weights,
           const elapsed=timing();generationStartedAt=clock();state.timing={...elapsed,generationMs:0};
           phase='inference';set({status:'running',stage:'Reading prompt',percent:null,progress:'Reading the prompt…'});
         };
-        const generate=(runtime,invocation,inferenceControl,frames)=>pipeline.generate({prompt:text,seed,width,height,textLength:'fit16',reference,
+        const generate=schedule=>pipeline.generate({prompt:text,seed,width,height,textLength:'fit16',reference,schedule,
           shouldDecode:()=>decodeRequested,
           onPhase:value=>{if(!abort.signal.aborted)set(value==='reference'?{stage:'Reading reference image',canDecode:false,percent:null,progress:'Reading the reference image…'}:value==='decode'?{stage:'Decoding',canDecode:false,percent:null,progress:'Decoding the image…'}:value==='text'?{stage:'Reading prompt',percent:null,progress:'Reading the prompt…'}:value==='denoise'?{stage:'Denoising',canDecode:!decodeRequested,progress:'Denoising…'}:{progress:'Swapping weights in from the browser cache…'});},
           onStep:(i,n)=>{if(!abort.signal.aborted)set({stage:'Denoising',canDecode:!decodeRequested,percent:i/n*100,progress:decodeRequested?'Decoding after the current diffusion step…':`Denoising, step ${i} of ${n}`});},
@@ -303,29 +304,14 @@ export function createKleinAuthoringImageGeneration({context,deliver,weights,
             const preview={...frame,kind:'partial',runId};
             if(output){output.preview=preview;publish();}else set({preview});
           },
-          schedule:{runtime,invocation,control:inferenceControl,signal:abort.signal,targetDutyMs:12,maxInFlight:2,withForeground:frames.withForeground}});
+        });
         if(app){
           queuedAt=clock();state.timing={loadMs:queuedAt-startedAt,queuedMs:0,generationMs:null};
           phase='admission';set({status:'queued',stage:'Waiting for shared GPU',percent:null,progress:'Waiting for the shared GPU…'});
         }
-        const image=await runAdmitted(loaded,{routeId,runId,label:'generation',direct:!app},async run=>{
+        const image=await runAdmitted(loaded,{routeId,runId,label:'generation',direct:!app},run=>{
           startGeneration();
-          const {frames}=run;
-          await run.register({runtimeLabel:`${model}-klein`,foregroundOpportunities:frames.foregroundOpportunities});
-          run.control=core.createWebGpuInferenceControl({queue:owner.queue,signal:abort.signal,withForeground:frames.withForeground});
-          const {runtime}=run.modelRoute;
-          const execute=invocation=>generate(runtime,invocation,run.control,frames);
-          if(app)return runtime.runInvocation({invocationId:runId},execute);
-          // The queue serializes errors. Keep the actual exception so Stop
-          // cannot swallow an unrelated AbortError with the same name.
-          let failure;
-          const completion=await run.modelRoute.enqueue({jobId:runId,async execute(invocation){
-            try{return await execute(invocation);}
-            catch(error){failure=error;throw error;}
-          }}).completion;
-          if(failure)throw failure;
-          if(completion.status!=='succeeded'){const error=Error(completion.failure?.message??completion.status);error.name=completion.failure?.name??'Error';throw error;}
-          return completion.output;
+          return run.invoke(`${model}-klein`,{targetDutyMs:12,maxInFlight:2},generate);
         });
         if(commandSignal?.aborted)throw runAbort.signal.reason;
         state.timing={...timing(),generationMs:clock()-generationStartedAt};generationFinished=true;

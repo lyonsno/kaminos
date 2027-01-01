@@ -1,5 +1,4 @@
 import { captureQueuePrefix } from './queue-prefix.js';
-import { createWebGpuInferenceControl } from './inference-control.js';
 import { createApplicationLifetime } from './application-settlement.js';
 
 // The runner sequences model work. Its lifetime owns the queue, pending
@@ -76,20 +75,10 @@ export function createWebGpuApplicationRunner({ session, device, foreground, rou
         assertOpen();
         current.phase = phase;
         if (!cooperative) return execute(options, null);
-        const { frames } = run;
-        await run.register({ runtimeLabel, foregroundOpportunities: frames.foregroundOpportunities });
-        // CPU preparation/reloads and a pause share one ordered window stream.
-        let tail = Promise.resolve();
-        const withForeground = (name, work) => {
-          const window = tail.then(() => frames.withForeground(name, work));
-          tail = window.catch(() => {});
-          return window;
-        };
-        run.control = current.control = createWebGpuInferenceControl({ queue: owner.queue, signal: abort.signal, withForeground });
-        const { runtime } = run.modelRoute;
-        return runtime.runInvocation({ invocationId: runId }, invocation => execute(options, {
-          ...scheduling, ...runScheduling, runtime, invocation,
-          control: current.control, signal: abort.signal, withForeground }));
+        return run.invoke(runtimeLabel, { ...scheduling, ...runScheduling }, schedule => {
+          current.control = schedule.control;
+          return execute(options, schedule);
+        });
       });
       checkResult(abort.signal);
       return result;
