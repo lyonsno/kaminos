@@ -368,7 +368,12 @@ on local storage and start with the 512 profile before spending on 1024.
 Generation time and memory grow with settings and the complexity of the
 generated surface; simultaneous rendering also consumes GPU time.
 
-A recorded 512 sneaker run peaked at about 6.27 GiB of WebGPU buffers. The
+On December 31, 2026, the public page's 512 run of the helmet sample peaked at
+about 9.6 GB across Chrome's processes on an M4 Max, sampled every 10 seconds.
+Its live WebGPU buffers peaked at 6.95 GB, part of that total, and the largest
+single buffer was 553 MB. Buffers grow with the object's surface.
+
+An earlier 512 sneaker run peaked at about 6.27 GiB of WebGPU buffers. The
 sampled sum of browser/runner process footprints reached about 16.4 GiB.
 Those counters measure different allocations and must not be added together;
 the process sum is not unique physical RAM usage. This historical sample does

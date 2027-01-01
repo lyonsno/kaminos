@@ -35,9 +35,10 @@ a picture of one object, and download the GLB. There is nothing to install and n
 account to make. Your picture stays on your computer.
 
 - **The first run downloads 11 GB** and keeps it in your browser. Later runs start at once.
-- **A run takes about half an hour** on an M4 Max (27 and 35 minutes in two runs of the helmet sample). You can pause or stop it.
+- **A run takes 20 to 35 minutes** on an M4 Max (21, 27 and 35 minutes in three runs of the helmet sample). You can pause or stop it.
 - **You need** desktop Chrome or Edge and a GPU with `shader-f16`. It is developed on
-  high-memory Apple Silicon Macs. Other GPUs are untested, so
+  high-memory Apple Silicon Macs; the helmet sample peaked at about 10 GB across the browser's
+  processes. Other GPUs are untested, so
   [tell us](https://github.com/lyonsno/kaminos/issues) how yours does.
 
 ## Use it in your app
