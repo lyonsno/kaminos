@@ -232,6 +232,77 @@ prints each finding as a warning, which does not fail the test run (see
 [Warnings](testing.md#warnings)); it asserts the command's behaviour on small
 checkouts that each hold one fault.
 
+### Adding a step at the entry
+
+What happens around the experiment entry — a listener for each change, a step
+after the entry is installed, what is told when an experiment is mounted or
+about to close, another answer for the owner controls' selected context, what
+the first open is — is composed from the `*.wiring.mjs` files under
+`src/workbench-wiring/`. To add a step, add a file there; leave
+`installOwnerWorkbenchEntry` in `index.html` and the other wiring files as they
+are. `serve.py` lists the directory at `/api/workbench-wiring`. A checkout with
+no wiring files is an ordinary one.
+
+```js
+// src/workbench-wiring/closed-notice.wiring.mjs
+export const needs=['setInfo'];           // the status line is still written by the page
+export const hooks=['firstOpened','changed'];
+export function install(page,entry){
+  let opened=false;
+  return {
+    firstOpened({id}){opened=Boolean(id);},
+    changed({id}){if(opened&&!id)page.setInfo('Experiment closed');opened=Boolean(id);},
+  };
+}
+```
+
+- `hooks` names the points the file takes part in, and `install(page, entry)`
+  returns one function for each. It runs once, after the host is composed and
+  before the experiment entry is installed. A file with no hooks is a step
+  that runs then.
+- `page` is what a capability file gets: `needs` and `writes` are the whole
+  account of what the file takes from the page, and the same advice applies.
+- `entry` holds `host`, `document`, `root` (where the entry is mounted),
+  `location`, `history`, `experiments()` (the experiment entry's API, `null`
+  until it is installed) and `open(id, inputs, context)`.
+- Within one hook, files run in the order of their names.
+
+| Hook | When, and what the answer does |
+| --- | --- |
+| `selectedBefore()`, `selectedAfter()` | Asked for the owner controls' selected context, before and after the page's own placement selection. The first answer that is not `null` or `undefined` is used. |
+| `installed(experiments)` | Once, when the experiment entry is installed and before anything opens. Awaited. |
+| `allowFirstOpen()` | Return `false` to refuse the first open. Any file may. |
+| `firstOpen({id, inputsText, open})` | Decides what the first open is. `id` and `inputsText` are what the address names (`id` is `null` when it names nothing) and `open()` opens that. One file only. |
+| `firstOpened({id})` | After a first open that was allowed and did not fail. `id` is the experiment that is open, or `null`. |
+| `address(change, {url, state})` | Before the address is rewritten for a change. Return `false` to refuse the rewrite. A file may edit `url` and put its own keys into `state`, which are added to `history.state`. |
+| `changed(change, {rewritten})` | After it, whether or not the address was rewritten. |
+| `mounted(experiment, context)` | An experiment was mounted and shown. `context` is the third argument `open` was given. |
+| `beforeClose(experiment)` | Awaited before an open experiment is disposed, on close and on opening another. Throw to refuse the close. |
+
+Two decisions have one answer, and the rule for each is fixed:
+
+- Any file may refuse an address rewrite. The other files are still asked and
+  `changed` still runs, with `rewritten` false.
+- Only one file may take `firstOpen`. Two is an error that names both, raised
+  before any file is installed. Refusing the first open is `allowFirstOpen`,
+  which any number of files may take alongside the one that decides it.
+
+Two files that put the same key into `state` are refused when the address is
+next rewritten, with a message that names both and the key.
+
+`installOwnerExperimentEntry` itself takes `onMounted(experiment, context)` and
+`beforeClose(experiment)` beside `onChange`, so a shell that builds its own
+entry can listen the same way.
+
+`node tools/workbench-host-check.mjs --repo-root "$PWD"` also loads the wiring
+files. It reports a file that does not load, names a hook the entry does not
+have or leaves out `needs`, `hooks` or `install`; two files that claim the
+first open; and a page binding a wiring file names that the page does not
+declare or cannot assign. It does not install them, since installing a wiring
+file does its work, so a file whose `install` returns different hooks from the
+ones it declares is refused in the browser when the entry is wired, and by a
+test of that file.
+
 ## Application API
 
 Owners use their own discovered `*.experiment.mjs` definition with the ordinary Kaminos scene, camera, selection and frame loop. `serve.py` discovers `experiments/` by default; `KAMINOS_EXPERIMENTS_DIR` selects a directory inside the served checkout. The common entry and retention modules remain the same modules used by the feature host. This main join supplies scene capabilities; numerical Fluid host capabilities remain separate.

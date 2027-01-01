@@ -39,24 +39,29 @@ export function bindingsFrom(values){
   });
 }
 
-function pageView(source,needs,writes,bind){
+/**
+ * The live view of page bindings one file gets: the names in `needs` can be
+ * read and the names in `writes` assigned, and nothing else. `label` begins
+ * the messages ('Workbench host', 'Workbench wiring').
+ */
+export function pageView(source,needs,writes,bind,label='Workbench host'){
   const accessors=new Map();
   for(const name of new Set([...needs,...writes])){
-    if(typeof name!=='string'||!IDENTIFIER.test(name))throw Error(`Workbench host: ${source} names ${JSON.stringify(name)}, which is not a binding name`);
+    if(typeof name!=='string'||!IDENTIFIER.test(name))throw Error(`${label}: ${source} names ${JSON.stringify(name)}, which is not a binding name`);
     let accessor;
     try{accessor=bind(name);void accessor.value;}
-    catch(error){throw Error(`Workbench host: ${source} needs the page binding ${name}: ${error.message}`,{cause:error});}
+    catch(error){throw Error(`${label}: ${source} needs the page binding ${name}: ${error.message}`,{cause:error});}
     accessors.set(name,accessor);
   }
   const readable=new Set(needs),writable=new Set(writes);
   return new Proxy(Object.create(null),{
     get(_target,name){
       if(typeof name==='symbol')return undefined;
-      if(!readable.has(name))throw Error(`Workbench host: ${source} reads the page binding ${name} without naming it in needs`);
+      if(!readable.has(name))throw Error(`${label}: ${source} reads the page binding ${name} without naming it in needs`);
       return accessors.get(name).value;
     },
     set(_target,name,value){
-      if(!writable.has(name))throw Error(`Workbench host: ${source} assigns the page binding ${String(name)} without naming it in writes`);
+      if(!writable.has(name))throw Error(`${label}: ${source} assigns the page binding ${String(name)} without naming it in writes`);
       accessors.get(name).value=value;return true;
     },
     has:(_target,name)=>accessors.has(name),

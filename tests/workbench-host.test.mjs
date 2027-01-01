@@ -282,6 +282,21 @@ checked('a group kept under another name is counted as handed on, and the host u
   assert.deepEqual(report.uses.passedAlong.map(use=>[use.line,use.chain]),[[1,'host.scene']],'scene.bogus() is not followed');
 });
 
+// A member read without a call and taken apart by a pattern that names no key of it is still a use of that member.
+// Each form's second line reads a member the host has, so the form is shown to be counted and not only refused.
+for(const [form,body] of Object.entries({
+  'an array pattern':'const [first]=host.scene.bogus;\n const [second]=host.scene.objects;return [first,second];',
+  'an empty object pattern':'const {}=host.scene.bogus;\n const {}=host.scene.objects;return 1;',
+  'a rest-only object pattern':'const {...rest}=host.scene.bogus;\n const {...kept}=host.scene.objects;return [rest,kept];',
+  'a rest-only object pattern in an assignment':'let rest,kept;({...rest}=host.scene.bogus);\n ({...kept}=host.scene.objects);return [rest,kept];',
+  'a member of another object as the target':'const holder={};({bogus:holder.first}=host.scene);\n ({objects:holder.second}=host.scene);return holder;',
+  'a key written in brackets':"const key='x',{[key]:first}=host.scene.bogus;\n const {[key]:second}=host.scene.objects;return [first,second];",
+}))checked('a host member read without a call and taken apart by '+form+' is a use of that member',()=>{
+  const {status,report}=runCheck(experiment(`export default {create({host}){\n ${body}}};`));
+  assert.deepEqual(unresolved(report),[['experiments/study.experiment.mjs',2,'host.scene.bogus','the host has no scene.bogus']]);
+  assert.equal(report.uses.checked,2,'the member the host has is counted as a use');assert.equal(status,1);
+});
+
 checked('window and document cannot be assigned, and the check says so',()=>{
   const {status,report}=runCheck({'src/workbench-host/scene.host.mjs':capability({writes:"['draft','window','document']"})});
   assert.deepEqual(bindingProblems(report),[['unwritable','document'],['unwritable','window']]);assert.equal(report.ok,false);assert.equal(status,1);
@@ -390,6 +405,54 @@ checked('the check counts the page bindings reached by name',()=>{
   assert.match(text,/^page bridge  3 distinct page bindings are reached by name through needs and writes$/m);
 });
 
+// Wiring files (src/workbench-wiring/*.wiring.mjs) are checked without being installed: what they
+// declare is enough to say whether they compose and which page bindings they reach.
+const wiringFile=({needs="['draft']",writes='[]',hooks="['changed']",install='()=>({changed(){}})'}={})=>
+  `export const needs=${needs};export const writes=${writes};export const hooks=${hooks};export const install=${install};`;
+const WIRING='src/workbench-wiring/';
+
+checked('a checkout with no wiring files is sound, and the check says so',()=>{
+  const {status,report,text}=runCheck({},{json:false,both:true});
+  assert.equal(status,0);assert.deepEqual(report.wiring,{ok:true,files:[],hooks:{},firstOpen:null});
+  assert.match(text,/^wiring  OK  no wiring files$/m);
+  const empty=runCheck({[WIRING+'compose.mjs']:'export {};'}).report;
+  assert.deepEqual(empty.wiring,{ok:true,files:[],hooks:{},firstOpen:null},'only *.wiring.mjs files are wiring files');
+});
+
+checked('wiring files are listed with the hooks they take, and their page bindings count toward the bridge',()=>{
+  const {status,report,text}=runCheck({[WIRING+'paint.wiring.mjs']:wiringFile({writes:"['draft']",hooks:"['changed','firstOpen']",install:'()=>({changed(){},firstOpen(){}})'}),
+    [WIRING+'library/materials.wiring.mjs']:wiringFile({needs:"['window']"})},{json:false,both:true});
+  assert.equal(status,0,JSON.stringify(report.warnings));assert.equal(report.ok,true);
+  assert.deepEqual(report.wiring,{ok:true,files:[WIRING+'library/materials.wiring.mjs',WIRING+'paint.wiring.mjs'],
+    hooks:{changed:[WIRING+'library/materials.wiring.mjs',WIRING+'paint.wiring.mjs'],firstOpen:[WIRING+'paint.wiring.mjs']},firstOpen:WIRING+'paint.wiring.mjs'});
+  assert.deepEqual(report.bridge,{count:3,names:['draft','window','workingScene']});assert.equal(report.bindings.probed,3);
+  assert.match(text,/^wiring  OK  2 files: changed 2, firstOpen 1$/m);
+  assert.match(runCheck({[WIRING+'step.wiring.mjs']:wiringFile({hooks:'[]',install:'()=>{}'})},{json:false}).text,/^wiring  OK  1 file, no hooks$/m);
+});
+
+checked('a wiring file’s page bindings are held to the page as a capability file’s are',()=>{
+  const {status,report}=runCheck({[WIRING+'paint.wiring.mjs']:wiringFile({needs:"['draft','hidden']",writes:"['workingScene']"})});
+  assert.equal(status,1);assert.equal(report.wiring.ok,true);assert.equal(report.bindings.ok,false);
+  assert.deepEqual(report.bindings.problems.map(problem=>[problem.kind,problem.name,problem.sources]),
+    [['undeclared','hidden',[WIRING+'paint.wiring.mjs']],['unwritable','workingScene',[WIRING+'paint.wiring.mjs']]]);
+  assert.equal(report.warnings.length,2);
+  assert.match(report.warnings[0],/^Workbench host: src\/workbench-wiring\/paint\.wiring\.mjs names the page binding hidden, which the page module does not declare at its top level\. Remedy: /);
+});
+
+checked('wiring files that cannot be composed fail the check, each for its own reason',()=>{
+  const failing=(change,warnings=1)=>{const {status,report}=runCheck(change);assert.equal(status,1);assert.equal(report.ok,false);assert.equal(report.wiring.ok,false);assert.equal(report.warnings.length,warnings,JSON.stringify(report.warnings));return report;};
+  const claimed=failing({[WIRING+'a.wiring.mjs']:wiringFile({hooks:"['firstOpen']",install:'()=>({firstOpen(){}})'}),[WIRING+'b.wiring.mjs']:wiringFile({hooks:"['firstOpen']",install:'()=>({firstOpen(){}})'})});
+  assert.match(claimed.warnings[0],/^Workbench wiring: the first open is claimed by both src\/workbench-wiring\/a\.wiring\.mjs and src\/workbench-wiring\/b\.wiring\.mjs; only one file may decide what it is\. Remedy: /);
+  assert.equal(claimed.composition.ok,true);assert.equal(claimed.uses.ok,true,'the rest of the check still runs');
+  assert.match(failing({[WIRING+'a.wiring.mjs']:wiringFile({hooks:"['onChange']"})}).wiring.error,/a\.wiring\.mjs names the hook onChange, which the entry does not have/);
+  assert.match(failing({[WIRING+'a.wiring.mjs']:"export const hooks=[];export const install=()=>{};"}).wiring.error,/a\.wiring\.mjs must export needs/);
+  // A file that is not JavaScript is two findings: it is not a wiring file that loads, and its uses of the host cannot be read.
+  const broken=failing({[WIRING+'a.wiring.mjs']:'export const needs=[;'},2);
+  assert.match(broken.wiring.error,/^Workbench wiring: src\/workbench-wiring\/a\.wiring\.mjs did not load: /);assert.deepEqual(broken.uses.unparsed.map(entry=>entry.file),[WIRING+'a.wiring.mjs']);
+  const text=runCheck({[WIRING+'a.wiring.mjs']:wiringFile({hooks:"['onChange']"})},{json:false}).text;
+  assert.match(text,/^wiring  FAILED  Workbench wiring: src\/workbench-wiring\/a\.wiring\.mjs names the hook onChange/m);assert.match(text,/^FAILED$/m);
+});
+
 // On this checkout the check reads files that other lanes own, so what it finds is
 // printed as warnings and does not fail the run (docs/testing.md, "Warnings").
 // What is asserted is that the check ran and looked at something.
@@ -398,6 +461,7 @@ checked('the check runs on this checkout and reports what it finds as warnings',
   let report;try{report=JSON.parse(run.stdout);}catch{assert.fail(`the check printed no report (exit ${run.status}): ${run.stderr||run.stdout}`);}
   assert.equal(report.schema,'kaminos.workbench-host-check.v1');assert.equal(run.status,report.ok?0:1);
   assert.equal(report.ok,report.warnings.length===0,'every problem the check has is one of its warnings');
+  assert.equal(typeof report.wiring?.ok,'boolean','the wiring files were checked');
   for(const warning of report.warnings)console.log('kaminos-test-warning: '+warning);
   if(!report.composition.ok)return;
   assert.ok(report.composition.modules.length>0&&report.uses.checked>0&&report.uses.files>0,'the check found capability files and uses of the host');
