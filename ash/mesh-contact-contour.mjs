@@ -1,6 +1,7 @@
 // Floor appearance follows the translating triangles of the posed tool. At a
 // given ash elevation their swept prisms project to convex contact polygons.
 import {Box3, Matrix4} from '../lib/three.core.js';
+import {printMask} from './floor-work.mjs';
 
 export const skinSide=8;
 const samples=4; // Subtexel area quadrature only along a partial footprint.
@@ -43,21 +44,74 @@ function below(face,top) {
 
 // Minimum of the triangle height along the portion of this point's relative
 // trajectory inside its projection. Both height and barycentrics are affine.
-function underside(face,x,z) {
+function underside(face,x,z,top,intervals) {
   const {v,det,du,dv,dy}=face;
   if(Math.abs(det)<1e-16)return Infinity;
   const [a,b,c]=v;
   const rx=x-a.x,rz=z-a.z;
   const u=(rx*(c.z-a.z)-rz*(c.x-a.x))/det, w=((b.x-a.x)*rz-(b.z-a.z)*rx)/det;
   let lo=0,hi=1;
-  for(const [value,rate] of [[u,du],[w,dv],[1-u-w,-du-dv]]){
+  for(let i=0;i<3;i++){
+    const value=i===0?u:i===1?w:1-u-w,rate=i===0?du:i===1?dv:-du-dv;
     if(Math.abs(rate)<1e-14){if(value< -1e-10)return Infinity;}
     else if(rate>0)lo=Math.max(lo,-value/rate);
     else hi=Math.min(hi,-value/rate);
   }
   if(lo>hi+1e-10)return Infinity;
   const rate=dy+du*(b.y-a.y)+dv*(c.y-a.y);
-  return a.y+u*(b.y-a.y)+w*(c.y-a.y)+rate*(rate>=0 ? lo : hi);
+  const y=a.y+u*(b.y-a.y)+w*(c.y-a.y);
+  if(intervals){
+    if(rate>0)hi=Math.min(hi,(top-y)/rate);
+    else if(rate<0)lo=Math.max(lo,(top-y)/rate);
+    else if(y>top)return y;
+    if(hi>lo){
+      // Union time intervals in place. Two triangles can touch the same
+      // grain together, but the tool travels that distance only once.
+      let i=0;
+      while(i<intervals.length && intervals[i+1]<lo)i+=2;
+      let end=i;
+      while(end<intervals.length && intervals[end]<=hi){
+        lo=Math.min(lo,intervals[end]);hi=Math.max(hi,intervals[end+1]);end+=2;
+      }
+      if(i===intervals.length)intervals.push(lo,hi);
+      else intervals.splice(i,end-i,lo,hi);
+    }
+  }
+  return y+rate*(rate>=0 ? lo : hi);
+}
+
+// A glancing translation leaves the bed height fixed. Integrate time in
+// contact at the same receiver samples used for the pressure silhouette.
+// Scratch is consumed by pressCell before the next cell is measured.
+function measureTravel(list,top,x,z,sub,k,cover,travel){
+  const {intervals,doses,mean,work}=travel;
+  // One flat triangle containing both endpoints contains the entire
+  // relative path. Most of a broad sole needs no subpixel traversal.
+  if(cover===full)for(const f of list){
+    if(!f.flat || f.minY>top || !f.det)continue;
+    const start=f.start??=hull(f.v.slice(0,3));
+    if(containsCell(start,x,z,sub*samples) &&
+       containsCell(start,x+f.v[0].x-f.v[3].x,z+f.v[0].z-f.v[3].z,sub*samples)){
+      mean[k]=work;
+      return;
+    }
+  }
+  let sum=0;
+  for(let bits=cover;bits;bits&=bits-1){
+    const j=31-Math.clz32(bits&-bits);
+    const u=x+(j%samples+.5)*sub,v=z+((j>>2)+.5)*sub;
+    intervals.length=0;
+    for(const f of list){
+      if(f.minY>top || u<f.minX || u>f.maxX || v<f.minZ || v>f.maxZ)continue;
+      underside(f,u,v,top,intervals);
+      if(intervals[0]===0 && intervals[1]===1)break;
+    }
+    let duration=0;
+    for(let i=0;i<intervals.length;i+=2)duration+=intervals[i+1]-intervals[i];
+    doses[16*k+j]=work*duration;
+    sum+=doses[16*k+j];
+  }
+  mean[k]=sum/16;
 }
 
 function sweptFace(start,dx,dy,dz) {
@@ -184,22 +238,27 @@ export function floorContourSweep(meshes,from,to,yaw,pitch) {
   }
 
   const mask=new Uint16Array(skinSide**2),cut=new Float32Array(mask.length);
+  const carryMask=new Uint16Array(mask.length);
   // A floor cell has sixteen physical probes. Reuse their local exposed
   // heights for narrow-phase clipping, and keep the fine result cosmetic.
-  return function measure(x,z,size,thickness,old,exposure,gain) {
+  return function measure(x,z,size,thickness,old,exposure,gain,contactMask,previous,travel) {
     const left=x-size/2,near=z-size/2, step=size/skinSide, sub=step/samples;
     const roof=thickness+(old?.peak??0)+1e-8;
     const list=candidates(x,z,roof).filter(f=>f.maxX>left && f.minX<left+size && f.maxZ>near && f.minZ<near+size &&
       f.minY<=thickness+(old?.peak??0)+1e-8);
     const prev=old?.skin;
     if(!list.length)return null;
-    if(!old){
+    if(!old && !travel){
       let bottom=Infinity;
       for(const f of list)bottom=Math.min(bottom,f.minY);
       if(list.some(f=>f.flat && f.minY===bottom && containsCell(below(f,roof),left,near,size))) {
+        contactMask?.fill(full);
         return uniform(Math.max(0,thickness-Math.max(0,bottom)));
       }
     }
+    const priorMask=k=>previous?.surface?.samples
+      ? printMask(previous.surface.samples[k],previous.cover)
+      : prev?.mask[k] && Math.round(prev.strength[k]*exposure)>0 ? prev.mask[k] : 0;
     let any=false,line;
     const retainLine=(k,bytes)=>{line??=new Uint8Array(4*mask.length);line.set(bytes,4*k);};
     for(let j=0;j<skinSide;j++) for(let i=0;i<skinSide;i++){
@@ -233,10 +292,12 @@ export function floorContourSweep(meshes,from,to,yaw,pitch) {
           if(end>first)cover|=((1<<(end-first))-1)<<(row*4+first);
         }
       }
+      if(travel && cover)measureTravel(list,top,x0,z0,sub,k,cover,travel);
       // Old exposure fades with burial. Keep the old coverage for surviving
       // skin; intensity is tracked separately so a new contact cannot revive it.
-      const prior=prev?.mask[k] && Math.round(prev.strength[k]*exposure)>0 ? prev.mask[k] : 0;
-      const oldLine=prev?.line?.subarray(4*k,4*k+4);
+      const prior=priorMask(k);
+      carryMask[k]=prior;
+      const oldLine=prior===prev?.mask[k] ? prev?.line?.subarray(4*k,4*k+4) : null;
       if(!cover && prior && oldLine?.some(v=>v))retainLine(k,oldLine);
       if(cover && (cover|prior)!==full){
         const carried=prior && oldLine ? priorPolygon(oldLine,x0,z0,step) : null;
@@ -257,15 +318,18 @@ export function floorContourSweep(meshes,from,to,yaw,pitch) {
       any ||= cover!==0;
     }
     if(!any)return null;
+    // Keep the present contact distinct from the union with older marks.
+    contactMask?.set(mask);
     const strength=new Uint8Array(mask.length);
     for(let k=0;k<mask.length;k++){
+      const prior=carryMask[k];
       const oldStrength=Math.round((prev?.strength[k]??0)*exposure);
-      const prior=oldStrength ? prev.mask[k] : 0;
       const carried=prior&~mask[k];
       const union=prior|mask[k];
       if(union){
         strength[k]=Math.round((255*coveredFraction(mask[k])+oldStrength*coveredFraction(carried))/coveredFraction(union));
-        if(prior)cut[k]=Math.max(cut[k],prev.cut[k]*gain);
+        // Outside the new footprint oldStrength already carries the cover.
+        if(prior)cut[k]=mask[k] ? Math.max(cut[k],prev.cut[k]*gain) : prev.cut[k];
       }
       mask[k]=union;
     }

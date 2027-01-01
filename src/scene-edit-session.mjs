@@ -241,12 +241,26 @@ export function createSceneEdits({ read, write, changed = () => {}, settled = ()
     if (!targets.has(id)) throw new Error(`Scene edit target "${id}" is not registered`);
   }
 
-  function discard(predicate, { preserveUnrelatedActive = false } = {}) {
+  function discard(predicate, { preserveUnrelatedActive = false, project = null } = {}) {
     assertAvailable();
     if (typeof predicate !== 'function') throw new Error('History discard requires an entry predicate');
     if (active && (!preserveUnrelatedActive || predicate(clone(active)))) cancel();
-    past = past.filter(entry => !predicate(clone(entry)));
-    future = future.filter(entry => !predicate(clone(entry)));
+    // A closing owner can remove just its part of a compound edit. Project
+    // copies of both stacks before publishing either to history observers.
+    const retained = (entries,side) => {
+      if (!project) return entries.filter(entry=>!predicate(clone(entry)));
+      // Follow replay order from the current scene. A group can lose its
+      // last member on one side of a regrouping and survive on the other.
+      const result=[];
+      for(let i=entries.length-1;i>=0;i--){
+        const copy=clone(entries[i]);
+        if(predicate(copy))continue;
+        const next=project(copy,side);
+        if(next)result.push(next);
+      }
+      return result.reverse();
+    };
+    [past,future] = [retained(past,'before'),retained(future,'after')];
     notify();
     return state();
   }

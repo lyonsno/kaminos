@@ -1,3 +1,5 @@
+import {mixFootprints} from './scrape-transfer.mjs';
+
 // Route removed volume through the struck cells of one receiver. Open
 // neighbors form its lips. Two separated feet therefore have separate lips.
 const offsets=[[-1,0],[1,0],[0,-1],[0,1]];
@@ -30,10 +32,13 @@ export function releaseScrapeLips(cells,pitch,release) {
     for (let k=0;k<offsets.length;k++) {
       const n=cell.neighbors[k];
       if (!outward(n)) continue;
-      if (n) {n.volume+=share; n.closed=(n.closed??0)+closed;}
+      if (n) {
+        if(cell.footprint)n.footprint=mixFootprints(n.footprint,cell.footprint,share/(n.volume+share));
+        n.volume+=share; n.closed=(n.closed??0)+closed;
+      }
       else {
         const [dx,dz]=offsets[k];
-        release(cell.x+dx*pitch*.51,cell.z+dz*pitch*.51,cell.top,share,dx,dz,closed);
+        release(cell.x+dx*pitch*.51,cell.z+dz*pitch*.51,cell.top,share,dx,dz,closed,cell.footprint);
       }
     }
   }

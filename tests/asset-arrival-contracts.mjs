@@ -163,6 +163,34 @@ test('arrival studio light rig plans warm key and cool rim spot records and appl
   assert.ok(tunedDark.environmentDelta.exposureScale > 1 && tunedBright.environmentDelta.exposureScale < 1);
 });
 
+test('the studio rig yields only to mounted spot lights, including after Undo', () => {
+  const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+  const scene=new THREE.Scene(),light=new THREE.SpotLight(),other=new THREE.SpotLight();
+  const state={studioLightsEnabled:true,lookId:'sculptural-studio',materialProfile:{sampleCount:0}};
+  const lamps=new Map([['key',{light}],['other',{light:other}]]);
+  const status={};
+  const ctx=vm.createContext({
+    scene,sceneSpotLights:lamps,arrivalLightingState:state,groundPlane:null,renderer:null,window:{},
+    studioKeyLight:new THREE.SpotLight(),studioRimLight:new THREE.SpotLight(),
+    planArrivalStudioLights,resolveStudioLook:assetArrival.resolveStudioLook,
+    document:{getElementById:id=>id==='arrival-material-tuning-status'?status:null},
+    applySpotRecordToThreeLight:(lamp,_record,enabled)=>{lamp.visible=enabled;},
+  });
+  const start=html.indexOf('function syncArrivalStudioLighting(');
+  vm.runInContext(html.slice(start,html.indexOf('function autoCalibrateSceneGIFromScene(',start)),ctx);
+  const check=visible=>{
+    ctx.syncArrivalStudioLighting();
+    assert.equal(ctx.studioKeyLight.visible,visible);
+    assert.equal(ctx.studioRimLight.visible,visible);
+  };
+  scene.add(light,other);check(false);
+  scene.remove(light);check(false);
+  scene.remove(other);check(true);
+  assert.ok(!status.textContent.includes('Scene spot lights active'));
+  scene.add(light);check(false);
+  state.studioLightsEnabled=false;scene.remove(light);check(false);
+});
+
 test('startup studio light lifecycle yields on scene spot lights, preserves promoted light edits, and records undo history', () => {
   const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
   const syncStart = html.indexOf('function syncArrivalStudioLighting(');

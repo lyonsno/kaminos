@@ -429,11 +429,10 @@ function floorDraws(root) {
   return {tile,flush,clear};
 }
 
-export function createSupportPatchSurface({packingRelief=true,batchFloor=false}={}) {
+export function createSupportPatchSurface({packingRelief=true,batchFloor=false,workedFloor=false,inspection=createSurfaceInspection(workedFloor)}={}) {
   const root = new Group();
   root.name = 'Accumulated ash';
   const material = applyDepositFringe(new MeshStandardNodeMaterial({color: 0xb4a99a, roughness: .95}));
-  const inspection=createSurfaceInspection();
   inspection.track(material);
   const footprintMaterials=new Map();
   function footprintMaterial(pitch,packing){
@@ -539,8 +538,8 @@ export function createSupportPatchSurface({packingRelief=true,batchFloor=false}=
       displayedField = field;
       return work.size;
     },
-    setView:inspection.set,
-    read() {return {surfaceView:inspection.mode,surfaceTiles: tiles.size, surfaceRebuilds: rebuilds,floorPartialUpdates,floorVerticesUpdated};},
+    setView:inspection.set,setFinish:inspection.setFinish,
+    read() {return {surfaceView:inspection.mode,...(workedFloor && {finishEnabled:!!inspection.finishScale?.value}),surfaceTiles: tiles.size, surfaceRebuilds: rebuilds,floorPartialUpdates,floorVerticesUpdated};},
     dispose() {this.clear();material.dispose();for(const m of footprintMaterials.values()) m.dispose();footprintMaterials.clear();},
   };
 }

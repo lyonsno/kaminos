@@ -17,6 +17,49 @@ const origin=new Vector3(), tilt=new Quaternion(), angles=new Euler(0,0,0,'YXZ')
 const identityPose={pitch:0,roll:0,scale:[1,1,1],yaw:0};
 const park=(index)=>[(index-2.5)*.43,.012,-.78];
 
+// The crossing is a reproducible starting setup. Subsequent framing and
+// lighting operations leave the worked bed and the selected shoe intact.
+export function inspectShoes(scene,session,base){
+  const point=(x,y,z)=>[x,base+y,z];
+  const bank=point(.64,.05,0);
+  const frames={
+    bank:{position:point(.70,.95,.41),target:bank},
+    close:{position:point(.58,.215,.147),target:point(.54,.05,.034)},
+    beds:{position:point(.08,2.7,.98),target:point(0,.05,0)},
+  };
+  // Undo can bring back an earlier lamp after a native delete and replacement.
+  const keys=new Set();
+  function current(){for(const key of keys)if(key.active())return key;}
+  function setKey(enabled,recordHistory=false){
+    if(typeof enabled!=='boolean')throw Error('Expected a warm key switch');
+    if(!enabled){current()?.remove();return;}
+    if(current())return;
+    const position=point(-.09,.23,-.27);
+    const aim=new Vector3(...bank).sub(new Vector3(...position));
+    // Keep the editable light marker outside the crop. Its Z scale also
+    // multiplies the aim distance in the native spot-light inspector.
+    const scale=.12,aimDistance=aim.length()/scale;
+    const rotation=new Euler().setFromQuaternion(new Quaternion().setFromUnitVectors(new Vector3(0,0,-1),aim.normalize()));
+    keys.add(scene.placeSpotLight({label:'Ash · warm key',recordHistory,
+      transform:{position,rotation:[rotation.x,rotation.y,rotation.z],scale:[scale,scale,scale]},
+      light:{kind:'spot',enabled:true,intensity:9,angle:43,penumbra:.7,aimDistance,color:'#ffca89'}}));
+  }
+  return {setKey,keyId:()=>current()?.id??null,
+    keyState(){const key=current();return !key?'absent':key.lit()?'on':'off';},
+    async dispose(){
+      const closing=Array.from(keys,async key=>key.dispose());
+      keys.clear();
+      const failures=(await Promise.allSettled(closing)).filter(r=>r.status==='rejected').map(r=>r.reason);
+      if(failures.length===1)throw failures[0];
+      if(failures.length)throw new AggregateError(failures,'Failed to close ash lights');
+    },
+    frame(name){
+      if(!Object.hasOwn(frames,name))throw Error('Unknown ash framing');
+      session.setView({...frames[name],fov:40,zoom:1});
+    },
+  };
+}
+
 function fit(model,span) {
   const root=new Group();
   root.add(model);
@@ -95,20 +138,22 @@ export function moveShoe(field,tool,base) {
   // Translate continuously at each orientation. Split a turn where the outer
   // edge moves a contact texel, including turns made without translating.
   const count=Math.max(1,Math.ceil(Math.abs(yawStep)*map.radius/Math.min(map.stepX,map.stepZ)));
-  let from=last.position,removed=0,raisedRemoved=0,compacted=0,packets=0;
+  let from=last.position,removed=0,raisedRemoved=0,compacted=0,packets=0,floorContact=false;
   for (let i=1;i<=count;i++) {
     const t=i/count, to=next.position.map((v,k)=>last.position[k]+(v-last.position[k])*t);
     const sweep=shoeSweep(map,from,to,last.yaw+yawStep*(i-.5)/count,yawStep/count);
     const result=field.sweep(from,to,map.radius,sweep);
     compacted+=result.compacted;removed+=result.removed;raisedRemoved+=result.raisedRemoved;packets+=result.packets;
+    floorContact ||= result.floorContact;
     from=to;
   }
   if (Math.abs(yawStep)>1e-7) {
     const result=field.sweep(from,from,map.radius,shoeSweep(map,from,from,next.yaw));
     compacted+=result.compacted;removed+=result.removed;raisedRemoved+=result.raisedRemoved;packets+=result.packets;
+    floorContact ||= result.floorContact;
   }
   tool.pose=next;
-  return {shoe:tool.id,removed,raisedRemoved,compacted,packets};
+  return {shoe:tool.id,removed,raisedRemoved,compacted,packets,floorContact};
 }
 
 export function prepareShoes(field,study,selected,mode='drag') {
@@ -124,6 +169,17 @@ export function prepareShoes(field,study,selected,mode='drag') {
   for(let j=0;j<receiver.depth;j++) for(let i=0;i<receiver.width;i++) {
     const x=receiver.minX+(i+.5)*receiver.pitch,z=receiver.minZ+(j+.5)*receiver.pitch;
     if (field.footprints[0].locate(x,z)) field.depositColumn(x,z,.012*receiver.pitch**2,study.bounds.max.y+.1);
+  }
+  if(mode==='cross'){
+    const map=selected.map;
+    function stroke(x,yaw){
+      const dx=.32*Math.sin(yaw),dz=.32*Math.cos(yaw);
+      const from=[x-dx,.037,-dz],to=[x+dx,.037,dz];
+      return field.sweep(from,to,map.radius,shoeSweep(map,from,to,yaw));
+    }
+    const angle=Math.PI/6;
+    for(const x of [-.64,.64])stroke(x,angle);
+    return ()=>stroke(.64,angle+Math.PI/2);
   }
   if(mode==='turn') {
     // The same shoe presses on the left and changes heading on the right.
