@@ -4398,7 +4398,6 @@ let hybridSplatOverlayState = {
   rendererControlsTelemetry: null,
   frameCount: 0,
 };
-if(typeof publishStage==='function')publishStage({hybridSplatOverlayState});
 
 class HybridMeshSplatRoute {
   constructor() {
@@ -4456,7 +4455,6 @@ class HybridMeshSplatRoute {
 }
 
 const hybridMeshSplatRoute = new HybridMeshSplatRoute();
-if(typeof publishStage==='function')publishStage({hybridMeshSplatRoute});
 
 function hybridSplatOverlayIsRendering() {
   return !!hybridSplatOverlayState.handle

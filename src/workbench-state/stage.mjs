@@ -35,7 +35,7 @@
 // The worker route (?scene_worker=1) never starts the page module, so nothing on that route loads this file.
 
 // Page constants, handed over while the page module loads.
-export let flameFeature, workingScene, hybridSplatOverlayState, hybridMeshSplatRoute, volumeRebuildApplied, volumeRebuildPending;
+export let flameFeature, workingScene, volumeRebuildApplied, volumeRebuildPending;
 
 // Assigned once during startup. The page declares these with no value.
 export let scene, camera, controls;
@@ -55,8 +55,6 @@ export function setVantageCaptureHeld(value) { vantageCaptureHeld = value; }
 const assign = {
   flameFeature(value) { flameFeature = value; },
   workingScene(value) { workingScene = value; },
-  hybridSplatOverlayState(value) { hybridSplatOverlayState = value; },
-  hybridMeshSplatRoute(value) { hybridMeshSplatRoute = value; },
   scene(value) { scene = value; },
   camera(value) { camera = value; },
   controls(value) { controls = value; },
