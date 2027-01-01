@@ -2,14 +2,14 @@
 import * as THREE from '../../lib/three.webgpu.js';
 import { DEFAULT_DECISION_MOTION_PLAN, DEFAULT_MOTION_PHRASE_CONTROLS, DEFAULT_MOTION_PHRASE_CONTROL_PRESETS, DEFAULT_MOTION_CLIPS, DEFAULT_MOTION_TRACK_FIXTURE, DEFAULT_DIP_WAVE_GENERATED_MOTION_FIXTURE, DEFAULT_GENERATED_POSE_OUTPUT_MAP_FIXTURE, DEFAULT_KIMODO_BOW_TEMPORAL_POSE_FIXTURE, DEFAULT_MOTION_SERVER_RESULT_FIXTURE, DEFAULT_GENERATED_POSE_TEMPORAL_REGISTRY_URL, MOTION_ROUTE_IDENTITY, adaptMotionServerResultToGeneratedPoseTemporalClip, applyMotionPhraseControls, buildMotionActorFixture, buildMotionDecisionComparison, buildMotionPhraseControlHarness, buildMotionTrackHarness, buildGeneratedMotionTrackHarness, buildGeneratedPoseOutputMapHarness, buildGeneratedPoseTemporalBehaviorState, buildGeneratedPoseTemporalHarness, generatedPoseTemporalClipById, interpolateGeneratedPoseTemporalSample, motionClipById, motionPhraseBodyScale, normalizeMotionPhraseControls, sampleGeneratedPoseTemporalMotion, sampleMotionClip, sampleMotionPlan, sampleMotionTrack } from '../motion-core.js';
 import { escapeHtml, setInfo } from './shared.mjs';
-import { scene, camera, controls, vantageCaptureHeld } from '../workbench-state/stage.mjs';
+import { scene, camera, controls, renderer, vantageCaptureHeld } from '../workbench-state/stage.mjs';
 
 let motionAgencyState = null;
 let motionDecisionState = null;
 export let motionPhraseControlState = null;
 let motionTrackState = null;
 let motionOutputMapState = null;
-export let motionTemporalState = null;
+let motionTemporalState = null;
 
 let generatedPoseTemporalRegistryPromise = null;
 
@@ -1701,7 +1701,7 @@ export function updateMotionTrackFrame(nowSeconds = performance.now() / 1000) {
   return true;
 }
 
-export function setMotionPanelTemporalStatus(message, color = '#777') {
+function setMotionPanelTemporalStatus(message, color = '#777') {
   const status = document.getElementById('motion-panel-temporal-status');
   if (!status) return;
   status.textContent = message;
@@ -1851,7 +1851,7 @@ export function motionPanelCurrentViewCameraEvidence() {
   };
 }
 
-export function motionPanelSafeExportFilename(prompt = '') {
+function motionPanelSafeExportFilename(prompt = '') {
   const slug = String(prompt || 'motion')
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, '-')
@@ -1860,13 +1860,116 @@ export function motionPanelSafeExportFilename(prompt = '') {
   return `kaminos-motion-current-view-${slug}.png`;
 }
 
-export function loadMotionPanelExportImage(dataUrl) {
+function loadMotionPanelExportImage(dataUrl) {
   return new Promise((resolve, reject) => {
     const image = new Image();
     image.onload = () => resolve(image);
     image.onerror = () => reject(new Error('Failed to load captured current-view frame'));
     image.src = dataUrl;
   });
+}
+
+async function captureMotionPanelRendererFrame(label, index) {
+  if (!renderer?.domElement || !camera || !scene) throw new Error('Renderer/camera scene unavailable');
+  const canvas = renderer.domElement;
+  const width = Math.max(1, canvas.width || Math.round(canvas.clientWidth || 1));
+  const height = Math.max(1, canvas.height || Math.round(canvas.clientHeight || 1));
+  const dataUrl = canvas.toDataURL('image/png');
+  if (!String(dataUrl).startsWith('data:image/png;base64,')) throw new Error('Renderer canvas export did not produce a PNG data URL');
+  return {
+    schema: 'kaminos.motion-panel-current-view-frame.v0',
+    index,
+    label,
+    dataUrl,
+    width,
+    height,
+    camera: motionPanelCurrentViewCameraEvidence(),
+    behaviorState: motionTemporalState?.lastBehaviorState?.state || null,
+    behaviorPhase: motionTemporalState?.lastBehaviorState?.phase || null,
+    sourceFrame: motionTemporalState?.lastActors?.[0]?.sourceFrame ?? null,
+  };
+}
+
+export async function exportMotionPanelCurrentViewFilmstrip() {
+  const settings = motionPanelExportSettingsFromInputs();
+  const button = document.getElementById('motion-panel-export-view');
+  const prompt = motionPromptValueForPreview();
+  const referenceRestore = applyMotionPanelExportReferenceOverride();
+  if (button) button.disabled = true;
+  const referenceLabel = referenceRestore.requestedMode === 'current' ? 'current reference' : `${referenceRestore.effectiveMode} reference`;
+  setMotionPanelTemporalStatus(`Exporting current view (${referenceLabel})...`, '#42a5f5');
+  try {
+    const frames = [];
+    for (let index = 0; index < settings.frames; index++) {
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      frames.push(await captureMotionPanelRendererFrame(`frame-${index}`, index));
+      if (index < settings.frames - 1) await new Promise(resolve => setTimeout(resolve, settings.intervalMs));
+    }
+    const sourceWidth = frames[0]?.width || renderer.domElement.width;
+    const sourceHeight = frames[0]?.height || renderer.domElement.height;
+    const labelHeight = 46;
+    const tileWidth = settings.tileWidth;
+    const tileHeight = Math.max(1, Math.round(tileWidth * sourceHeight / sourceWidth));
+    const columns = Math.min(settings.columns, frames.length);
+    const rows = Math.ceil(frames.length / columns);
+    const filmstrip = document.createElement('canvas');
+    filmstrip.width = tileWidth * columns;
+    filmstrip.height = (tileHeight + labelHeight) * rows;
+    const ctx = filmstrip.getContext('2d');
+    ctx.fillStyle = '#050505';
+    ctx.fillRect(0, 0, filmstrip.width, filmstrip.height);
+    ctx.font = '600 14px ui-monospace, SFMono-Regular, Menlo, monospace';
+    ctx.textBaseline = 'top';
+    for (const frame of frames) {
+      const image = await loadMotionPanelExportImage(frame.dataUrl);
+      const column = frame.index % columns;
+      const row = Math.floor(frame.index / columns);
+      const x = column * tileWidth;
+      const y = row * (tileHeight + labelHeight);
+      ctx.drawImage(image, 0, 0, sourceWidth, sourceHeight, x, y + labelHeight, tileWidth, tileHeight);
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.78)';
+      ctx.fillRect(x, y, tileWidth, labelHeight);
+      ctx.fillStyle = 'rgba(240, 210, 138, 0.96)';
+      const sourceFrame = Number.isFinite(Number(frame.sourceFrame)) ? Number(frame.sourceFrame).toFixed(1) : 'live';
+      ctx.fillText(`frame ${String(frame.index).padStart(2, '0')}  source ${sourceFrame}`, x + 10, y + 7);
+      ctx.fillStyle = 'rgba(255, 239, 196, 0.86)';
+      const state = [frame.behaviorState, frame.behaviorPhase].filter(Boolean).join(' / ') || 'current view';
+      ctx.fillText(state.slice(0, 42), x + 10, y + 25);
+    }
+    const dataUrl = filmstrip.toDataURL('image/png');
+    const a = document.createElement('a');
+    a.href = dataUrl;
+    a.download = `kaminos-motion-current-view-${motionPanelSafeExportFilename(prompt).replace(/^kaminos-motion-current-view-/, '')}`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    const result = {
+      schema: 'kaminos.motion-panel-current-view-filmstrip.v0',
+      prompt,
+      settings,
+      referenceMode: referenceRestore.requestedMode,
+      effectiveReferenceMode: referenceRestore.effectiveMode,
+      previousReferenceMode: referenceRestore.previousMode,
+      referenceOverrideApplied: referenceRestore.applied,
+      camera: motionPanelCurrentViewCameraEvidence(),
+      width: filmstrip.width,
+      height: filmstrip.height,
+      frameCount: frames.length,
+      columns,
+      rows,
+      dataUrl,
+      downloadName: a.download,
+    };
+    window.__kaminosMotionPanelLastCurrentViewExport = result;
+    setMotionPanelTemporalStatus(`Exported ${frames.length} current-view frame${frames.length === 1 ? '' : 's'}`, '#66bb6a');
+    return result;
+  } catch (error) {
+    setMotionPanelTemporalStatus(`Export failed: ${error.message}`, '#ef5350');
+    throw error;
+  } finally {
+    restoreMotionPanelExportReferenceOverride(referenceRestore);
+    if (button) button.disabled = false;
+  }
 }
 
 export function installMotionPanelWindowNames() {
@@ -2202,4 +2305,5 @@ window.kaminosGeneratedPoseTemporalDebugState = function() {
     actors: state?.lastActors || [],
   };
 };
+window.exportMotionPanelCurrentViewFilmstrip = exportMotionPanelCurrentViewFilmstrip;
 }
