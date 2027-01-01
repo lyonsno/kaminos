@@ -22,14 +22,13 @@
 //   experiments()          the experiment entry's API, or null until it is installed
 //   open(id, inputs, context)   opens an experiment through it
 //
-// The hooks. Within one hook, files run in the order of their names.
+// The hooks. Within one hook, files run in the order of their names, which
+// tools/workbench-host-check.mjs prints wherever a hook has more than one.
 //
 //   selectedBefore()  a selected context for the owner controls, asked before
 //   selectedAfter()   and after the page's own placement selection. The first
 //                     answer that is not null or undefined is used, as if the
 //                     page had written before ?? placement ?? after.
-//   installed(experiments)   once, when the experiment entry is installed and
-//                     before anything is opened.
 //   allowFirstOpen()  return false to refuse the first open. Any file may.
 //   firstOpen({id, inputsText, open})   decide what the first open is. id and
 //                     inputsText are what the address names (id is null when it
@@ -61,7 +60,9 @@ import {checkBindingNames,loadWorkbenchHost,pageView} from '../workbench-host/co
 import {readOwnerExperimentAddress,writeOwnerExperimentAddress} from '../owner-experiment-entry.mjs';
 
 const LABEL='Workbench wiring';
-export const WIRING_HOOKS=new Set(['selectedBefore','selectedAfter','installed','allowFirstOpen','firstOpen','firstOpened','firstOpenSettled','address','changed','mounted','beforeClose']);
+export const WIRING_HOOKS=new Set(['selectedBefore','selectedAfter','allowFirstOpen','firstOpen','firstOpened','firstOpenSettled','address','changed','mounted','beforeClose']);
+/** Hooks where the first answer that is set is used and the files after it are not asked. */
+export const FIRST_ANSWER_HOOKS=new Set(['selectedBefore','selectedAfter']);
 const bySource=(a,b)=>a.source<b.source?-1:a.source>b.source?1:0;
 
 /**
@@ -98,7 +99,6 @@ export function checkWorkbenchWiring(contributions){
  * Returns what the page's entry function calls:
  *   selected(placement)   the selected context, given the page's own answer as a function
  *   listeners             {onChange, onMounted, beforeClose} for installOwnerExperimentEntry
- *   installed()           run once the experiment entry is installed
  *   firstOpen()           makes the first open; resolves to the id that is open, null when
  *                         nothing is, undefined when a file refused it
  */
@@ -148,8 +148,6 @@ export function composeWorkbenchWiring({contributions=[],bind,entry}){
   const onMounted=(...args)=>{for(const {run} of taking.mounted)run(...args);};
   const beforeClose=async experiment=>{for(const {run} of taking.beforeClose)await run(experiment);};
 
-  const installed=async()=>{const api=experiments();for(const {run} of taking.installed)await run(api);};
-
   const makeFirstOpen=async outcome=>{
     for(const {run} of taking.allowFirstOpen)if(await run()===false){outcome.refused=true;return undefined;}
     const api=experiments(),{id,inputsText}=readOwnerExperimentAddress(entry.location);
@@ -171,7 +169,7 @@ export function composeWorkbenchWiring({contributions=[],bind,entry}){
     }
   };
 
-  return {selected,listeners:{onChange,onMounted,beforeClose},installed,firstOpen};
+  return {selected,listeners:{onChange,onMounted,beforeClose},firstOpen};
 }
 
 export async function discoverWorkbenchWiring({fetch=globalThis.fetch}={}){

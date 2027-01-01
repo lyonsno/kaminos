@@ -13044,7 +13044,7 @@ async function installOwnerWorkbenchEntry() {
   const {host,wiring}=await loadWorkbench({bind:workbenchHostBinding,entry:{document,root,location,history,experiments:()=>ownerExperimentEntry}});workbenchWiring=wiring;
   ownerExperimentEntry=await installOwnerExperimentEntry({document,root,host,...wiring.listeners});
   window.kaminosWorkbenchExperiments=ownerExperimentEntry;
-  await wiring.installed();return wiring.firstOpen();
+  return wiring.firstOpen();
 }
 function openFlameWorkbench() {
   const listeners=new Set();

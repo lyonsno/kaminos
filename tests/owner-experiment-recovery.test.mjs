@@ -69,9 +69,9 @@ test('closing an owner opened from recovery clears both address channels',async(
 });
 test('the page’s entry hands its experiments to the wiring files, hears them, and answers with the first open',async()=>{
  const heard=[];
- const file={source:'/src/workbench-wiring/fixture.wiring.mjs',module:{needs:['sceneOwnerControls'],hooks:['selectedBefore','installed','changed','mounted','beforeClose'],install:(page,given)=>({
+ const file={source:'/src/workbench-wiring/fixture.wiring.mjs',module:{needs:['sceneOwnerControls'],hooks:['selectedBefore','firstOpened','changed','mounted','beforeClose'],install:(page,given)=>({
   selectedBefore:()=>heard.length?'fixture context':null,
-  installed(experiments){heard.push(['installed',experiments===given.experiments(),typeof page.sceneOwnerControls.mount]);},
+  firstOpened({id}){heard.push(['firstOpened',id,given.experiments(),typeof page.sceneOwnerControls.mount]);},
   changed(change,{rewritten}){heard.push(['changed',change.id,rewritten]);},
   mounted(study,context){heard.push(['mounted',study.id,context]);},
   beforeClose(study){heard.push(['beforeClose',study.id]);},
@@ -81,7 +81,7 @@ test('the page’s entry hands its experiments to the wiring files, hears them, 
  assert.equal(installed.result,'fixture/owner','the entry resolves to the experiment it first opened');assert.deepEqual(installed.opened,{id:'fixture/owner',inputs});
  assert.equal(installed.context.window.kaminosWorkbenchExperiments,installed.asked.entry.experiments(),'the wiring reaches the experiments the page published');
  assert.equal(installed.asked.entry.location,installed.context.location);assert.equal(installed.asked.entry.history,installed.context.history);
- assert.deepEqual(heard,[['installed',true,'function']],'installed files hear the experiments before anything opens');
+ assert.deepEqual(heard.map(([hook,id,,mount])=>[hook,id,mount]),[['firstOpened','fixture/owner','function']]);assert.equal(heard[0][2],installed.context.window.kaminosWorkbenchExperiments,'a wiring file reaches the experiments the page published');
  assert.equal(installed.selected(),'fixture context','once loaded, a file may answer before the placement selection');
  installed.options.onMounted({id:'study'},'context');await installed.options.beforeClose({id:'study'});installed.options.onChange({id:'study',inputs:{}});
  assert.deepEqual(heard.slice(1),[['mounted','study','context'],['beforeClose','study'],['changed','study',true]]);
