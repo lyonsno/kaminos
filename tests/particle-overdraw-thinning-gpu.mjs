@@ -433,7 +433,17 @@ test('overdraw thinning calibrates brightness guard by camera exposureEV (thins 
      const lBase=meanLuma(base),lThin=meanLuma(thinned);
      assert.ok(lBase>.03,`baseline cloud must be clearly visible (lBase=${lBase.toFixed(4)})`);
      const relErr=Math.abs(lThin-lBase)/lBase;
+     console.log('MEASURED test '+JSON.stringify({cfg,base:lBase,thin:lThin,percent:100*(lThin/lBase-1)}));
      assert.ok(relErr<.14,`overdraw thinning must keep the picture's brightness within 14% for this one fixed slot order, in ${JSON.stringify(cfg)} (base=${lBase.toFixed(4)}, thin=${lThin.toFixed(4)}, relErr=${(relErr*100).toFixed(1)}%)`);
+    }
+
+    // Measurement only: the fixed order seeded three times, the racing order forty times, both at depthMode 2.
+    for(const [acquisitionMode,times] of [[0,3],[1,40]])for(let k=0;k<times;k++){
+     seed(rows);
+     const look={depthMode:2,depthSlices:8,depthScale:.5,radius:.75,maxFootprint:0,gain:.35,opacity:.4,acquisitionMode};
+     const full=meanLuma(await draw(0,{...look,overdrawTargetPx:0}));
+     const some=meanLuma(await draw(0,{...look,overdrawTargetPx:20,overdrawThinStrength:1,overdrawMinKeep:.05,overdrawMaxTau:.25}));
+     console.log('MEASURED '+(acquisitionMode?'racing':'fixed')+' '+JSON.stringify({base:full,thin:some,percent:100*(some/full-1)}));
     }
 
     // Unbiased composition with visiblePercent=40% (independent hash salt; correlated hash would inflate by ~2.5x!)
