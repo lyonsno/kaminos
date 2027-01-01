@@ -41,7 +41,9 @@ export async function discoverOwnerExperiments({fetch=globalThis.fetch}={}) {
  * was given. beforeClose(experiment) is awaited before an open experiment is
  * disposed, by close() or by opening another. If it throws, the close is
  * refused: the experiment stays open, the chooser goes back to it and the call
- * rejects. It is not asked about an experiment whose open failed.
+ * rejects. An open() refused this way says why in the status line, as any
+ * failed open does; a close() leaves that to whoever asked. It is not asked
+ * about an experiment whose open failed.
  */
 export async function installOwnerExperimentEntry({document,root,host,discover=discoverOwnerExperiments,worker=false,onOpen=()=>{},onChange=()=>{},onMounted=()=>{},beforeClose=()=>{}}) {
  const section=document.createElement('section');section.className='owner-experiment-entry';
@@ -54,7 +56,7 @@ export async function installOwnerExperimentEntry({document,root,host,discover=d
  const fail=error=>{status.textContent=error.message||String(error);};
  async function close({ask=true}={}){
   if(current){
-   if(ask){try{await beforeClose(current);}catch(error){select.value=current.id;fail(error);throw error;}}
+   if(ask){try{await beforeClose(current);}catch(error){select.value=current.id;throw error;}}
    const old=current;current=null;selected=null;currentModuleUrl=null;await old.dispose();
   }
   content.replaceChildren();
@@ -83,7 +85,7 @@ export async function installOwnerExperimentEntry({document,root,host,discover=d
   },
   open(id,inputs={},context){return serial(async()=>{
    const definition=definitions.find(d=>d.id===id);if(!definition)throw Error('Unknown experiment: '+id);if(definition.error||definition.unavailable)throw Error(definition.error||definition.unavailable);
-   await close();
+   try{await close();}catch(error){fail(error);throw error;}
    status.textContent='Opening '+definition.title+'…';
    try{
     await onOpen(definition,inputs);
