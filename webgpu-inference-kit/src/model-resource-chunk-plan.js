@@ -716,6 +716,16 @@ export async function loadWebGpuModelResourceChunksFromSources(input = {}) {
     throw errorWithChunkReport(error, report);
   }
 
+  // Final reporting can throw before the caller receives its release handle.
+  try {
+    return createChunkLease(plan, input.route.routeId, loadedAllocations, leases, progress, startedAtMs, now);
+  } catch (error) {
+    upload.cleanup();
+    throw error;
+  }
+}
+
+function createChunkLease(plan, routeId, loadedAllocations, leases, progress, startedAtMs, now) {
   const allocations = loadedAllocations.map(({ allocation, manifestAllocation, lease }) => Object.freeze({
     allocationId: allocation.allocationId,
     resourceId: allocation.resourceId,
@@ -767,7 +777,7 @@ export async function loadWebGpuModelResourceChunksFromSources(input = {}) {
     status: 'loaded',
     planIdentity: plan.identity,
     manifestIdentity: plan.manifest.identity,
-    routeId: input.route.routeId,
+    routeId,
     startedAtMs,
     settledAtMs: now(),
     failedAllocationId: null,
@@ -787,7 +797,7 @@ export async function loadWebGpuModelResourceChunksFromSources(input = {}) {
     modelId: plan.manifest.modelId,
     revision: plan.manifest.revision,
     resourceSharing: plan.manifest.resourceSharing,
-    routeId: input.route.routeId,
+    routeId,
     manifest: plan.manifest,
     chunkPlan: plan,
     verification: deepFreeze({
@@ -800,7 +810,7 @@ export async function loadWebGpuModelResourceChunksFromSources(input = {}) {
     allocations: Object.freeze(allocations),
     tensors: Object.freeze(tensors),
     chunkReport: report,
-    release: createModelLeaseRelease(leases, plan.identity, input.route.routeId),
+    release: createModelLeaseRelease(leases, plan.identity, routeId),
   });
-  return upload.complete(lease);
+  return lease;
 }

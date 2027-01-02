@@ -845,33 +845,35 @@ export function destroyResidentModelBuffer(buffer) {
   if (!unpublished.has(buffer) && typeof buffer.destroy === 'function') buffer.destroy();
 }
 
-// A queue owner may register each temporary release and return a function
-// that withdraws it. Keep allocation leases covered until the caller can
-// receive the aggregate lease, including during final report construction.
+// A sibling can settle the same queue while this load is between chunks
+// or allocations. Only transfer *failed* work to its rollback scope.
 export function createModelUpload(retainPartial, leases, releaseLeases) {
-  const withdrawals = [];
+  let pending, cleanup;
   return {
     allocated(buffer) {
-      if (!retainPartial) return;
-      const partial = { release() {
-        if (!unpublished.has(buffer)) return;
-        buffer.destroy?.();
-        unpublished.delete(buffer);
-      } };
-      unpublished.set(buffer, retainPartial(partial));
+      if (retainPartial) {
+        pending = buffer;
+        unpublished.set(buffer, null);
+      }
     },
     acquired(lease) {
       leases.push(lease);
-      if (retainPartial) withdrawals.push(retainPartial(lease));
       publishModelBuffer(lease.resource);
-    },
-    complete(lease) {
-      for (const forget of withdrawals) if (typeof forget === 'function') forget();
-      return lease;
+      pending = null;
     },
     cleanup() {
-      if (!retainPartial) return releaseLeases(leases);
-      return Object.freeze({ status: 'deferred', retainedLeaseCount: leases.length });
+      if (cleanup) return cleanup;
+      if (!retainPartial) return cleanup = releaseLeases(leases);
+      if (pending && unpublished.has(pending)) {
+        const buffer = pending;
+        unpublished.set(buffer, retainPartial({ release() {
+          if (!unpublished.has(buffer)) return;
+          buffer.destroy?.();
+          unpublished.delete(buffer);
+        } }));
+      }
+      for (const lease of leases) retainPartial(lease);
+      return cleanup = Object.freeze({ status: 'deferred', retainedLeaseCount: leases.length });
     },
   };
 }
@@ -956,18 +958,17 @@ export async function loadWebGpuModelResources(input = {}) {
       upload.acquired(lease);
       allocations.push(modelAllocationFromLease(manifest, allocation, lease));
     }
+    return createModelResourceLease({
+      manifest,
+      route,
+      verification,
+      residentReuseReport: null,
+      leases,
+      allocations,
+    });
   } catch (error) {
     error.cleanup = upload.cleanup();
     error.verification = verification;
     throw error;
   }
-
-  return upload.complete(createModelResourceLease({
-    manifest,
-    route,
-    verification,
-    residentReuseReport: null,
-    leases,
-    allocations,
-  }));
 }

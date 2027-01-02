@@ -127,14 +127,7 @@ export async function createUniMateGenerator({ device, session, beginRun, routeI
     t5Manifest ? fetchBytes(`${t5Base}${t5Manifest.file}`, (l, t) => { progress.t5 = [l, t]; report(); }, { expectBytes: t5Manifest.byteLength }).catch(e => { console.warn('text encoder download failed', e); return null; }) : null,
   ]);
   onStatus({ phase: 'load', detail: 'GPU pipelines' });
-  const den = await CooperativeUniMateDenoiser.create(device, manifest, weightBytes);
-  try { den.configure({ B: 2, J }); } catch (error) { den.destroy(); throw error; }
-  const scheduler = new UniMateDutyScheduler(device, { label: 'unimate' });
-  let t5 = null;
-  if (t5Bytes) {
-    try { t5 = await T5Encoder.create(device, t5Manifest, t5Bytes, await (await fetch(`${t5Base}t5-tokenizer.json`)).json()); }
-    catch (e) { console.warn('text encoder unavailable; captured prompts only', e); }
-  }
+  let den, scheduler, t5;
   const zeros = new Float32Array(768);
   const conditioningFor = caption => {
     const two = a => { const o = new a.constructor(a.length * 2); o.set(a, 0); o.set(a, a.length); return o; };
@@ -293,13 +286,31 @@ export async function createUniMateGenerator({ device, session, beginRun, routeI
     return runner.retire(changingSkeleton, [
       discardSolver,
       () => { t5?.destroy(); t5 = null; },
-      () => den.destroy(),
+      () => den?.destroy(),
     ]);
   }
 
-  Object.assign(g, { generate, togglePause, stop, destroy, useSkeleton, useSkeletonData, encodeText, hasTextEncoder: () => Boolean(t5),
-    snapshot: runner.snapshot, routeId, forwardFlops: den.forwardFlops, parameterCount: manifest.parameterCount });
-  Object.defineProperty(g, 'running', { get: () => Boolean(runner.pending || changingSkeleton) });
-  onStatus({ phase: 'ready', detail: `${manifest.parameterCount.toLocaleString()} parameters${t5 ? ' · type any prompt' : ''}` });
-  return g;
+  // Claim the session before allocating. Until we return, the caller has
+  // no generator to retire if setup or its final notification fails.
+  try {
+    den = await CooperativeUniMateDenoiser.create(device, manifest, weightBytes);
+    den.configure({ B: 2, J });
+    scheduler = new UniMateDutyScheduler(device, { label: 'unimate' });
+    if (t5Bytes) {
+      try { t5 = await T5Encoder.create(device, t5Manifest, t5Bytes, await (await fetch(`${t5Base}t5-tokenizer.json`)).json()); }
+      catch (e) { console.warn('text encoder unavailable; captured prompts only', e); }
+    }
+    Object.assign(g, { generate, togglePause, stop, destroy, useSkeleton, useSkeletonData, encodeText, hasTextEncoder: () => Boolean(t5),
+      snapshot: runner.snapshot, routeId, forwardFlops: den.forwardFlops, parameterCount: manifest.parameterCount });
+    Object.defineProperty(g, 'running', { get: () => Boolean(runner.pending || changingSkeleton) });
+    onStatus({ phase: 'ready', detail: `${manifest.parameterCount.toLocaleString()} parameters${t5 ? ' · type any prompt' : ''}` });
+    return g;
+  } catch (error) {
+    try { await destroy(); }
+    catch (cleanup) {
+      throw Object.assign(new AggregateError([error, cleanup], 'UniMate setup and cleanup failed', { cause: error }),
+        { gpuRouteHeld: true, retryCleanup: destroy });
+    }
+    throw error;
+  }
 }

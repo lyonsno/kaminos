@@ -29,7 +29,7 @@ const beginRun = async (...args) => {
   } } }));
 };
 class Denoiser {
-  static async create() { return new Denoiser(); }
+  static async create() { state.onCreate?.(); return new Denoiser(); }
   configure() {}
   writeConditioning() {}
   encodePrepare() { if (state.failPrepare) throw new Error('fixture preparation failed'); }
@@ -87,6 +87,32 @@ const skeletonData = { b: { skeleton: { name: 'fixture', joints: 2, parents: [-1
 let gate, blocker, generator, first, pending;
 try {
   const { createUniMateGenerator } = await import('../models/unimate/unimate-generator.js');
+  // A status callback can fail after both networks are live but before the
+  // caller receives the generator. Only the factory can return that claim.
+  for (const blocked of [false, true]) {
+    let claimed;
+    state.onCreate = () => { claimed = session.snapshot().applicationCount; };
+    const failure = Error('status callback failed');
+    const error = await createUniMateGenerator({ device, session, beginRun, skeletonData,
+      weightsBase: '/weights/', t5Base: '/t5/', onStatus({ phase }) {
+        if (phase !== 'ready') return;
+        if (blocked) device.queue.onSubmittedWorkDone = async () => { throw Error('queue unavailable'); };
+        throw failure;
+      } }).catch(e => e);
+    delete state.onCreate;
+    assert.equal(claimed, 1);
+    if (blocked) {
+      assert.equal(error.cause, failure);
+      assert.equal(error.gpuRouteHeld, true);
+      assert.throws(() => session.close(), /application/);
+      assert.deepEqual(events, []);
+      device.queue.onSubmittedWorkDone = async () => {};
+      await Promise.all([error.retryCleanup(), error.retryCleanup()]);
+    } else assert.equal(error, failure);
+    assert.equal(session.snapshot().applicationCount, 0);
+    assert.deepEqual(app.unsettledRuns(), []);
+    assert.deepEqual(events.splice(0), ['t5.destroy', 'den.destroy']);
+  }
   generator = await createUniMateGenerator({ device, session, beginRun, skeletonData, weightsBase: '/weights/', t5Base: '/t5/' });
   const ownerEntered = deferred(); gate = deferred();
   blocker = await session.registerRoute({ routeId: 'other-model' });

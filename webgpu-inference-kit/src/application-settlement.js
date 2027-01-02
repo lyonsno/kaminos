@@ -146,6 +146,9 @@ export function createApplicationLifetime({ session, device = session.device, fo
         throw error;
       } finally {
         signal.removeEventListener('abort', cancel);
+        // A cancelled queue entry can skip runModel entirely. Its route
+        // still belongs to us until detach (or an explicit retry) succeeds.
+        releaseRun ??= session.retainApplicationWork?.(runId);
         await settlement.drain(admission, failure);
       }
     })().finally(() => {
@@ -175,15 +178,15 @@ export function createApplicationLifetime({ session, device = session.device, fo
     assertOpen();
     if (preparing || loading || loaded) throw Error('another weight set is already owned');
     retainModel();
+    releaseUpload = retainWork(`${jobPrefix}:${crypto.randomUUID()}`);
     preparing = Promise.resolve().then(() => {
       assertOpen();
-      return trackedPreparation(jobPrefix, work, discard);
+      return trackedPreparation(work, discard);
     }).finally(() => { preparing = null; });
     return preparing;
   }
 
-  async function trackedPreparation(jobPrefix, work, discard) {
-    releaseUpload = retainWork(`${jobPrefix}:${crypto.randomUUID()}`);
+  async function trackedPreparation(work, discard) {
     const failures = [];
     try { return await work(); }
     catch (error) { failures.push(error); throw error; }

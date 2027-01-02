@@ -70,6 +70,42 @@ test('a renderer can activate the public service before each run, including a re
   await h.runner.retire();
 });
 
+test('preparation claims the session in the calling turn and only the model stays after loading', async t => {
+  const { runner, host } = await fixture(t);
+  const loading = runner.prepareWeights(async () => {});
+  try {
+    assert.equal(host.unsettledApplicationWork().length, 1);
+    assert.throws(() => host.close(), { gpuRouteHeld: true });
+    await loading;
+    assert.deepEqual(host.unsettledApplicationWork(), []);
+    assert.equal(host.snapshot().applicationCount, 1);
+  } finally {
+    await loading;
+    await runner.retire();
+  }
+});
+
+test('a refused admission still owns a failed detach until the runner retries', async t => {
+  const stop = new AbortController();
+  const { runner, host, calls } = await fixture(t);
+  const { registerRoute, unregisterRoute } = host;
+  host.registerRoute = async options => {
+    const route = await registerRoute(options);
+    stop.abort();
+    return route;
+  };
+  host.unregisterRoute = () => { throw Error('cannot detach'); };
+  try {
+    await assert.rejects(runner.run({ signal: stop.signal }), { gpuRouteHeld: true });
+    assert.deepEqual(calls, []);
+    assert.throws(() => host.close(), { gpuRouteHeld: true });
+  } finally {
+    host.unregisterRoute = unregisterRoute;
+    await runner.retire();
+  }
+  assert.deepEqual(host.unsettledApplicationWork(), []);
+});
+
 test('failed weight release receipts keep the callback and session alive', async t => {
   let attempts = 0, lease;
   const h = await fixture(t, { weights: {

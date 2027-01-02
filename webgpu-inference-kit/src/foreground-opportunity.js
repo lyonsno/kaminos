@@ -480,7 +480,7 @@ export function createWebGpuForegroundService(input = {}) {
   if (options.now != null && typeof options.now !== 'function') throw new Error('now must be a function');
   createInterlock(options, true); // Validate before accepting any lifecycle state.
   const outside = new Map();
-  let current = null;
+  let current = null, activating = null;
   let idleTail = Promise.resolve();
   let disposal = null;
   let sequence = 0;
@@ -530,19 +530,24 @@ export function createWebGpuForegroundService(input = {}) {
 
   function beginRun(runId, runOptions = {}) {
     assertOpen();
-    if (current) throw new Error(`foreground service already has an active run (${current.runId})`);
+    if (current || activating) throw new Error(`foreground service already has an active run (${activating ?? current.runId})`);
     if (!isPlainObject(runOptions)) throw new Error('foreground run options must be an object');
     const routeId = Object.hasOwn(runOptions, 'routeId') ? runOptions.routeId : options.routeId;
-    if (options.beforeRun) {
-      return Promise.resolve(options.beforeRun({ runId, routeId })).then(() => acquire(runId, routeId, runOptions));
+    const interlock = createInterlock({ ...options, routeId, runId });
+    if (!options.beforeRun) return acquire(runId, routeId, runOptions, interlock);
+    return activate();
+
+    // Installation can itself request and await an idle frame. Reserve the
+    // start immediately, but do not redirect frames until it has succeeded.
+    async function activate() {
+      activating = runId;
+      try { await options.beforeRun({ runId, routeId }); }
+      finally { activating = null; }
+      return acquire(runId, routeId, runOptions, interlock);
     }
-    return acquire(runId, routeId, runOptions);
   }
 
-  function acquire(runId, routeId, runOptions) {
-    assertOpen();
-    if (current) throw new Error(`foreground service already has an active run (${current.runId})`);
-    const interlock = createInterlock({ ...options, routeId, runId });
+  function acquire(runId, routeId, runOptions, interlock) {
     const run = { runId, routeId, interlock, window: null, finishing: null, tail: Promise.resolve() };
     current = run;
     runCount += 1;
@@ -653,7 +658,7 @@ export function createWebGpuForegroundService(input = {}) {
 
   function dispose() {
     if (disposal) return disposal;
-    if (current) throw new Error('finish the active run before disposing foreground service');
+    if (current || activating) throw new Error('finish the active run before disposing foreground service');
     disposal = idleTail.then(() => undefined);
     return disposal;
   }

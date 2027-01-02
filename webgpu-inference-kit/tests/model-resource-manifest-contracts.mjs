@@ -670,6 +670,28 @@ assert.deepEqual(Object.keys(magicModel.tensors), ['__proto__']);
 assert.equal(magicModel.tensors.__proto__.name, '__proto__');
 magicModel.release();
 
+// A warmup or sibling upload can settle the same scope before this load
+// can hand back its aggregate lease. Neither buffers nor leases are orphans.
+{
+  const ledger = createWebGpuResourceResidency({ sessionId: 'in-flight' });
+  const factory = createWebGpuResourceFactory({ sessionId: 'in-flight', residency: ledger });
+  const runtime = runtimeFixture();
+  const route = routeFixture({ routeId: 'loading', runtime, residency: ledger, factory });
+  const scope = kit.createWebGpuAllocationScope({ queue: { async onSubmittedWorkDone() {} } });
+  const acquire = route.residency.acquireOrCreate;
+  route.residency.acquireOrCreate = async options => {
+    await scope.settle();
+    const lease = await acquire(options);
+    await scope.settle();
+    return lease;
+  };
+  const loaded = await loadWebGpuModelResources({ manifest, bundle, route, retainPartial: scope.retain });
+  assert.equal(ledger.snapshot().activeLeaseCount, manifest.allocations.length);
+  assert.equal(runtime.created.some(buffer => buffer.destroyed), false);
+  assert.equal(scope.pending, false);
+  assert.equal(loaded.release().releasedLeaseCount, manifest.allocations.length);
+}
+
 const partialResidency = createWebGpuResourceResidency({ sessionId: 'partial-model' });
 const partialFactory = createWebGpuResourceFactory({ sessionId: 'partial-model', residency: partialResidency });
 const partialRuntime = runtimeFixture({ failLabel: 'decoder' });

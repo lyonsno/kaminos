@@ -19,6 +19,28 @@ function fixture(overrides = {}) {
   return { service: factory({ routeId: 'model', runId: 'legacy', device, queue: device.queue, ...overrides }), submissions, device };
 }
 
+test('activation validates before installing and excludes concurrent admission and disposal', async () => {
+  const gate = deferred(), calls = [];
+  const { service } = fixture({ beforeRun({ runId }) {
+    calls.push(runId);
+    if (runId === 'failed') throw Error('installation failed');
+    return gate.promise;
+  } });
+  assert.throws(() => service.beginRun('  '), /runId/);
+  assert.throws(() => service.beginRun('invalid', { routeId: '' }), /routeId/);
+  assert.deepEqual(calls, []);
+  await assert.rejects(service.beginRun('failed'), /installation failed/);
+  const first = service.beginRun('first');
+  assert.throws(() => service.beginRun('overlap'), /active run/);
+  assert.throws(() => service.dispose(), /active run/);
+  assert.equal((await service.request(frame('install')).completion).runId, null);
+  assert.deepEqual(calls, ['failed', 'first']);
+  gate.resolve();
+  await (await first).finish();
+  assert.equal(service.snapshot().runCount, 1);
+  await service.dispose();
+});
+
 test('a frame completes without an inference run or fabricated consumer boundary', async () => {
   const { service, submissions } = fixture();
   const handle = service.request(frame('idle'));
