@@ -1,3 +1,5 @@
+import { readQueueTime, retireOldestPrefix, submitQueuePrefix } from './queue-prefix.js';
+
 export const WEBGPU_BOUNDED_GPU_SUBMISSION_REPORT_SCHEMA =
   'kaminos.webgpu-bounded-gpu-submission-report.v0';
 
@@ -39,12 +41,8 @@ function createAbortError(signal) {
   return error;
 }
 
-function requireNow(now) {
-  const value = now();
-  if (!Number.isFinite(value)) {
-    throw new TypeError('bounded GPU submission clock returned a non-finite value');
-  }
-  return value;
+function duration(start, end) {
+  return start == null || end == null ? null : end - start;
 }
 
 function decorateError(error, report) {
@@ -90,9 +88,12 @@ export function createWebGpuBoundedSubmissionQueue(input = {}) {
   const now = input.now || (() => globalThis.performance?.now?.() ?? Date.now());
   const yieldToBrowser = input.yieldToBrowser || (async () => null);
   const signal = input.signal || null;
+  const start = readQueueTime(now);
+  if (start.timingError) throw start.timingError;
+  const timingFailures = [];
   const state = {
     status: 'active',
-    startedAtMs: requireNow(now),
+    startedAtMs: start.time,
     endedAtMs: null,
     sequence: 0,
     inFlight: [],
@@ -103,6 +104,7 @@ export function createWebGpuBoundedSubmissionQueue(input = {}) {
     failure: null,
   };
   let admissionTail = Promise.resolve();
+  let draining = null;
 
   function snapshot() {
     return deepFreeze({
@@ -131,16 +133,14 @@ export function createWebGpuBoundedSubmissionQueue(input = {}) {
     });
   }
 
-  function fail(error, phase, dutyId, secondaryFailures = []) {
-    state.status = error?.name === 'AbortError' ? 'cancelled' : 'failed';
-    state.endedAtMs = requireNow(now);
-    state.failure = {
-      phase,
-      dutyId,
-      error: normalizeError(error),
-      secondaryFailures: clone(secondaryFailures),
-    };
-    throw decorateError(error, snapshot());
+  function recordTimingFailure(dutyId, error) {
+    if (error) timingFailures.push({ phase: 'timing', dutyId, error });
+  }
+
+  function timestamp(dutyId) {
+    const { time, timingError } = readQueueTime(now);
+    recordTimingFailure(dutyId, timingError);
+    return time;
   }
 
   function terminalStateError() {
@@ -158,150 +158,108 @@ export function createWebGpuBoundedSubmissionQueue(input = {}) {
     };
   }
 
-  async function settleEntry(entry, statusAfterFailure = false) {
-    const first = state.inFlight[0];
-    if (first !== entry) {
-      throw new Error(`bounded GPU submission settlement order mismatch at ${entry.dutyId}`);
-    }
-    const outcome = await entry.fenceOutcome;
-    state.inFlight.shift();
-    if (!outcome.ok) {
-      updateDuty(entry, {
-        status: 'failed',
-        completedAtMs: outcome.completedAtMs,
-        rawQueueDurationMs: outcome.completedAtMs - entry.submittedAtMs,
-        timingAuthority: 'queue-work-done-prefix-fence-rejected',
-        failure: normalizeError(outcome.error),
-      });
-      return outcome;
-    }
+  async function settleOldest(statusAfterFailure = false) {
+    const entry = state.inFlight[0];
+    const outcome = await retireOldestPrefix(state.inFlight);
+    recordTimingFailure(entry.dutyId, outcome.timingError);
+    const rawQueueDurationMs = duration(entry.submittedAtMs, outcome.completedAtMs);
     updateDuty(entry, {
-      status: statusAfterFailure ? 'completed-after-failure' : 'completed',
+      status: !outcome.ok ? 'failed' : statusAfterFailure ? 'completed-after-failure' : 'completed',
       completedAtMs: outcome.completedAtMs,
-      rawQueueDurationMs: outcome.completedAtMs - entry.submittedAtMs,
-      timingAuthority: 'queue-work-done',
+      rawQueueDurationMs,
+      timingAuthority: !outcome.ok ? 'queue-work-done-prefix-fence-rejected'
+        : rawQueueDurationMs == null ? 'unavailable' : 'queue-work-done',
+      failure: outcome.ok ? null : normalizeError(outcome.error),
     });
     return outcome;
   }
 
-  async function drainAfterFailure() {
-    const secondaryFailures = [];
+  // Retire every accepted prefix before publishing a terminal report. A clock
+  // failure makes the report fail, but cannot replace a real queue failure.
+  async function finish(failure = null) {
+    const failures = failure ? [failure] : [];
     while (state.inFlight.length > 0) {
       const entry = state.inFlight[0];
-      const outcome = await settleEntry(entry, true);
+      const outcome = await settleOldest(failures.length > 0 || timingFailures.length > 0);
       if (!outcome.ok) {
-        secondaryFailures.push({
-          phase: 'queue-completion',
-          dutyId: entry.dutyId,
-          error: normalizeError(outcome.error),
-        });
+        failures.push({ phase: 'queue-completion', dutyId: entry.dutyId, error: outcome.error });
       }
     }
-    return secondaryFailures;
+    if (!failures.length && signal?.aborted) {
+      failures.push({ phase: 'cancellation', dutyId: null, error: createAbortError(signal) });
+    }
+    state.endedAtMs = timestamp(null);
+    const [primary, ...secondary] = failures.concat(timingFailures);
+    if (!primary) {
+      state.status = 'drained';
+      return snapshot();
+    }
+    state.status = primary.error?.name === 'AbortError' ? 'cancelled' : 'failed';
+    state.failure = {
+      ...primary,
+      error: normalizeError(primary.error),
+      secondaryFailures: secondary.map(row => ({ ...row, error: normalizeError(row.error) })),
+    };
+    throw decorateError(primary.error, snapshot());
   }
 
   async function settleOldestWithBackpressure(triggerDutyId) {
     const entry = state.inFlight[0];
-    const waitStartedAtMs = requireNow(now);
-    const outcome = await settleEntry(entry);
-    const waitEndedAtMs = requireNow(now);
+    const waitStartedAtMs = timestamp(triggerDutyId);
+    const outcome = await settleOldest();
+    const waitEndedAtMs = timestamp(triggerDutyId);
+    const controlWaitMs = duration(waitStartedAtMs, waitEndedAtMs);
     state.backpressure.push({
       triggerDutyId,
       settledDutyId: entry.dutyId,
       inFlightDutyCountBeforeWait: input.maxInFlightDuties,
       waitStartedAtMs,
       waitEndedAtMs,
-      controlWaitMs: waitEndedAtMs - waitStartedAtMs,
-      timingAuthority: 'host-backpressure-await',
+      controlWaitMs,
+      timingAuthority: controlWaitMs == null ? 'unavailable' : 'host-backpressure-await',
     });
     if (!outcome.ok) {
-      const secondaryFailures = await drainAfterFailure();
-      fail(outcome.error, 'queue-completion', entry.dutyId, secondaryFailures);
+      return finish({ phase: 'queue-completion', dutyId: entry.dutyId, error: outcome.error });
     }
+    if (timingFailures.length) return finish();
     return entry;
   }
 
   async function submitDutyInternal(duty) {
     if (signal?.aborted) {
-      const secondaryFailures = await drainAfterFailure();
-      fail(createAbortError(signal), 'cancellation', duty.dutyId, secondaryFailures);
+      return finish({ phase: 'cancellation', dutyId: duty.dutyId, error: createAbortError(signal) });
     }
+    const submitStartedAtMs = timestamp(duty.dutyId);
+    if (timingFailures.length) return finish();
     const sequence = ++state.sequence;
-    const submitStartedAtMs = requireNow(now);
-    try {
-      queue.submit(duty.commandBuffers);
-    } catch (error) {
-      state.duties.push({
-        dutyId: duty.dutyId,
-        sequence,
-        metadata: clone(duty.metadata || {}),
-        status: 'failed',
-        submitStartedAtMs,
-        submitReturnedAtMs: requireNow(now),
-        submittedAtMs: null,
-        completedAtMs: null,
-        submitDurationMs: null,
-        rawQueueDurationMs: null,
-        timingAuthority: 'queue-submit-call-failed',
-        failure: normalizeError(error),
-      });
-      const secondaryFailures = await drainAfterFailure();
-      fail(error, 'queue-submission', duty.dutyId, secondaryFailures);
-    }
-    const submitReturnedAtMs = requireNow(now);
-    let fence;
-    try {
-      fence = queue.onSubmittedWorkDone();
-      if (fence == null || typeof fence.then !== 'function') {
-        throw new TypeError('queue onSubmittedWorkDone must return a Promise');
-      }
-    } catch (error) {
-      state.duties.push({
-        dutyId: duty.dutyId,
-        sequence,
-        metadata: clone(duty.metadata || {}),
-        status: 'failed',
-        submitStartedAtMs,
-        submitReturnedAtMs,
-        submittedAtMs: submitReturnedAtMs,
-        completedAtMs: null,
-        submitDurationMs: submitReturnedAtMs - submitStartedAtMs,
-        rawQueueDurationMs: null,
-        timingAuthority: 'queue-work-done-fence-creation-failed',
-        failure: normalizeError(error),
-      });
-      const secondaryFailures = await drainAfterFailure();
-      fail(error, 'queue-fence-creation', duty.dutyId, secondaryFailures);
-    }
-
-    const entry = {
-      dutyId: duty.dutyId,
-      sequence,
-      submittedAtMs: submitReturnedAtMs,
-      fenceOutcome: Promise.resolve(fence).then(
-        () => ({ ok: true, completedAtMs: requireNow(now) }),
-        error => ({ ok: false, error, completedAtMs: requireNow(now) }),
-      ),
-    };
+    const { submitted, submittedAtMs, fenceOutcome, error, timingError } =
+      submitQueuePrefix(queue, duty.commandBuffers, now);
+    recordTimingFailure(duty.dutyId, timingError);
+    const submitReturnedAtMs = submitted ? submittedAtMs : timestamp(duty.dutyId);
     state.duties.push({
       dutyId: duty.dutyId,
       sequence,
       metadata: clone(duty.metadata || {}),
-      status: 'in-flight',
+      status: fenceOutcome ? 'in-flight' : 'failed',
       submitStartedAtMs,
       submitReturnedAtMs,
-      submittedAtMs: submitReturnedAtMs,
+      submittedAtMs: submitted ? submittedAtMs : null,
       completedAtMs: null,
-      submitDurationMs: submitReturnedAtMs - submitStartedAtMs,
+      submitDurationMs: submitted ? duration(submitStartedAtMs, submitReturnedAtMs) : null,
       rawQueueDurationMs: null,
-      timingAuthority: 'queue-work-done-prefix-fence-pending',
-      failure: null,
+      timingAuthority: fenceOutcome ? 'queue-work-done-prefix-fence-pending'
+        : submitted ? 'queue-work-done-fence-creation-failed' : 'queue-submit-call-failed',
+      failure: fenceOutcome ? null : normalizeError(error),
     });
-    state.inFlight.push(entry);
+    if (!fenceOutcome) {
+      return finish({ phase: submitted ? 'queue-fence-creation' : 'queue-submission', dutyId: duty.dutyId, error });
+    }
+    state.inFlight.push({ dutyId: duty.dutyId, sequence, submittedAtMs, fenceOutcome });
     state.maxObservedInFlightDuties = Math.max(
       state.maxObservedInFlightDuties,
       state.inFlight.length,
     );
+    if (timingFailures.length) return finish();
 
     try {
       await yieldToBrowser({
@@ -312,12 +270,10 @@ export function createWebGpuBoundedSubmissionQueue(input = {}) {
         maxInFlightDuties: input.maxInFlightDuties,
       });
     } catch (error) {
-      const secondaryFailures = await drainAfterFailure();
-      fail(error, 'browser-yield', duty.dutyId, secondaryFailures);
+      return finish({ phase: 'browser-yield', dutyId: duty.dutyId, error });
     }
     if (signal?.aborted) {
-      const secondaryFailures = await drainAfterFailure();
-      fail(createAbortError(signal), 'cancellation', duty.dutyId, secondaryFailures);
+      return finish({ phase: 'cancellation', dutyId: duty.dutyId, error: createAbortError(signal) });
     }
 
     let settledEntry = null;
@@ -325,8 +281,7 @@ export function createWebGpuBoundedSubmissionQueue(input = {}) {
       settledEntry = await settleOldestWithBackpressure(duty.dutyId);
     }
     if (signal?.aborted) {
-      const secondaryFailures = await drainAfterFailure();
-      fail(createAbortError(signal), 'cancellation', duty.dutyId, secondaryFailures);
+      return finish({ phase: 'cancellation', dutyId: duty.dutyId, error: createAbortError(signal) });
     }
     return deepFreeze({
       status: 'admitted',
@@ -344,6 +299,7 @@ export function createWebGpuBoundedSubmissionQueue(input = {}) {
     if (state.status !== 'active') {
       throw new Error(`bounded GPU submission queue is ${state.status}`);
     }
+    if (draining) throw new Error('bounded GPU submission queue is draining');
     if (!isPlainObject(duty)) throw new TypeError('GPU duty must be an object');
     if (!isNonEmptyString(duty.dutyId)) {
       throw new TypeError('dutyId must be a non-empty caller-owned identity');
@@ -379,30 +335,18 @@ export function createWebGpuBoundedSubmissionQueue(input = {}) {
     return operation;
   }
 
-  async function drain() {
-    if (state.status === 'drained') return snapshot();
-    if (state.status === 'failed' || state.status === 'cancelled') {
-      throw terminalStateError();
-    }
+  async function drainSubmitted() {
     await admissionTail;
     if (state.status === 'drained') return snapshot();
     if (state.status === 'failed' || state.status === 'cancelled') {
       throw terminalStateError();
     }
-    while (state.inFlight.length > 0) {
-      const entry = state.inFlight[0];
-      const outcome = await settleEntry(entry);
-      if (!outcome.ok) {
-        const secondaryFailures = await drainAfterFailure();
-        fail(outcome.error, 'queue-completion', entry.dutyId, secondaryFailures);
-      }
-    }
-    if (signal?.aborted) {
-      fail(createAbortError(signal), 'cancellation', null);
-    }
-    state.status = 'drained';
-    state.endedAtMs = requireNow(now);
-    return snapshot();
+    return finish();
+  }
+
+  function drain() {
+    // Seal admission now, but let already queued calls finish in call order.
+    return draining ??= drainSubmitted().finally(() => { draining = null; });
   }
 
   return Object.freeze({

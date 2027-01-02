@@ -359,6 +359,66 @@ await assert.rejects(
 );
 assert.ok(recorderFailureCalls.includes('queue-fence'));
 
+// A recorder may return in a later task. A lost queue must be observed in
+// the submission turn, then reported to the caller after the recorder returns.
+{
+  const runtime = createFakeRuntime({ calls: [], now });
+  const lost = new Error('queue lost during recording');
+  runtime.queue.onSubmittedWorkDone = () => Promise.reject(lost);
+  runtime.commandDuties.measureSubmission = async (_, submit) => {
+    submit();
+    await new Promise(resolve => setImmediate(resolve));
+  };
+  const delayed = createWebGpuCooperativeExecution({
+    runtime, manifest, invocationId: 'delayed-recorder', schedulingMode: 'cooperative', now,
+  });
+  await assert.rejects(delayed.run(async cooperative => {
+    const gpu = cooperative.startBoundary('spn-window-tiles');
+    await gpu.runGpuDuty(gpu.nextRange(), { encode: ({ range }) => ({ rangeId: range.rangeId }) });
+  }), error => {
+    assert.equal(error, lost);
+    const report = error.cooperativeExecutionReport;
+    assert.equal(report.failure.phase, 'queue-completion');
+    assert.deepEqual(report.failure.secondaryFailures, []);
+    assert.equal(report.observedPrefixFenceCount, 1);
+    assert.equal(report.unfencedSubmittedGpuDutyCount, 0);
+    assert.equal(report.boundaries[0].ranges[0].status, 'failed');
+    return true;
+  });
+}
+
+for (const failure of ['queue-submission', 'queue-fence-creation', 'queue-completion']) {
+  const runtime = createFakeRuntime({ calls: [], now });
+  let submitted = false;
+  runtime.queue.submit = () => {
+    if (failure === 'queue-submission') throw new Error('not accepted');
+    submitted = true;
+  };
+  const lost = new Error('rejected after submit');
+  runtime.queue.onSubmittedWorkDone = () => failure === 'queue-fence-creation'
+    ? undefined : Promise.reject(lost);
+  const execution = createWebGpuCooperativeExecution({
+    runtime, manifest, invocationId: failure, schedulingMode: 'cooperative',
+    now: () => failure === 'queue-completion' && submitted ? NaN : now(),
+  });
+  await assert.rejects(execution.run(async cooperative => {
+    const gpu = cooperative.startBoundary('spn-window-tiles');
+    await gpu.runGpuDuty(gpu.nextRange(), { encode: () => ({}) });
+  }), error => {
+    const report = error.cooperativeExecutionReport;
+    assert.equal(report.failure.phase, failure);
+    assert.equal(report.submittedGpuDutyCount, Number(submitted));
+    assert.equal(report.unfencedSubmittedGpuDutyCount, Number(failure === 'queue-fence-creation'));
+    assert.equal(report.observedPrefixFenceCount, Number(failure === 'queue-completion'));
+    if (failure === 'queue-completion') {
+      assert.equal(error, lost);
+      assert.equal(report.durationMs, null);
+      assert.equal(report.failure.secondaryFailures[0].phase, 'timing');
+    }
+    return true;
+  });
+}
+
 const duplicateSubmissionCalls = [];
 const duplicateSubmissionExecution = createWebGpuCooperativeExecution({
   runtime: createFakeRuntime({
@@ -407,7 +467,9 @@ const output = await execution.run(async cooperative => {
   }
   await rejectUnissued();
   let range;
+  let firstPending;
   while ((range = gpu.nextRange()) != null) {
+    firstPending ??= gpu.snapshot();
     await gpu.runGpuDuty(range, {
       encode({ commandDuty, range: exactRange }) {
         calls.push(`encode:${exactRange.rangeIndex}`);
@@ -417,6 +479,8 @@ const output = await execution.run(async cooperative => {
     });
     await rejectUnissued();
   }
+  assert.deepEqual(firstPending.ranges.map(entry => entry.status), ['pending-observation']);
+  assert.deepEqual(gpu.snapshot().ranges.map(entry => entry.status), ['observed', 'observed']);
 
   const cpu = cooperative.startBoundary('ply-compose');
   while ((range = cpu.nextRange()) != null) {
@@ -870,39 +934,70 @@ const boundedManifest = defineWebGpuCooperativeBoundaryManifest({
 });
 // Count actual serialized history records, not elapsed time. Explicit snapshots
 // and terminal reports are allowed to materialize the whole history.
-for (const schedulingMode of ['cooperative', 'disabled']) {
+const adaptiveHistory = createManifest({
+  phases: [{
+    phaseId: 'feature-extraction',
+    boundaries: [{
+      boundaryId: 'spn-window-tiles',
+      kind: 'gpu-command',
+      unit: 'window-tile',
+      totalItems: 4,
+      progressWeight: 1,
+      commandDutyKind: 'compute',
+      chunking: { mode: 'adaptive', initialItems: 1, minItems: 1, maxItems: 1, targetDurationMs: 8 },
+      yieldPolicy: 'after-duty',
+      resources: { retain: [], produce: [], release: [] },
+    }],
+  }],
+});
+for (const [historyManifest, schedulingMode] of [
+  [boundedManifest, 'cooperative'],
+  [boundedManifest, 'disabled'],
+  [adaptiveHistory, 'cooperative'],
+]) {
+  const { boundaryId, totalItems, chunking } = historyManifest.phases[0].boundaries[0];
   const calls = [];
   const execution = createWebGpuCooperativeExecution({
     runtime: createFakeRuntime({ calls, now: () => 1 }),
-    manifest: boundedManifest,
-    invocationId: 'fixed-history',
+    manifest: historyManifest,
+    invocationId: `${chunking.mode}-history`,
     schedulingMode,
     now: () => 1,
   });
-  let copied = 0;
+  let copiedRanges = 0;
+  let copiedObservations = 0;
   await execution.run(async cooperative => {
-    const gpu = cooperative.startBoundary('texture-bake-channel-ranges');
+    const gpu = cooperative.startBoundary(boundaryId);
     const stringify = JSON.stringify;
     function countHistory(value, ...args) {
-      if (Array.isArray(value?.ranges)) copied += value.ranges.length;
+      if (Array.isArray(value?.ranges)) copiedRanges += value.ranges.length;
+      if (Array.isArray(value?.observations)) copiedObservations += value.observations.length;
       return stringify(value, ...args);
     }
     JSON.stringify = countHistory;
     try {
-      for (let i = 0; i < 3; ++i) {
+      for (let i = 0; i < totalItems; ++i) {
         const range = gpu.nextRange();
         await gpu.runGpuDuty(range, { encode: () => ({ rangeId: range.rangeId }) });
       }
     } finally {
       JSON.stringify = stringify;
     }
-    assert.equal(copied, 0, schedulingMode);
+    assert.deepEqual({ copiedRanges, copiedObservations }, { copiedRanges: 0, copiedObservations: 0 },
+      `${chunking.mode} ${schedulingMode}`);
     assert.equal(gpu.nextRange(), null);
   });
   const completed = execution.finish().boundaries[0];
   assert.deepEqual(completed.planner.ranges, completed.ranges);
-  assert.deepEqual(completed.ranges.map(range => range.status), Array(3).fill('completed'));
+  const adaptive = chunking.mode === 'adaptive';
+  assert.deepEqual(completed.ranges.map(range => range.status), Array(totalItems).fill(adaptive ? 'observed' : 'completed'));
   assert.ok(Object.isFrozen(completed.ranges[0]));
+  if (adaptive) {
+    assert.deepEqual(completed.planner.observations.map(entry => entry.completedItems), [1, 2, 3, 4]);
+    assert.ok(Object.isFrozen(completed.planner.observations[0]));
+    assert.equal(calls.filter(call => call === 'queue-fence').length, totalItems);
+    assert.equal(calls.filter(call => call === `yield:${boundaryId}`).length, totalItems);
+  }
 }
 
 const boundedCalls = [];
@@ -1196,10 +1291,61 @@ await assert.rejects(
       report.gpuDuties.map(duty => duty.status),
       ['failed', 'retired-after-failure'],
     );
-    assert.equal(report.boundaries[0].planner.pendingRangeCount, 0);
+    const boundary = report.boundaries[0];
+    assert.equal(boundary.planner.pendingRangeCount, 0);
+    assert.deepEqual(boundary.ranges.map(range => range.status), ['failed', 'interrupted']);
+    assert.deepEqual(boundary.planner.ranges, boundary.ranges);
     return true;
   },
 );
+
+// A failed clock must not detach the queue observer or manufacture a duration.
+for (const fault of ['submit', 'settle', 'reject']) {
+  let failNextRead = false;
+  const clock = () => {
+    if (!failNextRead) return now();
+    failNextRead = false;
+    return NaN;
+  };
+  const runtime = createFakeRuntime({ calls: [], now });
+  const lost = new Error('fence rejected while clock unavailable');
+  runtime.queue.submit = () => { failNextRead = fault === 'submit'; };
+  runtime.queue.onSubmittedWorkDone = async () => {
+    await Promise.resolve();
+    failNextRead = fault !== 'submit';
+    if (fault === 'reject') throw lost;
+  };
+  runtime.commandDuties.measureSubmission = async (_, submit) => {
+    submit();
+    await new Promise(resolve => setImmediate(resolve));
+  };
+  const execution = createWebGpuCooperativeExecution({
+    runtime, manifest: boundedManifest, invocationId: 'clock-' + fault,
+    schedulingMode: 'cooperative', completionPolicy: 'bounded-prefix',
+    maxInFlightGpuDuties: 2, now: clock,
+  });
+  await assert.rejects(execution.run(async cooperative => {
+    const gpu = cooperative.startBoundary('texture-bake-channel-ranges');
+    await gpu.runGpuDuty(gpu.nextRange(), { encode: ({ range }) => ({ rangeId: range.rangeId }) });
+  }), error => {
+    const report = error.cooperativeExecutionReport;
+    assert.equal(report.status, 'failed');
+    assert.equal(report.submittedGpuDutyCount, 1);
+    assert.equal(report.observedPrefixFenceCount, 1);
+    assert.equal(report.inFlightGpuDutyCount, 0);
+    assert.equal(report.gpuDuties[0].rawQueueDurationMs, null);
+    assert.equal(report.boundaries[0].planner.pendingRangeCount, 0);
+    if (fault === 'reject') {
+      assert.equal(error, lost);
+      assert.equal(report.failure.phase, 'queue-completion');
+      assert.match(report.failure.secondaryFailures[0].error.message, /clock/);
+    } else {
+      assert.match(error.message, /clock/);
+      assert.equal(report.failure.phase, 'timing');
+    }
+    return true;
+  });
+}
 
 const boundedYieldFailureRuntime = createFakeRuntime({
   calls: [],
@@ -1419,5 +1565,172 @@ assert.throws(
   }),
   /requires cooperative scheduling/,
 );
+
+{
+  const runtime = createFakeRuntime({ calls: [], now });
+  const execution = createWebGpuCooperativeExecution({ runtime, manifest, invocationId: 'issued-only', now });
+  let pending;
+  await assert.rejects(execution.run(async cooperative => {
+    cooperative.startBoundary('spn-window-tiles').nextRange();
+    pending = execution.snapshot().boundaries[0].ranges[0];
+    throw new Error('adapter stopped before submission');
+  }), /adapter stopped/);
+  const report = execution.finish();
+  const [gpu] = report.boundaries;
+  assert.equal(gpu.ranges[0].status, 'interrupted');
+  assert.equal(gpu.planner.pendingRangeId, null);
+  assert.equal(gpu.planner.status, 'interrupted');
+  assert.equal(report.progress.completedItems, 0);
+  assert.equal(report.submittedGpuDutyCount, 0);
+  const validate = value => validateWebGpuCooperativeExecutionReport(value, {
+    expectedStatus: 'failed', expectedGpuDutyCount: 0,
+  }).errors;
+  assert.deepEqual(validate(report), []);
+  const stale = structuredClone(report);
+  stale.boundaries[0].ranges[0] = pending;
+  assert.ok(validate(stale).length, 'terminal adaptive range cannot be pending');
+}
+
+for (const destination of ['gpu', 'cpu']) {
+  const [first, second] = downstreamManifest.phases;
+  const next = destination === 'cpu' ? second.boundaries[0]
+    : { ...first.boundaries[0], boundaryId: 'next-stage' };
+  const flow = defineWebGpuCooperativeBoundaryManifest({
+    manifestId: 'interrupted-' + destination, routeId: ROUTE_ID,
+    phases: [{ phaseId: first.phaseId, boundaries: first.boundaries }, { phaseId: second.phaseId, boundaries: [next] }],
+  });
+  const runtime = createFakeRuntime({ calls: [], now });
+  runtime.queue.onSubmittedWorkDone = () => Promise.reject(new Error('first fence failed'));
+  let pending;
+  const execution = createWebGpuCooperativeExecution({
+    runtime, manifest: flow, invocationId: 'transition-' + destination,
+    completionPolicy: 'bounded-prefix', maxInFlightGpuDuties: 2, now,
+  });
+  await assert.rejects(execution.run(async cooperative => {
+    const a = cooperative.startBoundary(first.boundaries[0].boundaryId);
+    await a.runGpuDuty(a.nextRange(), { encode: () => ({}) });
+    const b = cooperative.startBoundary(next.boundaryId);
+    const issued = b.nextRange();
+    pending = execution.snapshot().boundaries[1].ranges[0];
+    if (destination === 'gpu') await b.runGpuDuty(issued, { encode: assert.fail });
+    else await b.runCpuDuty(issued, { work: assert.fail });
+  }), /first fence failed/);
+  const report = execution.finish();
+  const [a, b] = report.boundaries;
+  assert.equal(report.failure.boundaryId, a.boundaryId);
+  assert.equal(a.ranges[0].status, 'failed');
+  assert.equal(b.ranges[0].status, 'interrupted');
+  assert.equal(b.status, 'interrupted');
+  assert.equal(b.planner.status, 'interrupted');
+  assert.equal(b.planner.pendingRangeCount, 0);
+  assert.equal(report.progress.phases[1].status, 'interrupted');
+  assert.equal(report.progress.completedItems, 0);
+  assert.deepEqual(report.gpuDuties.map(duty => duty.boundaryId), [a.boundaryId]);
+  const validate = value => validateWebGpuCooperativeExecutionReport(value, {
+    expectedStatus: 'failed', expectedGpuDutyCount: 1,
+  }).errors;
+  assert.deepEqual(validate(report), []);
+  for (const where of ['ranges', 'planner', 'both']) {
+    const forged = structuredClone(report);
+    if (where !== 'planner') forged.boundaries[1].ranges[0] = pending;
+    if (where !== 'ranges') forged.boundaries[1].planner.ranges[0] = pending;
+    assert.ok(validate(forged).length, 'pending range in ' + where);
+  }
+  const stale = structuredClone(report);
+  stale.boundaries[1].planner.pendingRangeCount = 1;
+  assert.ok(validate(stale).some(message => message.includes('must have no pending ranges')));
+  const active = structuredClone(report);
+  active.boundaries[1].planner.status = 'active';
+  assert.ok(validate(active).some(message => message.includes('interrupted')));
+}
+
+const oneDuty = defineWebGpuCooperativeBoundaryManifest({
+  manifestId: 'single-duty', routeId: ROUTE_ID, phases: [{ phaseId: 'texture-bake', boundaries: downstreamManifest.phases[0].boundaries }],
+});
+for (const fault of ['start', 'before-submit', 'end']) {
+  let broken = fault === 'start';
+  const clock = () => broken ? NaN : now();
+  const execution = createWebGpuCooperativeExecution({
+    runtime: createFakeRuntime({ calls: [], now }), manifest: oneDuty,
+    invocationId: 'clock-' + fault, now: clock,
+  });
+  await assert.rejects(execution.run(async cooperative => {
+    const gpu = cooperative.startBoundary('texture-bake-channel-ranges');
+    await gpu.runGpuDuty(gpu.nextRange(), { encode() {
+      broken = fault === 'before-submit';
+      return {};
+    } });
+    broken = fault === 'end';
+  }), /clock/);
+  const report = execution.finish();
+  assert.equal(report.status, 'failed');
+  assert.equal(report.failure.phase, 'timing');
+  assert.equal(report.durationMs, null);
+  assert.equal(report.submittedGpuDutyCount, Number(fault === 'end'));
+  if (fault === 'before-submit') {
+    assert.equal(report.failure.boundaryId, 'texture-bake-channel-ranges');
+    assert.equal(report.boundaries[0].planner.pendingRangeCount, 0);
+  }
+}
+
+{
+  let time = 0;
+  const runtime = createFakeRuntime({ calls: [], now });
+  runtime.queue.submit = () => { time += 2; };
+  runtime.queue.onSubmittedWorkDone = async () => {
+    time += 8;
+    await Promise.resolve();
+    time += 5;
+  };
+  const execution = createWebGpuCooperativeExecution({
+    runtime, manifest: oneDuty, invocationId: 'capture-cost', now: () => time,
+    completionPolicy: 'bounded-prefix', maxInFlightGpuDuties: 2,
+  });
+  await execution.run(async cooperative => {
+    const gpu = cooperative.startBoundary('texture-bake-channel-ranges');
+    await gpu.runGpuDuty(gpu.nextRange(), { encode: () => ({}) });
+  });
+  const [duty] = execution.finish().gpuDuties;
+  assert.equal(duty.submittedAtMs, 2);
+  assert.equal(duty.rawQueueDurationMs, 13);
+}
+
+{
+  const runtime = createFakeRuntime({ calls: [], now });
+  runtime.queue.onSubmittedWorkDone = () => Promise.reject(new DOMException('queue aborted', 'AbortError'));
+  const execution = createWebGpuCooperativeExecution({ runtime, manifest, invocationId: 'queue-abort', now });
+  await assert.rejects(execution.run(async cooperative => {
+    const gpu = cooperative.startBoundary('spn-window-tiles');
+    await gpu.runGpuDuty(gpu.nextRange(), { encode: () => ({}) });
+  }), /queue aborted/);
+  const report = execution.finish();
+  assert.equal(report.status, 'failed');
+  assert.equal(report.failure.phase, 'queue-completion');
+  assert.equal(report.boundaries[0].planner.failure.phase, report.failure.phase);
+}
+
+for (const recover of [true, false]) {
+  let reads = 0, attempts = 0;
+  const runtime = createFakeRuntime({ calls: [], now });
+  runtime.queue.onSubmittedWorkDone = () => {
+    if (++attempts === 1 || !recover) throw Error('fence' + attempts);
+    return Promise.resolve();
+  };
+  const execution = createWebGpuCooperativeExecution({
+    runtime, manifest: oneDuty, invocationId: 'clock-and-fence-' + recover,
+    completionPolicy: 'bounded-prefix', maxInFlightGpuDuties: 2,
+    now() { if (++reads === 3) throw Error('lost submit clock'); return now(); },
+  });
+  await assert.rejects(execution.run(async cooperative => {
+    const gpu = cooperative.startBoundary('texture-bake-channel-ranges');
+    await gpu.runGpuDuty(gpu.nextRange(), { encode: () => ({}) });
+  }), /fence1/);
+  const report = execution.finish();
+  assert.equal(report.failure.phase, 'queue-fence-creation');
+  assert.deepEqual(report.failure.secondaryFailures.filter(f => f.phase === 'timing')
+    .map(f => f.error.message), ['lost submit clock']);
+  assert.equal(report.unfencedSubmittedGpuDutyCount, Number(!recover));
+  if (recover) assert.equal(report.gpuDuties[0].submittedAtMs, null);
+}
 
 console.log('cooperative execution contracts passed');

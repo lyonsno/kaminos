@@ -421,6 +421,13 @@ function createScenarioRuntime({ manifest, scenario, abortController, now }) {
   };
 }
 
+function expectedPhase(manifest, scenario) {
+  if (scenario.scenario !== 'runtime-failure') return scenario.expectedFailurePhase || null;
+  // The injected GPU error rejects onSubmittedWorkDone after a successful submit.
+  return manifest.phases.some(phase => phase.boundaries.some(b => b.kind === 'gpu-command'))
+    ? 'queue-completion' : 'cpu-work';
+}
+
 async function runScenario({ input, manifest, adapterIdentity, scenario, scenarioIndex }) {
   const progressEvents = [];
   const abortController = new AbortController();
@@ -436,13 +443,7 @@ async function runScenario({ input, manifest, adapterIdentity, scenario, scenari
     now,
   });
   const invocationId = `${input.conformanceId}:${scenario.scenario}`;
-  const expectedFailurePhase = scenario.scenario === 'runtime-failure'
-    ? manifest.phases.some(
-        phase => phase.boundaries.some(boundary => boundary.kind === 'gpu-command'),
-      )
-      ? 'queue-submission'
-      : 'cpu-work'
-    : scenario.expectedFailurePhase || null;
+  const expectedFailurePhase = expectedPhase(manifest, scenario);
   const execution = createWebGpuCooperativeExecution({
     runtime,
     manifest,
@@ -514,13 +515,7 @@ async function runConformance(input, normalized) {
         scenario: scenario.scenario,
         schedulingMode: scenario.schedulingMode,
         expectedStatus: scenario.expectedStatus,
-        expectedFailurePhase: scenario.scenario === 'runtime-failure'
-          ? manifest.phases.some(
-              phase => phase.boundaries.some(boundary => boundary.kind === 'gpu-command'),
-            )
-            ? 'queue-submission'
-            : 'cpu-work'
-          : scenario.expectedFailurePhase || null,
+        expectedFailurePhase: expectedPhase(manifest, scenario),
         status: 'harness-failed',
         invocationId: `${input.conformanceId}:${scenario.scenario}`,
         outputFingerprint: null,
