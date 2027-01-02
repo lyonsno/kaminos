@@ -22,7 +22,7 @@ import { fineGridPlan } from '../volume-fine-grid.mjs';
 import { resolveGridHeight } from '../volume-grid-shape.mjs';
 import { pressureResolutionPlan } from '../volume-pressure-resolution.mjs';
 import { syncReconstructionFilterAvailability } from '../volume-reconstruction-pause.mjs';
-import { describeFlameSettingsProblems, flameDomainScale, flameDomainTranslation, flameEmitterPose } from './flame.mjs';
+import { describeFlameSettingsProblems, flameDomainScale, flameDomainTranslation, flameEmitterPose } from './flame-placement.mjs';
 import { describeVolumeSettingsPartialSave, describeVolumeSettingsPresetAppliedDifferences, describeVolumeSettingsPresetProjection, describeVolumeSettingsSaveOutcome, validateVolumeSettingsPresetIndex, volumeSettingsPresetAppliedDifferences, volumeSettingsPresetLabelReuseBlock } from '../volume-settings-preset-contract.mjs';
 import { flamePoseToDomain } from '../scene-flame-emitter.mjs';
 import { flamePresetForLocalControls, portableFlamePreset } from '../flame-authoring.mjs';

@@ -9,8 +9,6 @@ import {flameSourceInputs,fireControlOwner} from '../src/scene-fire-domain.mjs';
 import {primaryAuthoredFlameSource,projectAuthoredFlameSourceControls} from '../src/page/flame.mjs';
 import {setVolumeControlValue} from '../src/page/volume.mjs';
 import {publishStage} from '../src/workbench-state/stage.mjs';
-// The page writes this state through the flame module's setters; in this context they write the context's own.
-const flameSetters='function setFlameEmitterPose(value){flameEmitterPose=value;}function setFlameDomainFollowSource(value){flameDomainFollowSource=value;}';
 const html=fs.readFileSync(new URL('../index.html',import.meta.url),'utf8');
 // The flame module reads the scene from the stage; it follows whichever fixture is running.
 let page;publishStage({workingScene:{get objects(){return page.workingScene.objects;}}});
@@ -28,7 +26,7 @@ test('actual deletion and membership Undo/Redo preserve a surviving source with 
   clearActiveSceneObjectSelection(){},sceneObjectTransformState:()=>pose,setSceneObjectMounted(){},setFlameDomainTranslation(){},serializeSceneObject:entry=>structuredClone({...entry,object:undefined}),setSceneSelection(){},renderSceneObjectList(){},updateTransformInspector(){},pruneSceneGroups(){},ensureAuthoredFlameEmitter(){},renderVolumeEmitterReceipt(){},volumePrototype:{debugState:()=>({frameCount:1})},volumeEmitterRuntimeFrame:0,routeExternalEmitters:null,
   document:{getElementById:id=>id===cockpit.id?cockpit:{value:'ring'}},window:{__kaminosVolumeEmitterReceipt:{effective:{family:'ring'}}},emitterCompilerControls:x=>x,readVolumeControls:()=>({emitterSourceLaw:'immersed-source'}),readVolumeSettingsValues:()=>({domControls:{'volume-immersed-fuel':{value:Number(cockpit.value)}}}),setVolumeControlValue,applyVolumeEmitterFamilyRuntime:()=>({requested:{immersedControls:{immersedCentreX:0,immersedCentreY:-.5,immersedCentreZ:0,immersedYaw:0,immersedPitch:90}},effective:{family:'ring'}}),
   syncAuthoredFlameSources:()=>published.push(h.sceneObjects.map(x=>[x.id,x.emission.settings['volume-immersed-fuel'].value]))};
- h.checkedRepetition=checkedRepetition;h.resolveSceneMembershipTopology=resolveSceneMembershipTopology;h.readSelectionMembership=()=>({objects:h.sceneObjects.map(h.serializeSceneObject),liveIds:[],groups:h.sceneGroups||[]});page=sceneContext(h);globalThis.document=h.document;vm.runInContext(flameSetters+fn('detachSelectionMember')+'\nasync '+fn('writeSelectionMembership')+'\n'+fn('applyVolumeEmitterFamilyRuntimeToCockpit'),h);
+ h.checkedRepetition=checkedRepetition;h.resolveSceneMembershipTopology=resolveSceneMembershipTopology;h.readSelectionMembership=()=>({objects:h.sceneObjects.map(h.serializeSceneObject),liveIds:[],groups:h.sceneGroups||[]});page=sceneContext(h);globalThis.document=h.document;vm.runInContext(fn('detachSelectionMember')+'\nasync '+fn('writeSelectionMembership')+'\n'+fn('applyVolumeEmitterFamilyRuntimeToCockpit'),h);
  h.applyFlameEmitterPose=p=>h.applyVolumeEmitterFamilyRuntimeToCockpit(h.readVolumeControls(),p);
  h.writeAuthoredFlameEmitterPose=()=>{h.projectAuthoredFlameSourceControls();h.applyFlameEmitterPose(pose);h.syncAuthoredFlameSources();};
  const snapshot=()=>({objects:h.sceneObjects.map(h.serializeSceneObject),groups:[],selection:{ids:[],activeId:null},domain:[0,0,0],domainFollowSource:false});
@@ -55,7 +53,7 @@ for(const removed of [['flame-emitter'],['flame-emitter','other']])test(`members
  h.sceneSelectionMembers=()=>selected;h.clearActiveSceneObjectSelection=()=>{selected=[];};h.setSceneSelection=(ids)=>{for(const id of selected)h.selectionRootState(id);selected=[...ids];};
  h.syncAuthoredFlameSources=()=>published.push(flameSourceInputs(h.sceneObjects.map(h.serializeSceneObject),{controls:shared}));
  h.applyAuthoredScenePose=(id,p)=>h.applySceneObjectTransformState(h.sceneObjects.find(o=>o.id===id).object,p);
- h.checkedRepetition=checkedRepetition;h.resolveSceneMembershipTopology=resolveSceneMembershipTopology;h.readSelectionMembership=()=>({objects:h.sceneObjects.map(h.serializeSceneObject),liveIds:[],groups:h.sceneGroups||[]});page=sceneContext(h);vm.runInContext(flameSetters,h);for(const name of ['detachSelectionMember','writeAuthoredFlameEmitterPose','selectionRootState'])vm.runInContext(fn(name),h);vm.runInContext('async '+fn('writeSelectionMembership'),h);
+ h.checkedRepetition=checkedRepetition;h.resolveSceneMembershipTopology=resolveSceneMembershipTopology;h.readSelectionMembership=()=>({objects:h.sceneObjects.map(h.serializeSceneObject),liveIds:[],groups:h.sceneGroups||[]});page=sceneContext(h);for(const name of ['detachSelectionMember','writeAuthoredFlameEmitterPose','selectionRootState'])vm.runInContext(fn(name),h);vm.runInContext('async '+fn('writeSelectionMembership'),h);
  const snapshot=()=>({objects:h.sceneObjects.map(h.serializeSceneObject),groups:[],selection:{ids:[...selected],activeId:selected.at(-1)??null},domain:[0,0,0],domainFollowSource:false});
  const edits=createSceneEdits({read:()=>null,write(){}});edits.register('@members',{read:snapshot,write:h.writeSelectionMembership,check:v=>v});
  await composePageMembershipBatch(h,html);
@@ -84,7 +82,7 @@ for(const enabled of [true,false])test(`burner graph history restores only the s
  refreshFlameDomainPreview(){},flameDomainGuide:null,updateFlameEmitterSupportOutline(){},styleHelperLines(){},isSceneItemVisible:()=>true,selectionCaptureSuspended:false,viewportHelpersVisible:true,viewportDisplay:{emitters:true,emitterOpacity:1},
  setFlameDomainTranslation:(v,s)=>{h.flameDomainTranslation=v;h.flameDomainScale=s;},disposeObjectTree(){},setSceneObjectGroupId(){},pruneSceneGroups(){},ensureGroupTarget(){},setActiveSceneGroup(){},setActiveSceneObject(){},clearActiveSceneObjectSelection(){},renderSceneObjectList(){},updateTransformInspector(){},renderVolumeEmitterReceipt(){},setInfo(){},
  syncAuthoredFlameSources:()=>published.push(h.sceneObjects.map(o=>({id:o.id,transform:structuredClone(o.object.pose),emission:structuredClone(o.emission),emissionEnabled:o.emissionEnabled}))) };
- page=sceneContext(h);globalThis.document=h.document;vm.runInContext(flameSetters,h);for(const name of ['ensureAuthoredFlameEmitter','applyVolumeEmitterFamilyRuntimeToCockpit','writeAuthoredFlameEmitterPose','writeBurnerGraphUnchecked'])vm.runInContext(fn(name),h);
+ page=sceneContext(h);globalThis.document=h.document;for(const name of ['ensureAuthoredFlameEmitter','applyVolumeEmitterFamilyRuntimeToCockpit','writeAuthoredFlameEmitterPose','writeBurnerGraphUnchecked'])vm.runInContext(fn(name),h);
  h.applyFlameEmitterPose=(p,opts)=>h.applyVolumeEmitterFamilyRuntimeToCockpit(h.readVolumeControls(),p,opts);
  const empty={objects:[],groups:[],domain:[0,0,0],domainScale:1,domainFollowSource:false},saved={...empty,objects:[source]};let current=empty;
  const edits=createSceneEdits({read:()=>null,write(){}});edits.register('@burner-graph',{read:()=>current,check:v=>v,write:v=>{h.writeBurnerGraphUnchecked(v);current=v;}});

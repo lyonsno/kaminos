@@ -1,47 +1,136 @@
 // kaminos-test: node
-import assert from 'node:assert/strict';import fs from 'node:fs';import vm from 'node:vm';
+import test from 'node:test';
+import assert from 'node:assert/strict';
 import * as THREE from '../lib/three.core.js';
-import {createSceneEdits} from '../src/scene-edit-session.mjs';
-import {flameDomainTopY,checkedFlameDomainPose,domainTransformForPose} from '../src/page/flame.mjs';
-import {normalizeFlameEmitterPose,normalizeFlameDomainTranslation,normalizeFlameDomainScale,effectiveFlameDomainControls,immersedControlsForFlamePose,flamePoseToDomain} from '../src/scene-flame-emitter.mjs';
-// The page writes this state through the flame module's setters; in this context they write the context's own.
-const flameSetters='function assignFlameDomainTranslation(value){flameDomainTranslation=value;}function setFlameDomainScale(value){flameDomainScale=value;}function setFlameDomainFollowSource(value){flameDomainFollowSource=value;}';
-const html=fs.readFileSync(new URL('../index.html',import.meta.url),'utf8');
-const grab=name=>{const start=html.indexOf(`function ${name}(`);assert.ok(start>=0);return html.slice(start,html.indexOf('\n}',start)+2);};
-const engine={translate:[0,0,0],scale:1};let rebuilds=0,sourceWrites=0,reject=false;
-const ctx={flameDomainTopY,checkedFlameDomainPose,domainTransformForPose,worldSourceSupplyEnabled:()=>false,isSceneItemVisible:()=>true,activeSceneComposition:{},THREE,structuredClone,normalizeFlameEmitterPose,normalizeFlameDomainTranslation,normalizeFlameDomainScale,effectiveFlameDomainControls,readVolumeControls:()=>({resolution:64,gridHeightRatio:2}),
- flameDomainTranslation:[0,0,0],flameDomainScale:1,flameDomainFollowSource:true,flameDomainDraft:null,flameDomainProxy:null,flameDomainGuide:{box:new THREE.Box3()},
- selectionCaptureSuspended:false,viewportHelpersVisible:true,viewportDisplay:{domains:true,domainOpacity:.82,domainWidth:1,emitters:true,emitterWidth:1,emitterOpacity:.82},styleHelperLines(){},styleSimulationDomainGuide(){},sceneSelectionMembers:()=>[],FLAME_EMITTER_ID:'flame-emitter',activeSceneFieldId:'flame-field',transformControls:null,document:{getElementById:()=>null},window:{},setInfo(){},volumePrimitivesInFlameDomain:()=>[],applyFlameEmitterPose(){},
- authoredFlamePresent:true,flameEmitterPose:{position:[.2,-.76,0],rotation:[0,0,0],scale:[1,1,1]},flameEmitterInjectionSuspended:false,
- writeAuthoredFlameEmitterPose(){sourceWrites++;},volumePrototype:{relocateOrdinaryDomain(t,p,s){if(reject)throw Error('admission failed');engine.translate=[...t];engine.scale=s;rebuilds++;}}};
-globalThis.window=ctx.window;vm.createContext(ctx);vm.runInContext(flameSetters+['acceptedFlameDomainPose','refreshFlameDomainPreview','writeFlameDomainPreview','setFlameDomainTranslation','settleAuthoredFlameDomain'].map(grab).join('\n'),ctx);
-const edits=createSceneEdits({read(){},write(){},captureContext:()=>ctx.flameDomainFollowSource,settled:ctx.settleAuthoredFlameDomain});
-edits.register('@flame-domain',{read:()=>ctx.flameDomainDraft||ctx.acceptedFlameDomainPose(),write:ctx.writeFlameDomainPreview,check:ctx.checkedFlameDomainPose});
-edits.subscribe(state=>{if(!state.active)ctx.flameDomainDraft=null;});
-const original=structuredClone(ctx.flameEmitterPose);
-edits.begin('@flame-domain');edits.preview({scale:[2,2,2]});
-assert.equal(rebuilds,1,'coverage follows the drag');assert.deepEqual(ctx.flameDomainGuide.box.min.toArray(),[-2,-3,-2]);
-edits.cancel();assert.equal(rebuilds,2,'cancel restores coverage through the same live path');assert.deepEqual(ctx.flameDomainGuide.box.min.toArray(),[-1,-1,-1]);
-edits.apply('@flame-domain',{scale:[2,2,2]});assert.equal(rebuilds,3);assert.equal(engine.scale,2);assert.equal(ctx.flameDomainFollowSource,false);
-assert.deepEqual(ctx.flameEmitterPose,original);assert.equal(edits.state().undoCount,1);
-edits.undo();assert.equal(engine.scale,1);assert.equal(ctx.flameDomainFollowSource,true);
-edits.redo();assert.equal(engine.scale,2);assert.equal(ctx.flameDomainFollowSource,false);
-assert.throws(()=>edits.apply('@flame-domain',{rotation:[0,.1,0]}),/world axes/);
-assert.throws(()=>edits.apply('@flame-domain',{scale:[1,2,1]}),/uniform/);
-assert.equal(edits.state().active,null);
-// Engine admission failure preserves the authored source and accepted box.
-ctx.immersedControlsForFlamePose=immersedControlsForFlamePose;ctx.flamePoseToDomain=flamePoseToDomain;
-ctx.window.__kaminosVolumeEmitterReceipt={requested:{sourceLaw:'immersed-source',immersedRadius:.5},effective:{family:'ring'}};
-const beforeRejected=rebuilds;
-reject=true;assert.throws(()=>edits.apply('@flame-domain',{scale:[.125,.125,.125]}),/admission failed/);reject=false;
-edits.cancel(); // The inspector's history owner performs this rollback on refusal.
-assert.equal(engine.scale,2);assert.equal(rebuilds,beforeRejected,'refused engine admission preserves the field');
-assert.deepEqual(ctx.flameEmitterPose,original,'refusal never silently shrinks the authored emitter');
-// Sources can exceed the Fine coverage; changing the detail box leaves them authored in world space.
-// Tight boxes with a fitting source are physical extents, not fewer cells.
-edits.apply('@flame-domain',{scale:[.125,.125,.125]});
-assert.equal(engine.scale,.125);
-assert.ok(Math.abs(ctx.flameDomainGuide.box.max.x-ctx.flameDomainGuide.box.min.x-.25)<1e-10);
-assert.ok(Math.abs(ctx.flameDomainGuide.box.max.y-ctx.flameDomainGuide.box.min.y-.5)<1e-10);
-edits.undo();assert.equal(engine.scale,2);
-console.log('Actual live editor preview/cancel, history and source preservation pass');
+import { createSceneEdits } from '../src/scene-edit-session.mjs';
+import {
+  checkedFlameDomainPose,
+  createSceneFlamePlacement,
+  domainTransformForPose,
+  flameDomainTopYFromDimensions,
+} from '../src/scene-flame-placement.mjs';
+
+function createDomainEditFixture() {
+  const engine = { translate: [0, 0, 0], scale: 1 };
+  let rebuilds = 0;
+  const applied = [];
+  let refuseRelocation = false;
+  let gridDimensions = null;
+  const guide = new THREE.Box3Helper(new THREE.Box3());
+  const receipt = {
+    requested: { sourceLaw: 'immersed-source', immersedRadius: 0.5 },
+    effective: { family: 'ring' },
+  };
+  let placement;
+  const refreshGuide = () => {
+    const { translation, scale } = domainTransformForPose(placement.currentDomainPose());
+    const topY = flameDomainTopYFromDimensions(gridDimensions);
+    guide.box.set(
+      new THREE.Vector3(translation[0] - scale, translation[1] - scale, translation[2] - scale),
+      new THREE.Vector3(translation[0] + scale, translation[1] + topY * scale, translation[2] + scale),
+    );
+  };
+  placement = createSceneFlamePlacement({
+    isAuthoredFlamePresent: () => true,
+    hasRuntimeEmitterWriter: () => true,
+    readEmitterReceipt: () => receipt,
+    readDomainShape: () => ({ resolution: 64, gridHeightRatio: 2 }),
+    relocateRuntimeDomain(translation, scale) {
+      if (refuseRelocation) throw new Error('admission failed');
+      engine.translate = [...translation];
+      engine.scale = scale;
+      rebuilds++;
+    },
+    applyRuntimeEmitterPose(pose, options) {
+      applied.push({ pose: structuredClone(pose), options: { ...options } });
+    },
+    refreshPreview: refreshGuide,
+  });
+  placement.writeEmitterPose({ position: [0.2, -0.76, 0], rotation: [0, 0, 0], scale: [1, 1, 1] });
+  applied.length = 0;
+
+  const edits = createSceneEdits({
+    read: id => (id === '@flame-domain' ? placement.currentDomainPose() : null),
+    write() {},
+    captureContext: id => (id === '@flame-domain' ? placement.followSource() : null),
+    settled: event => {
+      if (event.id === '@flame-domain') placement.settleDomainEdit(event);
+    },
+  });
+  edits.register('@flame-domain', {
+    read: () => placement.currentDomainPose(),
+    write: value => placement.previewDomain(value),
+    check: checkedFlameDomainPose,
+  });
+  edits.subscribe(state => {
+    if (!state.active) placement.clearDraft();
+  });
+
+  return {
+    placement,
+    edits,
+    guide,
+    engine,
+    rebuilds: () => rebuilds,
+    applied,
+    setRefuseRelocation(value) { refuseRelocation = value; },
+  };
+}
+
+test('domain box supports preview, cancel, commit, Undo/Redo, refusal rollback, and independent world emitter placement', async () => {
+  const { placement, edits, guide, engine, rebuilds, applied, setRefuseRelocation } = createDomainEditFixture();
+  const original = placement.emitterPose();
+
+  edits.begin('@flame-domain', 'Scale simulation box');
+  edits.preview({ scale: [2, 2, 2] });
+  assert.equal(rebuilds(), 1, 'coverage follows the drag');
+  assert.deepEqual(guide.box.min.toArray(), [-2, -3, -2]);
+  assert.equal(edits.cancel(), true);
+  assert.equal(rebuilds(), 2, 'cancel restores coverage through the same live path');
+  assert.deepEqual(guide.box.min.toArray(), [-1, -1, -1]);
+
+  edits.apply('@flame-domain', { scale: [2, 2, 2] });
+  assert.equal(rebuilds(), 3);
+  assert.equal(engine.scale, 2);
+  assert.equal(placement.followSource(), false, 'explicit domain placement uncouples automatic source following');
+  assert.deepEqual(placement.emitterPose(), original, 'domain scaling keeps authored emitter world pose');
+  assert.equal(edits.state().undoCount, 1);
+
+  await edits.undo();
+  assert.equal(engine.scale, 1);
+  assert.equal(placement.followSource(), true);
+
+  await edits.redo();
+  assert.equal(engine.scale, 2);
+  assert.equal(placement.followSource(), false);
+
+  assert.throws(() => edits.apply('@flame-domain', { rotation: [0, 0.1, 0] }), /world axes/);
+  assert.throws(() => edits.apply('@flame-domain', { scale: [1, 2, 1] }), /uniform/i);
+  assert.throws(() => edits.apply('@flame-domain', { scale: [0, 0, 0] }), /positive and finite/);
+  assert.equal(edits.state().active, null);
+
+  // Forced engine admission failure preserves the authored source and accepted box:
+  const beforeRejected = rebuilds();
+  setRefuseRelocation(true);
+  assert.throws(() => edits.apply('@flame-domain', { scale: [0.125, 0.125, 0.125] }), /admission failed/);
+  setRefuseRelocation(false);
+  edits.cancel();
+  assert.equal(engine.scale, 2);
+  assert.equal(rebuilds(), beforeRejected, 'refused engine admission preserves the field');
+  assert.deepEqual(placement.emitterPose(), original, 'refusal never silently shrinks the authored emitter');
+
+  // Sources can exceed Fine coverage; tight boxes with a larger world-space source remain physical extents:
+  edits.apply('@flame-domain', { scale: [0.125, 0.125, 0.125] });
+  assert.equal(engine.scale, 0.125);
+  assert.ok(Math.abs(guide.box.max.x - guide.box.min.x - 0.25) < 1e-10);
+  assert.ok(Math.abs(guide.box.max.y - guide.box.min.y - 0.5) < 1e-10);
+  await edits.undo();
+  assert.equal(engine.scale, 2);
+
+  // Moving the box past the emitter pauses injection instead of refusing or moving the emitter:
+  edits.apply('@flame-domain', { position: [5, 1, 0], rotation: [0, 0, 0], scale: [1, 1, 1] }, 'Move box off source');
+  assert.equal(applied.at(-1).options.sourceEnabled, false);
+  assert.equal(placement.injectionSuspended(), true);
+  await edits.undo();
+  assert.equal(placement.domainScale(), 2);
+});

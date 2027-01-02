@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import {readFileSync} from 'node:fs';
-import {flameSettingsState,setFlameEmitterPose} from '../src/page/flame.mjs';
+import {flameSettingsState,flamePlacement} from '../src/page/flame.mjs';
 const observed=JSON.parse(readFileSync(new URL('./fixtures/immersed-basin-pose-readback.json',import.meta.url)));
 const html=readFileSync(new URL('../index.html',import.meta.url),'utf8');
 
@@ -29,7 +29,7 @@ test('basin pose projection uses browser-representable values without changing f
  const before=structuredClone(preset);let clones=0;
  // Replay the observed browser range contract, not a general floating-point
  // tolerance. Native conformance exercises this same projection with real DOM.
- setFlameEmitterPose(observed.sourcePose);
+ flamePlacement.adoptSourcePose(observed.sourcePose);
  globalThis.document={getElementById:id=>({cloneNode(){clones++;return{step:'any',set value(value){assert.equal(Number(value),observed.expected[id].value);},get value(){return String(observed.observed[id].value);}};}})};
  const state=flameSettingsState(preset,{preset});
  for(const [id,descriptor] of Object.entries(observed.observed)){

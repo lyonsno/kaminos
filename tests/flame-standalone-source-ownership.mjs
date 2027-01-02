@@ -3,8 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
-// The page writes this state through the flame module's setters; in this context they write the context's own.
-const flameSetters='function setFlameDomainFollowSource(value){flameDomainFollowSource=value;}';
+import {sceneContext} from './helpers/scene-context.mjs';
 const html=readFileSync(new URL('../index.html',import.meta.url),'utf8');
 const start=html.indexOf('function syncAuthoredFlameSources(');assert.ok(start>=0);
 const source=html.slice(start,html.indexOf('\n}',start)+2);
@@ -16,7 +15,7 @@ function replay({lightField=false,composition=null,records=[]}={}){
   flameDomainTranslation:[0,0,0],flameDomainScale:1,
   flameSourceInputs:rows=>rows.map(row=>({id:row.id,enabled:row.emissionEnabled!==false})),
   volumePrototype:{setImmersedSources:rows=>published.push(rows)},window:{_kaminosDirty(){}}};
- vm.runInNewContext(flameSetters+source+';syncAuthoredFlameSources()',context);return {context,published};
+ sceneContext(context);vm.runInContext(source+';syncAuthoredFlameSources()',context);return {context,published};
 }
 test('a standalone preset retains its control-driven source rather than publishing an empty scene collection',()=>{
  const {context,published}=replay();

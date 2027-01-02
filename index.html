@@ -2917,7 +2917,7 @@ import { resolveSceneGIControlState, calibrateSceneGISettingsForBounds } from '.
 import {collisionVoxelInstances,createGpuCollisionVoxelMesh} from './src/scene-collision-debug.mjs';
 import {authorFireObjects,fireControlOwner,FIRE_DOMAIN_ID,projectFireSettingsToSchema,runtimeFireSettings,checkedFireSourceRecord,flameSourceInputs} from './src/scene-fire-domain.mjs';
 import { createFlameAuthoring, createFlameInspector, flameControlDisplayValue, portableFlamePreset, flamePresetForLocalControls } from './src/flame-authoring.mjs';
-import { flameSourceInsideWorld, burnerFields, checkBurnerGraph, checkedBurnerControlHistoryState, burnerRecipe, setBurnerRecipe, primaryAuthoredFlameSource, projectAuthoredFlameSourceControls, checkedFlameDomainPose, domainTransformForPose, flameDomainTopY, selectedBedEntry, selectedBedRecipe, syncBurnerControls, readBurnerControlHistoryState, isFireLightFieldTimingRoute, showFlameEditRefused, newBedRecord, flameEmitterPose, flameDomainTranslation, flameDomainScale, flameDomainFollowSource, setFlameDomainFollowSource, recordFlameSettingsProblems, flameSettingsState, flameSettingsStateClamps, clampedFlameSettingsState, checkFlameSettingsState, checkFirstFlameFieldState, bedPoseBelowSource, setFlameEmitterPose, assignFlameDomainTranslation, setFlameDomainScale } from './src/page/flame.mjs';
+import { flameSourceInsideWorld, burnerFields, checkBurnerGraph, checkedBurnerControlHistoryState, burnerRecipe, setBurnerRecipe, primaryAuthoredFlameSource, projectAuthoredFlameSourceControls, checkedFlameDomainPose, domainTransformForPose, flameDomainTopY, selectedBedEntry, selectedBedRecipe, syncBurnerControls, readBurnerControlHistoryState, isFireLightFieldTimingRoute, showFlameEditRefused, newBedRecord, flameEmitterPose, flameDomainTranslation, flameDomainScale, flameDomainFollowSource, flameDomainDraft, flameEmitterInjectionSuspended, flamePlacement, recordFlameSettingsProblems, flameSettingsState, flameSettingsStateClamps, clampedFlameSettingsState, checkFlameSettingsState, checkFirstFlameFieldState, bedPoseBelowSource } from './src/page/flame.mjs';
 import { GRID_TUNING_FIELDS } from './src/volume-grid-tuning.mjs';
 import { REGION_CONTROL_FIELDS } from './src/volume-region-controls.mjs';
 import {FineCoverageController} from './src/volume-fine-coverage.mjs';
@@ -2966,7 +2966,6 @@ import { FLAME_EMITTER_ID, FLAME_EMITTER_TYPE, FLAME_EMITTER_SOURCE,
   flamePoseInDomain, flamePoseToDomain, normalizeFlameDomainTranslation, normalizeFlameDomainScale,
   flamePoseFromImmersedControls, immersedControlsForFlamePose, immersedRadiusBounds, immersedRadiusClamp,effectiveFlameDomainControls } from './src/scene-flame-emitter.mjs';
 let applyFlameEmitterPose = null;
-let flameEmitterInjectionSuspended = false;
 let authoredFlamePresent = true;
 const proceduralMeshes = new Map(), groupProxies = new Map(), groupEditTargets = new Set();
 let flameDomainGuide = null, localLiquidDomainGuide = null;
@@ -2995,7 +2994,31 @@ function refreshWorldSmokeOverlay() {
 }
 let waterDomainProxy=null;
 let fineCoverageController=new FineCoverageController(),fineCoverageStatus={status:'off'};
-let flameDomainDraft = null, flameDomainProxy = null;
+let flameDomainProxy = null;
+flamePlacement.connect({
+  hasRuntimeDomainRelocator: () => typeof volumePrototype?.relocateOrdinaryDomain === 'function',
+  relocateRuntimeDomain: (translation, scale) => volumePrototype?.relocateOrdinaryDomain?.(translation, volumePrimitivesInFlameDomain(), scale),
+  hasRuntimeEmitterWriter: () => typeof applyFlameEmitterPose === 'function',
+  applyRuntimeEmitterPose: (pose, options) => applyFlameEmitterPose(pose, options),
+  readEmitterReceipt: () => window.__kaminosVolumeEmitterReceipt ?? null,
+  readDomainShape: () => effectiveFlameDomainControls(readVolumeControls(), volumePrototype),
+  isAuthoredFlamePresent: () => authoredFlamePresent,
+  isWorldSourceSupplyEnabled: () => worldSourceSupplyEnabled(),
+  isSourceInsideWorld: pose => flameSourceInsideWorld(pose),
+  countFlameSources: () => workingScene.objects.filter(record => record.type === FLAME_EMITTER_TYPE).length,
+  primarySource: () => primaryAuthoredFlameSource(),
+  findSource: id => workingScene.objects.find(record => record.id === id) ?? null,
+  isSourceEntry: entry => entry?.type === FLAME_EMITTER_TYPE,
+  readSourcePose: entry => sceneObjectTransformState(entry.object),
+  writeSourcePose: (entry, pose) => applySceneObjectTransformState(entry.object, pose),
+  projectSourceControls: entry => projectAuthoredFlameSourceControls(entry),
+  ensureEmitter: () => ensureAuthoredFlameEmitter(),
+  syncSources: () => syncAuthoredFlameSources(),
+  readLocalPrimitives: () => volumePrimitivesInFlameDomain(),
+  refreshPreview: () => refreshFlameDomainPreview(),
+  reportInfo: message => setInfo(message),
+  renderObjectList: () => renderSceneObjectList(),
+});
 import {
   VOLUME_EMITTER_INLET_PROFILES,
   VOLUME_EMITTER_SOURCE_LAWS,
@@ -4139,12 +4162,12 @@ function syncAuthoredFlameSources(){
   if(!isFireLightFieldRoute()&&!activeSceneComposition)return;
   const records=authoredFlameSourceRecords();
   authoredFlamePresent=records.length>0;
-  if(records.length>1){requirePluralFlameSourceRuntime();if(records.some(record=>record.emission.settings['volume-emitter-source-law']?.value!=='immersed-source'))throw Error('Multiple scene sources require the immersed source law');setFlameDomainFollowSource(false);}
+  if(records.length>1){requirePluralFlameSourceRuntime();if(records.some(record=>record.emission.settings['volume-emitter-source-law']?.value!=='immersed-source'))throw Error('Multiple scene sources require the immersed source law');flamePlacement.enforcePluralSourceFollow(records.length);}
   if(typeof volumePrototype?.setImmersedSources==='function'){
     const immersed=records.every(record=>(record.emission.settings['volume-emitter-source-law']?.rawValue??record.emission.settings['volume-emitter-source-law']?.value??readVolumeControls().emitterSourceLaw)==='immersed-source');
     const inputs=immersed?flameSourceInputs(records,{controls:readVolumeControls(),translation:flameDomainTranslation,scale:flameDomainScale,visible:isSceneItemVisible,worldSources:worldSourceSupplyEnabled()}):[];
     volumePrototype.setImmersedSources(inputs);
-    if(worldSourceSupplyEnabled())flameEmitterInjectionSuspended=authoredFlamePresent&&!flameSourceInsideWorld(flameEmitterPose);
+    flamePlacement.syncWorldSourceSuspension();
   }
   window._kaminosDirty?.();
 }
@@ -4190,7 +4213,7 @@ function editAuthoredFlameSource(id,patch){
 }
 
 function acceptedFlameDomainPose() {
-  return {position:[flameDomainTranslation[0],flameDomainTranslation[1]+flameDomainScale,flameDomainTranslation[2]],rotation:[0,0,0],scale:[flameDomainScale,flameDomainScale,flameDomainScale]};
+  return flamePlacement.acceptedDomainPose();
 }
 function flameDomainEditObject() {
   if(!flameDomainProxy){flameDomainProxy=new THREE.Object3D();flameDomainProxy.userData.kaminosEditorHelper=true;flameDomainProxy.userData.kaminosSceneObject={label:'Fire & smoke domain'};}
@@ -4220,117 +4243,22 @@ function refreshFlameDomainPreview() {
   window._kaminosDirty?.();
 }
 function writeFlameDomainPreview(value) {
-  const pose=checkedFlameDomainPose(value),next=domainTransformForPose(pose);
-  const previous=[...flameDomainTranslation],previousScale=flameDomainScale;
-  if(!volumePrototype?.relocateOrdinaryDomain || !applyFlameEmitterPose)throw Error('The flame simulation is not mounted');
-  if(authoredFlamePresent&&window.__kaminosVolumeEmitterReceipt?.requested?.sourceLaw==='immersed-source')immersedControlsForFlamePose(window.__kaminosVolumeEmitterReceipt.requested,flamePoseToDomain(flameEmitterPose,next.translation,next.scale),false);
-  const analytic=authoredFlamePresent&&window.__kaminosVolumeEmitterReceipt?.effective?.family!=='cluster';
-  try {if(setFlameDomainTranslation(next.translation,next.scale)&&analytic)writeAuthoredFlameEmitterPose(flameEmitterPose);}
-  catch(error){setFlameDomainTranslation(previous,previousScale);if(analytic)writeAuthoredFlameEmitterPose(flameEmitterPose);throw error;}
-  flameDomainDraft=pose;refreshFlameDomainPreview();
+  return flamePlacement.previewDomain(value);
 }
-function refreshFlameDomainGuideBox(){refreshFlameDomainPreview();}
-
+function refreshFlameDomainGuideBox() {
+  refreshFlameDomainPreview();
+}
 function setFlameDomainTranslation(next, scale = flameDomainScale) {
-  next=normalizeFlameDomainTranslation(next);scale=normalizeFlameDomainScale(scale);
-  if (scale===flameDomainScale && next.every((value, index) => value === flameDomainTranslation[index])) return false;
-  const previous = flameDomainTranslation, previousScale=flameDomainScale;
-  assignFlameDomainTranslation(next);setFlameDomainScale(scale);
-  try {
-    volumePrototype?.relocateOrdinaryDomain?.(next, volumePrimitivesInFlameDomain(), scale);
-  } catch (error) {
-    assignFlameDomainTranslation(previous);setFlameDomainScale(previousScale);
-    volumePrototype?.relocateOrdinaryDomain?.(previous, volumePrimitivesInFlameDomain(), previousScale);
-    throw error;
-  }
-  flameDomainDraft=null;refreshFlameDomainPreview();
-  return true;
-}
-// The runtime has moved the flame domain by itself, after an object it follows. The page catches up and does not ask it to move again.
-function followFlameDomain(translation) {
-  const previous=[flameDomainTranslation,flameDomainFollowSource,flameDomainDraft];
-  assignFlameDomainTranslation([...translation]);setFlameDomainFollowSource(false);flameDomainDraft=null;
-  const place=()=>{writeAuthoredFlameEmitterPose(flameEmitterPose);refreshFlameDomainPreview();};
-  try{place();return volumePrimitivesInFlameDomain();}
-  catch(error){
-    // The runtime goes back to where the domain was when this throws, so the page does too.
-    assignFlameDomainTranslation(previous[0]);setFlameDomainFollowSource(previous[1]);flameDomainDraft=previous[2];
-    try{place();}catch{/* The first failure is the one reported. */}
-    throw error;
-  }
+  return flamePlacement.relocateDomain(next, scale);
 }
 function settleAuthoredFlameDomain(event) {
-  writeFlameDomainPreview(event.after);
-  setFlameDomainFollowSource(event.operation==='commit'?false:event.afterContext);
-  flameDomainDraft=null;refreshFlameDomainPreview();
-  setInfo(worldSourceSupplyEnabled()?'Fine coverage moved; overlapping detail and World gas continue':'Simulation box changed; overlapping gas retained · newly covered space starts as ambient');
+  return flamePlacement.settleDomainEdit(event);
 }
-
 function settleFlameDomainForPose(pose, targetDomain = null) {
-  // Several sources share this gas. Releasing or undoing one source must not
-  // carry the field to that source and erase what the others already emitted.
-  if(workingScene.objects.filter(record=>record.type===FLAME_EMITTER_TYPE).length>1)return false;
-  if(!targetDomain&&(worldSourceSupplyEnabled()||!flameDomainFollowSource))return false;
-  const next = targetDomain || flameDomainTranslationForAcceptedPose(pose, flameDomainTranslation,
-    { injectionSuspended: flameEmitterInjectionSuspended,scale:flameDomainScale,shape:effectiveFlameDomainControls(readVolumeControls(),volumePrototype) });
-  const previous = [...flameDomainTranslation];
-  if (!setFlameDomainTranslation(next)) {
-    setInfo(flameEmitterInjectionSuspended
-      ? 'Flame source support exceeds the current grid: injection paused'
-      : 'Flame source moved within the current grid; the field continues');
-    return false;
-  }
-  try {
-    writeAuthoredFlameEmitterPose(pose);
-  } catch (error) {
-    setFlameDomainTranslation(previous);
-    throw error;
-  }
-  setInfo(flameEmitterInjectionSuspended
-    ? 'Flame source support still exceeds the relocated grid: injection paused'
-    : 'Fine coverage moved to the released source; overlapping gas retained');
-  return true;
+  return flamePlacement.settleDomainForEmitterPose(pose, targetDomain);
 }
-
-function writeAuthoredFlameEmitterPose(value,id=null) {
-  const primary=primaryAuthoredFlameSource(),entry=id?workingScene.objects.find(record=>record.id===id):primary;
-  if(entry&&entry!==primary){
-    const before=sceneObjectTransformState(entry.object),next=normalizeFlameEmitterPose(value);
-    try{applySceneObjectTransformState(entry.object,next);syncAuthoredFlameSources();}
-    catch(error){applySceneObjectTransformState(entry.object,before);throw error;}
-    return;
-  }
-  const next = normalizeFlameEmitterPose(value);
-  projectAuthoredFlameSourceControls(entry);
-  const wasSuspended = flameEmitterInjectionSuspended;
-  if (!applyFlameEmitterPose) throw new Error('The ordinary flame source is not mounted');
-  if (window.__kaminosVolumeEmitterReceipt?.effective?.family === 'cluster') {
-    throw new Error('Choose an analytic flame emitter before placing its source');
-  }
-  const originInsideGrid = authoredFlamePresent && flamePoseInDomain(next, flameDomainTranslation, flameDomainScale,effectiveFlameDomainControls(readVolumeControls(),volumePrototype));
-  if (originInsideGrid) {
-    try {
-      applyFlameEmitterPose(next, { sourceEnabled: true });
-      flameEmitterInjectionSuspended = false;
-    } catch (error) {
-      if (!/generated emitter support exceeds volume-local analytic bounds/.test(error?.message || '')) throw error;
-      applyFlameEmitterPose(next, { sourceEnabled: false });
-      flameEmitterInjectionSuspended = true;
-    }
-  } else {
-    applyFlameEmitterPose(next, { sourceEnabled: false });
-    flameEmitterInjectionSuspended = true;
-  }
-  setFlameEmitterPose(next);
-  if(entry)applySceneObjectTransformState(entry.object,next);
-  ensureAuthoredFlameEmitter();
-  syncAuthoredFlameSources();
-  if (wasSuspended !== flameEmitterInjectionSuspended) {
-    setInfo(flameEmitterInjectionSuspended
-      ? (worldSourceSupplyEnabled()?'Flame source is outside the world envelope; existing gas continues':'Flame source support outside current grid: injection paused; drag continues')
-      : (worldSourceSupplyEnabled()?'Flame source supplies the world field':'Flame source returned to the current simulation grid'));
-    renderSceneObjectList();
-  }
+function writeAuthoredFlameEmitterPose(value, id = null) {
+  return flamePlacement.writeEmitterPose(value, id);
 }
 
 window.kaminosFlameEmitterState = () => ({
@@ -5933,7 +5861,7 @@ function createPageSceneMembershipOperations() {
       [LOCAL_LIQUID_EMITTER_TYPE]:{retainRoot:true,detached:()=>syncLocalLiquidHostEmitters(),restored:()=>syncLocalLiquidHostEmitters()},
       [FLAME_EMITTER_TYPE]:{retainRoot:true,remove:id=>window.kaminosBurnerAuthoring.remove(id),
         removed(_entry,before){
-          if(before)setFlameDomainFollowSource(before.followSource);
+          flamePlacement.restoreFollowSourceFromHistory(before);
           syncAuthoredFlameSources();
         },
         restored(){authoredFlamePresent=true;syncAuthoredFlameSources();}},
@@ -6831,10 +6759,10 @@ async function initScene() {
   });
   sceneMembership.attachHistory(scenePlacementTools.edits);
   scenePlacementTools.edits.register('@water-domain',{read:acceptedWaterDomainPose,write:writeWaterDomainPose,check:checkWaterDomainPose});
-  scenePlacementTools.edits.register('@flame-domain',{read:()=>structuredClone(flameDomainDraft||acceptedFlameDomainPose()),write:writeFlameDomainPreview,check:checkedFlameDomainPose});
-  scenePlacementTools.edits.subscribe(state=>{if(!state.active){flameDomainDraft=null;refreshFlameDomainPreview();}});
+  scenePlacementTools.edits.register('@flame-domain',{read:()=>flamePlacement.currentDomainPose(),write:writeFlameDomainPreview,check:checkedFlameDomainPose});
+  scenePlacementTools.edits.subscribe(state=>{if(!state.active)flamePlacement.clearDraft();});
   window.kaminosFineCoverage={read:readFineCoverageState,set:setFineCoverageSettings};
-  window.kaminosFlameDomain={helpers:()=>({guideVisible:flameDomainGuide?.visible??false,guideCount:scene.children.filter(object=>object.name==='Flame simulation bounds').length}),read:()=>({translation:[...flameDomainTranslation],scale:flameDomainScale,followSource:flameDomainFollowSource}),set:patch=>{if(scenePlacementTools.edits.state().active)throw Error('Finish the active edit first');try{return scenePlacementTools.edits.apply('@flame-domain',patch,'Edit simulation box');}catch(error){scenePlacementTools.edits.cancel();throw error;}}};
+  window.kaminosFlameDomain={helpers:()=>({guideVisible:flameDomainGuide?.visible??false,guideCount:scene.children.filter(object=>object.name==='Flame simulation bounds').length}),read:()=>flamePlacement.readDomainState(),set:patch=>{if(scenePlacementTools.edits.state().active)throw Error('Finish the active edit first');try{return scenePlacementTools.edits.apply('@flame-domain',patch,'Edit simulation box');}catch(error){scenePlacementTools.edits.cancel();throw error;}}};
   scenePlacementTools.edits.register('@burner-controls', {
     read: readBurnerControlHistoryState,
     write: restoreBurnerControlHistoryState,
@@ -9658,11 +9586,7 @@ function updateAutomaticFineCoverage(now){
     const result=fineCoverageController.update(input,options,now);
     fineCoverageStatus={...result,demandStatus:input.demandStatus,demandSampledAt:input.demandSampledAt,demandRevision:input.demandRevision};
     if(!result.target)return;
-    const before={translate:[...flameDomainTranslation],scale:flameDomainScale};
-    try{
-      setFlameDomainTranslation(result.target.translate,result.target.scale);
-      if(primaryAuthoredFlameSource())writeAuthoredFlameEmitterPose(flameEmitterPose);else syncAuthoredFlameSources();
-    }catch(error){setFlameDomainTranslation(before.translate,before.scale);if(primaryAuthoredFlameSource())writeAuthoredFlameEmitterPose(flameEmitterPose);else syncAuthoredFlameSources();throw error;}
+    flamePlacement.relocateAutomaticCoverage(result.target);
     fineCoverageController.accept(result.target,now);refreshFlameDomainPreview();window._kaminosDirty?.();
   }catch(error){fineCoverageStatus={status:'error',error:error.message};}
 }
@@ -10859,11 +10783,12 @@ async function initKaminosVolumeRoute() {
     });
     window.__kaminosVolumeEmitterReceipt = receipt;
     if (family !== 'cluster') {
-      if(controlsSnapshot.emitterSourceLaw==='immersed-source')flameEmitterInjectionSuspended=authoredFlamePresent&&!sourceEnabled;
-      receipt.requested.worldEmitterPose = structuredClone(pose);
-      receipt.effective.worldEmitterPose = structuredClone(pose);
-      receipt.effective.domainTranslation = [...flameDomainTranslation];
-      receipt.effective.domainScale = flameDomainScale;
+      flamePlacement.recordCockpitEmitterApplication(receipt, {
+        pose,
+        sourceLaw: controlsSnapshot.emitterSourceLaw,
+        sourceEnabled,
+        authoredPresent: authoredFlamePresent,
+      });
       if (controlsSnapshot.emitterSourceLaw === 'immersed-source') {
         // Keep the Workbench representation of centre/aim in agreement with
         // the authored object. Radius remains source data; S scales the object.
@@ -10884,7 +10809,7 @@ async function initKaminosVolumeRoute() {
       primary.object.userData.kaminosSceneObject.emission=primary.emission;
     }
     renderVolumeEmitterReceipt(receipt);
-    if (receipt.effective.worldEmitterPose) setFlameEmitterPose(structuredClone(receipt.effective.worldEmitterPose));
+    if (receipt.effective.worldEmitterPose) flamePlacement.adoptSourcePose(receipt.effective.worldEmitterPose);
     ensureAuthoredFlameEmitter();
     syncAuthoredFlameSources();
     return receipt;
@@ -10906,7 +10831,7 @@ async function initKaminosVolumeRoute() {
   }
 
   if (readVolumeControls().emitterSourceLaw === 'immersed-source') {
-    setFlameEmitterPose(flamePoseFromImmersedControls(readVolumeControls(),flameDomainTranslation,flameEmitterPose,flameDomainScale));
+    flamePlacement.adoptEmitterPoseFromImmersedControls(readVolumeControls());
   }
   applyVolumeEmitterFamilyRuntimeToCockpit(readVolumeControls());
   void activateFingerFluidPyroComposition().catch(error => {
@@ -10962,7 +10887,7 @@ async function initKaminosVolumeRoute() {
     const selectedEmitterFamily = document.getElementById('emitter-assay-family').value;
     if (controlsSnapshot.emitterSourceLaw === 'immersed-source') {
       if (/^volume-immersed-(centre-[xyz]|yaw|pitch)$/.test(event?.target?.id||'')) {
-        setFlameEmitterPose(flamePoseFromImmersedControls(controlsSnapshot,flameDomainTranslation,flameEmitterPose,flameDomainScale));
+        flamePlacement.adoptEmitterPoseFromImmersedControls(controlsSnapshot);
       }
       applyVolumeEmitterFamilyRuntimeToCockpit(controlsSnapshot);
     } else if (emitterMorphologyControls.has(event?.target?.id)) {
@@ -15789,8 +15714,8 @@ function applyCompoundSceneRecord(entry,record){
 function restoreCompoundSceneContext(value){
   const restoredFlameSource=primaryAuthoredFlameSource();
   authoredFlamePresent=!!restoredFlameSource;
-  if(restoredFlameSource)setFlameEmitterPose(sceneObjectTransformState(restoredFlameSource.object));
-  setFlameDomainTranslation(value.domain,value.domainScale??1);setFlameDomainFollowSource(value.domainFollowSource??true);
+  if(restoredFlameSource)flamePlacement.adoptSourcePose(sceneObjectTransformState(restoredFlameSource.object));
+  setFlameDomainTranslation(value.domain,value.domainScale??1);flamePlacement.restoreFollowSource(value.domainFollowSource??true);
   if(authoredFlamePresent&&applyFlameEmitterPose&&window.__kaminosVolumeEmitterReceipt?.effective?.family!=='cluster')writeAuthoredFlameEmitterPose(flameEmitterPose);
   else syncAuthoredFlameSources();
   sceneCameras?.membershipChanged(value.activeCameraId??null);
@@ -15799,7 +15724,7 @@ function readSelectionMembership(){return sceneMembershipBatch.capture();}
 function checkSelectionMembership(raw){return sceneMembershipBatch.check(raw);}
 function detachSelectionMember(id){
   const source=workingScene.objects.find(record=>record.id===id&&record.type===FLAME_EMITTER_TYPE);
-  if(source){scene.remove(source.object);workingScene.retain(source);workingScene.forget(source.id);authoredFlamePresent=workingScene.objects.some(record=>record.type===FLAME_EMITTER_TYPE);const primary=primaryAuthoredFlameSource();if(primary){setFlameEmitterPose(sceneObjectTransformState(primary.object));projectAuthoredFlameSourceControls(primary);}applyFlameEmitterPose?.(flameEmitterPose,{sourceEnabled:authoredFlamePresent});syncAuthoredFlameSources();pruneSceneGroups();return;}
+  if(source){scene.remove(source.object);workingScene.retain(source);workingScene.forget(source.id);authoredFlamePresent=workingScene.objects.some(record=>record.type===FLAME_EMITTER_TYPE);const primary=primaryAuthoredFlameSource();if(primary){flamePlacement.adoptSourcePose(sceneObjectTransformState(primary.object));projectAuthoredFlameSourceControls(primary);}applyFlameEmitterPose?.(flameEmitterPose,{sourceEnabled:authoredFlamePresent});syncAuthoredFlameSources();pruneSceneGroups();return;}
   removeSceneObjectInternal(id,{recordHistory:false,preserveForMembershipHistory:true});
 }
 
@@ -16047,13 +15972,13 @@ function writeBurnerGraphUnchecked(next) {
       if(!entry||JSON.stringify([entry.geometry,entry.surface])!==JSON.stringify([record.geometry,record.surface]))mountProceduralMesh(record);
       else applySceneObjectTransformState(entry.object,record.transform);
     }else{
-      ensureAuthoredFlameEmitter(record);if(primaryAuthoredFlameSource()?.id===record.id)setFlameEmitterPose(structuredClone(record.transform));
+      ensureAuthoredFlameEmitter(record);if(primaryAuthoredFlameSource()?.id===record.id)flamePlacement.adoptSourcePose(record.transform);
     }
     const entry=workingScene.objects.find(entry=>entry.id===record.id);
     Object.assign(entry,{label:record.label,createdAt:record.createdAt??entry.createdAt});
     Object.assign(entry.object.userData.kaminosSceneObject,{label:entry.label,createdAt:entry.createdAt});
   }
-  setFlameDomainTranslation(next.domain,next.domainScale??1);setFlameDomainFollowSource(next.domainFollowSource??true);
+  setFlameDomainTranslation(next.domain,next.domainScale??1);flamePlacement.restoreFollowSource(next.domainFollowSource??true);
   if(authoredFlamePresent)writeAuthoredFlameEmitterPose(flameEmitterPose);
   else applyFlameEmitterPose?.(flameEmitterPose,{sourceEnabled:false});
   syncAuthoredFlameSources();
@@ -16381,7 +16306,7 @@ async function applySceneDocument(data, restorePlan, {requestId:loadRequestId, s
   const objectRecords = restorePlan.objects;
   const hasVolumePrimitiveScene = restorePlan.hasVolumePrimitiveScene;
   const previousVolumePrimitiveState = getVolumePrimitiveState();
-  const previousFlameDomainTranslation = [...flameDomainTranslation],previousFlameDomainScale=flameDomainScale,previousFlameDomainFollowSource=flameDomainFollowSource;
+  const restoreDomainTransaction = flamePlacement.beginDocumentRestore();
   window.kaminosViewportSettings.set({...viewportDisplay,hiddenIds:[],...restorePlan.editorDisplay});
   setActiveSceneComposition(restorePlan.composition);
   if (activeSceneComposition) {
@@ -16394,11 +16319,7 @@ async function applySceneDocument(data, restorePlan, {requestId:loadRequestId, s
   window.kaminosOrdinaryDepthSetEnabled?.(fireLightFieldRouteParams().get('volume_light_field_scene_depth') === '1' || isAuthoredKilnCollisionRoute());
   authoredFlamePresent=restorePlan.flameSourcePresent;
   if (activeSceneComposition && !objectRecords.some(record => record.type === FLAME_EMITTER_TYPE)) {
-    setFlameEmitterPose(defaultFlameEmitterPose());
-    flameEmitterInjectionSuspended = false;
-    if (window.__kaminosVolumeEmitterReceipt?.effective?.family !== 'cluster') {
-      applyFlameEmitterPose?.(flameEmitterPose);
-    }
+    flamePlacement.resetDefaultEmitter({ applyRuntime: window.__kaminosVolumeEmitterReceipt?.effective?.family !== 'cluster' });
   }
   const legacyBurner=activeSceneComposition?.burner;
   setAnnularBurner(null);
@@ -16452,15 +16373,14 @@ async function applySceneDocument(data, restorePlan, {requestId:loadRequestId, s
   }
   sceneGeometryPreview?.begin(loadRequestId);
   const restoredFlame=objectRecords.find(record=>record.id===FLAME_EMITTER_ID)??objectRecords.find(record=>record.type===FLAME_EMITTER_TYPE);
-  setFlameDomainTranslation(restorePlan.flameDomainTranslation || [0, 0, 0],restorePlan.flameDomainScale);
-  setFlameDomainFollowSource(restorePlan.flameDomainFollowSource);
+  restoreDomainTransaction.applyPlan(restorePlan);
   fineCoverageController=new FineCoverageController();fineCoverageStatus={status:'awaiting-scene'};
   try {
     const loadStage = await sceneLoadRequests.awaitStage(loadRequestId, loadSceneObjects(objectRecords, restorePlan.activeObjectId, restorePlan.groups, restorePlan.activeGroupId, restorePlan.localLiquid, loadRequestId,data.lodPreparation,restorePlan.materialLibrary));
     if (!loadStage.current || !loadStage.value || !sceneLoadRequests.isCurrent(loadRequestId)) return false;
   } catch (e) {
     if (!sceneLoadRequests.isCurrent(loadRequestId)) return false;
-    setFlameDomainTranslation(previousFlameDomainTranslation,previousFlameDomainScale);setFlameDomainFollowSource(previousFlameDomainFollowSource);
+    restoreDomainTransaction.rollback();
     setVolumePrimitivesState(previousVolumePrimitiveState);
     throw e;
   }

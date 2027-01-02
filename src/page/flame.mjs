@@ -1,16 +1,30 @@
-// Flame and fire code of the Kaminos page: the emitter's pose and the flame's domain, whether a source sits inside the
-// world field, the flame settings with their checks, clamps and report, the burner's field table and controls, and the
-// checks on a burner graph and on a burner control-history entry. State that only flame code uses lives here; where
-// index.html still assigns it, it calls the setter. The rest of the page's state comes from the stage.
+// Flame and fire code of the Kaminos page: whether a source sits inside the world field, the flame settings with their
+// checks, clamps and report, the burner's field table and controls, and the checks on a burner graph and on a burner
+// control-history entry. Flame-domain and emitter placement transitions live in ../scene-flame-placement.mjs through
+// ./flame-placement.mjs with zero raw state setters.
 import * as THREE from '../../lib/three.webgpu.js';
 import { volumePrototype, workingScene } from '../workbench-state/stage.mjs';
 import { PROCEDURAL_MESH_TYPE, checkedProceduralMesh, PROCEDURAL_MESH_SOURCE } from '../scene-geometry.mjs';
 import { GROUP_TYPE, checkedGroupPose } from '../scene-group.mjs';
 import { checkedFireSourceRecord } from '../scene-fire-domain.mjs';
-import { FLAME_EMITTER_TYPE, normalizeFlameDomainTranslation, normalizeFlameDomainScale, FLAME_EMITTER_ID, normalizeFlameEmitterPose, defaultFlameEmitterPose, flamePoseToDomain, immersedControlsForFlamePose, immersedRadiusBounds, immersedRadiusClamp } from '../scene-flame-emitter.mjs';
+import { FLAME_EMITTER_TYPE, normalizeFlameDomainTranslation, normalizeFlameDomainScale, FLAME_EMITTER_ID, normalizeFlameEmitterPose, flamePoseToDomain, immersedControlsForFlamePose, immersedRadiusBounds, immersedRadiusClamp } from '../scene-flame-emitter.mjs';
 import { normalizeBurner, BURNER_DEFAULTS, burnerSource } from '../annular-burner.mjs';
 import { setVolumeControlValue, VOLUME_RETIRED_APERTURE_PATTERNS, activeVolumeSettingsPresetReceipt, readVolumeSettingsValues, showVolumeSettingsPresetStatus } from './volume.mjs';
-import { volumeSceneReceipt, DEFAULT_VOLUME_SCENE } from '../volume-scene-ontology.mjs';
+import { DEFAULT_VOLUME_SCENE } from '../volume-scene-ontology.mjs';
+import {
+  checkedFlameDomainPose,
+  describeFlameSettingsProblems,
+  domainTransformForPose,
+  flameDomainDraft,
+  flameDomainFollowSource,
+  flameDomainScale,
+  flameDomainTopY,
+  flameDomainTranslation,
+  flameEmitterInjectionSuspended,
+  flameEmitterPose,
+  flamePlacement,
+  flameSettingsProblemLabel,
+} from './flame-placement.mjs';
 import { fireLightFieldRouteParams, makeSceneObjectId, setInfo } from './shared.mjs';
 import { COMPOSITION_SCHEMA } from '../scene-authoring.mjs';
 import { GRID_TUNING_FIELDS } from '../volume-grid-tuning.mjs';
@@ -78,39 +92,20 @@ export function projectAuthoredFlameSourceControls(entry=primaryAuthoredFlameSou
   for(const [key,descriptor] of Object.entries(entry?.emission?.settings??{}))setVolumeControlValue(key,descriptor.rawValue??descriptor.value);
 }
 
-export function checkedFlameDomainPose(value) {
-  const pose=normalizeFlameEmitterPose(value);
-  if(pose.scale[0]===0)throw Error('Flame domain scale must be positive and finite');
-  if(pose.rotation.some(value=>value!==0))throw Error('The simulation box stays aligned with world axes; use Move or uniform Scale');
-  return pose;
-}
-export function domainTransformForPose(value) {
-  const pose=checkedFlameDomainPose(value),scale=pose.scale[0];
-  return {translation:[pose.position[0],pose.position[1]-scale,pose.position[2]],scale};
-}
-
-export function flameDomainTopY() {
-  const dims = window.__kaminosVolumeGridPreview?.dimensions ?? window.__kaminosVolumeGridDimensions;
-  return Array.isArray(dims) && dims.length === 3 && dims[0] > 0 ? -1 + 2 * dims[1] / dims[0] : 3;
-}
-
-// The flame controls the loaded page holds invalid values for; while any
-// exists, every flame-control press is refused.
-export function describeFlameSettingsProblems() {
-  const problems = window.__kaminosFlameSettingsProblems || [];
-  const clamps = window.__kaminosFlameSettingsClamps || [];
-  const parts = [];
-  if (problems.length) parts.push(`FLAME EDITS REFUSED: ${problems.length} invalid control${problems.length === 1 ? '' : 's'} (${problems.map(flameSettingsProblemLabel).join(', ')}); ${problems.map(problem => problem.message).join('; ')}`);
-  if (clamps.length) parts.push(`Clamped to range: ${clamps.map(clamp => clamp.message).join('; ')}`);
-  const basin = window.__kaminosFlameBasinClampReport;
-  if (basin?.clamps?.length) parts.push(`Basin ${basin.label} was clamped to range: ${basin.clamps.map(clamp => clamp.message).join('; ')}`);
-  const fallback=window.__kaminosVolumeSettingsPresetReceipt?.runtimeFallback;
-  if(fallback?.warning)parts.push(fallback.warning);
-  const sceneMigration = window.__kaminosVolumeSettingsPresetReceipt?.serverProjection?.sceneMigration
-    || volumeSceneReceipt(document.getElementById('volume-scene')?.dataset.volumeSceneRequest);
-  if (sceneMigration?.migrated) parts.push(sceneMigration.migrationNote);
-  return { text: parts.join(' || '), warning: parts.length > 0 };
-}
+export {
+  checkedFlameDomainPose,
+  describeFlameSettingsProblems,
+  domainTransformForPose,
+  flameDomainDraft,
+  flameDomainFollowSource,
+  flameDomainScale,
+  flameDomainTopY,
+  flameDomainTranslation,
+  flameEmitterInjectionSuspended,
+  flameEmitterPose,
+  flamePlacement,
+  flameSettingsProblemLabel,
+};
 
 // Show the problems at the top of the Basins card and outline each invalid
 // control where it sits, with the reason on hover.
@@ -138,15 +133,6 @@ export function showFlameSettingsProblems() {
       el.title = problem.message;
     }
   }
-}
-
-// A problem named the way the panel shows it: the control's row label, or
-// its id when it has none.
-export function flameSettingsProblemLabel(problem) {
-  // Only the label's own text: a help mark ("i") can sit inside it.
-  const labelEl = document.getElementById(problem.id)?.closest?.('.slider-row')?.querySelector('.slider-label');
-  const label = labelEl ? [...labelEl.childNodes].filter(node => node.nodeType === Node.TEXT_NODE).map(node => node.textContent).join('').trim() : '';
-  return label || problem.id;
 }
 
 export function selectedBedEntry() { return workingScene.objects.find(entry=>entry.id===workingScene.activeObjectId&&entry.geometry?.kind==='annular')||workingScene.objects.find(entry=>entry.geometry?.kind==='annular'); }
@@ -207,12 +193,6 @@ export function newBedRecord(recipe,pose) {
   return checkedProceduralMesh({id:makeSceneObjectId('mesh'),type:PROCEDURAL_MESH_TYPE,source:PROCEDURAL_MESH_SOURCE,fileName:'Annular bed',label:'Annular mesh',
     createdAt:new Date().toISOString(),transform:checkedGroupPose(pose),geometry:{kind:'annular',parameters:normalizeBurner(recipe)},surface:{fieldBinding:'flame-field'}});
 }
-
-export let flameEmitterPose = defaultFlameEmitterPose();
-export let flameDomainTranslation = [0, 0, 0];
-export let flameDomainScale = 1, flameDomainFollowSource = true;
-
-export function setFlameDomainFollowSource(value){flameDomainFollowSource=value;}
 
 // Run the flame settings edit check on the loaded page once every control is
 // set, so invalid controls show at load instead of as sliders that ignore the
@@ -398,8 +378,3 @@ export function bedPoseBelowSource() {
   pose.position=new THREE.Vector3(...pose.position).addScaledVector(axis,-(source?.axialHalfExtent||.01)-.003).toArray();
   return pose;
 }
-
-// For the page code that still assigns these.
-export function setFlameEmitterPose(value) { flameEmitterPose = value; }
-export function assignFlameDomainTranslation(value) { flameDomainTranslation = value; }
-export function setFlameDomainScale(value) { flameDomainScale = value; }

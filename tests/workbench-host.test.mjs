@@ -155,20 +155,29 @@ test('scene wraps the working scene, its materials and the viewport',async()=>{
 
 test('volume.followObject moves the flame domain with the object it follows',()=>{
   const {log,record}=calls();let binding;
-  const page={ownerVolumeReady:'loading',followFlameDomain:translation=>{record('follow')(translation);return 'primitives';}};
-  const group=one(volume,page),runtime=answer=>({bindFollowingDomain(options){binding=options;return answer;}});
+  const page={ownerVolumeReady:'loading'};
+  const {load,stage}=pageModules();
+  const {flamePlacement}=load('src/page/flame-placement.mjs');
+  flamePlacement.connect({
+    writeEmitterPoseHook:()=>record('pose')(),
+    refreshPreview:()=>record('preview')(),
+    readLocalPrimitives:()=>{record('follow')(flamePlacement.domainTranslation());return 'primitives';},
+  });
+  const volumeCopy=load('src/workbench-host/volume.host.mjs');
+  assert.ok(!volume.needs.includes('followFlameDomain'),'domain follow routes through src/page/flame-placement.mjs, not through the page');
+  const group=one(volumeCopy,page),runtime=answer=>({bindFollowingDomain(options){binding=options;return answer;}});
   assert.equal(group.ready,'loading');page.ownerVolumeReady='loaded';assert.equal(group.ready,'loaded');
   const object={getWorldPosition:target=>target.set(4,5,6)};
   try{
     const first=runtime('bound'),rebuilt=runtime('bound again');
     assert.equal(group.get(),null,'there is no runtime until the page starts one');
-    setVolumePrototype(first);assert.equal(group.get(),first);
+    stage.setVolumePrototype(first);assert.equal(group.get(),first);
     assert.equal(group.followObject(object),'bound');assert.deepEqual(binding.getPosition(),[4,5,6]);
-    assert.equal(binding.onTranslation([1,2,3]),'primitives','the runtime gets the collision primitives the page answers with');
-    assert.deepEqual(log,[['follow',[1,2,3]]]);
-    setVolumePrototype(rebuilt);assert.equal(group.get(),rebuilt,'a runtime rebuilt after a lost device is the one in use');
+    assert.equal(binding.onTranslation([1,2,3]),'primitives','the runtime gets the collision primitives the controller answers with');
+    assert.deepEqual(log,[['pose'],['preview'],['follow',[1,2,3]]]);
+    stage.setVolumePrototype(rebuilt);assert.equal(group.get(),rebuilt,'a runtime rebuilt after a lost device is the one in use');
     assert.equal(group.followObject(object),'bound again');
-  }finally{setVolumePrototype(null);}
+  }finally{stage.setVolumePrototype(null);}
 });
 
 test('no capability file assigns a page binding',()=>{

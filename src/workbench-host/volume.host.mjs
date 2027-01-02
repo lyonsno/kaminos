@@ -2,9 +2,10 @@
 import {live} from './contract.mjs';
 import {Vector3} from '../../lib/three.core.js';
 import {volumePrototype} from '../workbench-state/stage.mjs';
+import {flamePlacement} from '../page/flame-placement.mjs';
 
 export const group='volume';
-export const needs=['ownerVolumeReady','followFlameDomain'];
+export const needs=['ownerVolumeReady'];
 export const members={
   ready:live('a promise for the volume runtime'),
   get:live('returns the volume runtime, which owns GPU resources'),
@@ -13,6 +14,6 @@ export const members={
 export function install(page){
   return {
     get ready(){return page.ownerVolumeReady;},get:()=>volumePrototype,
-    followObject:object=>volumePrototype.bindFollowingDomain({getPosition:()=>object.getWorldPosition(new Vector3()).toArray(),onTranslation:translation=>page.followFlameDomain(translation)}),
+    followObject:object=>volumePrototype.bindFollowingDomain({getPosition:()=>object.getWorldPosition(new Vector3()).toArray(),onTranslation:translation=>flamePlacement.followDomain(translation)}),
   };
 }

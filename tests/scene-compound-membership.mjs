@@ -11,8 +11,6 @@ import {createSceneMembershipOperations} from '../src/scene-membership-operation
 import {createSceneEdits} from '../src/scene-edit-session.mjs';
 import {duplicateSceneRecord,placeSceneDuplicate} from '../src/scene-duplicate.mjs';
 import {checkedRepetition} from '../src/scene-repetition.mjs';
-// The page writes this state through the flame module's setters; in this context they write the context's own.
-const flameSetters='function setFlameEmitterPose(value){flameEmitterPose=value;}';
 const html=fs.readFileSync(new URL('../index.html',import.meta.url),'utf8');
 const pose={position:[0,0,0],rotation:[0,0,0],scale:[1,1,1]};
 function fixture(){
@@ -96,7 +94,7 @@ test('group Redo republishes restored flame sources through the production domai
  h.primaryAuthoredFlameSource=()=>state.objects.find(row=>row.type==='flame-emitter');
  h.syncAuthoredFlameSources=()=>published.push(state.objects.filter(row=>row.type==='flame-emitter').map(row=>row.id));
  h.ensureAuthoredFlameEmitter=record=>{const row={...record,object:new THREE.Group()};h.sceneMembership.admit(row);scene.add(row.object);};
- vm.runInContext(flameSetters,h);for(const name of ['createPageSceneMembershipOperations','createPageSceneMembershipBatch','createSceneGroupForObjects','duplicateSceneObject','duplicateSceneGroup','detachSelectionMember','applyCompoundSceneRecord','restoreCompoundSceneContext']){
+ for(const name of ['createPageSceneMembershipOperations','createPageSceneMembershipBatch','createSceneGroupForObjects','duplicateSceneObject','duplicateSceneGroup','detachSelectionMember','applyCompoundSceneRecord','restoreCompoundSceneContext']){
    const a=html.indexOf('function '+name+'('),b=html.indexOf('\n}',a)+2;assert.ok(a>=0&&b>a);vm.runInContext(html.slice(a,b),h);
  }
  h.sceneMembership=h.createPageSceneMembershipOperations();h.sceneMembership.attachHistory(edits);

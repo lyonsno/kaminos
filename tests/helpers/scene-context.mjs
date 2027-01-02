@@ -26,6 +26,8 @@ import {readOwnerExperimentAddress,sceneOwnerExperimentAddress} from '../../src/
 import {readFileSync} from 'node:fs';
 import {releasePreparedRoot} from '../../src/scene-asset-preparation.mjs';
 import {releaseInitialBeautyLevels} from '../../src/scene-lod-budget.mjs';
+import {createSceneFlamePlacement} from '../../src/scene-flame-placement.mjs';
+import {effectiveFlameDomainControls} from '../../src/scene-flame-emitter.mjs';
 
 const page=readFileSync(new URL('../../index.html',import.meta.url),'utf8');
 const recordStart=page.indexOf('const sceneRecords = createSceneRecordOperations(');
@@ -163,6 +165,66 @@ export function sceneContext(context, options) {
     clearHistoryTargets(){for(const id of context.sceneMembershipEditTargets??[])context.scenePlacementTools.edits.unregister(id);context.sceneMembershipEditTargets?.clear();context.compoundRetentionTargets?.clear();},
   };
   context.sceneMembershipBatch ??= {clearHistoryTargets(){},attachHistory(){}};
+  if (!context.flamePlacement) {
+    let placementReady = false;
+    const seedPose = Array.isArray(context.flameEmitterPose?.position) ? context.flameEmitterPose : undefined;
+    const seedTranslation = Array.isArray(context.flameDomainTranslation) && context.flameDomainTranslation.length === 3 ? context.flameDomainTranslation : undefined;
+    const seedScale = typeof context.flameDomainScale === 'number' && context.flameDomainScale > 0 ? context.flameDomainScale : undefined;
+    context.flamePlacement = createSceneFlamePlacement({
+      initialEmitterPose: seedPose,
+      initialDomainTranslation: seedTranslation,
+      initialDomainScale: seedScale,
+      initialFollowSource: context.flameDomainFollowSource,
+      initialDomainDraft: Array.isArray(context.flameDomainDraft?.position) ? context.flameDomainDraft : null,
+      initialInjectionSuspended: context.flameEmitterInjectionSuspended,
+      onStateChange(snapshot) {
+        if (!placementReady) return;
+        context.flameEmitterPose = snapshot.emitterPose;
+        context.flameDomainTranslation = snapshot.domainTranslation;
+        context.flameDomainScale = snapshot.domainScale;
+        context.flameDomainFollowSource = snapshot.followSource;
+        context.flameDomainDraft = snapshot.domainDraft;
+        context.flameEmitterInjectionSuspended = snapshot.injectionSuspended;
+      },
+      hasRuntimeDomainRelocator: () => typeof context.volumePrototype?.relocateOrdinaryDomain === 'function'
+        || (typeof context.setFlameDomainTranslation === 'function' && !String(context.setFlameDomainTranslation).includes('flamePlacement.relocateDomain')),
+      relocateRuntimeDomain: (translation, scale) => context.volumePrototype?.relocateOrdinaryDomain?.(translation, context.volumePrimitivesInFlameDomain?.() ?? [], scale),
+      relocateDomainHook: (translation, scale) => {
+        if (typeof context.setFlameDomainTranslation === 'function' && !String(context.setFlameDomainTranslation).includes('flamePlacement.relocateDomain')) {
+          return context.setFlameDomainTranslation(translation, scale);
+        }
+        return context.flamePlacement.relocateDomain(translation, scale);
+      },
+      hasRuntimeEmitterWriter: () => typeof context.applyFlameEmitterPose === 'function'
+        || (typeof context.writeAuthoredFlameEmitterPose === 'function' && !String(context.writeAuthoredFlameEmitterPose).includes('flamePlacement.writeEmitterPose')),
+      applyRuntimeEmitterPose: (pose, options) => context.applyFlameEmitterPose?.(pose, options),
+      writeEmitterPoseHook: (pose, id) => {
+        if (typeof context.writeAuthoredFlameEmitterPose === 'function' && !String(context.writeAuthoredFlameEmitterPose).includes('flamePlacement.writeEmitterPose')) {
+          return context.writeAuthoredFlameEmitterPose(pose, id);
+        }
+        return context.flamePlacement.writeEmitterPose(pose, id);
+      },
+      readEmitterReceipt: () => context.window?.__kaminosVolumeEmitterReceipt ?? null,
+      readDomainShape: () => (context.effectiveFlameDomainControls ?? effectiveFlameDomainControls)(context.readVolumeControls?.() ?? {}, context.volumePrototype),
+      isAuthoredFlamePresent: () => context.authoredFlamePresent ?? true,
+      isWorldSourceSupplyEnabled: () => Boolean(context.worldSourceSupplyEnabled?.()),
+      isSourceInsideWorld: pose => Boolean(context.flameSourceInsideWorld?.(pose)),
+      countFlameSources: () => (context.workingScene?.objects ?? context.sceneObjects ?? []).filter(record => record.type === (context.FLAME_EMITTER_TYPE ?? 'flame-emitter')).length,
+      primarySource: () => (typeof context.primaryAuthoredFlameSource === 'function' ? context.primaryAuthoredFlameSource() : null),
+      findSource: id => (context.workingScene?.objects ?? context.sceneObjects ?? []).find(record => record.id === id) ?? null,
+      isSourceEntry: entry => entry?.type === (context.FLAME_EMITTER_TYPE ?? 'flame-emitter'),
+      readSourcePose: entry => (context.sceneObjectTransformState ?? sharedSceneObjectTransformState)(entry.object),
+      writeSourcePose: (entry, pose) => (context.applySceneObjectTransformState ?? sharedApplySceneObjectTransformState)(entry.object, pose),
+      projectSourceControls: entry => context.projectAuthoredFlameSourceControls?.(entry),
+      ensureEmitter: () => context.ensureAuthoredFlameEmitter?.(),
+      syncSources: () => context.syncAuthoredFlameSources?.(),
+      readLocalPrimitives: () => (typeof context.volumePrimitivesInFlameDomain === 'function' ? context.volumePrimitivesInFlameDomain() : []),
+      refreshPreview: () => context.refreshFlameDomainPreview?.(),
+      reportInfo: message => context.setInfo?.(message),
+      renderObjectList: () => context.renderSceneObjectList?.(),
+    });
+    placementReady = true;
+  }
   const result=vm.createContext(context,options);
   vm.runInContext(interactionFunctions,result);
   if(!context.sceneRecords){context.createSceneRecordOperations=createSceneRecordOperations;vm.runInContext(recordInstallation,result);}

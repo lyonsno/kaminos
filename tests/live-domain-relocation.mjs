@@ -5,6 +5,7 @@ import vm from 'node:vm';
 import {createFireProxySync} from '../src/fire-proxy-sync.mjs';
 import {createProxySnapshotRegistry} from '../src/proxy-snapshot.mjs';
 import {resolveWorldCalibration} from '../src/volume-world-calibration.mjs';
+import {createSceneFlamePlacement} from '../src/scene-flame-placement.mjs';
 
 const source = fs.readFileSync(new URL('../src/volume-core.js', import.meta.url), 'utf8');
 const method = source.match(/    relocateOrdinaryDomain\([\s\S]*?\n    },/)[0].replace(/,$/, '');
@@ -32,20 +33,22 @@ context.followingDomain = {};
 assert.throws(() => runtime.relocateOrdinaryDomain([0, 0, 0]), /following/);
 console.log('Live domain edits retain allocation and coalesce from the applied pose');
 
-const html = fs.readFileSync(new URL('../index.html', import.meta.url), 'utf8');
-const preview = html.match(/function writeFlameDomainPreview\(value\) \{[\s\S]*?\n\}/)[0];
-let moves = 0, sources = 0;
-const ui = {flameDomainDraft: null, checkedFlameDomainPose: x => x, refreshFlameDomainPreview() {},
-  domainTransformForPose: p => ({translation: p.position, scale: p.scale[0]}),
-  flameDomainTranslation: [0, 0, 0], flameDomainScale: 1, flameEmitterPose: {}, authoredFlamePresent: true,
-  volumePrototype: {relocateOrdinaryDomain() {}}, applyFlameEmitterPose() {},
-  window: {__kaminosVolumeEmitterReceipt: {effective: {family: 'disk'}}},
-  setFlameDomainTranslation() { moves++; return true; }, writeAuthoredFlameEmitterPose() { sources++; },
-};
-vm.runInNewContext(`${preview}; writeFlameDomainPreview({position:[.2,0,0],scale:[1,1,1]});`, ui);
+let moves = 0, sources = 0, authoredFlamePresent = true;
+const previewPlacement = createSceneFlamePlacement({
+  isAuthoredFlamePresent: () => authoredFlamePresent,
+  hasRuntimeEmitterWriter: () => true,
+  readEmitterReceipt: () => ({effective: {family: 'disk'}}),
+  readDomainShape: () => ({resolution: 64, gridHeightRatio: 2}),
+  relocateRuntimeDomain() { moves++; },
+  applyRuntimeEmitterPose() { sources++; },
+});
+previewPlacement.previewDomain({position: [.2, 1, 0], rotation: [0, 0, 0], scale: [1, 1, 1]});
 assert.equal(moves, 1, 'preview must move live coverage during the gesture');
 assert.equal(sources, 1, 'source coordinates must follow the preview transform');
-ui.authoredFlamePresent=false;vm.runInNewContext(`${preview}; writeFlameDomainPreview({position:[.4,0,0],scale:[1,1,1]});`,ui);assert.equal(moves,2);assert.equal(sources,1,'source-free coverage movement must not recreate or update an emitter');
+authoredFlamePresent = false;
+previewPlacement.previewDomain({position: [.4, 1, 0], rotation: [0, 0, 0], scale: [1, 1, 1]});
+assert.equal(moves, 2);
+assert.equal(sources, 1, 'source-free coverage movement must not recreate or update an emitter');
 
 // Moving coverage while a diagnostic map is in flight must retire its result
 // without stranding the map guard or replacing a still-mapped buffer.

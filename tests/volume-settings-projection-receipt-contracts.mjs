@@ -272,7 +272,7 @@ for (const scale of [0.1, 1, 8]) {
   const portable = { sourceRadiusSpace: 'simulation-v1', domControls: { 'volume-emitter-source-law': { value: 'immersed-source' }, 'volume-immersed-radius': { value: 0.3 } } };
   const radius = cockpitControl('volume-immersed-radius', 0.3 / scale);
   const { status, requests, flame, volume } = page([cockpitControl('volume-emitter-source-law', 'immersed-source', { tagName: 'SELECT', type: 'select-one' }), radius]);
-  flame.setFlameEmitterPose({ position: [0, 0, 0], rotation: [0, 0, 0], scale: [scale, scale, scale] });
+  flame.flamePlacement.adoptSourcePose({ position: [0, 0, 0], rotation: [0, 0, 0], scale: [scale, scale, scale] });
   volume.setActiveVolumeSettingsPresetReceipt({ ...exact, label: 'Crownflame', alias: 'crownflame', preset: portable });
   assert.equal(volume.recordVolumeSettingsPresetApplied().length, 0, 'portable radius is compared in local coordinates');
   radius.value *= 1.1;

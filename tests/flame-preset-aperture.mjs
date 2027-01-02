@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
-import {flameSettingsState,setFlameEmitterPose} from '../src/page/flame.mjs';
+import {flameSettingsState,flamePlacement} from '../src/page/flame.mjs';
 import {cockpitControl,cockpitDocument} from './fixtures/cockpit-document.mjs';
 import * as aperture from '../src/flame-authoring.mjs';
 import {volumeSettingsPresetControlValuesEqual,volumeSettingsPresetAppliedDifferences} from '../src/volume-settings-preset-contract.mjs';
@@ -14,7 +14,7 @@ function load(radius,options={},space,scale=1){
  if(space)preset.sourceRadiusSpace=space;
  globalThis.window={};
  globalThis.document=cockpitDocument(Object.entries(preset.domControls).map(([id,{value}])=>cockpitControl(id,id==='volume-immersed-radius'?.2/scale:value,id==='volume-emitter-source-law'?{tagName:'SELECT',type:'select-one'}:{})));
- setFlameEmitterPose({position:[0,0,0],rotation:[0,0,0],scale:[scale,scale,scale]});
+ flamePlacement.adoptSourcePose({position:[0,0,0],rotation:[0,0,0],scale:[scale,scale,scale]});
  return flameSettingsState(preset,{presetId:'legacy-test',label:'Original',preset},options);
 }
 test('explicit legacy recovery retains current aperture rather than clamping saved radius',()=>{
