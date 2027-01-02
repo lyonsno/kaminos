@@ -170,7 +170,7 @@ export default {
       ?opticalParticleSettings({...resolveOpticalParticleGovernor(base,{quality:governorSettings.quality??'balanced',dims:liveDims,limits:runtimeState.deviceLimits??null,autoCapacity:governorSettings.autoCapacity}).settings,enabled:true,carrierView:0})
       :base;
     }
-    if(firstMount)governorSettings.quality??=inferOpticalQualityMode(settings,liveDims);
+    if(firstMount)governorSettings.quality=hasSavedParticles?inferOpticalQualityMode(settings,liveDims):(governorSettings.quality??inferOpticalQualityMode(settings,liveDims));
     next.setOpticalParticles(liveSettings(settings));
     if(Object.keys(sourceSettings).length)applySource(next,sourceSettings);
     if(Object.keys(reactionOverrides).length){
@@ -274,10 +274,11 @@ export default {
    if(pauseButton){const held=playback().paused;pauseButton.textContent=held?'Resume simulation and particles':'Pause simulation and particles';pauseButton.setAttribute('aria-pressed',String(held));}
    const smokeActive=Boolean(settings.smokeHandoff||e.smokeHandoff);
    if(directionButton){directionButton.textContent=directionView?'Select integral direction':'Edit integral direction';directionButton.disabled=smokeActive;}
+   cohortCockpit.update();
    if(smokeInspectRow){
     smokeInspectRow.hidden=!smokeActive;
     smokeInspectRow.style.display=smokeActive?'block':'none';
-    if(smokeInspectNote&&smokeActive)text(smokeInspectNote,'Persistent smoke grid requires the ordinary viewing camera; suspend spent smoke to unlock optical view lock, cohorts and carried-material views.');
+    if(smokeInspectNote&&smokeActive)text(smokeInspectNote,'Persistent smoke grid requires the ordinary viewing camera; suspend spent smoke (keeping live flame carriers intact) to unlock optical view lock, cohorts and carried-material views.');
    }
    syncHud(e,force);
    if(stretchLegend){
@@ -457,8 +458,11 @@ export default {
   }
   function suspendSmokeForInspection(){
    const runtime=source(),retained=Boolean(runtime.opticalParticleState().smokeHandoff);
+   if(retained){
+    if(runtime.clearOpticalParticleSmoke)runtime.clearOpticalParticleSmoke();
+    else runtime.resetOpticalParticles();
+   }
    if(settings.smokeHandoff)commitOptions({smokeHandoff:0});
-   if(retained)runtime.resetOpticalParticles();
    session.redraw();sync(true);return read();
   }
   function setPaused(paused){
@@ -497,7 +501,7 @@ export default {
    text(residentStatus,s.mode==='off'?'Off':v.effective===RESIDENT_VOLUME_ROUTE&&v.requested===s.mode&&w?
     'Step '+v.identity.step+' · '+w.retainedSections+' retained sections · '+(w.seedRays?'seed '+w.seedRays+' rays':w.freshRays?w.freshRays+' fresh rays / one batch':'reuse only')+' · '+(v.coverage.kind==='emitter-born'?'Emitter-born':'Camera-acquired')+' material; unsampled unknown · solids excluded' : v.reason??'Waiting for a current native material frame');
   }
-  const cohortCockpit=createLiveCohortCockpit({runtime:source,session,document:host.controls.document,record,playback,setPaused});
+  const cohortCockpit=createLiveCohortCockpit({runtime:source,session,document:host.controls.document,record,playback,setPaused,isBlocked:()=>Boolean(settings.smokeHandoff||source().opticalParticleState().smokeHandoff)});
   const cohortOperations=Object.fromEntries(Object.entries(cohortCockpit.operations).map(([key,fn])=>[key,(...args)=>{const out=fn(...args);sync();return out;}]));
   const operations={
    ...cohortOperations,setCarrierView,setGovernor,suspendSmokeForInspection,setResidentVolume,reseedResidentVolume,

@@ -18,7 +18,7 @@ const WORKER_PARTICLE_KEYS=[
  'coverage','pixelFloor','maxFootprint',
  'apertureBirth','carryVelocity','nozzleLength','nozzleRoughness','nozzleBlend','velocityDecay','velocityMemory','velocityExchange',
  'exchangeWholeSheet','exchangeCellSize','exchangeSpacing','exchangeRefineEmitter','exchangeEmitterPadding','exchangeEmitterSubdivisions',
- 'smokeHandoff','smokeGridWidth','parcelDensity',
+ 'smokeHandoff','smokeHandoffHeat','smokeGridWidth','parcelDensity','stateLife','lifeFade',
  'radius','stretch','thicknessRadius','particleScale','fitShape','emitterDepthScale','flowAlignment','projection','gain','opacity',
  'profileMode','emissionFalloff','emissionEdgeSoftness','extinctionFalloff','extinctionEdgeSoftness','opticalCutoff','largeSupportFade',
  'depthMode','depthSlices','depthScale','targetScale','precomputeVisibility','autoCull',
@@ -120,7 +120,9 @@ export async function createWorkerParticleExperiment({host,inputs={},updateInput
   persist();return settings;
  });
  const setGovernor=patch=>ordered(async()=>{
+  if('autoCapacity' in (patch??{})&&typeof patch.autoCapacity!=='boolean')throw Error('Invalid autoCapacity setting');
   const next={...governor,...patch,quality:normalizeQuality(patch?.quality??governor.quality)};
+  if(typeof next.autoCapacity!=='boolean')throw Error('Invalid autoCapacity setting');
   const resolved=resolveOpticalParticleGovernor(settings,{
    quality:next.quality,
    dims:liveDims,limits:liveLimits,

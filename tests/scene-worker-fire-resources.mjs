@@ -343,10 +343,10 @@ test('worker optical settings distinguish a request from the effective renderer'
 
 test('scene-owned particle appearance restores and captures a live edit',async()=>{
  const f=fixture();let settings={enabled:false,radius:0.4};
- f.document.opticalParticleSetup={particles:{enabled:true,radius:0.61},ambientBoundary:{widthWorld:15,exchangeTime:1,velocityDamping:0}};
- let boundary={widthWorld:null,exchangeTime:2,velocityDamping:1};
+ f.document.opticalParticleSetup={particles:{enabled:true,radius:0.61}};
+ let boundary={widthCells:null,widthWorld:null,exchangeTime:2,velocityDamping:1};
  f.volume.ambientBoundaryState=()=>({settings:boundary});
- f.volume.setAmbientBoundary=value=>{boundary=value};
+ f.volume.setAmbientBoundary=value=>{boundary={...boundary,...value};return {settings:boundary};};
  f.volume.opticalParticleSettings=()=>({...settings});
  f.volume.setOpticalParticles=patch=>(settings={...settings,...patch});
  await f.resources.initialize(f.ctx);
@@ -354,10 +354,31 @@ test('scene-owned particle appearance restores and captures a live edit',async()
  await f.resources.document.afterReplace(f.document,f.plan,{context:f.ctx});
  assert.equal(settings.radius,0.61);
  f.volume.setOpticalParticles({radius:0.7});
- assert.equal(f.resources.authoring.capture().opticalParticleSetup.particles.radius,0.7);
+ f.resources.foregroundCommands['fire.setAmbientBoundary']({widthCells:.5},f.ctx);
+ const capturedSetup=f.resources.authoring.capture().opticalParticleSetup;
+ assert.equal(capturedSetup.particles.radius,0.7);
+ assert.equal(capturedSetup.ambientBoundary?.widthCells,.5,'R3-W2: captures newly authored ambientBoundary even when saved scene lacked prior ambientBoundary');
  const next={...f.document,opticalParticleSetup:null},plan=planSceneRestore(next),meta={context:f.ctx};
  await f.resources.document.prepareDocument(next,plan,meta);await f.resources.document.beforeReplace(next,plan,meta);
+ assert.equal(boundary.widthCells,null);
  assert.equal(boundary.widthWorld,null);
+ await f.resources.retire(f.ctx);
+});
+
+test('worker Fire inspector edits do not replay unchanged legacy ambientBoundaryWidth over a live Fine-cell boundary override',async()=>{
+ const f=fixture({realLoader:true});await f.resources.initialize(f.ctx);
+ await f.resources.prepareVolume({volume:f.volume,context:f.ctx});
+ await f.resources.loaders.flame(f.plan.flameSources[0],{context:f.ctx});
+ await f.resources.document.afterReplace(f.document,f.plan,{context:f.ctx});
+ let liveBoundary={widthCells:null,widthWorld:15,exchangeTime:1,velocityDamping:1};
+ f.volume.ambientBoundaryState=()=>({settings:liveBoundary});
+ f.volume.setAmbientBoundary=patch=>{liveBoundary={...liveBoundary,...patch,widthWorld:patch.widthCells!=null?null:liveBoundary.widthWorld};return {settings:liveBoundary};};
+ f.resources.foregroundCommands['fire.setAmbientBoundary']({widthCells:.5},f.ctx);
+ const startCalls=f.calls.length;
+ f.resources.authoring.fireInspector.write({id:'flame-field',key:'volume-steps',value:64},f.ctx);
+ const accepted=f.calls.slice(startCalls).filter(r=>r[0]==='accepted').map(r=>r[1]);
+ assert.equal(accepted.length,1);
+ assert.equal(Object.hasOwn(accepted[0],'ambientBoundaryWidth'),false,'unrelated inspector edit must not replay unchanged legacy ambientBoundaryWidth');
  await f.resources.retire(f.ctx);
 });
 

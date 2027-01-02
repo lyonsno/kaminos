@@ -887,9 +887,17 @@ test('rejecting an oversized smoke grid resize preserves the next simulation int
  }));
 });
 
-test('reset releases the persistent smoke route before changing inspection mode',async()=>{
- await withKaminosGpu(async({device:d})=>opticalFixture(d,async({draw,owner})=>{
-  await draw(0,{acquisitionMode:1,depthMode:1,smokeHandoff:1,smokeGridWidth:4});
+test('reset and clearSmoke release the persistent smoke route before changing inspection mode, with clearSmoke keeping live carriers intact',async()=>{
+ await withKaminosGpu(async({device:d})=>opticalFixture(d,async({seed,draw,owner})=>{
+  const rows=new Float32Array(16*16);rows.set([4,2,1,.3,0,0,0,1,-.2,.2,1,.25,1,.4,.1,0]);seed(rows);
+  await draw(0,{acquisitionMode:1,capacity:16,depthMode:1,smokeHandoff:1,smokeGridWidth:4});
+  const carriersBefore=(await owner.sample()).records;
+  assert.ok(carriersBefore[3]>0,'live carrier exists before clearSmoke');
+  owner.clearSmoke();
+  assert.equal((await owner.smokeSnapshot()).active,false,'clearSmoke drops retained smoke grid');
+  await draw(0,{acquisitionMode:1,capacity:16,smokeHandoff:0,depthMode:0,debugView:1});
+  assert.deepEqual((await owner.sample()).records,carriersBefore,'clearSmoke preserves live carriers in place across diagnostic view');
+  await draw(0,{acquisitionMode:1,capacity:16,depthMode:1,smokeHandoff:1,smokeGridWidth:4});
   owner.reset();await draw(0,{smokeHandoff:0,depthMode:0,debugView:1});
   assert.equal((await owner.smokeSnapshot()).active,false);
  }));

@@ -58,8 +58,8 @@ function makeDom({sharedReaction=null,boundaryState=null,viewport=false,dims=[36
  document.head=new Element('head');
  document.body=new Element('body');
  const native=new Map();document.getElementById=id=>native.get(id)??null;
- let accepted=particleMod.opticalParticleSettings(),reaction=sharedReaction,boundary=boundaryState,timings=null;
- const trace={settings:[],boundary:[],reset:[]};
+ let accepted=particleMod.opticalParticleSettings(),reaction=sharedReaction,boundary=boundaryState,timings=null,retainedSmoke={shape:[48,96,48],transferring:true,lighting:'none'};
+ const trace={settings:[],boundary:[],reset:[],clearSmoke:[]};
  const runtime={
   ...(viewport?{opticalParticleViewport:()=>({getBoundingClientRect:()=>({left:0,top:0,right:800,bottom:600,width:800,height:600})})}:{}),
   opticalParticleSettings:()=>accepted,
@@ -74,10 +74,12 @@ function makeDom({sharedReaction=null,boundaryState=null,viewport=false,dims=[36
   setOpticalParticleLiveCohort:r=>({view:r.view,phase:'off',acquisition:null}),
   opticalParticleState:()=>({
    effective:'world-optical-particles',settings:accepted,simulationReaction:reaction,
+   smokeHandoff:retainedSmoke,
    sourceRenderScale:1,sourceRaySteps:8,dims,deviceLimits,timings,
   }),
   setParticleSimulationReaction:p=>{reaction={...reaction,...p};return reaction;},
-  resetOpticalParticles(){trace.reset.push(true);},
+  clearOpticalParticleSmoke(){trace.clearSmoke.push(true);retainedSmoke=null;},
+  resetOpticalParticles(){trace.reset.push(true);retainedSmoke=null;},
   ...(boundary?{
    ambientBoundaryState:()=>boundaryMod.resolveAmbientBoundary(boundary.controls,{scale:boundary.scale,dims:boundary.dims,reactant:true}),
    setAmbientBoundary:patch=>{
@@ -195,7 +197,7 @@ test('coupled governors honor live dims and GPU limits, preserve maxFootprint/ph
  assert.ok(bigJump.capacityPatch.capacity>seeded.settings.capacity,'large birth increase expands capacity');
 });
 
-test('page cockpit preserves historical boundaries, uses real dims, keeps Auto out of undo history, and rejects invalid edits atomically',async()=>{
+test('page cockpit preserves historical boundaries, uses real dims, suspends smoke without wiping carriers, and rejects invalid edits atomically',async()=>{
  const edits=createSceneEdits({read:()=>null,write:()=>{}});
  let dummy=0;edits.register('@scene',{read:()=>({dummy}),check:v=>v,write:v=>{dummy=v.dummy;}});
 
@@ -205,10 +207,11 @@ test('page cockpit preserves historical boundaries, uses real dims, keeps Auto o
  });
  const savedOwner=await definition.create({
   host:{controls:{document:savedDom.document,installNumberDrag:()=>({dispose(){}})},scene:{open:async()=>({onFrame:()=>()=>{},redraw(){},dispose(){}})}},
-  inputs:{particles:{acquisitionMode:2,capacity:4096}},record(){},updateInputs(){},
+  inputs:{particles:{acquisitionMode:2,capacity:4096},governor:{quality:'balanced'}},record(){},updateInputs(){},
  });
  try{
   assert.equal(savedDom.runtime.ambientBoundaryState().effective.widthLocal,.14,'saved emitter scene without ambientBoundary keeps historical 0.14 sponge');
+  assert.equal(savedOwner.read().governor.quality,'custom','saved particles infer actual quality mode rather than trusting stale governor input');
  }finally{await savedOwner.dispose();}
 
  // R2-F2: Fresh page open with inputs.governor (and legacy 'auto' normalization) resolves governor on initial mount
@@ -264,13 +267,18 @@ test('page cockpit preserves historical boundaries, uses real dims, keeps Auto o
   assert.equal(owner.snapshotInputs().ambientBoundary.widthWorld,15);
   assert.ok(Math.abs(dom.runtime.ambientBoundaryState().effective.widthWorld-15)<1e-12);
 
-  // R2-W2: Diagnostic controls are disabled while persistent smoke is active, and 1-click suspend unlocks them cleanly
+  // R2-W2 + R3-F2: Diagnostic & cohort controls are disabled while persistent smoke is active/retained, and 1-click suspend clears ONLY retained smoke without wiping live carriers
+  const pickBtn=all(root).find(el=>el.tagName==='BUTTON'&&el.textContent==='Pick a seed');
   assert.equal(field('lockIntegrationView').disabled,true,'lockIntegrationView disabled while smokeHandoff=1');
   assert.equal(field('debugView').disabled,true,'debugView disabled while smokeHandoff=1');
+  assert.equal(pickBtn.disabled,true,'Pick a seed disabled while smokeHandoff=1');
   owner.operations.suspendSmokeForInspection();
   assert.equal(dom.accepted().smokeHandoff,0);
+  assert.equal(dom.trace.clearSmoke.length,1,'clears only retained passive smoke grid');
+  assert.equal(dom.trace.reset.length,0,'suspendSmokeForInspection must NOT wipe live carrier pool');
   assert.equal(field('lockIntegrationView').disabled,false,'suspendSmokeForInspection unlocks lockIntegrationView');
   assert.equal(field('debugView').disabled,false,'suspendSmokeForInspection unlocks debugView');
+  assert.equal(pickBtn.disabled,false,'suspendSmokeForInspection unlocks Pick a seed');
   owner.operations.setOptions({lockIntegrationView:true});
   assert.equal(dom.accepted().lockIntegrationView,true);
   owner.operations.setOptions({lockIntegrationView:false,smokeHandoff:1});
@@ -341,7 +349,15 @@ test('worker cockpit preserves Width/Length independently, respects saved inputs
  try{
   assert.equal(workerSettings.smokeHandoff,1);
   assert.equal(workerSettings.smokeGridWidth,24,'fresh worker open sizes smokeGridWidth from live 18-wide dims');
+  assert.equal(workerSettings.stateLife,0,'R3-F1: fresh worker retires legacy survival clock');
+  assert.equal(workerSettings.lifeFade,0,'R3-F1: fresh worker retires legacy lifeFade');
+  assert.equal(workerSettings.smokeHandoffHeat,.2,'R3-F1: fresh worker preserves 0.20->0.10 Alt-P Reset edge');
+  for(const [k,v] of Object.entries(particleMod.CANONICAL_PARTICLE_DEFAULTS)){
+   if(k==='smokeGridWidth')continue;
+   assert.deepEqual(workerSettings[k],v,'worker canonical parity for '+k);
+  }
   assert.equal(workerBoundary.effective.widthCells,.5);
+  await assert.rejects(()=>workerEx.operations.setGovernor({autoCapacity:'yes'}),/autoCapacity/,'R3-F3.2: worker validates boolean autoCapacity');
 
   // F5.1: Editing Width · X preserves Length · Y (radius * stretch)
   const verticalBefore=workerSettings.radius*workerSettings.stretch;

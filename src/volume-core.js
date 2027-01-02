@@ -18500,6 +18500,7 @@ export function createKaminosVolumePrototype({
       updateUniforms(performance.now());
       return particleReactionFromSimulation(state.reactantCombustion);
     },
+    clearOpticalParticleSmoke(){opticalParticles?.clearSmoke();if(state.opticalParticles?.smokeHandoff)state.opticalParticles={...state.opticalParticles,smokeHandoff:null};},
     resetOpticalParticles(){particleCaptureClock.reset();opticalParticles?.reset();state.opticalParticles=opticalParticles?.read()??{effective:'off',reason:'reset'};},
     setOpticalParticleIncident(field) {
       if(field!==null&&(!state.active||deviceRetired||!particleSettings.enabled||state.opticalParticles?.effective!=='world-optical-particles'||!opticalParticles))

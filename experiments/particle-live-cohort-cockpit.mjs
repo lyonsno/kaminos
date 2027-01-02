@@ -1,4 +1,4 @@
-export function createLiveCohortCockpit({runtime,session,document,record,playback,setPaused}) {
+export function createLiveCohortCockpit({runtime,session,document,record,playback,setPaused,isBlocked=()=>false}) {
  const viewport=document.getElementById('viewport');
  let armed=false,pointer=null,ui=null,lastPick=null,suppressClick=false,resumeOnCancel=false;
  function state(){return runtime().opticalParticleState().liveCohort??{view:'off',phase:'off'};}
@@ -11,14 +11,16 @@ export function createLiveCohortCockpit({runtime,session,document,record,playbac
  }
  function update(){
   if(!ui)return;
-  if(armed&&!playback().paused)cancelPick();
+  const blocked=Boolean(isBlocked());
+  if(armed&&(!playback().paused||blocked))cancelPick();
   const effective=runtime().opticalParticleState();
   const current=effective.liveCohort??{view:'off',phase:'off'};
   const settings=effective.settings??{};
   updateTiming(effective.timings,current,settings);
-  ui.view.disabled=armed||current.view==='off';
+  ui.pick.disabled=blocked;
+  ui.view.disabled=blocked||armed||current.view==='off';
   ui.view.value=current.view;
-  ui.reseed.disabled=armed||!lastPick;
+  ui.reseed.disabled=blocked||armed||!lastPick;
   ui.pick.textContent=armed?'Cancel seed pick':'Pick a seed';
   const point=current.projectedSeed;
   ui.marker.hidden=armed||!point||point.some(v=>Math.abs(v)>1);

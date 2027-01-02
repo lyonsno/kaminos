@@ -365,15 +365,16 @@ export function createSceneWorkerFireResources(input,{definitions,fetch:request=
    if(!['raySteps','renderScale'].includes(key)||!Number.isFinite(value)||value<=0)throw Error('Invalid saved particle source setting: '+key);
   }
  }
- let particleBaseline=null;
+ let particleBaseline=null,liveBoundaryOverride=false;
  function applyInspectorControls(mapped,ctx){
-  // The particle experiment can own source and reaction overrides. Replaying an
-  // unchanged basin value during an unrelated authoring edit loses that override.
-  const controls=documentData?.opticalParticleSetup?Object.fromEntries(Object.entries(mapped.controls)
+  // The particle experiment can own source, reaction, and ambient-boundary overrides.
+  // Replaying an unchanged basin value during an unrelated authoring edit loses that override.
+  const controls=(documentData?.opticalParticleSetup||liveBoundaryOverride)&&prepared?.controls?Object.fromEntries(Object.entries(mapped.controls)
    .filter(([key,value])=>JSON.stringify(value)!==JSON.stringify(prepared.controls[key]))):mapped.controls;
   applyFlameControls(controls,ctx);
  }
  function releaseParticles(){
+  liveBoundaryOverride=false;
   if(!particleBaseline)return;
   volume.setOpticalParticles(particleBaseline.particles);
   if(particleBaseline.boundary)volume.setAmbientBoundary(particleBaseline.boundary);
@@ -405,7 +406,7 @@ export function createSceneWorkerFireResources(input,{definitions,fetch:request=
   return {opticalParticleSetup:{...saved,particles:volume.opticalParticleSettings(),
    ...(saved.source?{source:{renderScale:state.sourceRenderScale,raySteps:state.sourceRaySteps}}:{}),
    ...(saved.simulationReaction?{simulationReaction:state.simulationReaction}:{}),
-   ...(saved.ambientBoundary?{ambientBoundary:volume.ambientBoundaryState().settings}:{}),
+   ...((saved.ambientBoundary||liveBoundaryOverride)?{ambientBoundary:volume.ambientBoundaryState().settings}:{}),
    ...(saved.sharedLighting?{sharedLighting:radiance.liveLightingState().requested}:{})}};
  }
  function checkSources(next,values){
@@ -649,6 +650,8 @@ export function createSceneWorkerFireResources(input,{definitions,fetch:request=
    },
    'fire.setAmbientBoundary'(patch,ctx){
     check(ctx);if(!volume?.isActive()||!volume?.setAmbientBoundary)throw Error('An active flame boundary is required');
+    if(particleBaseline&&!particleBaseline.boundary&&volume.ambientBoundaryState)particleBaseline.boundary=volume.ambientBoundaryState().settings;
+    liveBoundaryOverride=true;
     return volume.setAmbientBoundary(scenePatch(patch));
    },
    'fire.setOpticalParticles'(settings,ctx){
@@ -659,7 +662,7 @@ export function createSceneWorkerFireResources(input,{definitions,fetch:request=
      'coverage','pixelFloor','maxFootprint',
      'apertureBirth','carryVelocity','nozzleLength','nozzleRoughness','nozzleBlend','velocityDecay','velocityMemory','velocityExchange',
      'exchangeWholeSheet','exchangeCellSize','exchangeSpacing','exchangeRefineEmitter','exchangeEmitterPadding','exchangeEmitterSubdivisions',
-     'smokeHandoff','smokeGridWidth','parcelDensity',
+     'smokeHandoff','smokeHandoffHeat','smokeGridWidth','parcelDensity','stateLife','lifeFade',
      'radius','stretch','thicknessRadius','particleScale','fitShape','emitterDepthScale','flowAlignment','projection','gain','opacity',
      'profileMode','emissionFalloff','emissionEdgeSoftness','extinctionFalloff','extinctionEdgeSoftness','opticalCutoff','largeSupportFade',
      'depthMode','depthSlices','depthScale','targetScale','precomputeVisibility','autoCull',
