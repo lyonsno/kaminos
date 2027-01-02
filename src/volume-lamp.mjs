@@ -588,19 +588,28 @@ var<workgroup> scanShared:array<u32,256>;
  }
 }
 
-@compute @workgroup_size(64) fn reduceTexels(@builtin(global_invocation_id) id:vec3<u32>){
- let texel=id.x;
- if(texel>=lamp.sizes.y){return;}
- let start=texelOffsets[texel];
- let end=min(texelOffsets[texel+1u],lamp.sizes.w);
- if(start>=end){projETau[texel]=vec4<f32>(0.0);return;}
+var<workgroup> redShared:array<vec4<f32>,32>;
+var<workgroup> redBounds:vec2<u32>;
+
+@compute @workgroup_size(32) fn reduceTexels(@builtin(workgroup_id) wg:vec3<u32>,@builtin(local_invocation_index) tid:u32){
  let N=lamp.sizes.x;
+ let texel=wg.y*(N*N)+wg.x;
+ if(texel>=lamp.sizes.y){return;}
+ if(tid==0u){
+  redBounds=vec2<u32>(texelOffsets[texel],min(texelOffsets[texel+1u],lamp.sizes.w));
+ }
+ let bounds=workgroupUniformLoad(&redBounds);
+ let start=bounds.x;let end=bounds.y;
+ if(start>=end){
+  if(tid==0u){projETau[texel]=vec4<f32>(0.0);}
+  return;
+ }
  let iu=texel%N;let iv=(texel/N)%N;let is=texel/(N*N);
  let cx=f32(iu)+0.5;let cy=f32(iv)+0.5;let cz=f32(is)+0.5;
  let invA=lamp.scales.x;
 
  var E=vec3<f32>(0.0);var tau=0.0;
- for(var k=start;k<end;k++){
+ for(var k=start+tid;k<end;k+=32u){
   let pIdx=refs[k];
   let part=participants[pIdx];
   let c=projCache[pIdx];
@@ -619,7 +628,13 @@ var<workgroup> scanShared:array<u32,256>;
    tau+=part.posM.w*(wT*invA);
   }
  }
- projETau[texel]=vec4<f32>(E,tau);
+ redShared[tid]=vec4<f32>(E,tau);
+ workgroupBarrier();
+ for(var stride=16u;stride>0u;stride>>=1u){
+  if(tid<stride){redShared[tid]+=redShared[tid+stride];}
+  workgroupBarrier();
+ }
+ if(tid==0u){projETau[texel]=redShared[0];}
 }
 `;
 
@@ -1124,7 +1139,7 @@ fn particleFrame(encoded:vec2<f32>,alignment:f32,ribbon:bool)->mat3x3<f32>{
 
     p.setPipeline(transportPipelines.reduceTexels);
     p.setBindGroup(0,bind(transportPipelines.reduceTexels,[[0,gBuf],[3,participantsBuf],[4,projCacheBuf],[6,texelOffsets],[10,refsBuf],[11,projETau]]));
-    p.dispatchWorkgroups(Math.ceil(fc/64));
+    p.dispatchWorkgroups(plan.gridWidth*plan.gridWidth,plan.gridWidth);
 
     // 2. Sweep both directions (+d overwrites projLbarSum, -d accumulates) along this axis, reusing projETau!
     for(const dirSign of [0,1]){
