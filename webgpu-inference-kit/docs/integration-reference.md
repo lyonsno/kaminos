@@ -565,6 +565,13 @@ runtime.writeBuffer(weightBuffer, storage);
 
 Choose a shader whose load operation matches `plan.valueLoadOperation`. The plan reports logical element count and aligned storage size; the model port still owns shader interpretation, upload, and memory policy. This preserves source FP16 weights while leaving accumulator arithmetic at FP32.
 
+### Queue and matrix helpers for model ports
+
+When running an existing model, use its [application API](./model-applications.md). If you're implementing a port, SuperMat shows how to use two groups of helpers from `@kaminos/webgpu-inference-kit/core`:
+
+- **Track submitted work.** `submitQueuePrefix` submits command buffers and captures a completion fence in the same turn. `observeQueuePrefix` observes work already queued. Check `submitted` and whether `fenceOutcome` is available: a failed fence capture does not undo a submission. `readQueueTime` reports clock errors separately from GPU errors.
+- **Build a tiled matrix multiply.** `chooseTiledGemmTile` selects a tile and `tiledGemmTileShape` gives its dimensions. `createWebGpuTiledGemmShader` builds the complete shader; `tiledGemmParts` supplies pieces for a custom kernel. `TILED_GEMM_PARAMS_WORDS` counts 32-bit words, not bytes. Your port binds the buffers and dispatches the work.
+
 ## Load And Share Model Weights
 
 A shared inference session can verify one content-addressed weight bundle, upload its packed allocation ranges once, and give every registered route an independent lease over the same GPU buffers:
