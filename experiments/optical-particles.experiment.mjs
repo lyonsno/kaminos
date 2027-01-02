@@ -283,7 +283,9 @@ export default {
   const persist=()=>updateInputs({...forwarded,lightSlice:{...lightSliceSettings,view:['held','advected'].includes(lightSliceSettings.view)?'fine':lightSliceSettings.view},packetLighting:packetSettings,integralView:directionView,particles:settings,simulationReaction:reactionOverrides,source:sourceSettings,...(Object.keys(boundaryOverrides).length?{ambientBoundary:boundaryOverrides}:{}),...(lightingSettings?{sharedLighting:lightingSettings}:{})});
   function projectPacketEnvironment(blur,device,currentScene){
    const shared=win.__kaminosSceneRadiance?.projectSmokeEnvironment;
-   if(typeof shared==='function')return shared(blur);
+   if(typeof shared==='function'){
+    try{return shared(blur);}catch{return null;}
+   }
    const renderer=host.scene.renderer?.();
    if(!renderer||!currentScene?.environment||renderer.backend?.device!==device)return null;
    try{

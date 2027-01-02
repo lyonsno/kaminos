@@ -246,6 +246,7 @@ export function particleLightMaterialStamp(s,material={}){
    s.radius,s.stretch,s.thicknessRadius,s.supportFloor,s.expansion,s.flowAlignment,s.gain,s.opacity??1,
    s.profileMode?s.emissionFalloff:1,s.emissionEdgeSoftness,
    s.profileMode?s.extinctionFalloff:1,s.extinctionEdgeSoftness,s.profileMode,s.stateLife,s.lifeFade,
+   s.opticalCutoff??0,s.maxAge??0,s.phaseGlowThreshold??0,
   ].map(Math.fround),
   cov,
  ]);

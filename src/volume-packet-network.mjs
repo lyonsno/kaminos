@@ -44,7 +44,8 @@ fn packetKeyLive(key:vec2<u32>)->bool{
 fn packetEmitterActive(p:Particle)->bool{
  if(p.anchor.w<=0.0||p.shape.w<=0.0){return false;}
  if(optical.appearance.x>0.0&&p.motion.x<=0.0&&300.0+p.state.y*optical.appearance.x<=820.0){return false;}
- return dot(particleLightIntrinsic(p),vec3<f32>(.2126,.7152,.0722))>optical.work.w;
+ let cutoff=max(optical.work.w,select(0.0,optical.oxidation.w,optical.appearance.x>0.0&&p.motion.x<=0.0));
+ return dot(particleLightIntrinsic(p),vec3<f32>(.2126,.7152,.0722))>cutoff;
 }
 fn packetPower(p:Particle)->f32{
  if(!packetEmitterActive(p)){return 0.0;}let radius=particleLightBaseRadius(p,optical);

@@ -322,14 +322,15 @@ test('optical particles and persistent spent smoke both render nonzero scattered
    setOpticalParticleIncident:(field)=>op.setPacketIncident(field),
   };
   const packet=createParticlePacketLighting({runtime:()=>runtime,scene:()=>scene});
-  packet.configure({enabled:true,mode:'distributed-grid',receiverGrid:4,extinctionGrid:4,sources:1,width:1,directions:8,smokeRefinement:1,gain:1,environmentGain:0,sceneLightGain:1});
+  packet.configure({enabled:true,mode:'distributed-grid',receiverGrid:4,extinctionGrid:4,sources:1,width:1,directions:8,smokeRefinement:1,gain:0,environmentGain:0,sceneLightGain:0});
 
   let afterSubmit=null;
   const settings={
    enabled:true,acquisitionMode:2,capacity:4,depthMode:1,depthSlices:4,depthScale:1,
-   smokeHandoff:1,smokeGridWidth:4,smokeHandoffAge:0,smokeHandoffSteps:0,smokeHandoffSupport:0,
+   reactionEnabled:false,transportEnabled:false,
+   smokeHandoff:1,smokeGridWidth:4,smokeHandoffAge:3,smokeHandoffSteps:0,smokeHandoffSupport:0,
    smokeHandoffHeat:100,smokeHandoffFuel:1,smokeHandoffGlow:100,
-   scatteredGain:2,opacity:2,gain:1,
+   scatteredGain:2,opacity:2,gain:0,
   };
   const drawFrame=step=>{
    afterSubmit=null;
@@ -357,56 +358,66 @@ test('optical particles and persistent spent smoke both render nonzero scattered
    op.submitMaterialQuery(0,(_e,frame)=>{particleBuf=frame.particles;genBuf=frame.birthGenerations;});
    assert.ok(particleBuf&&genBuf);
    const records=new Float32Array(4*24);
-   // Carrier 0 at [-0.35, 0, 0]: age=5 >= smokeHandoffAge, surrenders on step 1 into persistent spent smoke!
+   // Carrier 0 at [-0.35, 0, 0]: age=5 >= smokeHandoffAge=3, surrenders on step 1 into persistent spent smoke!
    setParticle(records,0,{pos:[-.35,0,0],age:5,emission:[0,0,0],pitch:.22,interval:.6,soot:3});
-   // Carrier 1 at [+0.35, 0, 0]: high heat (state.y=200 > smokeHandoffHeat=100), so it stays an active optical particle without surrendering!
+   // Carrier 1 at [+0.35, 0, 0]: age=1 < smokeHandoffAge=3, zero heat & zero emission (reactionEnabled=false, gain=0), so it stays a strictly non-emissive active cold soot particle!
    setParticle(records,1,{pos:[.35,0,0],age:1,emission:[0,0,0],pitch:.22,interval:.6,soot:3});
-   records[1*24+21]=200;
    d.queue.writeBuffer(particleBuf,0,records);
    d.queue.writeBuffer(genBuf,0,new Uint32Array([1,1,0,0]));
 
-   // Advance to step 1: carrier 0 surrenders to persistent smoke (`smokeCells`) while carrier 1 remains an active soot particle!
+   // Advance to step 1: carrier 0 surrenders to persistent smoke (`smokeCells`) while carrier 1 remains a cold dark soot particle!
    drawFrame(1);
    const smokeSnap=await op.smokeSnapshot();
    assert.ok(smokeSnap.active&&smokeSnap.soot>0,`carrier 0 surrendered soot to persistent smoke grid (${smokeSnap.soot})`);
 
-   // Run particle distributed grid lighting on step 1 (PointLight illuminates both surrendered persistent smoke on left and active particle on right!):
-   packet.tick();
-   while(packet.read().phase==='preparing')await new Promise(r=>setTimeout(r,5));
-   packet.tick();
-   assert.equal(packet.read().receipt?.available,true);
+   const measureSplit=async sceneLightGain=>{
+    packet.configure({sceneLightGain});
+    packet.tick();
+    while(packet.read().phase==='preparing')await new Promise(r=>setTimeout(r,5));
+    packet.tick();
+    assert.equal(packet.read().receipt?.available,true);
+    afterSubmit=null;
+    const e=d.createCommandEncoder();
+    const clearPass=e.beginRenderPass({colorAttachments:[{view:target.createView(),loadOp:'clear',storeOp:'store',clearValue:{r:0,g:0,b:0,a:0}}]});
+    clearPass.end();
+    const state=op.encode(e,{
+     view:target.createView(),format:'rgba8unorm',
+     source:{width:16,height:16,outputWidth:16,outputHeight:16,pixels:256,samples:0,step:1,held:true,backtrace:1,viewProj:identity,buffer:sourceBuf,uniform:sourceUniform},
+     fine,reactants,dims:[4,4,4],invViewProj:invIdentity,settings,cameraValues,depth,depthZeroToOne:true,
+     incident:null,
+     material:{sharedIncidentEnabled:false,sharedIncidentOff:true,density:2,extinction:3,albedo:.8,smokeVisible:1},
+     materialTransform:{scale:1,translate:[0,0,0]},
+     materialSourceIsCurrent:()=>true,
+     afterMaterialSubmit:fn=>{afterSubmit=fn;},
+     identity:'smoke-handoff-lighting-test',
+    });
+    const rowBytes=256;
+    const readback=makeBuf(rowBytes*16,GPUBufferUsage.COPY_DST|GPUBufferUsage.MAP_READ);
+    e.copyTextureToBuffer({texture:target},{buffer:readback,bytesPerRow:rowBytes,rowsPerImage:16},[16,16,1]);
+    d.queue.submit([e.finish()]);
+    afterSubmit?.();
+    assert.equal(state.packetIncident.effective,'particle-distributed-grid');
+    assert.equal(state.smokeHandoff.lighting,'current-particle-distributed-grid');
+    await readback.mapAsync(GPUMapMode.READ);
+    const bytes=new Uint8Array(readback.getMappedRange());
+    let leftSmokeSum=0,rightParticleSum=0;
+    for(let y=6;y<10;y++){
+     for(let x=3;x<7;x++)leftSmokeSum+=bytes[y*rowBytes+x*4]+bytes[y*rowBytes+x*4+1]+bytes[y*rowBytes+x*4+2];
+     for(let x=9;x<13;x++)rightParticleSum+=bytes[y*rowBytes+x*4]+bytes[y*rowBytes+x*4+1]+bytes[y*rowBytes+x*4+2];
+    }
+    readback.unmap();
+    return {leftSmokeSum,rightParticleSum};
+   };
 
-   // Redraw held step 1 and read back rendered pixels: BOTH left half (persistent spent smoke) and right half (active optical particle) must render positive scattered light!
-   afterSubmit=null;
-   const e=d.createCommandEncoder();
-   const state=op.encode(e,{
-    view:target.createView(),format:'rgba8unorm',
-    source:{width:16,height:16,outputWidth:16,outputHeight:16,pixels:256,samples:0,step:1,held:true,backtrace:1,viewProj:identity,buffer:sourceBuf,uniform:sourceUniform},
-    fine,reactants,dims:[4,4,4],invViewProj:invIdentity,settings,cameraValues,depth,depthZeroToOne:true,
-    incident:null,
-    material:{sharedIncidentEnabled:false,sharedIncidentOff:true,density:2,extinction:3,albedo:.8,smokeVisible:1},
-    materialTransform:{scale:1,translate:[0,0,0]},
-    materialSourceIsCurrent:()=>true,
-    afterMaterialSubmit:fn=>{afterSubmit=fn;},
-    identity:'smoke-handoff-lighting-test',
-   });
-   const rowBytes=256;
-   const readback=makeBuf(rowBytes*16,GPUBufferUsage.COPY_DST|GPUBufferUsage.MAP_READ);
-   e.copyTextureToBuffer({texture:target},{buffer:readback,bytesPerRow:rowBytes,rowsPerImage:16},[16,16,1]);
-   d.queue.submit([e.finish()]);
-   assert.equal(state.packetIncident.effective,'particle-distributed-grid');
-   assert.equal(state.smokeHandoff.lighting,'current-particle-distributed-grid');
+   // Negative control (`sceneLightGain: 0`): zero intrinsic self-emission on both persistent smoke and active cold soot carrier!
+   const dark=await measureSplit(0);
+   assert.equal(dark.leftSmokeSum,0,`unlit persistent spent smoke must have zero self-emission, got ${dark.leftSmokeSum}`);
+   assert.equal(dark.rightParticleSum,0,`unlit active cold soot particle must have zero self-emission, got ${dark.rightParticleSum}`);
 
-   await readback.mapAsync(GPUMapMode.READ);
-   const bytes=new Uint8Array(readback.getMappedRange());
-   let leftSmokeSum=0,rightParticleSum=0;
-   for(let y=6;y<10;y++){
-    for(let x=3;x<7;x++)leftSmokeSum+=bytes[y*rowBytes+x*4]+bytes[y*rowBytes+x*4+1]+bytes[y*rowBytes+x*4+2];
-    for(let x=9;x<13;x++)rightParticleSum+=bytes[y*rowBytes+x*4]+bytes[y*rowBytes+x*4+1]+bytes[y*rowBytes+x*4+2];
-   }
-   readback.unmap();
-   assert.ok(leftSmokeSum>0,`persistent spent smoke must render positive scattered light, got sum=${leftSmokeSum}`);
-   assert.ok(rightParticleSum>0,`active optical particle must simultaneously render positive scattered light, got sum=${rightParticleSum}`);
+   // Positive scattered witness (`sceneLightGain: 1`): PointLight illuminates BOTH persistent spent smoke and active cold soot particle!
+   const lit=await measureSplit(1);
+   assert.ok(lit.leftSmokeSum>0,`persistent spent smoke must render positive scattered light, got sum=${lit.leftSmokeSum}`);
+   assert.ok(lit.rightParticleSum>0,`active cold soot particle must simultaneously render positive scattered light, got sum=${lit.rightParticleSum}`);
   }finally{
    packet.dispose();
    op.dispose();
@@ -475,6 +486,20 @@ test('Workbench packet illumination defaults fresh and inactive saves to distrib
   assert.equal(activeLegacyOwner.read().packetLighting.settings.receivers,10);
   assert.equal(activeLegacyOwner.read().packetLighting.settings.sources,3);
  }finally{await activeLegacyOwner.dispose();}
+
+ // Shared `__kaminosSceneRadiance.projectSmokeEnvironment` throwing on incomplete environment must degrade cleanly to null without failing packet lighting (R2-F2)
+ document.defaultView.__kaminosSceneRadiance={projectSmokeEnvironment(){throw Error('incomplete HDR extent');}};
+ const resilientOwner=await definition.create({
+  host:{controls:{document,installNumberDrag:()=>({dispose(){}})},scene:{open:async()=>({attach:async()=>{},onFrame:()=>()=>{},redraw(){},dispose(){}})}},
+  inputs:{},record(){},updateInputs(){},
+ });
+ try{
+  await resilientOwner.operations.setPacketLighting({enabled:true,mode:'distributed-grid',environmentGain:1});
+  assert.equal(resilientOwner.read().packetLighting.error,null);
+ }finally{
+  delete document.defaultView.__kaminosSceneRadiance;
+  await resilientOwner.dispose();
+ }
 });
 
 test('distributed-grid survives live sources/extinctionGrid resizing without destroyed receiverTexture, rejects 800 K floor cold soot carriers with cross-stratum fallback, and preserves volumetric escaping-slab self-absorption',async()=>{
@@ -495,6 +520,7 @@ test('distributed-grid survives live sources/extinctionGrid resizing without des
   opt.set([1,1],44);opt.set([1,1],56);opt.set([1,0,1,0],72);opt.set([1,2,.35,1],88);
   opt.set([1600,1,.08,.01],92);
   opt.set([1,0,1,0],104);opt.set([1,0,1,0],108);
+  opt[115]=.01; // phaseGlowThreshold = 0.01 rejects visually black 820–1150 K cooling-tail smoke
   d.queue.writeBuffer(material.options,0,opt);
 
   const grid=createDistributedGridLighting(d);
@@ -522,11 +548,14 @@ test('distributed-grid survives live sources/extinctionGrid resizing without des
     d.queue.submit([e.finish()]);
    });
 
+   // Slot 0 cools to 300 K (800 K LUT floor) and slot 1 cools to 980 K (`state.y = 0.425`, visually dark sub-`phaseGlowThreshold` cooling tail, ~9e-5 luminance < 0.01): both must release their seeds!
+   const cooling980Rgb=[THERMAL_LUT[18*4]*THERMAL_LUT[18*4+3],THERMAL_LUT[18*4+1]*THERMAL_LUT[18*4+3],THERMAL_LUT[18*4+2]*THERMAL_LUT[18*4+3]];
    for(const s of [0,1]){
     const absorbing=8*1*2*(1-.35);
-    setParticle(records,s,{pos:[s?.1:-.1,.85,0],emission:floorRgb.map(v=>v*absorbing),pitch:.06,interval:.25,soot:8});
+    const rgb=s===0?floorRgb:cooling980Rgb;
+    setParticle(records,s,{pos:[s?.1:-.1,.85,0],emission:rgb.map(v=>v*absorbing),pitch:.06,interval:.25,soot:8});
     records[s*24+12]=-1;
-    records[s*24+21]=0;
+    records[s*24+21]=s===0?0:.425;
    }
    d.queue.writeBuffer(material.particles,0,records);
    material.identity={...material.identity,step:13,frame:15};
@@ -581,6 +610,9 @@ test('distributed-grid survives live sources/extinctionGrid resizing without des
 test('particleLightMaterialStamp tracks opacity and optical coverage curves, depositParticleExtinction honors coverageStyle, and null envFrame does not throw on incomplete scene.environment',async()=>{
  const baseStamp=particleLightMaterialStamp(opticalParticleSettings({opacity:1}));
  assert.notEqual(particleLightMaterialStamp(opticalParticleSettings({opacity:2})),baseStamp,'opacity must update particleLightMaterialStamp on held frames');
+ assert.notEqual(particleLightMaterialStamp(opticalParticleSettings({opticalCutoff:.002})),baseStamp,'opticalCutoff must update particleLightMaterialStamp on held frames');
+ assert.notEqual(particleLightMaterialStamp(opticalParticleSettings({maxAge:50})),baseStamp,'maxAge must update particleLightMaterialStamp on held frames');
+ assert.notEqual(particleLightMaterialStamp(opticalParticleSettings({phaseGlowThreshold:.02})),baseStamp,'phaseGlowThreshold must update particleLightMaterialStamp on held frames');
  assert.notEqual(
   particleLightMaterialStamp(opticalParticleSettings({coverage:{opacity:[[0,.25],[1,.25]]}})),
   baseStamp,
