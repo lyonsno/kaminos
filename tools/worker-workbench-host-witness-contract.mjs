@@ -232,6 +232,62 @@ export function verifyPostReplacementResidentReadback({
   };
 }
 
+export function stepReadbackReleaseTracker(tracker, {
+  fireObsHeader,
+  residentObsHeader,
+  simSteps,
+  observedSteps,
+  requiredFrozenSimSteps = 4,
+}) {
+  if (fireObsHeader !== false || residentObsHeader !== false || !Number.isInteger(simSteps) || !Number.isInteger(observedSteps)) {
+    return { settled: false, tracker };
+  }
+  if (!tracker) {
+    return {
+      settled: false,
+      tracker: {
+        releaseDetectedAtSimSteps: simSteps,
+        anchorSimSteps: simSteps,
+        anchorObservedSteps: observedSteps,
+        preReleaseDrains: 0,
+      },
+    };
+  }
+  if (observedSteps > tracker.releaseDetectedAtSimSteps) {
+    throw new Error(
+      `Post-release GPU readback was scheduled after release step ${tracker.releaseDetectedAtSimSteps} (observedSteps=${observedSteps})`,
+    );
+  }
+  let nextTracker = tracker;
+  if (observedSteps !== tracker.anchorObservedSteps) {
+    if (observedSteps < tracker.anchorObservedSteps || tracker.preReleaseDrains >= 1) {
+      throw new Error(
+        `Expected observedSteps to stay frozen after single pre-release mapAsync drain (${tracker.anchorObservedSteps} -> ${observedSteps}, drains=${tracker.preReleaseDrains})`,
+      );
+    }
+    nextTracker = {
+      releaseDetectedAtSimSteps: tracker.releaseDetectedAtSimSteps,
+      anchorSimSteps: simSteps,
+      anchorObservedSteps: observedSteps,
+      preReleaseDrains: tracker.preReleaseDrains + 1,
+    };
+  }
+  if (simSteps >= nextTracker.anchorSimSteps + requiredFrozenSimSteps) {
+    return {
+      settled: true,
+      tracker: nextTracker,
+      receipt: {
+        releaseDetectedAtSimSteps: nextTracker.releaseDetectedAtSimSteps,
+        preReleaseDrains: nextTracker.preReleaseDrains,
+        frozenObservedSteps: nextTracker.anchorObservedSteps,
+        simStepsAtFreezeAnchor: nextTracker.anchorSimSteps,
+        simStepsAfterAdvance: simSteps,
+      },
+    };
+  }
+  return { settled: false, tracker: nextTracker };
+}
+
 export async function finalizeWitnessCleanup({
   report,
   ws = null,

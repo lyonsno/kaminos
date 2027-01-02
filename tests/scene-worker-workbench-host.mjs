@@ -34,6 +34,7 @@ import {
   requireParsedCoverageStatusLine,
   requireWorkerCoverageBaseline,
   shapeRuntimeIdentityInputs,
+  stepReadbackReleaseTracker,
   verifyCoverageProgress,
   verifyEffectiveRuntimeIdentity,
   verifyPostReplacementResidentReadback,
@@ -2486,4 +2487,19 @@ test('WWH-15 r5: promoted tools/worker-workbench-host-witness-contract.mjs refus
       fireCoverage: badCov,
     }), /coverage|mode|margin|source-only/i);
   }
+
+  // Single in-flight mapAsync drain vs post-release readback rejection
+  let tr = stepReadbackReleaseTracker(null, { fireObsHeader: false, residentObsHeader: false, simSteps: 16, observedSteps: 13 }).tracker;
+  // Single pre-release mapAsync encoded at step 16 drains once (13 -> 16 <= 16)
+  tr = stepReadbackReleaseTracker(tr, { fireObsHeader: false, residentObsHeader: false, simSteps: 17, observedSteps: 16 }).tracker;
+  assert.equal(tr.preReleaseDrains, 1);
+  // Any second drain or any step > 16 must throw!
+  assert.throws(() => stepReadbackReleaseTracker(tr, { fireObsHeader: false, residentObsHeader: false, simSteps: 18, observedSteps: 17 }), /after release step/i);
+  const trEarly = stepReadbackReleaseTracker(null, { fireObsHeader: false, residentObsHeader: false, simSteps: 16, observedSteps: 12 }).tracker;
+  const trDrain1 = stepReadbackReleaseTracker(trEarly, { fireObsHeader: false, residentObsHeader: false, simSteps: 17, observedSteps: 14 }).tracker;
+  assert.throws(() => stepReadbackReleaseTracker(trDrain1, { fireObsHeader: false, residentObsHeader: false, simSteps: 18, observedSteps: 15 }), /single pre-release mapAsync drain/i);
+  // Frozen for 4 steps settles cleanly
+  const settledRelease = stepReadbackReleaseTracker(tr, { fireObsHeader: false, residentObsHeader: false, simSteps: 21, observedSteps: 16 });
+  assert.equal(settledRelease.settled, true);
+  assert.equal(settledRelease.receipt.frozenObservedSteps, 16);
 });

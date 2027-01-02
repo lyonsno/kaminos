@@ -13,6 +13,7 @@ import {
   requireWorkerCoverageBaseline,
   sha256Hex,
   shapeRuntimeIdentityInputs,
+  stepReadbackReleaseTracker,
   verifyCoverageProgress,
   verifyEffectiveRuntimeIdentity,
   verifyPostReplacementResidentReadback,
@@ -944,43 +945,53 @@ print(json.dumps(eff))
     const shot09 = await capturePng('09-worker-material-hierarchy.png');
     checkpoint('worker-material-hierarchy-and-replacement-verified');
 
-    const workerParticlesOpen = await evaluate(`(async () => {
-      const read = await window.kaminosWorkbenchExperiments.open('optical-particles');
-      const dRelease = performance.now() + 15000;
-      let releaseAnchor = null;
-      while (true) {
+    await evaluate(`window.kaminosWorkbenchExperiments.open('optical-particles')`);
+    const dRelease = Date.now() + 15000;
+    let releaseTracker = null;
+    let workerParticlesOpen = null;
+    while (true) {
+      const sample = await evaluate(`(() => {
         const ui = window.kaminosSceneWorker.read()?.ui;
         const eff = ui?.fireEmitter?.adaptiveMaterialState?.effective;
         const obs = eff?.observation;
         const fireObs = ui?.fireAdaptiveMaterialObservation;
-        if (fireObs?.header === false && obs?.header === false && Number.isInteger(eff?.steps) && Number.isInteger(obs?.steps)) {
-          if (!releaseAnchor) {
-            releaseAnchor = { simSteps: eff.steps, observedSteps: obs.steps };
-          } else if (eff.steps >= releaseAnchor.simSteps + 4) {
-            if (obs.steps !== releaseAnchor.observedSteps) {
-              throw new Error('Expected observedSteps to stay frozen after readback release, observed ' + releaseAnchor.observedSteps + ' -> ' + obs.steps);
-            }
-            return {
-              state: window.kaminosWorkbenchExperiments.state(),
-              href: location.href,
-              hasRead: Boolean(read),
-              readbackRelease: {
-                fireAdaptiveMaterialObservation: fireObs,
-                residentObservationHeader: obs.header,
-                frozenObservedSteps: obs.steps,
-                simStepsAtRelease: releaseAnchor.simSteps,
-                simStepsAfterAdvance: eff.steps,
-                ageSteps: obs.ageSteps,
-              },
-            };
-          }
-        }
-        if (performance.now() > dRelease) {
-          throw new Error('WWH-11 worker GPU readback release did not settle: uiObs=' + JSON.stringify(ui?.fireAdaptiveMaterialObservation) + ' effObs=' + JSON.stringify(ui?.fireEmitter?.adaptiveMaterialState?.effective?.observation));
-        }
-        await new Promise(r => setTimeout(r, 100));
+        return {
+          state: window.kaminosWorkbenchExperiments.state(),
+          href: location.href,
+          fireObs,
+          residentHeader: obs?.header ?? null,
+          simSteps: eff?.steps ?? null,
+          observedSteps: obs?.steps ?? null,
+          ageSteps: obs?.ageSteps ?? null,
+        };
+      })()`);
+      const step = stepReadbackReleaseTracker(releaseTracker, {
+        fireObsHeader: sample.fireObs?.header,
+        residentObsHeader: sample.residentHeader,
+        simSteps: sample.simSteps,
+        observedSteps: sample.observedSteps,
+        requiredFrozenSimSteps: 4,
+      });
+      releaseTracker = step.tracker;
+      if (step.settled) {
+        workerParticlesOpen = {
+          state: sample.state,
+          href: sample.href,
+          hasRead: sample.state?.id === 'optical-particles',
+          readbackRelease: {
+            fireAdaptiveMaterialObservation: sample.fireObs,
+            residentObservationHeader: sample.residentHeader,
+            ...step.receipt,
+            ageSteps: sample.ageSteps,
+          },
+        };
+        break;
       }
-    })()`);
+      if (Date.now() > dRelease) {
+        throw new Error(`WWH-11 worker GPU readback release did not settle: sample=${JSON.stringify(sample)} tracker=${JSON.stringify(releaseTracker)}`);
+      }
+      await delay(100);
+    }
     const shot07 = await capturePng('07-worker-workbench-optical-particles.png');
 
     const afterClose = await evaluate(`(async () => {
