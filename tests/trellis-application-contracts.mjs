@@ -164,6 +164,14 @@ test('weights arrive before the GPU is taken, with progress, and the result name
   assert.equal(result.weights.manifestSha256,'index');assert.equal(result.weights.stored,true);assert.deepEqual(store.calls,['download','dino.patch']);
   await app.destroy();await close(f);
 });
+test('load takes a progress function, as the other model apps do, or {signal, onProgress}',async()=>{
+  const f=fixture(),hold=deferred(),store=weights({hold}),{manifest:_,fetchTensor:__,...rest}=options(f),app=await createTrellisApp({...rest,weights:store});
+  const plain=[],named=[],first=app.load(e=>plain.push(e)),second=app.load({onProgress:e=>named.push(e)});
+  await new Promise(setImmediate);hold.resolve();await Promise.all([first,second]);
+  for(const seen of [plain,named]){assert.deepEqual(seen[0],{doneBytes:4,totalBytes:10});assert.deepEqual(seen.at(-1),{doneBytes:10,totalBytes:10});}
+  await assert.rejects(app.load(42),/progress function/);
+  await app.destroy();await close(f);
+});
 test('Stop ends a download only when nobody else is waiting for it',async()=>{
   const f=fixture(),hold=deferred(),store=weights({hold}),{manifest:_,fetchTensor:__,...rest}=options(f);
   const app=await createTrellisApp({...rest,weights:store}),loading=app.load(),running=app.generate();running.catch(()=>{});
@@ -185,6 +193,54 @@ test('a mesh finisher encodes inside the run, and a duty that encodes nothing fa
   const {timing}=await app.generate();assert.ok(f.events.includes('remesh'));
   assert.equal(timing.scheduling.kind,'per-duty-fence-task');assert.ok(timing.scheduling.taskYields>0,'yields must not depend on throttled timers');
   await app.destroy();await close(f);
+});
+test('a GPU error during a run stops it with the reason, and the app can run again',async()=>{
+  const f=fixture(),listeners=new Set(),produce=f.deps.createTrellisImageGenerationAdapter;let report=null;
+  f.device.addEventListener=(type,fn)=>{assert.equal(type,'uncapturederror');listeners.add(fn);};
+  f.device.removeEventListener=(type,fn)=>{listeners.delete(fn);};
+  f.deps.createTrellisImageGenerationAdapter=options=>{const original=produce(options);return {...original,async run(invocation){
+    if(report){const error=report;report=null;for(const fn of listeners)fn({error});}
+    return original.run(invocation);}};};
+  const quiet=await createTrellisApp(options(f));assert.equal(listeners.size,0,'a lent device keeps its own error policy');await quiet.destroy();
+  const app=await createTrellisApp({...options(f),stopOnGpuError:true});assert.equal(listeners.size,1);
+  const encodes=()=>f.events.filter(e=>e==='encode').length;
+  report=Object.assign(Error('Out of memory allocating a buffer'),{name:'GPUOutOfMemoryError'});
+  await assert.rejects(app.generate(),error=>error.name!=='AbortError'&&/ran out of memory/.test(error.message)&&/Out of memory allocating a buffer/.test(error.message));
+  assert.equal(encodes(),0,'no model duty follows the error');assert.equal(f.appGpu.unsettledRuns().length,0);
+  report=Error('Buffer is invalid');
+  await assert.rejects(app.generate(),error=>error.name!=='AbortError'&&/GPU reported an error/.test(error.message)&&/Buffer is invalid/.test(error.message));
+  assert.equal(app.snapshot().error,null);assert.ok((await app.generate()).glb,'the next run is clean');
+  // Between runs it is not this model's error to report.
+  for(const fn of listeners)fn({error:Error('someone else')});assert.ok((await app.generate()).glb);
+  await app.destroy();assert.equal(listeners.size,0);await close(f);
+});
+test('a GPU error before the model has the GPU is not its error: the download and the run go on',async()=>{
+  const f=fixture(),listeners=new Set(),hold=deferred(),store=weights({hold}),{manifest:_,fetchTensor:__,...rest}=options(f);
+  f.device.addEventListener=(type,fn)=>{listeners.add(fn);};f.device.removeEventListener=(type,fn)=>{listeners.delete(fn);};
+  const app=await createTrellisApp({...rest,weights:store,stopOnGpuError:true}),running=app.generate();
+  await new Promise(setImmediate);assert.equal(f.appGpu.unsettledRuns().length,0,'still downloading, the GPU is not taken');
+  for(const fn of listeners)fn({error:Error('the host renderer')});
+  hold.resolve();assert.ok((await running).glb);
+  await app.destroy();await close(f);
+});
+test('after a GPU error the background model is built again, not reused',async()=>{
+  const f=fixture(),listeners=new Set(),{pixelValues:_,...rest}=options(f),was=globalThis.ImageDecoder;let created=0,disposed=0,fail=true;
+  f.device.addEventListener=(type,fn)=>{listeners.add(fn);};f.device.removeEventListener=(type,fn)=>{listeners.delete(fn);};
+  globalThis.ImageDecoder=class{async decode(){return {complete:true,image:{format:'RGBA',codedWidth:1,codedHeight:1,async copyTo(d){d.fill(255);},close(){}}};}close(){}};
+  f.deps.u2net={async loadU2NetPackage(){return {graph:{},weights:new Float32Array(1)};},
+    createU2NetRunner(){created++;return {dispose(){disposed++;}};},
+    async removeForegroundU2Net({pixels,width,height}){
+      if(fail)for(const fn of listeners)fn({error:Object.assign(Error('buffer allocation failed'),{name:'GPUOutOfMemoryError'})});
+      return {rgba:pixels,width,height,provenance:{}};}};
+  try{
+    const app=await createTrellisApp({...rest,stopOnGpuError:true}),image=new Uint8Array([0xff,0xd8,0xff,0xe0]);
+    await assert.rejects(app.generate({image}),/The GPU ran out of memory: buffer allocation failed/);
+    assert.deepEqual([created,disposed],[1,1],'its buffers may be invalid');
+    fail=false;await app.generate({image}).catch(()=>{});
+    assert.equal(created,2,'the next picture gets a new background model');assert.equal(disposed,1,'a healthy one is kept for the picture after');
+    await app.destroy();assert.equal(disposed,2);
+  }finally{globalThis.ImageDecoder=was;}
+  await close(f);
 });
 test('an app result is the GLB, without the surfel scene asset only Kaminos uses',async()=>{
   const f=fixture(),session=await f.appGpu.session(),app=await createTrellisApp(options(f));

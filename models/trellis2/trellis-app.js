@@ -43,7 +43,7 @@ async function defaultFinishing({device,signal,resolution,targetFaces}){
 // With no host it requests its own GPU device. An application that already renders on WebGPU lends its
 // device with session+foreground, or its Kaminos app host as appGpu; lent things are never destroyed.
 export async function createTrellisApp({appGpu,session:lentSession,foreground:lentForeground,gpu=globalThis.navigator?.gpu,
-  weights=TRELLIS_HOSTED_WEIGHTS,routeId=`${GENERATION_ROUTE}:${crypto.randomUUID()}`,scheduling={},deps,...defaults}={}){
+  weights=TRELLIS_HOSTED_WEIGHTS,routeId=`${GENERATION_ROUTE}:${crypto.randomUUID()}`,scheduling={},stopOnGpuError,deps,...defaults}={}){
   if(appGpu&&(lentSession||lentForeground))throw Error('one TRELLIS application host source required');
   if(!!lentSession!==!!lentForeground)throw Error('TRELLIS needs the session host foreground service');
   const owned=!appGpu&&!lentSession;
@@ -65,7 +65,9 @@ export async function createTrellisApp({appGpu,session:lentSession,foreground:le
   if(appGpu&&(appGpu.queue!==queue||typeof appGpu.beginRun!=='function'))throw Error('TRELLIS needs the actual app foreground owner');
   if(!appGpu&&(foreground.device!==device||foreground.queue!==queue))throw Error('TRELLIS needs the session host foreground service');
 
-  let destroyed=false,fatal=null,closing=null,modelFailure,work=null,request=null,sleep=null,u2net=null,u2netPackage=null;
+  let destroyed=false,fatal=null,closing=null,modelFailure,gpuFailure=null,executing=false,work=null,request=null,sleep=null,u2net=null,u2netPackage=null;
+  // The background model's code; a caller's deps can stand in for it as they do for the generation model.
+  const background=async()=>deps?.u2net??{...await import('../u2net/u2net-webgpu.js'),...await import('../u2net/rembg-u2net.js')};
   const assertOpen=()=>{if(destroyed)throw Error('TRELLIS app destroyed');if(fatal)throw fatal;
     if(session.snapshot().status!=='active')throw Error('TRELLIS session is not active');};
   const held=error=>Object.assign(Error(`TRELLIS GPU route was not released: held (${error.message})`,{cause:error}),{gpuRouteHeld:true});
@@ -79,7 +81,10 @@ export async function createTrellisApp({appGpu,session:lentSession,foreground:le
     }
     return source;
   };
-  async function load({signal,onProgress}={}){
+  // load(onProgress), as the other model apps take it, or load({signal, onProgress}).
+  async function load(options={}){
+    if(typeof options!=='function'&&(options===null||typeof options!=='object'))throw TypeError('TRELLIS load takes a progress function or {signal, onProgress}');
+    const {signal,onProgress}=typeof options==='function'?{onProgress:options}:options;
     assertOpen();checkSignal(signal);
     if(!download){
       const flight={stop:new AbortController(),observers:new Set(),waiting:0,last:null};
@@ -99,7 +104,7 @@ export async function createTrellisApp({appGpu,session:lentSession,foreground:le
   async function readInput(options,signal){
     const {decodeImageForTrellis}=await import('./image-input.js'),decoded=await decodeImageForTrellis(await readImage(options.image,signal));checkSignal(signal);
     if(!decoded.hasAlpha&&!u2net&&!u2netPackage)
-      u2netPackage=await (await import('../u2net/u2net-webgpu.js')).loadU2NetPackage(options.backgroundWeightsUrl??U2NET_WEIGHTS,{signal});
+      u2netPackage=await (await background()).loadU2NetPackage(options.backgroundWeightsUrl??U2NET_WEIGHTS,{signal});
     return decoded;
   }
   async function prepareInput(options,schedule){
@@ -111,11 +116,11 @@ export async function createTrellisApp({appGpu,session:lentSession,foreground:le
       prepareTrellisAlphaRgba:input=>schedule.withForeground('trellis-image-preparation',()=>prepareTrellisAlphaRgba(input)),
       runner:async()=>{
         if(!u2net){
-          u2net=(await import('../u2net/u2net-webgpu.js')).createU2NetRunner({device,...u2netPackage});u2netPackage=null;
+          u2net=(await background()).createU2NetRunner({device,...u2netPackage});u2netPackage=null;
         }
         return u2net;
       },
-      removeForegroundU2Net:async input=>(await import('../u2net/rembg-u2net.js')).removeForegroundU2Net({...input,schedule})});
+      removeForegroundU2Net:async input=>(await background()).removeForegroundU2Net({...input,schedule})});
     return {pixelValues:normalizePreparedTrellisRgb(prepared),...(highResolution?{highResolutionPixelValues:normalizePreparedTrellisRgb(prepared.highResolution)}:{}),
       cutout:prepared.cutout,provenance:prepared.provenance};
   }
@@ -137,6 +142,7 @@ export async function createTrellisApp({appGpu,session:lentSession,foreground:le
     },
     async execute(_options,schedule){
       if(!schedule)throw Error('TRELLIS requires cooperative application execution');
+      executing=true;
       const {runtime:base,control}=schedule,runId=schedule.invocation.invocationId;
       // The admitted job is named after the run; previews and captures report both.
       const invocation=Object.freeze({...schedule.invocation,jobId:runId});let options=request.options,finishing;
@@ -174,7 +180,9 @@ export async function createTrellisApp({appGpu,session:lentSession,foreground:le
       }catch(error){if(!work)finishing?.postprocessMesh?.dispose?.();throw modelFailure=schedule.signal.aborted&&!error?.gpuRouteHeld?abortError(schedule.signal):error;}
     },
     async settle(){
-      await runner.settleUploads();work?.dispose();work=null;
+      await runner.settleUploads();executing=false;work?.dispose();work=null;
+      // After a GPU error the background model's buffers may be invalid too: the next picture builds it again.
+      if(gpuFailure){u2net?.dispose();u2net=null;}
     },
   });
 
@@ -186,13 +194,25 @@ export async function createTrellisApp({appGpu,session:lentSession,foreground:le
     if(cooperative===false)throw Error('TRELLIS requires cooperative application execution');
     const merged={...defaults,...options};
     if(!merged.image===!merged.pixelValues)throw TypeError('TRELLIS needs one image (or prepared pixelValues)');
-    validateTrellisOptions(merged,device);request={options:merged};modelFailure=null;
+    validateTrellisOptions(merged,device);request={options:merged};modelFailure=gpuFailure=null;
     try{
       const result=await runner.run({signal,...(runScheduling?{scheduling:runScheduling}:{})});
       return {...result,receiptValidation:{ok:true,by:'trellis-application',checks:['route-released',...(result.glb?['glb-magic']:[])]}};
-    }catch(error){if(fatal)throw fatal;throw modelFailure??error;}
+    }catch(error){if(fatal)throw fatal;throw gpuFailure??modelFailure??error;}
     finally{request=null;}
   }
+  // A GPU error while the model has the GPU (out of memory, an invalid buffer) would leave it computing
+  // on nothing. On its own device the app stops the run with the reason and stays usable. A lent device's
+  // errors are its host's to judge, unless the host asks for the same with stopOnGpuError. While the run
+  // is still downloading or waiting its turn, an error is someone else's.
+  function onGpuError(event){
+    if(!executing||gpuFailure)return;
+    const error=event?.error,detail=error?.message??String(error??'unknown');
+    gpuFailure=Error(`${error?.name==='GPUOutOfMemoryError'||error?.constructor?.name==='GPUOutOfMemoryError'?'The GPU ran out of memory':'The GPU reported an error'}: ${detail}`,{cause:error});
+    runner.stop(gpuFailure);
+  }
+  const watchGpuErrors=stopOnGpuError??owned;
+  if(watchGpuErrors)device.addEventListener?.('uncapturederror',onGpuError);
   const onLost=info=>{if(destroyed||fatal)return;fatal=Error(`The GPU device was lost: ${info.message||info.reason}`);runner.stop(fatal);download?.stop.abort(fatal);};
   device.lost?.then?.(onLost);
   function destroy(){
@@ -201,6 +221,7 @@ export async function createTrellisApp({appGpu,session:lentSession,foreground:le
       ()=>{work?.dispose();work=null;},
       ()=>{u2net?.dispose();u2net=u2netPackage=null;},
       ()=>owned&&foreground.dispose(),
+      ()=>{if(watchGpuErrors)device.removeEventListener?.('uncapturederror',onGpuError);},
     ],[
       ()=>owned&&session.close(),
       ()=>{if(owned)device.destroy();},
