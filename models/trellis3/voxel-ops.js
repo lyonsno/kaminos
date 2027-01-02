@@ -107,37 +107,49 @@ export function voxelOps(limits) {
       t.gpu = createGpuTensor({ name, shape: [size], dtype: 'f32' }, workspace);
       if (t.data) runtime.uploadTensor(t.gpu, t.data);
     }
+    const uniforms = new Map();
     for (const group of segments) {
       for (const p of group) {
         const { name, code, inputs, output, params } = p;
-        const bindings = Object.entries(inputs).map(([name, t]) => ({
-          name, resource: t.gpu, access: 'read-only-storage',
-        }));
-        bindings.push({ name: 'out', resource: output.gpu, access: 'storage' });
+        // The Kit keys explicit layouts by identity. Auto layout keeps the
+        // compiled pipeline reusable across layers and changing token counts.
+        const module = runtime.getShaderModule(name, code);
+        const pipeline = runtime.getComputePipeline(name, { layout: 'auto', compute: { module, entryPoint: 'main' } });
+        const buffers = [...Object.values(inputs), output].map(t => t.gpu.buffer);
         if (params) {
-          const buffer = workspace.createBuffer({ label: name, size: params.byteLength, usage: U.uniform | U.copyDst });
-          runtime.writeBuffer(buffer, params);
-          bindings.push({ name: 'params', type: 'uniform', resource: { buffer } });
+          const key = new Uint32Array(params.buffer, params.byteOffset, params.byteLength / 4).join(',');
+          if (!uniforms.has(key)) {
+            const buffer = workspace.createBuffer({ label: name, size: params.byteLength, usage: U.uniform | U.copyDst });
+            runtime.writeBuffer(buffer, params);
+            uniforms.set(key, buffer);
+          }
+          buffers.push(uniforms.get(key));
         }
-        p.kernel = runtime.defineComputeKernel({ name, code, bindings });
+        const bindGroup = runtime.device.createBindGroup({
+          label: name, layout: pipeline.getBindGroupLayout(0),
+          entries: buffers.map((buffer, binding) => ({ binding, resource: { buffer } })),
+        });
+        const labels = [...Object.keys(inputs), 'out', ...(params ? ['params'] : [])];
+        p.kernel = { name, pipeline, bindGroup, bindings: labels.map(name => ({ name })) };
       }
     }
   }
 
-  function map(name, inputs, count, body, output = tensor(name, count)) {
+  function map(name, inputs, count, body, output = tensor(name, count), offset = 0) {
     const vars = Object.keys(inputs).map((v, i) =>
       `@group(0) @binding(${i}) var<storage, read> ${v}: array<f32>;`);
     const code = `${vars.join('\n')}
 @group(0) @binding(${vars.length}) var<storage, read_write> y: array<f32>;
+@group(0) @binding(${vars.length + 1}) var<uniform> rangeInfo: vec2u;
 @compute @workgroup_size(64)
 fn main(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) grid: vec3u) {
   let i = gid.x + gid.y * grid.x * 64u;
-  if (i >= ${count}u) { return; }
+  if (i >= rangeInfo.x) { return; }
   ${body}
 }`;
     return pass(name, code, inputs, output, createLinearDispatch(count, {
       maxWorkgroupsPerDimension: limits?.maxComputeWorkgroupsPerDimension,
-    }));
+    }), new Uint32Array([count, offset, 0, 0]));
   }
 
   // Torch weights are [out, in]. The B strides preserve that layout on device.

@@ -4,7 +4,10 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { withGpuErrorScopes, withKaminosGpu } from '../tools/shader-herder.mjs';
-import { createWebGpuInferenceSession, createWebGpuBufferGroup } from '../webgpu-inference-kit/src/core.js';
+import {
+  createWebGpuInferenceSession, createWebGpuBufferGroup, createWebGpuAllocationScope,
+  createWebGpuResourceFactory, createWebGpuResourceResidency,
+} from '../webgpu-inference-kit/src/core.js';
 
 const fixture = file => readFileSync(new URL('./fixtures/trellis3/' + file, import.meta.url));
 const ref = JSON.parse(fixture('reference.json'));
@@ -162,6 +165,8 @@ test('TRELLIS.3 Kit route matches Microsoft CPU SDPA heads and guided x0 steps',
           sampler: { steps: 1, rescaleT: 1, sigmaMin: 0 } }), /time or sampler/);
         assert.throws(() => stage.enqueue({ jobId: 'unsupported', ...inputs,
           sampler: { steps: 1, rescaleT: 1, sigmaMin: 0, guidanceRescale: 0.5 } }), /guidanceRescale/);
+        const compiled = route.runtime.caches.sizes();
+        assert.ok(compiled.computePipelines > 0);
         const firstUploads = uploads;
         assert.ok(firstUploads > 0);
         const first = stage;
@@ -178,6 +183,8 @@ test('TRELLIS.3 Kit route matches Microsoft CPU SDPA heads and guided x0 steps',
         assert.equal(splitSample.status, 'succeeded', JSON.stringify(splitSample.failure));
         check('split voxels', splitSample.output, 2);
         assert.equal(uploads, firstUploads);
+        assert.deepEqual(route.runtime.caches.sizes(), compiled, 'layout and chunk count must reuse compiled pipelines');
+        console.log('Kit caches across chunk sizes and layouts', compiled);
         await split.dispose();
         await first.dispose();
         assert.throws(() => first.enqueue({ jobId: 'retired', ...inputs, time: 1 }), /disposed/);
@@ -190,6 +197,7 @@ test('TRELLIS.3 Kit route matches Microsoft CPU SDPA heads and guided x0 steps',
           sampler: { steps: 4, rescaleT: 1, sigmaMin: 1e-5 },
         });
         check('multiple key tiles and unguided tail', tail, 4);
+        assert.deepEqual(route.runtime.caches.sizes(), compiled);
         await stage.dispose();
         stage = stageFor({ dinoTokens: 0 });
         const text = await run('text only', { time: 1, condition: {
@@ -282,4 +290,38 @@ test('sparse mesh welds across XYZ blocks, skips incomplete cells and merges exa
   const endpoint = extractVoxelMesh({ ...single, level: 3.2858264446258545 });
   assert.deepEqual(endpoint.vertices, Float32Array.of(-0.453125, -0.453125, -0.453125));
   assert.deepEqual(endpoint.faces, new Int32Array(24));
+});
+
+test('Kit invalidation during an async checkpoint read prevents late uploads', async () => {
+  const { bindVoxelStage } = await import('../models/trellis3/voxel-resources.js');
+  const sessionId = 'trellis3-invalidation';
+  const factory = createWebGpuResourceFactory({ sessionId,
+    residency: createWebGpuResourceResidency({ sessionId }) });
+  const started = Promise.withResolvers(), release = Promise.withResolvers(), done = Promise.withResolvers();
+  let late = 0;
+  const device = { queue: { onSubmittedWorkDone: async () => {} },
+    pushErrorScope() { ++late; throw new Error('access after invalidation'); } };
+  const allocations = createWebGpuAllocationScope(device);
+  const route = { runtime: { device }, residency: {
+    acquireOrCreate: request => factory.acquireOrCreate({ ...request, routeId,
+      async create(context) {
+        try { return await request.create(context); }
+        finally { done.resolve(); }
+      } }),
+  } };
+  let received;
+  const binding = bindVoxelStage(route, {}, { parameters: { a: [1] } }, async (name, options) => {
+    received = options?.signal;
+    started.resolve();
+    await release.promise;
+    return { shape: [1], data: Float32Array.of(1) };
+  }, allocations);
+  await started.promise;
+  factory.invalidateAll('test-loss');
+  await assert.rejects(binding, /invalidated/);
+  release.resolve();
+  await done.promise;
+  assert.equal(late, 0, 'no GPU work may start after the job failed');
+  assert.equal(received?.aborted, true);
+  assert.equal(allocations.pending, false);
 });

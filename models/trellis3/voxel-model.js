@@ -98,8 +98,8 @@ export function buildVoxelModel(args, tokens, mllmTokens, dinoTokens, voxelChunk
   if (dino) {
     const image = project('mm_image_proj', dino, dinoTokens, args.dino_cond_channels);
     both = map('concat', { text: both, image }, keys * C, `
-      if (i < ${mllmTokens * C}u) { y[i] = text[i]; }
-      else { y[i] = image[i - ${mllmTokens * C}u]; }`);
+      if (i < arrayLength(&text)) { y[i] = text[i]; }
+      else { y[i] = image[i - arrayLength(&text)]; }`);
   }
   const semantic = encode(both, keys);
   const condition = segment();
@@ -141,10 +141,10 @@ export function buildVoxelModel(args, tokens, mllmTokens, dinoTokens, voxelChunk
     const count = Math.min(voxelChunkSize, tokens - start);
     const rows = count * 64;
     const patches = map('pack', { state }, count * 16384,
-      patchIndex + `y[i] = state[field + ${start * 16384}u];`);
+      patchIndex + 'y[i] = state[field + rangeInfo.y];', undefined, start * 16384);
     const skip = voxelBlocks(linear('input_layer.proj', patches, rows, 256, V), rows);
     const part = linear('merge_block.proj', skip, count, 64 * V, C);
-    map('merge', { part }, count * C, `y[i + ${start * C}u] = part[i];`, merged);
+    map('merge', { part }, count * C, 'y[i + rangeInfo.y] = part[i];', merged, start * C);
     chunks.push({ start, count, rows, skip });
     boundary();
   }
@@ -174,11 +174,11 @@ export function buildVoxelModel(args, tokens, mllmTokens, dinoTokens, voxelChunk
   function decode(x, name) {
     const result = tensor('field-prediction', size);
     for (const { start, count, rows, skip } of chunks) {
-      const part = map('trunk-slice', { x }, count * C, `y[i] = x[i + ${start * C}u];`);
+      const part = map('trunk-slice', { x }, count * C, 'y[i] = x[i + rangeInfo.y];', undefined, start * C);
       const d = voxelBlocks(skip, rows, linear(name, part, count, C, 64 * 3 * V));
       const packed = linear('out_layer.proj', norm(d, rows, V), rows, V, 256);
       map('expand', { packed }, count * 16384,
-        patchIndex + `y[field + ${start * 16384}u] = packed[i];`, result);
+        patchIndex + 'y[field + rangeInfo.y] = packed[i];', result, start * 16384);
       boundary();
     }
     return result;

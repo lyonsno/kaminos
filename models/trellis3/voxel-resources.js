@@ -31,11 +31,15 @@ export async function bindVoxelStage(route, graph, plan, weight, allocations) {
     const lease = await route.residency.acquireOrCreate({
       resourceId: 'trellis3.f32.' + sources.get(weight) + '.' + part,
       declaredBytes: bytes, kind: 'weights', metadata: { entries },
-      async create() {
+      async create({ signal }) {
         const group = createWebGpuBufferGroup(device, allocations);
         const tensors = new Map();
         for (const [name, shape] of entries) {
-          const w = await weight(name);
+          signal.throwIfAborted();
+          const w = await weight(name, { signal });
+          // Invalidation can reject the waiter and settle its allocations
+          // while a provider that ignores the signal is still awaiting I/O.
+          signal.throwIfAborted();
           if (!Array.isArray(w?.shape) || w.shape.length !== shape.length ||
               shape.some((d, i) => d !== w.shape[i])) {
             throw new Error(`${name} expected shape [${shape}]`);
@@ -47,7 +51,9 @@ export async function bindVoxelStage(route, graph, plan, weight, allocations) {
             return tensor;
           });
           // Bound pending uploads by completion of the preceding tensor.
+          signal.throwIfAborted();
           await device.queue.onSubmittedWorkDone();
+          signal.throwIfAborted();
           tensors.set(name, t);
         }
         group.publish();
