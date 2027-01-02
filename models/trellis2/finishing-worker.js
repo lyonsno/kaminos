@@ -17,8 +17,12 @@ export function startModuleWorker(WorkerClass,url,{origin=globalThis.location?.o
   const file=new URL(url);
   if(!origin||origin==='null'||file.origin===origin||!/^https?:$/.test(file.protocol))return new WorkerClass(file,{type:'module'});
   const module=URL.createObjectURL(new Blob([`import ${JSON.stringify(file.href)};`],{type:'text/javascript'}));
-  const worker=new WorkerClass(module,{type:'module'}),release=()=>URL.revokeObjectURL(module);
+  const release=()=>URL.revokeObjectURL(module);
+  let worker;try{worker=new WorkerClass(module,{type:'module'});}catch(error){release();throw error;}
   for(const type of ['message','error'])worker.addEventListener?.(type,release,{once:true});
+  // A worker stopped before it has loaded reports nothing: its stop releases the module as well.
+  const terminate=worker.terminate;
+  if(typeof terminate==='function')worker.terminate=function(){release();return terminate.call(this);};
   return worker;
 }
 

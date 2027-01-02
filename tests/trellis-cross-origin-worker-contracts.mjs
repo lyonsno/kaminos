@@ -28,3 +28,14 @@ test('a worker class without event listeners still starts',()=>{
  const worker=startModuleWorker(class{constructor(url){this.url=String(url);}},new URL('https://cdn.example/w.js'),{origin:'https://app.example'});
  assert.match(worker.url,/^blob:/);
 });
+
+test('the same-origin module is released when the worker cannot start or is stopped before it loads',()=>{
+ const file=new URL('https://cdn.example/w.js'),origin='https://app.example';let seen;
+ class Refused{constructor(url){seen=String(url);throw new DOMException('blocked by the page policy','SecurityError');}}
+ assert.throws(()=>startModuleWorker(Refused,file,{origin}),{name:'SecurityError'});
+ assert.match(seen,/^blob:/);assert.equal(resolveObjectURL(seen),undefined);
+ let terminated=0;class Stoppable extends FakeWorker{terminate(){terminated++;}}
+ const worker=startModuleWorker(Stoppable,file,{origin});assert.ok(resolveObjectURL(worker.url));
+ worker.terminate();assert.equal(terminated,1);assert.equal(resolveObjectURL(worker.url),undefined);
+ worker.terminate();worker.listeners.get('message')();assert.equal(terminated,2,'a second stop and a late message are harmless');
+});
