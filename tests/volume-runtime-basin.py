@@ -135,4 +135,3 @@ with tempfile.TemporaryDirectory() as directory:
     corrupt_read = serve.read_runtime_volume_settings_preset(layers, preview_id, schema)
     assert "runtimeFallback" in corrupt_read
     assert "BASIN REPLACED" in corrupt_read["runtimeFallback"]["warning"]
-

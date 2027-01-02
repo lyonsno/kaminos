@@ -8,6 +8,7 @@ import { createSceneEdits } from '../src/scene-edit-session.mjs';
 import { createWorkingScene } from '../src/working-scene.mjs';
 import { resolveFlameLightingRoute } from '../src/scene-authoring.mjs';
 import { assertExplicitFlameBasinReceipt, installFirstFlameChoices, openFirstFlameModal } from '../src/first-flame-basin-picker.mjs';
+import { gridTuningPlan } from '../src/volume-grid-tuning.mjs';
 
 const source = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
 const start = source.indexOf('async function addFirstFlameField(');
@@ -549,7 +550,39 @@ for pat in ('spiral', 'concentric'):
     rp['route'] = urlunparse(u2._replace(query=urlencode(q2)))
     retired_docs[pat] = store_doc(rp, f'Retired {pat}')
 
-print(json.dumps({'adaptive': adap_doc, 'spiral': retired_docs['spiral'], 'concentric': retired_docs['concentric']}))
+# 3. Invalid adaptive candidate (maxDetail=1.5, steps=8, shape, adaptive=True) — fails in compile() before edits.begin()
+bad_adap = copy.deepcopy(base)
+bad_adap['domControls']['volume-world-smoke']['value'] = 'on'
+bad_adap['domControls']['volume-adaptive-material']['value'] = True
+bad_adap['domControls']['volume-adaptive-max-detail']['value'] = 1.5
+bad_adap['domControls']['volume-steps']['value'] = 8
+bad_adap['domControls']['volume-emitter-aperture-pattern']['value'] = 'shape'
+u3 = urlparse(bad_adap['route'])
+q3 = dict(parse_qsl(u3.query, keep_blank_values=True))
+q3.update({'volume_world_smoke': 'on', 'volume_adaptive_material': 'true', 'volume_adaptive_max_detail': '1.5', 'volume_steps': '8', 'volume_emitter_aperture_pattern': 'shape'})
+bad_adap['route'] = urlunparse(u3._replace(query=urlencode(q3)))
+bad_adap_doc = store_doc(bad_adap, 'Invalid Adaptive MaxDetail 1.5')
+
+# 4. Invalid fine-velocity grid candidate (fineVelocity=1, steps=8, shape, adaptive=True) — fails inside owner writer during edits.apply()
+bad_grid = copy.deepcopy(base)
+bad_grid['domControls']['volume-world-smoke']['value'] = 'on'
+bad_grid['domControls']['volume-adaptive-material']['value'] = True
+bad_grid['domControls']['volume-fine-velocity']['value'] = 1
+bad_grid['domControls']['volume-steps']['value'] = 8
+bad_grid['domControls']['volume-emitter-aperture-pattern']['value'] = 'shape'
+u4 = urlparse(bad_grid['route'])
+q4 = dict(parse_qsl(u4.query, keep_blank_values=True))
+q4.update({'volume_world_smoke': 'on', 'volume_adaptive_material': 'true', 'volume_fine_velocity': '1', 'volume_steps': '8', 'volume_emitter_aperture_pattern': 'shape'})
+bad_grid['route'] = urlunparse(u4._replace(query=urlencode(q4)))
+bad_grid_doc = store_doc(bad_grid, 'Invalid Fine Velocity 1')
+
+print(json.dumps({
+    'adaptive': adap_doc,
+    'spiral': retired_docs['spiral'],
+    'concentric': retired_docs['concentric'],
+    'badAdaptive': bad_adap_doc,
+    'badGrid': bad_grid_doc,
+}))
 `], { encoding: 'utf8' }));
 
     const postPresetToServer = (preset, label) => JSON.parse(execFileSync('python3', ['-c', `
@@ -584,6 +617,8 @@ with tempfile.TemporaryDirectory() as local_td, tempfile.TemporaryDirectory() as
       [storeSavedVariants.adaptive.presetId, storeSavedVariants.adaptive],
       [storeSavedVariants.spiral.presetId, storeSavedVariants.spiral],
       [storeSavedVariants.concentric.presetId, storeSavedVariants.concentric],
+      [storeSavedVariants.badAdaptive.presetId, storeSavedVariants.badAdaptive],
+      [storeSavedVariants.badGrid.presetId, storeSavedVariants.badGrid],
     ]);
     const unitFetch = async url => {
       const s = String(url);
@@ -645,7 +680,10 @@ with tempfile.TemporaryDirectory() as local_td, tempfile.TemporaryDirectory() as
     unitEdits.register('@unit:p202', {
       read: () => structuredClone(unitLive),
       check: v => v,
-      write: v => { unitLive = structuredClone(v); },
+      write: v => {
+        gridTuningPlan(v.controls);
+        unitLive = structuredClone(v);
+      },
     });
     const unitRoot = makeRealDomNode('unit-root', { type: 'text', value: '' });
     unitRoot.querySelector = sel => {
@@ -653,13 +691,14 @@ with tempfile.TemporaryDirectory() as local_td, tempfile.TemporaryDirectory() as
       return m ? (mainDoc.lastDetachedNodes?.get(m[1]) ?? null) : null;
     };
     let lastSavedServer = null;
+    const unitErrors = [];
     const mountedUnit = mountFireUnitAuthoring({
       document: mainDoc,
       root: unitRoot,
       owner: {
         root: { scale: { x: 1 } },
         capture: () => structuredClone(unitLive),
-        runtime: { debugState: () => ({}), validateGridControls: c => c },
+        runtime: { debugState: () => ({}), validateGridControls: c => gridTuningPlan(c) },
         worldOverlay: () => ({ mode: 'off', summary: '' }),
         setWorldOverlay() {},
       },
@@ -673,6 +712,8 @@ with tempfile.TemporaryDirectory() as local_td, tempfile.TemporaryDirectory() as
           { presetId: storeSavedVariants.adaptive.presetId, label: 'Adaptive Custom Basin', sceneFlame: { mode: 'saved' } },
           { presetId: storeSavedVariants.spiral.presetId, label: 'Retired spiral', sceneFlame: { mode: 'saved' } },
           { presetId: storeSavedVariants.concentric.presetId, label: 'Retired concentric', sceneFlame: { mode: 'saved' } },
+          { presetId: storeSavedVariants.badAdaptive.presetId, label: 'Invalid Adaptive MaxDetail 1.5', sceneFlame: { mode: 'saved' } },
+          { presetId: storeSavedVariants.badGrid.presetId, label: 'Invalid Fine Velocity 1', sceneFlame: { mode: 'saved' } },
         ],
       }),
       loadBasin: async (id, opts) => (await loadFireUnitRuntimeBasin(id, {
@@ -688,7 +729,7 @@ with tempfile.TemporaryDirectory() as local_td, tempfile.TemporaryDirectory() as
         lastSavedServer = postPresetToServer(outgoing, label);
         return lastSavedServer.receipt;
       },
-      onError: err => { throw err; },
+      onError: err => { unitErrors.push(err); },
     });
     await new Promise(setImmediate);
     const detached = mainDoc.lastDetachedNodes;
@@ -765,6 +806,99 @@ with tempfile.TemporaryDirectory() as local_td, tempfile.TemporaryDirectory() as
     apSelect.dispatchEvent({ type: 'change' });
     assert.equal(unitLive.controls.emitterAperturePattern, 'jets');
     assert.equal(unitLive.settings.domControls['volume-emitter-aperture-pattern'].value, 'jets');
+    assert.deepEqual(unitErrors, [], 'no unexpected errors during happy-path unit edits');
+
+    // r4 P2-01 failure-transaction verification:
+    // Establish an accepted flame with retired 'spiral' aperture, volume-steps = 14, and adaptiveMaterial = OFF.
+    detached.get('flame-basin-select').value = storeSavedVariants.spiral.presetId;
+    detached.get('flame-basin-select').onchange();
+    await detached.get('flame-basin-apply').onclick();
+    detached.get('volume-steps').value = '14';
+    detached.get('volume-steps').dispatchEvent({ type: 'change' });
+    assert.equal(unitLive.controls.emitterAperturePattern, 'spiral');
+    assert.equal(unitLive.settings.domControls['volume-steps'].value, 14);
+    assert.equal(unitLive.controls.adaptiveMaterial, null);
+    assert.deepEqual(unitErrors, []);
+
+    const expectedAcceptedSpiralPreset = structuredClone(storeSavedVariants.spiral.preset);
+    expectedAcceptedSpiralPreset.domControls['volume-steps'] = { ...expectedAcceptedSpiralPreset.domControls['volume-steps'], value: 14 };
+    delete expectedAcceptedSpiralPreset.domControls['volume-steps'].rawValue;
+    const undoCountBeforeFailures = unitEdits.state().undoCount;
+
+    // 1. Failure BEFORE edits.begin() (invalid adaptive maxDetail = 1.5 throws in compile()):
+    detached.get('flame-basin-select').value = storeSavedVariants.badAdaptive.presetId;
+    detached.get('flame-basin-select').onchange();
+    await detached.get('flame-basin-apply').onclick();
+    assert.equal(unitErrors.length, 1);
+    assert.match(unitErrors[0].message, /Invalid allocation maxDetail/);
+    assert.equal(unitEdits.state().active, null);
+    assert.equal(unitEdits.state().undoCount, undoCountBeforeFailures);
+    assert.equal(unitLive.controls.emitterAperturePattern, 'spiral');
+    assert.equal(unitLive.controls.adaptiveMaterial, null);
+
+    // Immediate Save basin after rejected compile MUST persist the previously accepted flame inventory (steps=14, spiral, adaptive OFF)
+    detached.get('flame-basin-label').value = 'Saved After Adaptive Rejection';
+    await detached.get('flame-basin-save').onclick();
+    assert.equal(lastSavedServer.doc.preset.domControls['volume-steps'].value, 14, 'r4 P2-01: Save basin after compile rejection must preserve accepted steps=14');
+    assert.equal(lastSavedServer.doc.preset.domControls['volume-emitter-aperture-pattern'].value, 'spiral', 'r4 P2-01: Save basin after compile rejection must preserve accepted retired spiral aperture');
+    assert.equal(lastSavedServer.doc.preset.domControls['volume-adaptive-material'].value, false);
+    assert.equal(volumeSettingsPresetControlValuesEqual(lastSavedServer.doc.preset, expectedAcceptedSpiralPreset), true, 'r4 P2-01: full saved inventory after compile rejection must match prior accepted flame');
+
+    // 2. Failure INSIDE owner writer during edits.apply() (invalid fineVelocity = 1 throws in gridTuningPlan()):
+    unitErrors.length = 0;
+    detached.get('flame-basin-select').value = storeSavedVariants.badGrid.presetId;
+    detached.get('flame-basin-select').onchange();
+    await detached.get('flame-basin-apply').onclick();
+    assert.equal(unitErrors.length, 1);
+    assert.match(unitErrors[0].message, /Fine velocity width must be an integer of at least 2 cells/);
+    assert.equal(unitEdits.state().active, null, 'r4 P2-01: grid writer rejection inside edits.apply must not strand an active edit');
+    assert.equal(unitEdits.state().undoCount, undoCountBeforeFailures);
+    assert.equal(unitLive.controls.emitterAperturePattern, 'spiral');
+    assert.equal(unitLive.controls.adaptiveMaterial, null);
+
+    // Immediate Save basin after grid writer rejection MUST persist the previously accepted flame inventory
+    detached.get('flame-basin-label').value = 'Saved After Grid Rejection';
+    await detached.get('flame-basin-save').onclick();
+    assert.equal(lastSavedServer.doc.preset.domControls['volume-steps'].value, 14);
+    assert.equal(lastSavedServer.doc.preset.domControls['volume-emitter-aperture-pattern'].value, 'spiral');
+    assert.equal(lastSavedServer.doc.preset.domControls['volume-adaptive-material'].value, false);
+    assert.equal(volumeSettingsPresetControlValuesEqual(lastSavedServer.doc.preset, expectedAcceptedSpiralPreset), true, 'r4 P2-01: full saved inventory after grid rejection must match prior accepted flame');
+
+    // Protect an unrelated pre-existing active edit from takeover or cancellation
+    let otherTargetValue = { tag: 'keep' };
+    unitEdits.register('@other-edit', {
+      read: () => structuredClone(otherTargetValue),
+      check: v => v,
+      write: v => { otherTargetValue = structuredClone(v); },
+    });
+    unitEdits.begin('@other-edit', 'Unrelated gesture');
+    unitErrors.length = 0;
+    detached.get('flame-basin-select').value = storeSavedVariants.adaptive.presetId;
+    detached.get('flame-basin-select').onchange();
+    await detached.get('flame-basin-apply').onclick();
+    assert.equal(unitErrors.length, 1);
+    assert.match(unitErrors[0].message, /Finish the current edit before applying a basin/);
+    assert.equal(unitEdits.state().active?.id, '@other-edit', 'unrelated active edit must remain intact');
+    unitEdits.cancel();
+
+    // Immediate subsequent valid Apply after grid rejection MUST succeed, record exactly 1 history entry, and Undo/Redo cleanly!
+    unitErrors.length = 0;
+    detached.get('flame-basin-select').value = storeSavedVariants.adaptive.presetId;
+    detached.get('flame-basin-select').onchange();
+    await detached.get('flame-basin-apply').onclick();
+    assert.deepEqual(unitErrors, []);
+    assert.equal(unitEdits.state().undoCount, undoCountBeforeFailures + 1, 'valid retry Apply must record exactly one history entry');
+    assert.equal(unitLive.controls.adaptiveMaterial?.budget, 2.25);
+
+    unitEdits.undo();
+    mountedUnit.sync();
+    assert.equal(unitLive.controls.emitterAperturePattern, 'spiral');
+    assert.equal(unitLive.settings.domControls['volume-steps'].value, 14);
+    assert.equal(unitLive.controls.adaptiveMaterial, null);
+
+    unitEdits.redo();
+    mountedUnit.sync();
+    assert.equal(unitLive.controls.adaptiveMaterial?.budget, 2.25);
     mountedUnit.dispose();
   } finally {
     globalThis.document = prevDoc;

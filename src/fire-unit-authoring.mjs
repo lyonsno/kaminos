@@ -46,9 +46,25 @@ export function mountFireUnitAuthoring({document,root,owner,edits,target,seedSet
   d.value=node.type==='checkbox'?node.checked:['range','number'].includes(node.type)?Number(raw):raw;if('rawValue'in d)d.rawValue=node.type==='checkbox'?node.checked:raw;
  }return value;}
  let applying=false,inspector;
+ function restoreAcceptedDetachedState(){
+  const current=owner.capture();
+  project(current.settings??seedSettings);
+  seedControls(copy,current.controls);
+  inspector?.sync();
+ }
  function write(label='Tune fire simulation',nextSettings=snapshot()){
-  const next={...owner.capture(),settings:nextSettings,controls:compile(copy,nextSettings)};
-  applying=true;try{if(edits.state().active?.id===target)edits.preview(next);else edits.apply(target,next,label);}finally{applying=false;}inspector?.sync();
+  const inGesture=edits.state().active?.id===target;
+  try{
+   const next={...owner.capture(),settings:nextSettings,controls:compile(copy,nextSettings)};
+   applying=true;try{if(inGesture)edits.preview(next);else edits.apply(target,next,label);}finally{applying=false;}
+  }catch(error){
+   if(!inGesture){
+    if(edits.state().active?.id===target)edits.cancel();
+    restoreAcceptedDetachedState();
+   }
+   throw error;
+  }
+  inspector?.sync();
  }
  function writeCalibration(patch,label='Tune simulation world scale'){for(const f of [...WORLD_CALIBRATION_FIELDS,...SIMULATION_LEVER_FIELDS])if(Object.hasOwn(patch,f.key))setFireUnitControlValue(copy.getElementById(f.id),patch[f.key]);write(label);}
  const byId=id=>{let node=root.querySelector(`[data-fire-control-id="${id}"]`)??root.querySelector(`[id="${id}"]`)??copy.getElementById(id);
@@ -68,7 +84,8 @@ export function mountFireUnitAuthoring({document,root,owner,edits,target,seedSet
     const preset=await loadBasin(id,options);
     if(JSON.stringify(owner.capture().settings??null)!==before||JSON.stringify(edits.state())!==history)
      throw Error('The flame changed while the basin loaded; apply it again');
-    project(preset);write(`Apply basin: ${preset.source?.label||id}`,snapshot(preset));return preset;
+    try{project(preset);}catch(error){restoreAcceptedDetachedState();throw error;}
+    write(`Apply basin: ${preset.source?.label||id}`,snapshot(preset));return preset;
    }finally{loadingBasin=false;}
   },
   saveBasin:({label})=>saveBasin(normalizePersistedFlamePresetControls(snapshot()),label),readSource:()=>settings().source??null,
