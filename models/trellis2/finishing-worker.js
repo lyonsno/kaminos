@@ -11,10 +11,21 @@ export function admitSignal(signal){
   if(signal!==undefined&&!(signal instanceof AbortSignal))throw TypeError('signal must be an AbortSignal');
 }
 
+// A browser starts a worker only from the page's own origin. When these modules are imported from
+// another site (a CDN, GitHub Pages), start the worker from a same-origin module that imports the file.
+export function startModuleWorker(WorkerClass,url,{origin=globalThis.location?.origin}={}){
+  const file=new URL(url);
+  if(!origin||origin==='null'||file.origin===origin||!/^https?:$/.test(file.protocol))return new WorkerClass(file,{type:'module'});
+  const module=URL.createObjectURL(new Blob([`import ${JSON.stringify(file.href)};`],{type:'text/javascript'}));
+  const worker=new WorkerClass(module,{type:'module'}),release=()=>URL.revokeObjectURL(module);
+  for(const type of ['message','error'])worker.addEventListener?.(type,release,{once:true});
+  return worker;
+}
+
 export function runFinishingWorker({WorkerClass,url,message,transfer,signal,label,onProgress}){
   return new Promise((resolve,reject)=>{
     if(signal?.aborted)return reject(abortError(signal));
-    const id=Math.random().toString(36).slice(2),worker=new WorkerClass(url,{type:'module'});
+    const id=Math.random().toString(36).slice(2),worker=startModuleWorker(WorkerClass,url);
     let settled=false;
     const settle=(fn,value)=>{if(settled)return;settled=true;signal?.removeEventListener('abort',onAbort);worker.terminate();fn(value);};
     const onAbort=()=>settle(reject,abortError(signal));

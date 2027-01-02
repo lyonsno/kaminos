@@ -2,7 +2,7 @@ import {remeshSettings} from './original-remesh-grid.js';
 import {createRemeshGpu} from './original-remesh-gpu.js';
 import {reduceCuMeshSurface} from './original-remesh-simplify.js';
 import {validateRemeshSurface} from './original-remesh-bvh.js';
-import {admitSignal,abortError} from './finishing-worker.js';
+import {admitSignal,abortError,startModuleWorker} from './finishing-worker.js';
 export const ORIGINAL_REMESH_ROUTE='TRELLIS.2/original-narrow-band-dc/WebGPU';
 
 export function createOriginalRemeshPostprocess({device,resolution=512,band=1,projectBack=0,targetFaces,WorkerClass=globalThis.Worker,signal,onProgress=()=>{},onReconstruction}={}){
@@ -29,7 +29,7 @@ export function createOriginalRemeshPostprocess({device,resolution=512,band=1,pr
     if(worker||gpu)throw Error('original remesh provider must finish/dispose its previous surface first');
     check();validateRemeshSurface(mesh.vertices,mesh.triangles);
     const started=performance.now(),inputVertices=mesh.vertices.length/3,inputFaces=mesh.triangles.length/3,trace=[];
-    worker=new WorkerClass(new URL('./original-remesh-worker.js',import.meta.url),{type:'module'});
+    worker=startModuleWorker(WorkerClass,new URL('./original-remesh-worker.js',import.meta.url));
     worker.onmessage=({data})=>{const p=pending;pending=null;if(!p)return;
       if(data.id!==p.id)p.reject(Error('original remesh worker response identity mismatch'));
       else if(data.ok!==true)p.reject(Error(data.error));else p.resolve(data);};
