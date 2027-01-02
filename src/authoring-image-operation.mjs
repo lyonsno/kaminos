@@ -144,6 +144,7 @@ export function createKleinAuthoringImageGeneration({context,deliver,weights,
           if(!previous.app&&handoff?.owner()==='klein')await handoff.release();
         },
         ()=>previous.foreground?.dispose?.(),
+      ],[
         ()=>{if(!previous.app)return previous.session.close?.();},
       ]);
     }catch(error){

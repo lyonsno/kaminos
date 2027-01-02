@@ -78,10 +78,11 @@ export async function createKleinApp({ device, session, foreground, gpu = global
     assertOpen();
     if (loading) return loading;
     if (loaded) return Promise.resolve();
-    loading = Promise.resolve().then(async () => {
+    loading = runner.prepareWeights(() => {
       assertOpen();
       pipeline ??= makePipeline();
-      await runner.prepareWeights(() => pipeline.load(progress, { runWarmup }), releasePipeline);
+      return pipeline.load(progress, { runWarmup });
+    }, releasePipeline).then(() => {
       assertOpen();
       loaded = true;
     }).finally(() => { loading = null; });
@@ -105,8 +106,9 @@ export async function createKleinApp({ device, session, foreground, gpu = global
         catch (error) { throw new AggregateError([error], 'Klein app destruction failed'); }
       },
       () => ownsForeground && foreground.dispose(),
-      () => ownsSession && session.close(),
       () => device.removeEventListener?.('uncapturederror', onGpuError),
+    ], [
+      () => ownsSession && session.close(),
       () => { if (ownsDevice) device.destroy(); },
     ]);
   }

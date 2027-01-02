@@ -69,10 +69,10 @@ function photoFixture(t,{beforeImport,loadPackage,alpha=255}={}){
  return {photo,device,host,imports,prepared,operation:h.operation,replaceHost:next=>{current=next;}};
 }
 
-for(const closed of [false,true])test('a replacement page device retires the old cutout model; previous host closed '+closed,async t=>{
+for(const closeFirst of [false,true])test('a replacement page device retires the old cutout model; early close attempted '+closeFirst,async t=>{
  const h=photoFixture(t),next=photoHost(recordingDevice());
  await h.photo();
- if(closed)await h.host.retire();
+ if(closeFirst)await assert.rejects(h.host.retire(),/application/);
  h.replaceHost(next);await h.photo();
  assert.deepEqual(h.host.unsettledRuns(),[]);
  assert.ok(next.device.log.includes('model'));

@@ -83,8 +83,9 @@ export async function createU2NetApp({ device, session, foreground, gpu = global
     }
     return runner.retire(null, [
       () => ownsForeground && foreground.dispose(),
-      () => ownsSession && session.close(),
       () => device.removeEventListener?.('uncapturederror', onGpuError),
+    ], [
+      () => ownsSession && session.close(),
       () => { if (ownsDevice) device.destroy(); },
     ]);
   }

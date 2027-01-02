@@ -194,7 +194,7 @@ export async function createUniMateGenerator({ device, session, beginRun, routeI
   }
 
   const runner = createWebGpuApplicationRunner({ session, device, foreground, routeId,
-    label: 'generation', phase: 'generating', runtimeLabel: 'unimate',
+    label: 'generation', phase: 'generating', runtimeLabel: 'unimate', ownsResources: true,
     assertOpen, getError: () => fatalError, onFatal: error => { fatalError = error; },
     prepare: async () => {},
     execute: async ({ text, match, seed, onEvaluation, onStep, onPartial, rtol, atol, cfgScale, encodeOnly = false }, schedule) => {

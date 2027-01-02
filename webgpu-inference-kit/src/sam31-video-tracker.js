@@ -110,6 +110,7 @@ async function createTracker(options, dependencies) {
         ownerRoute = null;
       },
       () => { if (listenerAttached) device.removeEventListener?.('uncapturederror', onError); },
+    ], [
       async () => {
         if (!borrowed) closeResult.sessionClosed = assertRelease(await session.close())?.status === 'closed';
         return closeResult;

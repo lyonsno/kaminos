@@ -121,7 +121,7 @@ export async function createTrellisApp({appGpu,session:lentSession,foreground:le
   }
 
   const runner=createWebGpuApplicationRunner({session,foreground:appGpu??foreground,routeId,label:'TRELLIS generation',
-    phase:'generating',runtimeLabel:'trellis-app',scheduling,assertOpen,getError:()=>fatal,
+    phase:'generating',runtimeLabel:'trellis-app',scheduling,assertOpen,getError:()=>fatal,ownsResources:true,
     sleep:ms=>sleep(ms),onFatal:error=>{fatal=held(error);},
     // Before the GPU is taken: another model can run while the image is read and the weights arrive.
     async prepare(signal){
@@ -201,6 +201,7 @@ export async function createTrellisApp({appGpu,session:lentSession,foreground:le
       ()=>{work?.dispose();work=null;},
       ()=>{u2net?.dispose();u2net=u2netPackage=null;},
       ()=>owned&&foreground.dispose(),
+    ],[
       ()=>owned&&session.close(),
       ()=>{if(owned)device.destroy();},
     ]).then(()=>{if(fatal?.gpuRouteHeld)fatal=null;},error=>{

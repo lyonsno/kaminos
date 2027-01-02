@@ -475,6 +475,7 @@ export const quarantineForegroundRun = Symbol.for('kaminos.webgpu.quarantineFore
  */
 export function createWebGpuForegroundService(input = {}) {
   const options = { ...input, queue: input.queue ?? input.device?.queue };
+  if (options.beforeRun != null && typeof options.beforeRun !== 'function') throw Error('beforeRun must be a function');
   if (typeof options.queue?.submit !== 'function') throw new Error('queue.submit must be a function');
   if (options.now != null && typeof options.now !== 'function') throw new Error('now must be a function');
   createInterlock(options, true); // Validate before accepting any lifecycle state.
@@ -532,6 +533,15 @@ export function createWebGpuForegroundService(input = {}) {
     if (current) throw new Error(`foreground service already has an active run (${current.runId})`);
     if (!isPlainObject(runOptions)) throw new Error('foreground run options must be an object');
     const routeId = Object.hasOwn(runOptions, 'routeId') ? runOptions.routeId : options.routeId;
+    if (options.beforeRun) {
+      return Promise.resolve(options.beforeRun({ runId, routeId })).then(() => acquire(runId, routeId, runOptions));
+    }
+    return acquire(runId, routeId, runOptions);
+  }
+
+  function acquire(runId, routeId, runOptions) {
+    assertOpen();
+    if (current) throw new Error(`foreground service already has an active run (${current.runId})`);
     const interlock = createInterlock({ ...options, routeId, runId });
     const run = { runId, routeId, interlock, window: null, finishing: null, tail: Promise.resolve() };
     current = run;
@@ -654,7 +664,8 @@ export function createWebGpuForegroundService(input = {}) {
     request, beginRun, snapshot, dispose,
     [observeForegroundRun](id, routeId) {
       const before = current;
-      return () => current && current !== before && (current.runId === id || current.routeId === routeId)
+      return returned => current && current !== before && (current.runId === id || current.routeId === routeId
+        || (returned && returned.foregroundOpportunities === current.frames?.foregroundOpportunities))
         ? current.frames : null;
     },
   });

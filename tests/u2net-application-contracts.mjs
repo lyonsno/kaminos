@@ -31,7 +31,7 @@ const {createU2NetApp}=await import('../models/u2net/u2net-app.js');
  assert.equal(app.device,dev);await app.destroy();assert.equal(dev.destroyed,1,'owned device retires');
 }
 const pkg={graph,weights:new Float32Array()};
-await test('an idle session closed by its owner has already detached the U2Net weights route',async()=>{
+await test('a loaded idle cutout keeps its session until its model and listeners retire',async()=>{
   const dev=device(),listeners=new Set();
   dev.addEventListener=(_,fn)=>listeners.add(fn);
   dev.removeEventListener=(_,fn)=>listeners.delete(fn);
@@ -39,8 +39,10 @@ await test('an idle session closed by its owner has already detached the U2Net w
   const foreground=createWebGpuForegroundService({device:dev,routeId:'host'});
   const app=await createU2NetApp({session,foreground,loadPackage:async()=>pkg});
   assert.equal(listeners.size,1);
-  assert.equal(session.close().status,'closed');
+  assert.throws(()=>session.close(),/application/);
+  assert.equal(session.snapshot().routes.length,1);
   await app.destroy();await app.destroy();
+  assert.equal(session.close().status,'closed');
   assert.equal(listeners.size,0);
   assert.ok(dev.buffers.length&&dev.buffers.every(b=>b.destroyed===1));
   await foreground.dispose();

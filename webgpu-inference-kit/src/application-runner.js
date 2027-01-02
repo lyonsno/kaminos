@@ -5,8 +5,8 @@ import { createApplicationLifetime } from './application-settlement.js';
 // handbacks, admission and retirement across preparation and invocation.
 export function createWebGpuApplicationRunner({ session, device, foreground, routeId, identify, keepCompletedOnStop = false,
   label, phase, runtimeLabel, prepare, execute, scheduling = {},
-  assertOpen, getError, onFatal, settle, weights, sleep } = {}) {
-  const owner = createApplicationLifetime({ session, device, foreground, onFatal, settle, sleep });
+  assertOpen, getError, onFatal, settle, weights, sleep, ownsResources = false } = {}) {
+  const owner = createApplicationLifetime({ session, device, foreground, onFatal, settle, sleep, ownsResources });
   let active = null, warming = null, transferring = false;
   const reason = value => value?.name === 'AbortError' ? value
     : new DOMException(String(value?.message ?? value ?? `${label} stopped`), 'AbortError');
@@ -105,9 +105,9 @@ export function createWebGpuApplicationRunner({ session, device, foreground, rou
     return current.promise;
   }
 
-  function retire(pending, release) {
+  function retire(pending, release, finalize) {
     warming?.abort(reason(`${label} destroyed`));
-    return owner.retire(Promise.allSettled([active?.promise, pending]), release);
+    return owner.retire(Promise.allSettled([active?.promise, pending]), release, finalize);
   }
 
   return Object.freeze({ allocations: owner.allocations, run, warmup, retire, load, transferWeights,

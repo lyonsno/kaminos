@@ -192,6 +192,23 @@ export async function createWebGpuInferenceSession(input = {}) {
     if (state.status !== 'active') throw statusError();
   }
 
+  // A resident owns resources even between invocations. Only outstanding
+  // work belongs in the host's handback check, never an idle model.
+  const applications = new Set();
+  const applicationWork = new Set();
+  function retainApplication() {
+    assertActive();
+    const claim = {};
+    applications.add(claim);
+    return () => { applications.delete(claim); };
+  }
+  function retainApplicationWork(id) {
+    const claim = { id };
+    applicationWork.add(claim);
+    return () => { applicationWork.delete(claim); };
+  }
+  const unsettledApplicationWork = () => Array.from(applicationWork, claim => claim.id);
+
   function assertAttached(route) {
     if (!route.attached) throw new Error(`route ${route.routeId} is unregistered and detached`);
   }
@@ -213,6 +230,8 @@ export async function createWebGpuInferenceSession(input = {}) {
       sessionId: input.sessionId,
       status: state.status,
       deviceOwnership,
+      applicationCount: applications.size,
+      unsettledApplicationWork: unsettledApplicationWork(),
       routeRetention: 'uncapped-until-explicit-unregister',
       closeAuthority: 'idle-routes-only-no-active-work-preemption',
       backendIdentity: clone(context.backendIdentity),
@@ -537,6 +556,9 @@ export async function createWebGpuInferenceSession(input = {}) {
   }
 
   function close() {
+    if (applicationWork.size) {
+      throw Object.assign(Error('application work must settle before session close'), { gpuRouteHeld: true });
+    }
     if (state.status === 'closed') return finishClose();
     if (state.registeringRoutes.size > 0) {
       throw new Error('route registrations must settle before session close');
@@ -553,6 +575,7 @@ export async function createWebGpuInferenceSession(input = {}) {
     if (resourceFactory.snapshot().activeFlightCount > 0) {
       throw new Error('all resource creation flights must settle before close');
     }
+    if (applications.size) throw Error('retire applications before session close');
     state.status = 'closed';
     for (const route of state.routes.values()) {
       route.runtimeDisposal = typeof route.runtime.dispose === 'function' ? route.runtime.dispose() : null;
@@ -561,9 +584,8 @@ export async function createWebGpuInferenceSession(input = {}) {
     return finishClose();
   }
 
-  const applicationHost = Symbol.for('kaminos.webgpu.applicationHost');
   const session = Object.freeze({
-    ...(input[applicationHost] && { [applicationHost]: input[applicationHost] }),
+    retainApplication, retainApplicationWork, unsettledApplicationWork,
     sessionId: input.sessionId,
     adapter: context.adapter,
     device: context.device,

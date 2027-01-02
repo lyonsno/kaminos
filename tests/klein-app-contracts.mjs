@@ -37,17 +37,62 @@ async function frame(app, id) {
   assert.equal(receipt.status, 'completed');
 }
 
-// The borrowed device outlives its session. Destruction is not new work.
+// Loaded models retain the session without occupying the queue.
 {
   const dev = device();
   const host = createAppGpuHost({ sharedGpu: { device: dev }, kit: { createWebGpuInferenceSession, createWebGpuForegroundService } });
   const app = await createKleinApp({ session: await host.session(), foreground: host, Pipeline: Producer });
   const model = app.pipeline;
-  await host.retire();
+  assert.deepEqual(host.unsettledRuns(), []);
+  await assert.rejects(host.retire(), /application/);
   await app.destroy();
+  await host.retire();
   assert.equal(model.destroyed, 1);
   assert.equal(dev.destroyed, 0);
   assert.deepEqual(host.unsettledRuns(), []);
+}
+
+// Exercise the public API without a page host or a special foreground wrapper.
+for (const deviceOwnership of ['owned','borrowed']) for (const phase of ['upload','retirement']) {
+  const dev = device();
+  const session = await createWebGpuInferenceSession({ device: dev, deviceOwnership, sessionId: 'external', adapterName: 'fixture' });
+  const foreground = createWebGpuForegroundService({ device: dev, routeId: 'page' });
+  let blocked = phase === 'upload', fences = 0;
+  dev.queue.onSubmittedWorkDone = async () => {
+    fences++;
+    if (blocked || dev.destroyed) throw Error('completion unavailable');
+  };
+  const app = await createKleinApp({ session, foreground, Pipeline: Producer, load: false,
+    pipelineOptions: { loading() { if (phase === 'upload') throw Error('bad weights'); } } });
+  const model = app.pipeline;
+  const loading = app.load();
+  assert.throws(() => session.close(), /application/);
+  if (phase === 'upload') {
+    await assert.rejects(loading, { gpuRouteHeld: true });
+  } else {
+    await loading;
+    const before = fences;
+    assert.throws(() => session.close(), /application/);
+    assert.equal(fences, before);
+    await frame(app, 'idle');
+    const other = await createKleinApp({ session, foreground, Pipeline: Producer });
+    assert.equal((await other.generate({})).width, 1);
+    await other.destroy();
+    assert.throws(() => session.close(), /application/);
+    blocked = true;
+    await assert.rejects(app.destroy(), { gpuRouteHeld: true });
+  }
+  await foreground.dispose();
+  assert.throws(() => session.close(), /application/);
+  assert.equal(session.snapshot().status, 'active');
+  assert.equal(dev.destroyed, 0);
+  assert.equal(model.destroyed, 0);
+  blocked = false;
+  await app.destroy();
+  assert.equal(model.destroyed, 1);
+  assert.equal(session.close().status, 'closed');
+  session.close();
+  assert.equal(dev.destroyed, Number(deviceOwnership === 'owned'));
 }
 
 // Even outside a run, a borrowed host must outlive the last retirement fence.

@@ -914,6 +914,19 @@ test('Klein Stop at a real command boundary still means stopped in the editor',a
  assert.equal(h.saved.length,1);
 });
 
+for(const rename of [false,true])test('a thin foreground adapter never loses the actual acquired handle, rename '+rename,async t=>{
+ const h=await fixture(t),service=rename?h.app.foreground:kit.createWebGpuForegroundService({device:h.app.device,routeId:'other'});
+ const foreground={device:service.device,queue:service.queue,
+  beginRun:(id,{routeId})=>rename?service.beginRun('wrapped:'+id):service.beginRun(id,{routeId})};
+ const model=await createSuperMatApp({session:h.session,foreground,Adapter:async()=>({release(){},run(){return 'done';}})});
+ await model.infer({cooperative:false});
+ assert.equal(service.snapshot().activeRun,null);
+ const draw=service.request({requestId:'after',run(){}});
+ assert.equal((await draw.completion).status,'completed');
+ await model.destroy();
+ if(!rename)await service.dispose();
+});
+
 test('a stale wrapper cannot invent a run without an acquisition',async t=>{
  const h=await fixture(t);
  const stale=await h.app.beginRun('old',{routeId:'prior'});await stale.finish();

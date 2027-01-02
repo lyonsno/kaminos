@@ -53,6 +53,38 @@ async function fixture(t, options = {}) {
   return { runner, host, foreground, calls, block(value) { blocked = value; } };
 }
 
+test('a renderer can activate the public service before each run, including a refused activation', async t => {
+  const h = await fixture(t);
+  const events = [];
+  const foreground = createWebGpuForegroundService({ device: h.host.device, routeId: 'page',
+    async beforeRun({ routeId, runId }) {
+      events.push([routeId, runId]);
+      if (runId === 'early') throw Error('no renderer');
+    } });
+  await assert.rejects(foreground.beginRun('early', { routeId: 'photo' }), /no renderer/);
+  assert.equal(foreground.snapshot().activeRun, null);
+  const next = await foreground.beginRun('next', { routeId: 'image' });
+  await next.finish();
+  assert.deepEqual(events, [['photo', 'early'], ['image', 'next']]);
+  await foreground.dispose();
+  await h.runner.retire();
+});
+
+test('failed weight release receipts keep the callback and session alive', async t => {
+  let attempts = 0, lease;
+  const h = await fixture(t, { weights: {
+    signal: new AbortController().signal, routeId: 'model:weights', jobPrefix: 'load', resident: true,
+    upload(route) { lease = route.acquireResource({ resourceId: 'weights', resource: {}, declaredBytes: 4 }); },
+    release() { return ++attempts === 1 ? {status:'release-failed',message:'weight held'} : lease.release(); },
+  } });
+  await h.runner.load();
+  await assert.rejects(h.runner.retire(), /weight held/);
+  assert.equal(h.host.snapshot().residency.activeLeaseCount, 1);
+  await h.runner.retire();
+  assert.equal(attempts, 2);
+  assert.equal(h.host.snapshot().residency.activeLeaseCount, 0);
+});
+
 test('one resident runner takes the host request identity through admission and invocation', async t => {
   const h = await fixture(t, {
     identify: ({ request }) => request,

@@ -27,15 +27,12 @@ function loadingCauses(signal, ...errors) {
 
 // One owner per model instance. Runs come and go; the submitting queue and any
 // obligations left by a failed run must survive until the last resource is gone.
-export function createApplicationLifetime({ session, device = session.device, foreground, onFatal, settle, sleep }) {
+export function createApplicationLifetime({ session, device = session.device, foreground, onFatal, settle, sleep, ownsResources }) {
   const allocations = createWebGpuAllocationScope(device);
   const { queue } = allocations;
-  const host = session[Symbol.for('kaminos.webgpu.applicationHost')];
-  if (host && foreground === host.foreground) foreground = host;
-  const uploads = host ?? foreground;
   let flight, held, retirement, releaseAll, loadFailure;
   function assertOpen() {
-    if (releaseAll) throw Error('application is retiring');
+    if (releaseAll) throw Error('application is retiring or already destroyed');
     if (held) throw held.error;
     if (loadFailure) throw loadFailure;
     // Legacy session adapters only expose device. Every route still has to
@@ -47,6 +44,13 @@ export function createApplicationLifetime({ session, device = session.device, fo
     }
   }
   assertOpen();
+
+  // Older device-only facades provide neither claim. They retain their
+  // original handback callbacks, not authority over a Kit-owned device.
+  let releaseModel;
+  function retainModel() { releaseModel ??= session.retainApplication?.(); }
+  if (ownsResources) retainModel();
+  const retainWork = id => session.retainApplicationWork?.(id) ?? foreground?.retainUpload?.(id);
 
   function checkRoute(route) {
     if (route.runtime?.device !== device || route.runtime.queue !== queue) {
@@ -81,25 +85,20 @@ export function createApplicationLifetime({ session, device = session.device, fo
       },
     };
     const settlement = createRunSettlement({ session, queue, allocations, settle, message, onFatal, signal });
+    let releaseRun;
     async function runModel() {
       let failure;
       try {
         signal.throwIfAborted();
         assertOpen();
-        // The owner can recover the actual handle even when a forwarding
-        // adapter filters options, throws after acquisition or returns stale data.
-        const observe = (host ?? foreground)[observeForegroundRun]?.(runId);
-        // A forwarding adapter can enter the service without passing through
-        // host.beginRun. Recover that acquisition even if the adapter throws.
-        const inner = host?.foreground?.[observeForegroundRun]?.(runId, routeId);
+        releaseRun = session.retainApplicationWork?.(runId);
+        // Observe the actual service, not a possibly unrelated page host.
+        const observe = foreground[observeForegroundRun]?.(runId, routeId);
         let frames;
         try {
           frames = await foreground.beginRun(runId, { routeId, onAcquired: value => { run.frames = value; } });
         } finally {
-          const acquired = inner?.();
-          const tracked = observe?.(acquired);
-          run.frames = tracked || acquired || run.frames;
-          if (host && !tracked && run.frames) run.releaseReservation = host.retainUpload(runId);
+          run.frames = observe?.(frames) || run.frames;
         }
         if (observe && !run.frames) throw Error('foreground run was not acquired');
         if (!frames?.foregroundOpportunities || typeof frames.finish !== 'function' || typeof frames.withForeground !== 'function') {
@@ -150,7 +149,8 @@ export function createApplicationLifetime({ session, device = session.device, fo
         await settlement.drain(admission, failure);
       }
     })().finally(() => {
-      if (settlement.error) held = settlement;
+      if (settlement.error) held = { ...settlement, releaseRun };
+      else releaseRun?.();
       flight = null;
     });
     return flight;
@@ -160,7 +160,7 @@ export function createApplicationLifetime({ session, device = session.device, fo
   // models borrow this route as their resident weights; others attach their own.
   let loading, releaseWeights, detachUpload, releaseUpload, loaded = false;
   async function unload() {
-    if (releaseWeights) await releaseWeights();
+    if (releaseWeights) assertRelease(await releaseWeights());
     releaseWeights = null;
     loaded = false;
     if (detachUpload) await detachUpload();
@@ -174,6 +174,7 @@ export function createApplicationLifetime({ session, device = session.device, fo
   function prepare(jobPrefix, work, discard) {
     assertOpen();
     if (preparing || loading || loaded) throw Error('another weight set is already owned');
+    retainModel();
     preparing = Promise.resolve().then(() => {
       assertOpen();
       return trackedPreparation(jobPrefix, work, discard);
@@ -182,7 +183,7 @@ export function createApplicationLifetime({ session, device = session.device, fo
   }
 
   async function trackedPreparation(jobPrefix, work, discard) {
-    releaseUpload = uploads?.retainUpload?.(`${jobPrefix}:${crypto.randomUUID()}`);
+    releaseUpload = retainWork(`${jobPrefix}:${crypto.randomUUID()}`);
     const failures = [];
     try { return await work(); }
     catch (error) { failures.push(error); throw error; }
@@ -212,10 +213,11 @@ export function createApplicationLifetime({ session, device = session.device, fo
     if (preparing || (transfer && (loading || loaded))) throw Error('another weight set is already owned');
     if (loading) return loading;
     if (loaded) return Promise.resolve();
+    retainModel();
     loading = (async () => {
       signal.throwIfAborted();
       const jobId = `${jobPrefix}:${crypto.randomUUID()}`;
-      releaseUpload = uploads?.retainUpload?.(jobId);
+      releaseUpload = retainWork(jobId);
       const route = await session.registerRoute({ routeId, runtimeOptions });
       const releaseRoute = detach(session, route);
       detachUpload = () => {
@@ -252,7 +254,7 @@ export function createApplicationLifetime({ session, device = session.device, fo
               try {
                 await allocations.settle(() => !releaseAll);
                 if (!releaseAll) {
-                  await releaseWeights();
+                  assertRelease(await releaseWeights());
                   releaseWeights = null;
                 }
               } catch (cleanupError) {
@@ -273,7 +275,7 @@ export function createApplicationLifetime({ session, device = session.device, fo
         }
         if (signal.aborted && releaseWeights && !releaseAll) {
           // Abort can race the queue delivering a successfully fenced upload.
-          try { await releaseWeights(); releaseWeights = null; }
+          try { assertRelease(await releaseWeights()); releaseWeights = null; }
           catch (error) {
             loadFailure = Object.assign(new AggregateError([signal.reason, error], 'cancelled upload cleanup failed'), { gpuRouteHeld: true });
             onFatal(loadFailure);
@@ -314,7 +316,8 @@ export function createApplicationLifetime({ session, device = session.device, fo
   }
 
   function reserveRetirement() {
-    return uploads?.retainRetirement?.() ?? uploads?.retainUpload?.('retirement:' + crypto.randomUUID());
+    const id = 'retirement:' + crypto.randomUUID();
+    return session.retainApplicationWork?.(id) ?? foreground?.retainRetirement?.() ?? foreground?.retainUpload?.(id);
   }
 
   async function recover() {
@@ -325,6 +328,7 @@ export function createApplicationLifetime({ session, device = session.device, fo
         // disposal is still ours even if a model's destroy later fails.
         releaseUpload ??= reserveRetirement();
       });
+      held?.releaseRun?.();
       held = null;
     } catch (error) {
       const causes = held ? [held.error, error] : [error];
@@ -332,24 +336,31 @@ export function createApplicationLifetime({ session, device = session.device, fo
     }
   }
 
-  function retire(pending, release) {
+  function retire(pending, release, finalize) {
     if (retirement) return retirement;
     // The host can retire in the same turn as destroy(). An upload already
     // pins it; a quarantined run transfers its reservation in recover().
-    if (!held?.quarantined) releaseUpload ??= reserveRetirement();
-    releaseAll ??= cleanup([
-      () => Promise.allSettled([pending, flight, loading, preparing]),
-      recover,
-      unload,
-      ...(Array.isArray(release) ? release : release ? [release] : []),
-    ]);
-    retirement = Promise.resolve().then(releaseAll).then(result => {
-      // A failed preparation can leave partial buffers in the model itself.
-      // Keep the host reservation until the last release callback succeeds.
-      releaseUpload?.();
-      releaseUpload = null;
-      return result;
-    }).catch(error => { retirement = null; throw error; });
+    if (!releaseAll) {
+      if (!held?.quarantined) releaseUpload ??= reserveRetirement();
+      const dispose = cleanup([
+        () => Promise.allSettled([pending, flight, loading, preparing]),
+        recover,
+        unload,
+        ...(Array.isArray(release) ? release : release ? [release] : []),
+      ]);
+      // Closing a private session is a separate, retryable finalizer. Drop
+      // claims only after the last model-owned release actually succeeds.
+      const finish = finalize && cleanup(Array.isArray(finalize) ? finalize : [finalize]);
+      releaseAll = async () => {
+        const result = await dispose();
+        releaseModel?.();
+        releaseModel = null;
+        releaseUpload?.();
+        releaseUpload = null;
+        return finish ? finish() : result;
+      };
+    }
+    retirement = Promise.resolve().then(releaseAll).catch(error => { retirement = null; throw error; });
     return retirement;
   }
 
@@ -395,7 +406,6 @@ function createRunSettlement({ session, queue, allocations, settle, message, onF
     if (run.finishWrapper) await run.finishWrapper();
     await run.frames.finish();
     run.endQuarantine?.();
-    run.releaseReservation?.();
   }
 
   async function releaseAdmission() {

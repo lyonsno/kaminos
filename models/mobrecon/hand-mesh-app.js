@@ -80,8 +80,9 @@ export async function createHandMeshApp({ device, session, foreground, gpu = glo
     }
     return runner.retire(null, [
       () => ownsForeground && foreground.dispose(),
-      () => ownsSession && session.close(),
       () => device.removeEventListener?.('uncapturederror', onGpuError),
+    ], [
+      () => ownsSession && session.close(),
       () => { if (ownsDevice) device.destroy(); },
     ]);
   }
