@@ -260,3 +260,31 @@ test('operation switching recalculates from the gesture-start pose and local axi
   assert.deepEqual(rotated.scale, original.scale);
   assert.ok(rotated.rotation.some((value, index) => Math.abs(value - original.rotation[index]) > .1));
 });
+
+test('apply cancels and restores accepted target state when the writer throws after begin', () => {
+  let current = { fineVelocity: 16, steps: 14 };
+  const edits = createSceneEdits({ read: () => null, write() {} });
+  edits.register('@fire-unit-data:p202', {
+    read: () => clone(current),
+    check: value => clone(value),
+    write: next => {
+      current = clone(next);
+      if (next.fineVelocity < 2) throw new Error('Fine velocity width must be an integer of at least 2 cells');
+    },
+  });
+
+  assert.throws(
+    () => edits.apply('@fire-unit-data:p202', { fineVelocity: 1, steps: 8 }, 'Apply invalid grid'),
+    /Fine velocity width must be an integer of at least 2 cells/,
+  );
+  assert.deepEqual(edits.state(), { active: null, undoCount: 0, redoCount: 0, replaying: false });
+  assert.deepEqual(current, { fineVelocity: 16, steps: 14 });
+
+  edits.apply('@fire-unit-data:p202', { fineVelocity: 32, steps: 14 }, 'Apply valid grid');
+  assert.deepEqual(edits.state(), { active: null, undoCount: 1, redoCount: 0, replaying: false });
+  assert.deepEqual(current, { fineVelocity: 32, steps: 14 });
+  edits.undo();
+  assert.deepEqual(current, { fineVelocity: 16, steps: 14 });
+  edits.redo();
+  assert.deepEqual(current, { fineVelocity: 32, steps: 14 });
+});

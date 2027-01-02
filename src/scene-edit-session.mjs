@@ -122,9 +122,12 @@ export function createSceneEdits({ read, write, changed = () => {}, settled = ()
     assertAvailable();
     // Live control handlers can leave a value that commit cannot validate.
     // Restore the accepted history without admitting that rejected value again.
-    put(active.id, restoreHistory(active.id,active.historyBefore??active.before));
-    active = null;
-    notify();
+    try {
+      put(active.id, restoreHistory(active.id,active.historyBefore??active.before));
+    } finally {
+      active = null;
+      notify();
+    }
     return true;
   }
 
@@ -134,9 +137,14 @@ export function createSceneEdits({ read, write, changed = () => {}, settled = ()
     if (active) throw new Error('Finish the active scene edit first');
     const pose = check(id, { ...get(id), ...patch });
     begin(id, label);
-    preview(pose);
-    commit();
-    return clone(pose);
+    try {
+      preview(pose);
+      commit();
+      return clone(pose);
+    } catch (error) {
+      if (active?.id === id) cancel();
+      throw error;
+    }
   }
 
   // Async construction commits only after its live consumer has settled.
