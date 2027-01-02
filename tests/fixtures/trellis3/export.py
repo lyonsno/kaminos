@@ -88,6 +88,20 @@ def main():
             guidance_rescale=0.0, low_vram=True, voxel_chunk_size=1024, guidance_chunk_size=1024,
             negative_condition=[None], verbose=False,
         )
+    # Eleven context keys span multiple attention tiles. The final step at
+    # t=0.25 is outside both guidance intervals.
+    views = [{"mllm_context": condition[0]["mllm_context"], "dino_context": values("views", (9, 12)),
+              "dino_metadata": [{"grid_size": [2, 4], "prefix_tokens": 1}]}]
+    with model.kv_cache():
+        tail = _sample_stage(
+            model, noise, views, sigma_min=1e-5, pred_type="x_0", resolution=128,
+            steps=4, rescale_t=1.0, guidance_strength=3.0, guidance_interval=(0.6, 1.0),
+            internal_guidance_strength=2.5, internal_guidance_interval=(0.3, 1.0),
+            guidance_rescale=0.0, low_vram=True, voxel_chunk_size=1, guidance_chunk_size=1,
+            negative_condition=[None], verbose=False,
+        )
+    shifted = {"mean": [0.1, -0.1, 0.2, 0.05], "std": [1., 2., 3., 4.]}
+    narrow = _refine_coords(sample, 256, 16, 32, 1, shifted, 8.)[:, 1:].tolist()
     normalization = {"mean": [0.] * 4, "std": [3.] * 4}
     def refine(truncation):
         return _refine_coords(sample, 128, 8, 16, 2, normalization, truncation)[:, 1:].tolist()
@@ -99,8 +113,9 @@ def main():
     out.mkdir(exist_ok=True, parents=True)
     meta = dict(source=REVISION, torch=torch.__version__, numpy=np.__version__,
                 backend="cpu/sdpa", model=spec, parameters=params, xyz=xyz,
-                normalization=normalization, refined=refine(8.), populated=refine(2.))
-    predictions = torch.stack([final.feats, mid.feats, sample.feats, text_only.feats])
+                shifted=shifted, narrow=narrow, normalization=normalization,
+                refined=refine(8.), populated=refine(2.))
+    predictions = torch.stack([final.feats, mid.feats, sample.feats, text_only.feats, tail.feats])
     assert torch.isfinite(predictions).all()
     (out / "architecture.json").write_text(json.dumps(published, indent=1) + "\n")
     (out / "reference.json").write_text(json.dumps(meta, indent=1) + "\n")

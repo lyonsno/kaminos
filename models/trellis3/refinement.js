@@ -35,8 +35,10 @@ export function refineVoxelCoords({ coords, field, from, to, band, normalization
   if (!Number.isFinite(truncVoxels) || truncVoxels <= 0 || !Number.isSafeInteger(band) || band < 1) {
     throw new Error('expected positive truncVoxels and sparse band width');
   }
-  const { mean, std } = normalization;
-  if (![mean, std].every(v => v.length === 4 && v.every(Number.isFinite)) || std.some(v => v <= 0)) {
+  const { mean, std } = normalization ?? {};
+  const vector = v => (Array.isArray(v) || ArrayBuffer.isView(v)) && v.length === 4 &&
+    [0, 1, 2, 3].every(i => Number.isFinite(v[i]));
+  if (!vector(mean) || !vector(std) || std.some(v => v <= 0)) {
     throw new Error('expected four-channel normalization');
   }
 

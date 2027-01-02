@@ -12,11 +12,10 @@ const patchIndex = `
   let field = (i / 16384u) * 16384u + ((a * 16u + b) * 16u + c) * 4u + i % 4u;
 `;
 
-export function buildVoxelModel(args, tokens, mllmTokens, dinoTokens, limits) {
-  const { tensor, segment, parameter, linear, map, attention, plan, bind } = voxelOps(limits);
+export function buildVoxelModel(args, tokens, mllmTokens, dinoTokens, voxelChunkSize, limits) {
+  const { tensor, segment, parameter, linear, map, attention, plan, bind, boundary } = voxelOps(limits);
   const { model_channels: C, voxel_channels: V, num_heads: H, num_head_channels: D } = args;
-  const rows = tokens * 64;
-  const size = rows * 256;
+  const size = tokens * 16384;
   const state = tensor('field', size);
   const rope = tensor('phases', tokens * D);
   const time = tensor('time', 256);
@@ -122,7 +121,7 @@ export function buildVoxelModel(args, tokens, mllmTokens, dinoTokens, limits) {
   const stem = linear('t_embedder.stem.0', time, 1, 256, C, true);
   const trunkTime = linear('adaLN_modulation_trunk.1', linear('t_embedder.outs.0', stem, 1, C, C, true), 1, C, 6 * C);
   const voxelTime = linear('adaLN_modulation_voxel.1', linear('t_embedder.outs.1', stem, 1, C, V, true), 1, V, 3 * V);
-  function voxelBlocks(x, projection) {
+  function voxelBlocks(x, rows, projection) {
     const perRow = Boolean(projection);
     const t = projection ? map('decoder-time', { projection, voxelTime }, rows * 3 * V,
       `y[i] = projection[i] + voxelTime[i % ${3 * V}u];`) : voxelTime;
@@ -135,9 +134,20 @@ export function buildVoxelModel(args, tokens, mllmTokens, dinoTokens, limits) {
     }
     return x;
   }
-  const patches = map('pack', { state }, size, patchIndex + 'y[i] = state[field];');
-  const skip = voxelBlocks(linear('input_layer.proj', patches, rows, 256, V));
-  const merged = linear('merge_block.proj', skip, tokens, 64 * V, C);
+  // Voxel operations are block-local. Only the trunk needs all sparse rows at once.
+  const chunks = [];
+  const merged = tensor('merged', tokens * C);
+  for (let start = 0; start < tokens; start += voxelChunkSize) {
+    const count = Math.min(voxelChunkSize, tokens - start);
+    const rows = count * 64;
+    const patches = map('pack', { state }, count * 16384,
+      patchIndex + `y[i] = state[field + ${start * 16384}u];`);
+    const skip = voxelBlocks(linear('input_layer.proj', patches, rows, 256, V), rows);
+    const part = linear('merge_block.proj', skip, count, 64 * V, C);
+    map('merge', { part }, count * C, `y[i + ${start * C}u] = part[i];`, merged);
+    chunks.push({ start, count, rows, skip });
+    boundary();
+  }
   const startStep = segment();
 
   function trunk(context, keyCount) {
@@ -155,15 +165,23 @@ export function buildVoxelModel(args, tokens, mllmTokens, dinoTokens, limits) {
       x = map('cross-residual', { x, a, bias }, tokens * C,
         `y[i] = x[i] + (a[i] + bias[i % ${C}u]);`);
       x = modulated(x, tokens, C, modulation, z => mlp(name, z, tokens, C, args.mlp_ratio), { offset: 3 * C });
+      boundary();
       if (i + 1 === args.internal_guidance_layer) intermediate = x;
     }
     return { final: x, intermediate };
   }
 
   function decode(x, name) {
-    const d = voxelBlocks(skip, linear(name, x, tokens, C, 64 * 3 * V));
-    const packed = linear('out_layer.proj', norm(d, rows, V), rows, V, 256);
-    return map('expand', { packed }, size, patchIndex + 'y[field] = packed[i];');
+    const result = tensor('field-prediction', size);
+    for (const { start, count, rows, skip } of chunks) {
+      const part = map('trunk-slice', { x }, count * C, `y[i] = x[i + ${start * C}u];`);
+      const d = voxelBlocks(skip, rows, linear(name, part, count, C, 64 * 3 * V));
+      const packed = linear('out_layer.proj', norm(d, rows, V), rows, V, 256);
+      map('expand', { packed }, count * 16384,
+        patchIndex + `y[field + ${start * 16384}u] = packed[i];`, result);
+      boundary();
+    }
+    return result;
   }
   const positive = trunk(semantic, keys);
   const final = decode(positive.final, 'c2s_proj');

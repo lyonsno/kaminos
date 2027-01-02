@@ -1,6 +1,6 @@
 // F32 ops for one fixed-shape TRELLIS.3 route. All storage belongs to the Kit runtime.
 import {
-  WEBGPU_BUFFER_USAGE as U, createLinearDispatch, createWebGpuFlashAttentionShader,
+  WEBGPU_BUFFER_USAGE as U, createGpuTensor, createLinearDispatch, createWebGpuFlashAttentionShader,
   flashAttentionParams, flashAttentionDispatch,
 } from '../../webgpu-inference-kit/src/core.js';
 import {
@@ -51,6 +51,10 @@ export function voxelOps(limits) {
     return output;
   }
 
+  function boundary() {
+    passes.at(-1).yieldAfter = true;
+  }
+
   function segment() {
     const recorded = passes;
     segments.push(recorded);
@@ -58,7 +62,7 @@ export function voxelOps(limits) {
     return async schedulerInvocation => {
       for (const p of recorded) {
         await runtime.runKernel(p.kernel, { stage: p.name, dispatch: p.dispatch, schedulerInvocation,
-          yieldAfter: p === recorded.at(-1) });
+          yieldAfter: p.yieldAfter || p === recorded.at(-1) });
       }
     };
   }
@@ -88,26 +92,20 @@ export function voxelOps(limits) {
     };
   }
 
-  function bind(deviceRuntime, weight) {
+  function bind(deviceRuntime, parameters, workspace) {
     runtime = deviceRuntime;
     for (const t of tensors) {
       if (t.slot && t.slot !== t) {
         t.gpu = t.slot.gpu;
         continue;
       }
-      const { name, size, weightShape } = t;
-      let data = t.data;
-      if (weightShape) {
-        const w = weight(name);
-        if (!Array.isArray(w?.shape) || w.shape.length !== weightShape.length ||
-            weightShape.some((d, i) => d !== w.shape[i])) {
-          throw new Error(`${name} expected shape [${weightShape}]`);
-        }
-        data = checkedF32(name, w.data, size);
+      const { name, size } = t;
+      if (t.weightShape) {
+        t.gpu = parameters.get(name);
+        continue;
       }
-      t.gpu = runtime.createTensor({ name, shape: [size], dtype: 'f32',
-        usage: U.storage | U.copyDst | U.copySrc });
-      if (data) runtime.uploadTensor(t.gpu, data);
+      t.gpu = createGpuTensor({ name, shape: [size], dtype: 'f32' }, workspace);
+      if (t.data) runtime.uploadTensor(t.gpu, t.data);
     }
     for (const group of segments) {
       for (const p of group) {
@@ -117,7 +115,7 @@ export function voxelOps(limits) {
         }));
         bindings.push({ name: 'out', resource: output.gpu, access: 'storage' });
         if (params) {
-          const buffer = runtime.createBuffer({ label: name, size: params.byteLength, usage: U.uniform | U.copyDst });
+          const buffer = workspace.createBuffer({ label: name, size: params.byteLength, usage: U.uniform | U.copyDst });
           runtime.writeBuffer(buffer, params);
           bindings.push({ name: 'params', type: 'uniform', resource: { buffer } });
         }
@@ -161,5 +159,5 @@ fn main(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) grid
       flashAttentionParams({ queryTokens, keyTokens, heads, headDim }));
   }
 
-  return { tensor, parameter, segment, map, linear, attention, plan, bind };
+  return { tensor, parameter, segment, map, linear, attention, plan, bind, boundary };
 }

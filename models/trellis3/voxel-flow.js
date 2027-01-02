@@ -1,3 +1,5 @@
+import { createWebGpuAllocationScope } from '../../webgpu-inference-kit/src/core.js';
+import { bindVoxelStage } from './voxel-resources.js';
 import { buildVoxelModel } from './voxel-model.js';
 import { checkedF32 } from './voxel-ops.js';
 
@@ -30,12 +32,20 @@ function architecture(model) {
   return a;
 }
 
+function checkRecord(name, value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value) || ArrayBuffer.isView(value)) {
+    throw new Error(name + ' must be an object');
+  }
+}
+
 function checkGrid(metadata, tokens) {
   // dino_pack_size == 1 leaves the concatenated image sequence unchanged.
   if (metadata == null) return;
   if (!Array.isArray(metadata)) throw new Error('dino_metadata must be an image list');
   let count = 0;
-  for (const { grid_size: grid, prefix_tokens: prefix = 0, pack_size: pack = 1 } of metadata) {
+  for (const image of metadata) {
+    checkRecord('dino_metadata entry', image);
+    const { grid_size: grid, prefix_tokens: prefix = 0, pack_size: pack = 1 } = image;
     if (!Array.isArray(grid) || grid.length !== 2 || !Number.isSafeInteger(prefix) || prefix < 0 || pack !== 1) {
       throw new Error('invalid dino_metadata');
     }
@@ -76,6 +86,7 @@ function timestep(t) {
 // ShapeToolkit defaults. Schedule and sigma come from the caller, since the
 // checkpoint's trainer settings can override the values used in the paper.
 function schedule(sampler) {
+  checkRecord('sampler', sampler);
   for (const key of Object.keys(sampler)) {
     if (!['steps', 'rescaleT', 'sigmaMin'].includes(key)) throw new Error('unsupported sampler option ' + key);
   }
@@ -121,13 +132,14 @@ async function sample(runtime, g, invocation, { steps, rescaleT, sigmaMin }) {
   }
 }
 
-function prepare({ model, tokens, mllmTokens, dinoTokens }, limits) {
+function prepare({ model, tokens, mllmTokens, dinoTokens, voxelChunkSize = 1024 }, limits) {
   const args = architecture(model);
   positive('tokens', tokens);
+  positive('voxelChunkSize', voxelChunkSize);
   positive('mllmTokens', mllmTokens);
   if (dinoTokens !== 0) positive('dinoTokens', dinoTokens);
   const size = tokens * 16384;
-  const graph = addEuler(buildVoxelModel(args, tokens, mllmTokens, dinoTokens, limits), size);
+  const graph = addEuler(buildVoxelModel(args, tokens, mllmTokens, dinoTokens, voxelChunkSize, limits), size);
   return { args, size, graph, plan: graph.plan() };
 }
 
@@ -135,38 +147,32 @@ export function planVoxelFlowStage(options) {
   return prepare(options).plan;
 }
 
-async function bindGraph(graph, runtime, weight) {
-  // Pop before yielding so no unrelated work on a shared device enters these scopes.
-  const device = runtime.device;
-  const filters = ['validation', 'internal', 'out-of-memory'];
-  for (const filter of filters) device.pushErrorScope(filter);
-  try {
-    graph.bind(runtime, weight);
-  } finally {
-    const errors = await Promise.all(filters.map(() => device.popErrorScope()));
-    const error = errors.find(Boolean);
-    if (error) throw new Error('TRELLIS.3 graph setup failed: ' + error.message);
-  }
-  return graph;
-}
-
-// A stage has one fixed token layout and checkpoint. Enqueue on its owning Kit
-// route and drain/unregister that route to release storage, including failed builds.
-export function createVoxelFlowStage({ route, model, weight, tokens, mllmTokens, dinoTokens }) {
+// The Kit session retains immutable weights across layouts. Each stage has its own activations.
+export function createVoxelFlowStage({ route, model, weight, tokens, mllmTokens, dinoTokens, voxelChunkSize }) {
   if (route?.routeId !== VOXEL_FLOW_ROUTE_ID || !route.runtime) throw new Error('wrong voxel flow route');
+  if (typeof weight !== 'function') throw new Error('expected a weight provider');
   const runtime = route.runtime;
   const limits = runtime.device.limits;
-  const { args, size, graph, plan } = prepare({ model, tokens, mllmTokens, dinoTokens }, limits);
+  const { args, size, graph, plan } = prepare({ model, tokens, mllmTokens, dinoTokens, voxelChunkSize }, limits);
   const capacity = Math.min(limits.maxStorageBufferBindingSize, limits.maxBufferSize);
   if (plan.largestBindingBytes > capacity) {
     throw new Error(`${plan.largestBinding} requires ${plan.largestBindingBytes} bytes, device allows ${capacity}`);
   }
+  const allocations = createWebGpuAllocationScope(runtime.device);
   let bound;
+  let disposed = false;
+  async function dispose() {
+    disposed = true;
+    await route.drain();
+    if (allocations.pending) await allocations.settle();
+  }
 
   function enqueue({ jobId, noise, coords, condition, time, sampler }) {
+    if (disposed) throw new Error('voxel stage disposed');
     if ((time === undefined) === (sampler === undefined)) throw new Error('supply time or sampler');
-    const plan = sampler === undefined ? null : schedule(sampler);
-    if (!plan && (!Number.isFinite(time) || time < 0 || time > 1)) throw new Error('expected time in [0,1]');
+    const sampling = sampler === undefined ? null : schedule(sampler);
+    if (!sampling && (!Number.isFinite(time) || time < 0 || time > 1)) throw new Error('expected time in [0,1]');
+    checkRecord('condition', condition);
     for (const key of Object.keys(condition)) {
       if (!['mllm_context', 'dino_context', 'dino_metadata'].includes(key)) throw new Error('unsupported condition ' + key);
     }
@@ -176,7 +182,7 @@ export function createVoxelFlowStage({ route, model, weight, tokens, mllmTokens,
     const dino = checkedF32('dino', condition.dino_context, args.dino_cond_channels * dinoTokens).slice();
     const rope = phases(coords, tokens, args.num_head_channels);
     return route.enqueue({ jobId, execute: async invocation => {
-      const g = await (bound ??= bindGraph(graph, runtime, weight));
+      const g = await (bound ??= bindVoxelStage(route, graph, plan, weight, allocations));
       const read = async t => checkedF32(t.name,
         new Float32Array(await runtime.readTensor(t.gpu, { schedulerInvocation: invocation })), size);
       runtime.uploadTensor(g.state.gpu, input);
@@ -184,8 +190,8 @@ export function createVoxelFlowStage({ route, model, weight, tokens, mllmTokens,
       if (g.dino) runtime.uploadTensor(g.dino.gpu, dino);
       runtime.uploadTensor(g.rope.gpu, rope);
       await g.condition(invocation);
-      if (plan) {
-        await sample(runtime, g, invocation, plan);
+      if (sampling) {
+        await sample(runtime, g, invocation, sampling);
         return read(g.state);
       }
       runtime.uploadTensor(g.time.gpu, timestep(time));
@@ -196,5 +202,5 @@ export function createVoxelFlowStage({ route, model, weight, tokens, mllmTokens,
     } });
   }
 
-  return { enqueue };
+  return { enqueue, dispose };
 }
