@@ -1,0 +1,126 @@
+{
+ "schema": "kaminos.worldmirror3-serial-order-fixture.v0",
+ "provenance": {
+  "source": "models/worldmirror3/export-reference.py run on upstream PyTorch",
+  "upstreamRepository": "Wang-pengfei/WorldMirror-3",
+  "upstreamCommit": "bd53ee7d7c2c3f686139675b4e5182374fce0831",
+  "checkpointSha256": "a3f169669270ba0c1cd02ee3639eb8fe510a15c07daf8fb8816ea7e9cfe49ff9",
+  "torch": "2.16.0",
+  "device": "cpu",
+  "attentionDtypes": {
+   "float32": 101
+  },
+  "frames": 2,
+  "height": 96,
+  "width": 128,
+  "serialWindowsConfigured": {
+   "16": 64,
+   "20": 40
+  },
+  "serialLayers": {
+   "17": {
+    "window": 64,
+    "windows": 2,
+    "pad": 32
+   },
+   "18": {
+    "window": 64,
+    "windows": 2,
+    "pad": 32
+   },
+   "19": {
+    "window": 64,
+    "windows": 2,
+    "pad": 32
+   },
+   "20": {
+    "window": 64,
+    "windows": 2,
+    "pad": 32
+   },
+   "21": {
+    "window": 40,
+    "windows": 3,
+    "pad": 24
+   },
+   "22": {
+    "window": 40,
+    "windows": 3,
+    "pad": 24
+   },
+   "23": {
+    "window": 40,
+    "windows": 3,
+    "pad": 24
+   }
+  }
+ },
+ "tensors": {
+  "camera/layer16/vector": {
+   "shape": [
+    2,
+    9
+   ],
+   "dtype": "f32",
+   "base64": "iJoPO8A6GLukgKY7JMINu6tjirs0Dd87RiKAP18rrD45/uk+W66evFgcUTuxSqo8mAmGO+p0xztWvLc8Ihp+P5Nfsj6h5vA+"
+  },
+  "probe/l16/depth": {
+   "shape": [
+    2,
+    6,
+    8
+   ],
+   "dtype": "f32",
+   "base64": "ORhrP9jWZT968WY/Am1nP6CJaj9y5mk/qdtoP0hmbj8axWg/zjNnP8ITaj/fy2k/Tp9tP16iaT8iQm8/Rvt0P++MaD/WmGc/DBVpP/Kqaj/iWWQ/ZLBtP9/NaT/BfnA/j+VqP6CnZz8f8Gg/F/doP9r2az/y22s/chR0P6k9cT8AZ2Q/a3RnP5hhZz/kgWg/RPFoP08OaD92dWw/4eZwP2VWZj9bDGc/XIBpP5yraj8qTmk/3atqP+TobD/uV2g/IWhsP1CQcD+uQms/HFBqPwvecD/crm0/j2dwP+sgbT9p6G4/SWJrP5Jdbz+eYXA/PdhvP9F2bT8YBng/9epzP+zvbD+NK3U/XGNsP72UcD8yrW4/DjV0P0/ycT9+NXA/77FpP3jBbT+PHG0/s9pvP+5PdT8jrXE/hoZyPxEwdD+3+mU/tXZpP0tqbD8ePm4/RoxuP+1ocT/9B3E/BNhtPxYuaj/t82o/Z1ZuP9t8bz+UWXQ/yQFyP29lbj9Lc24/"
+  },
+  "serial/layer16/world_xyz": {
+   "shape": [
+    2,
+    48,
+    3
+   ],
+   "dtype": "f32",
+   "base64": "1zJXvvtQHr5YFWo/xf0cvuhyG75itWQ/vA/QvcnvHL4ds2U/nrVJvScAHr6CEWY/c7tdOwnmIL5ZEGk/n1xnPYUxIb7RT2g/kHHfPSwzIb4GKGc/NN8pPs7YJb4dkmw/KGBUvvsa0L3iz2c/TTIdvrUh0L3fIGY/hWHRvTxC1L0G5Gg/G81IvaJ51b2kfmg/5rSIO5SM2r0YNGw/8PdpPYJG2L1BGmg/Ci/nPS4c371mmm0/DWEvPmEc5r10MnM//XVTvsRPTb3/pWc/TL8cvhdbT71NlGY/0hLPvVKxU72Y82c/jJ9GveMpWL0zbGk/nhOXO9v3VL0H/mI/mh1xPeYTYb3mNWw/fEDjPaExYL2wNmg/At4sPi7tab0Wx24/ANlUvuh9pDokDmo/ZxIcvg66ETpqsWY/MIPNvZAJNbkH3Wc/OGBCvWS0abqlxmc//sm1O27C2boDqWo/7hhyPVFwHLticGo/NfHuPWmnWLv+iHI/WCcuPlSLgruOlG8/RVJOvpYCVD19mmM/zDkbvg/KUz1ujGY/Nb7KvUnNUD1qXGY/PiU/vVfVTj3AX2c/QILJO11CTD3ZsWc/nOhwPUyWSD2asWY/VczoPZc4ST2f+mo/8KUuPpXGST3JTG8/KFdPvvkb0z0umWU/vj4avkRJ0j12MmY/yh7LvQX+0j0+img/bfI9vbOK0j1YmGk/WvHgOyTfzz0sHWg/Sp52Pe+Tzz10XWk//rXqPdAD0D2XfGs/WBQpPrKhyj39zmY/3m1hvn1LGL4RwWY/KiUsvnt/Hb5fFWs/PCrfvWyqHL7v9WU/AM5bvQmWHr4kMGU/YBggOmyBJb747Gs/+ydnPfzxJb4b6mg/ypDnPThlKr4e0ms/mUArPmmyKr5ptmg/f31hvu+5w720I2k/IoMlvusOxr12zGU/0KzevU5wzr0A9Gk/HlxZvRh61L3DJWs/CCBQO5k12b0oymo/IRhxPYpG3L2QlWg/nOfyPZYM671vWHM/QywyPsGT7L1saW8/vPNcvvQ5Jr37D2c/4p4qvhYBNr3hdG8/ymTWvfxUOr0K3mY/kmVPvVa8R70hPGs/ZLG7O8SdUL1Wgmk/SAWAPZScX71SOW8/KBDzPQIraL0fJG0/r1AyPhAEcb1WlGs/Oi1XvlilWzw9uGM/9lUivgKINzzy8Wc/9SPSvdDRDTyvemc/vllEvWCGzTt9ZWo/ZTwBPLR4gDtaCHA/JzyEPbyBozrMk2w/EbL4Pcirqbqem20/joc3PgyEfLtddG8/pv9QvpSwhj146F8/k5EcvgLQgz3ajWM/yWPMvbd5gD1xrGY/mGI4vQjEeD3IrGg/zPQuPMDJbj1fKGk/cEGJPS5rZz2vMmw/9YX8PTKaXD2+/2s/bc01PtIqTz1t/Gg/CLJSvhMW9z0E/GM/njMbvkPZ8j3q7WQ/f1HJvT1R8T0Le2g/DJovvRpY7T14zmk/EvBUPOAN7T2c124/uqGOPb125T2krmw/vUH/PTHB3D0TQGk/wr44Pkem1z11e2k/"
+  },
+  "serial/layer16/order0": {
+   "shape": [
+    96
+   ],
+   "dtype": "i32",
+   "base64": "AQAAADIAAAACAAAAAwAAADMAAAALAAAACgAAAEIAAAATAAAAEgAAABEAAABAAAAAEAAAADgAAAAIAAAACQAAADkAAAAwAAAAAAAAADEAAAA7AAAAOgAAAEMAAABBAAAAGAAAAFsAAABLAAAAGwAAABoAAABKAAAASQAAABkAAABZAAAAKQAAACgAAAAhAAAAUgAAACIAAABaAAAAKgAAACsAAAAjAAAAUwAAAFEAAAAgAAAAWAAAAFAAAABIAAAAVAAAACQAAAAsAAAALQAAACUAAAAvAAAAXgAAAF8AAABXAAAAHAAAAB0AAABNAAAATAAAAFwAAABVAAAAXQAAACYAAABWAAAALgAAACcAAAAeAAAATwAAAB8AAABOAAAARwAAAEYAAAAXAAAARQAAABUAAAA0AAAAPAAAAAwAAAA+AAAAPwAAAA8AAAAHAAAADgAAADYAAAA3AAAABgAAABYAAABEAAAADQAAAD0AAAAEAAAANQAAAAUAAAAUAAAA"
+  },
+  "serial/layer16/order1": {
+   "shape": [
+    96
+   ],
+   "dtype": "i32",
+   "base64": "AQAAABAAAABAAAAAEQAAAEIAAAASAAAAEwAAAAoAAAALAAAAMgAAAAIAAAAzAAAAAwAAADkAAAAJAAAAMAAAAAgAAAA4AAAAAAAAADEAAABBAAAAQwAAADoAAAA7AAAANAAAADwAAAAMAAAAPwAAAA8AAAA+AAAADgAAAAcAAAA2AAAARwAAAEYAAAAXAAAARQAAABUAAABEAAAABAAAAAUAAAA1AAAADQAAAD0AAAA3AAAABgAAABYAAAAUAAAALwAAAFcAAABfAAAAXgAAAC0AAAAlAAAALAAAAFQAAAAkAAAAHAAAAB0AAABNAAAATAAAAB4AAAAfAAAATwAAAE4AAAAmAAAAVgAAAC4AAAAnAAAAXAAAAF0AAABVAAAAWwAAAEsAAAAYAAAAKAAAAFkAAAApAAAAIQAAAFoAAAAqAAAAKwAAAFIAAAAiAAAAIwAAAFMAAAAbAAAAGgAAAEoAAABJAAAAGQAAAEgAAABRAAAAWAAAACAAAABQAAAA"
+  },
+  "camera/final/vector": {
+   "shape": [
+    2,
+    9
+   ],
+   "dtype": "f32",
+   "base64": "AAwHOAAburgAdm84AKgHNwBIVDeAQVg5OOt/P5OCqT6wdug+YggevEAbkDlsIuo7YIJ6OzQfEDtYA3k7NJh/P17jqz6I9es+"
+  },
+  "output/camera_poses": {
+   "shape": [
+    2,
+    4,
+    4
+   ],
+   "dtype": "f32",
+   "base64": "//9/PxZT2DkTUtS3IuMGuAhT2Ln+/38/O76HN6IhujhnYNQ3zKeHtwAAgD9reG+4AAAAAAAAAAAAAAAAAACAP3j9fz/I8/k7DGSPuyuBHjzW2Pi7Lvx/P5By+zupP9O57EyRO05Z+rty/X8/sKfouwAAAAAAAAAAAAAAAAAAgD8="
+  },
+  "output/camera_intrinsics": {
+   "shape": [
+    2,
+    3,
+    3
+   ],
+   "dtype": "f32",
+   "base64": "o4eKQwAAAAAAAIBCAAAAAOSnj0MAAEBCAAAAAAAAAAAAAIA/pmeIQwAAAAAAAIBCAAAAAJyhjUMAAEBCAAAAAAAAAAAAAIA/"
+  }
+ }
+}
