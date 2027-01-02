@@ -1,7 +1,7 @@
 // kaminos-test: node
 import test from 'node:test';import assert from 'node:assert/strict';
 import {createAppGpuHost} from '../src/app-gpu-host.mjs';
-import {createWebGpuForegroundService} from '../webgpu-inference-kit/src/core.js';
+import {createWebGpuForegroundService,createWebGpuInferenceSession} from '../webgpu-inference-kit/src/core.js';
 
 function fixture(){
  const submissions=[],device={queue:{submit:b=>submissions.push(b),onSubmittedWorkDone:async()=>{}}},adapter={info:{description:'test-adapter'}};
@@ -10,6 +10,25 @@ function fixture(){
  const host={device,setForegroundServiceActive(){},runForegroundFrame:run=>run()};
  return {device,adapter,kit,sessions,installs,owner,host,submissions};
 }
+
+test('host retries only failed managed disposals on a closed borrowed session',async()=>{
+ const f=fixture();
+ f.device.lost=new Promise(()=>{});
+ const app=createAppGpuHost({sharedGpu:{device:f.device},kit:{createWebGpuForegroundService,createWebGpuInferenceSession}});
+ const session=await app.session(),route=await session.registerRoute({routeId:'weights'});
+ const attempts=[];
+ for(const id of ['good','flaky'])route.acquireResource({
+  resourceId:id,declaredBytes:4,resource:{},ownership:'managed',dispose(){
+   attempts.push(id);
+   if(id==='flaky'&&attempts.length===2)throw Error('managed release refused');
+  },
+ }).release();
+ await assert.rejects(app.retire(),/managed release refused/);
+ assert.deepEqual(attempts,['good','flaky']);
+ await app.retire();await app.retire();
+ assert.deepEqual(attempts,['good','flaky','flaky']);
+ assert.equal(session.snapshot().residency.invalidation.managedDisposal.failedCount,0);
+});
 
 test('one borrowed session and one app foreground service for the page',async()=>{
  const f=fixture();const app=createAppGpuHost({sharedGpu:{adapter:f.adapter,device:f.device,queue:f.device.queue},host:f.host,kit:f.kit,frameOwner:()=>f.owner});
@@ -78,4 +97,21 @@ test('unsettled admission blocks retirement; failed session close retains it for
  const run=await app.beginRun('active',{routeId:'model'});await assert.rejects(app.retire(),/unsettled/);assert.equal(closes,0);
  await run.finish();await assert.rejects(app.retire(),/leases still retained/);
  await assert.rejects(app.activateFrames(),/retir/);await app.retire();assert.equal(closes,2);
+});
+
+test('a duplicate run or stale release cannot clear another upload',async()=>{
+ const f=fixture(), app=createAppGpuHost({sharedGpu:{device:f.device},host:f.host,kit:f.kit,frameOwner:()=>f.owner});
+ const old=app.retainUpload('shared');
+ await assert.rejects(app.beginRun('shared',{routeId:'model'}),/duplicate/);
+ old();
+ const current=app.retainUpload('shared');
+ old();
+ await assert.rejects(app.retire(),{gpuRouteHeld:true});
+ current();
+ const first=await app.beginRun('shared',{routeId:'model'});
+ await first.finish();
+ const next=await app.beginRun('shared',{routeId:'model'});
+ await first.finish();
+ assert.deepEqual(app.unsettledRuns(),['shared']);
+ await next.finish();await app.retire();
 });

@@ -1,3 +1,6 @@
+import { createWebGpuBufferGroup } from './buffer-group.js';
+import { captureQueuePrefix } from './queue-prefix.js';
+
 // Live previews for iterative latent models (diffusion, flow matching): a linear map from latent
 // channels to RGB, applied per latent pixel on the GPU, with a readback that never blocks the run.
 //
@@ -66,18 +69,34 @@ export function projectLatentPreview({ latent, channels, weights, bias, pixels, 
   return rgba;
 }
 
-export async function createWebGpuLatentPreview({ device, channels, weights, bias, maxPixels, kernel = 1, slots = 2 }) {
+export async function createWebGpuLatentPreview({ device, channels, weights, bias, maxPixels, kernel = 1, slots = 2, retain, allocations }) {
   validate({ channels, weights, bias, kernel });
   if (!Number.isInteger(maxPixels) || maxPixels < 1) throw new Error('latent preview maxPixels must be a positive integer');
   const usage = globalThis.GPUBufferUsage ?? { STORAGE: 0x80, UNIFORM: 0x40, COPY_SRC: 0x4, COPY_DST: 0x8, MAP_READ: 0x1 };
   const mapRead = globalThis.GPUMapMode?.READ ?? 1;
+  const { queue, createBuffer, destroy, publish } = createWebGpuBufferGroup(device, allocations);
   const pipeline = await device.createComputePipelineAsync({ layout: 'auto',
     compute: { module: device.createShaderModule({ code: latentPreviewShader() }), entryPoint: 'main' } });
-  const matrix = device.createBuffer({ size: (weights.length + 3) * 4, usage: usage.STORAGE | usage.COPY_DST });
-  device.queue.writeBuffer(matrix, 0, new Float32Array([...weights, ...bias]));
-  const uniform = device.createBuffer({ size: 32, usage: usage.UNIFORM | usage.COPY_DST });
-  const out = device.createBuffer({ size: maxPixels * 4, usage: usage.STORAGE | usage.COPY_SRC });
-  const pool = Array.from({ length: slots }, () => ({ buffer: device.createBuffer({ size: maxPixels * 4, usage: usage.MAP_READ | usage.COPY_DST }), busy: false }));
+  // The enclosing model can keep partial setup behind its own queue fence.
+  retain?.(destroy);
+  let matrix, uniform, out, pool;
+  try {
+    matrix = createBuffer({ size: (weights.length + 3) * 4, usage: usage.STORAGE | usage.COPY_DST });
+    queue.writeBuffer(matrix, 0, new Float32Array([...weights, ...bias]));
+    uniform = createBuffer({ size: 32, usage: usage.UNIFORM | usage.COPY_DST });
+    out = createBuffer({ size: maxPixels * 4, usage: usage.STORAGE | usage.COPY_SRC });
+    pool = Array.from({ length: slots }, () => ({ buffer: createBuffer({ size: maxPixels * 4, usage: usage.MAP_READ | usage.COPY_DST }), busy: false }));
+    publish();
+  } catch (error) {
+    if (!retain && !allocations) {
+      const retryCleanup = async () => { await captureQueuePrefix(queue); destroy(); };
+      try { await retryCleanup(); }
+      catch (cleanup) {
+        throw Object.assign(new AggregateError([error, cleanup], 'preview setup and cleanup failed'), { retryCleanup });
+      }
+    }
+    throw error;
+  }
 
   function encode(encoder, latent, { width, height }) {
     const pixels = width * height;
@@ -85,7 +104,7 @@ export async function createWebGpuLatentPreview({ device, channels, weights, bia
     const slot = pool.find(s => !s.busy);
     if (!slot) return null;
     slot.busy = true;
-    device.queue.writeBuffer(uniform, 0, new Uint32Array([pixels, channels, kernel, width, height, 0, 0, 0]));
+    queue.writeBuffer(uniform, 0, new Uint32Array([pixels, channels, kernel, width, height, 0, 0, 0]));
     const bind = device.createBindGroup({ layout: pipeline.getBindGroupLayout(0), entries: [
       { binding: 0, resource: { buffer: latent } }, { binding: 1, resource: { buffer: matrix } },
       { binding: 2, resource: { buffer: out } }, { binding: 3, resource: { buffer: uniform } }] });
@@ -104,6 +123,5 @@ export async function createWebGpuLatentPreview({ device, channels, weights, bia
     };
   }
 
-  function destroy() { for (const b of [matrix, uniform, out, ...pool.map(s => s.buffer)]) b.destroy(); }
   return { encode, destroy, channels, kernel, maxPixels };
 }

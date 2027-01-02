@@ -96,6 +96,7 @@ function phaseError(message, { name = 'WorkerPhaseError', cause = null } = {}) {
 }
 
 function abortError(signal) {
+  if (signal?.reason?.name === 'AbortError') return signal?.reason;
   return phaseError(String(signal?.reason || 'worker phase aborted'), {
     name: 'AbortError',
   });

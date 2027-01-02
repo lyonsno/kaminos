@@ -452,8 +452,9 @@ export async function createSam31ResidentModelResources({
     },
     release() {
       if (released) return Object.freeze({ schema: SAM31_RESIDENT_MODEL_RESOURCES_SCHEMA, packageId, status: 'already-released' });
-      released = true;
-      return modelLease.release();
+      const result = modelLease.release();
+      released = result.status !== 'release-failed';
+      return result;
     },
   };
   return Object.freeze(api);
