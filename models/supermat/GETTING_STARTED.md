@@ -5,14 +5,12 @@ SuperMat turns an RGBA image into albedo, roughness, and metallic maps on your a
 ## Install
 
 ```sh
-npm install @kaminos/supermat@^0.1.1
+npm install @kaminos/supermat
 ```
 
-```js
-import { createSuperMatAdapter, createWebGpuInferenceSession } from '@kaminos/supermat';
-```
+Use a WebGPU browser on localhost or HTTPS. The first inference downloads about 1.94 GB of weights. Start with the [application API](#cooperative-application); you don't need to create a queue or register a route.
 
-The npm package built from this checkout uses the installed WebGPU Inference Kit. For local tarballs, [install the matching Kit and model together](https://github.com/lyonsno/kaminos/blob/main/webgpu-inference-kit/docs/model-applications.md#install-the-source-packages). To serve modules directly without a package manager or import map, use the standalone build below.
+**Upgrading from 0.1.x:** Starting with 0.2.0, npm installs the WebGPU Inference Kit as a dependency. Vite and esbuild resolve it. If you used to copy the raw npm file into a web page, use the [standalone build](#build-from-source) instead, or [map the Kit import](https://github.com/lyonsno/kaminos/blob/main/webgpu-inference-kit/docs/model-applications.md#browser-modules). For a local build, [install the Kit and model archives together](https://github.com/lyonsno/kaminos/blob/main/webgpu-inference-kit/docs/model-applications.md#install-the-source-packages).
 
 SuperMat uses a CPU worker for image preparation. Vite includes it automatically. With esbuild, copy the package's exported worker beside your built application module using the build recipe below.
 
@@ -47,16 +45,21 @@ The application entry point owns the session, foreground coordination, cancellat
 ```js
 import { createSuperMatApp } from '@kaminos/supermat';
 
-const materials = await createSuperMatApp({ device, onProgress });
-try {
-  const result = await materials.infer({ image, size: 512, onRunProgress });
-  display(result.maps.albedo, result.maps.roughness, result.maps.metallic);
-} finally {
-  await materials.destroy();
+export async function estimateMaterials(image) {
+  const materials = await createSuperMatApp({ load: false });
+  try {
+    return await materials.infer({ image, size: 512 });
+  } finally {
+    await materials.destroy();
+  }
 }
 ```
 
-`image` is `{ width, height, data }` with RGBA bytes. The package also exports `decodeImageRgba(file, materials.device)` for a browser image file. `infer` returns the adapter's complete output, including ORM, float planes, identity and timing fields. Adapter precision/kernel/worker options go in `adapterOptions`; per-inference scheduling policy goes in `scheduling`. The application retains the adapter's default precision. The cooperative demo selects its existing F16 product profile explicitly.
+Pass an `ImageData` or `{ width, height, data }` with straight RGBA bytes. The result includes `maps.albedo`, `maps.roughness`, `maps.metallic`, `maps.orm`, the floating-point `planes` and a separate `alpha` mask. To process many images, create the app once, await each `infer` in turn and destroy it when the view closes. For a browser file, use `await decodeImageRgba(file, materials.device)` from the same package.
+
+To [remove the background before estimating materials](https://github.com/lyonsno/kaminos/blob/main/webgpu-inference-kit/docs/model-applications.md#one-photo-two-models), give U2Net this app's `session` and `foreground`. Passing only `device` shares hardware but creates a separate queue coordinator.
+
+Use `onProgress` at creation for loading, `onRunProgress` in `infer` for inference, `adapterOptions` for precision and worker options, and `scheduling` for per-run scheduling. The application retains the adapter's default precision. The cooperative demo selects its F16 profile explicitly.
 
 Use `load: false` to obtain the device and `materials.foreground` before loading, then call `materials.load()` when you want. A renderer submits frames with `materials.foreground.request(...)` before, during and after inference, using the kit's foreground request contract. During a cooperative inference, `pause()`, `resume()` and `stop()` control model duties while foreground rendering continues. `infer({ signal, ... })` also accepts an AbortSignal. Loading itself has no pause/resume contract; stopping an inference waiting for a shared load cancels that request while the load continues. `destroy()` cancels loading and waits for retirement.
 

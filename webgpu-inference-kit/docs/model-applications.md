@@ -12,14 +12,79 @@ Choose the model package for your application:
 # Image generation (the kit is also installed as a dependency):
 npm install @kaminos/flux2-klein@^0.1.2
 # Material estimation (includes a CPU worker):
-npm install @kaminos/supermat@^0.1.1
+npm install @kaminos/supermat
 # Motion generation with your own shared rendering host:
 npm install @kaminos/unimate-webgpu@^0.2.1 @kaminos/webgpu-inference-kit@^0.1.60
 # Background removal:
-npm install @kaminos/u2net@^0.1.0
+npm install @kaminos/u2net
 ```
 
-The commands above install released applications. SuperMat 0.1.1 and U2Net 0.1.0 bundle their own runtimes. To try the shared session lifecycle across all four models, build the source packages below. Use a bundler such as Vite or esbuild and serve over HTTPS or localhost. Model weights download separately; each guide describes memory requirements, model terms and custom weight locations. SuperMat's [worker build recipe](https://github.com/lyonsno/kaminos/blob/main/models/supermat/GETTING_STARTED.md#install) covers bundling its CPU worker.
+These commands work for individual models. SuperMat 0.1.x and U2Net 0.1.x include separate runtimes. For [one photo, two models](#one-photo-two-models), use **both 0.2.0 packages** with Kit **0.1.62**. If npm still offers 0.1.x, use the [local archives](#install-the-source-packages) below. The model packages install their Kit dependency; installing the Kit alone does not install models or weights.
+
+Serve the app on localhost or HTTPS. Weights download separately on first use. For esbuild, [copy SuperMat's CPU worker](https://github.com/lyonsno/kaminos/blob/main/models/supermat/GETTING_STARTED.md#install) beside your bundle.
+
+## One photo, two models
+
+Start with a square photo of one object on an opaque background. U2Net supplies the outline. SuperMat uses the original colors inside that outline to estimate albedo, roughness and metalness. If the photo already has transparency, skip U2Net and pass the decoded image directly to SuperMat.
+
+First download: about **176 MB** for U2Net and **1.94 GB** for SuperMat. The npm packages contain the code, not those weights. When your registry offers 0.2.0, install both with:
+
+```sh
+npm install @kaminos/supermat@^0.2.0 @kaminos/u2net@^0.2.0
+```
+
+```js
+import { createSuperMatApp, decodeImageRgba } from '@kaminos/supermat';
+import { createU2NetApp } from '@kaminos/u2net';
+
+export async function materialCutout(file) {
+  const materials = await createSuperMatApp({ load: false });
+  try {
+    const bitmap = await createImageBitmap(file, { resizeWidth: 512, resizeHeight: 512 });
+    const image = await decodeImageRgba(bitmap, materials.device)
+      .finally(() => bitmap.close());
+    const cutouts = await createU2NetApp({
+      session: materials.session,
+      foreground: materials.foreground,
+      load: false,
+    });
+    try {
+      const { rgba } = await cutouts.removeForeground({
+        pixels: image.data, width: image.width, height: image.height, channels: 4,
+      });
+      // Keep the original RGB: the cutout's RGB already includes the mask.
+      for (let i = 3; i < rgba.length; i += 4) image.data[i] = rgba[i];
+      return await materials.infer({ image, size: 512 });
+    } finally {
+      await cutouts.destroy();
+    }
+  } finally {
+    await materials.destroy();
+  }
+}
+```
+
+Call `const { maps, alpha } = await materialCutout(file)` with a browser `File`. The four RGBA images in `maps` are opaque; use `alpha` as a separate opacity mask. This example resizes once to keep both inputs aligned. For a rectangular source, crop or pad it to a square first.
+
+SuperMat creates the device with the limits it needs. U2Net borrows its session and foreground service. The two apps take turns using the GPU, even if both have weights loaded. For a batch, create both apps once, await each photo in sequence and destroy the borrower before the owner. Passing just `device` shares hardware, not admission.
+
+## Browser modules
+
+The raw 0.2.0 npm files import `@kaminos/webgpu-inference-kit/core`. Vite or esbuild resolves that name. For plain HTML, serve the complete Kit `src` directory under `/kit/` and put this import map before your module scripts. Serve both model entry files under `/models/` with `supermat-cpu-worker.js` beside them.
+
+```html
+<script type="importmap">
+{
+  "imports": {
+    "@kaminos/webgpu-inference-kit/core": "/kit/core.js",
+    "@kaminos/supermat": "/models/supermat-inference.js",
+    "@kaminos/u2net": "/models/u2net-inference.js"
+  }
+}
+</script>
+```
+
+For one model without a bundler or import map, use the standalone [SuperMat](https://github.com/lyonsno/kaminos/blob/main/models/supermat/GETTING_STARTED.md#build-from-source) or [U2Net](https://github.com/lyonsno/kaminos/tree/main/models/u2net#install) build. Those include their runtime.
 
 ## Install the source packages
 
@@ -39,14 +104,13 @@ In your browser application, install the kit tarball and the model tarball you n
 
 ```sh
 npm install /path/to/artifacts/kaminos-webgpu-inference-kit-VERSION.tgz /path/to/artifacts/klein/kaminos-flux2-klein-VERSION.tgz
-# Or install SuperMat or U2Net with the same kit:
-npm install /path/to/artifacts/kaminos-webgpu-inference-kit-VERSION.tgz /path/to/artifacts/supermat/kaminos-supermat-VERSION.tgz
-npm install /path/to/artifacts/kaminos-webgpu-inference-kit-VERSION.tgz /path/to/artifacts/u2net/kaminos-u2net-VERSION.tgz
+# For the photo example, install both models and the Kit in one command:
+npm install /path/to/artifacts/kaminos-webgpu-inference-kit-VERSION.tgz /path/to/artifacts/supermat/kaminos-supermat-VERSION.tgz /path/to/artifacts/u2net/kaminos-u2net-VERSION.tgz
 # Or install UniMate with the kit tarball from the same checkout:
 npm install /path/to/artifacts/kaminos-webgpu-inference-kit-VERSION.tgz /path/to/artifacts/kaminos-unimate-webgpu-VERSION.tgz
 ```
 
-All four source packages use `@kaminos/webgpu-inference-kit/core` from Kit `^0.1.62`. A compatible Kit update can reach all four without rebuilding model archives. Direct browser builds remain self-contained; rebuild them to pick up a Kit update. Use a bundler such as Vite or esbuild. SuperMat's CPU worker must accompany the application bundle; its [build recipe](https://github.com/lyonsno/kaminos/blob/main/models/supermat/GETTING_STARTED.md#install) explains Vite and esbuild handling. Serve over HTTPS or localhost in a WebGPU-capable browser. The first load downloads each model's hosted weights; the model guides describe custom weight locations and memory requirements.
+All four source packages depend on Kit `^0.1.62`. Update the shared dependency and rebuild your application to pick up runtime fixes without repacking each model. Standalone builds must be regenerated.
 
 ## Choose the model operation
 
@@ -54,8 +118,9 @@ All four source packages use `@kaminos/webgpu-inference-kit/core` from Kit `^0.1
 | --- | --- | --- |
 | `createKleinApp()` → `generate(...)` | Text prompt → `{ width, height, rgba, ... }` | `pipelineOptions` at creation; generation size, steps, seed, previews and other pipeline options per call; direct `app.pipeline` |
 | `createSuperMatApp()` → `infer(...)` | RGBA `{ width, height, data }` → material `maps`, floating-point `planes`, identity and timing | `adapterOptions` at creation; image, size and adapter run options per call; direct `app.adapter` |
+| `createU2NetApp()` → `removeForeground(...)` | Opaque RGB or RGBA → cutout `rgba`, dimensions and provenance | `segmentSize`, `onPhase`; direct `app.model` |
 
-Both retain loaded state for sequential calls. An overlapping call on the same app rejects. Each app has `load(onProgress)`, `pause()`, `resume()`, `stop(reason)`, `snapshot()` and `destroy()`. A run accepts `signal` for cancellation and `scheduling` for scheduler policy. Creation also accepts default `scheduling`; per-run values override those defaults. The app supplies runtime, invocation, control, signal and foreground bindings itself.
+All three retain loaded state for sequential calls. An overlapping call on the same app rejects. Each app has `load(onProgress)`, `pause()`, `resume()`, `stop(reason)`, `snapshot()` and `destroy()`. A run accepts `signal` for cancellation and `scheduling` for scheduler policy. Creation also accepts default `scheduling`; per-run values override those defaults. The app supplies runtime, invocation, control, signal and foreground bindings itself.
 
 Pause applies to an admitted cooperative inference. It waits behind an active CPU foreground window, then parks model duties while frames remain serviceable. It returns `null` during loading or while queued. Loading remains model-owned: Klein downloads/compiles before admitted GPU warmup; SuperMat retains its weight resource route and uses a CPU worker. Stopping SuperMat inference while it waits for a shared load cancels that inference request, while the load continues. `destroy()` stops active work and waits for its resources to retire.
 
@@ -141,8 +206,6 @@ See [Klein's wrapper](https://github.com/lyonsno/kaminos/blob/main/models/flux2-
 
 `createU2NetApp` turns opaque RGB/RGBA pixels into the existing rembg-style cutout, with the shared application's queued admission, pause/resume, stop/retry and resource lifetime. It accepts the host's session and foreground service, exposes its loaded low-level runner, and preserves the producer's segment size and output provenance. See [the U2Net application](https://github.com/lyonsno/kaminos/blob/main/models/u2net/README.md) for installation and the image input contract.
 
-```sh
-npm install @kaminos/u2net@^0.1.0
-```
+[Install U2Net](#install) or [combine it with material estimation](#one-photo-two-models).
 
 U2Net keeps its existing 320×320 network and rembg preparation semantics. The application offers foreground service at its real GPU segments and CPU preparation windows; it does not change the mask model or guarantee a particular display cadence.

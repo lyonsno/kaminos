@@ -7,7 +7,7 @@ Generate images and run vision models locally in the browser. Start with a model
 Use the kit in your own application without the Kaminos editor. The Klein studio uses npm packages and downloads its hosted weights automatically: no Python environment, inference server or manual weight placement. Model-specific guides cover setup and download sizes for the other ports.
 
 ```sh
-npm install @kaminos/webgpu-inference-kit
+npm install @kaminos/flux2-klein
 ```
 
 The Basin Maintenance Division monitors [GitHub issues](https://github.com/lyonsno/kaminos/issues) daily. Tell us what you tried and where you got stuck.
@@ -59,11 +59,11 @@ try {
 
 `imageFile` is the browser `File` selected by your application. Both apps reuse loaded model state across sequential calls and expose `load()`, `pause()`, `resume()`, `stop()`, `snapshot()` and `destroy()`. Create with `load: false` to attach your renderer before weights load. Submit its frames through `app.foreground.request(...)`; the same service accepts them before, during and after inference. [Connect a renderer](./docs/model-applications.md#keep-your-renderer-drawing) for the request loop and ownership rules.
 
-Pass `{ device }` to share your renderer's GPU, or `{ session, foreground }` to share an existing coordinated host. Destruction preserves borrowed resources. Model options and outputs remain model-specific: Klein exposes `pipelineOptions` and `app.pipeline`; SuperMat exposes `adapterOptions` and `app.adapter`. Each accepts scheduling policy at creation or per run. Their application wrappers use the kit's shared admitted-run/control/cleanup runner, while each model retains its own loading and resource lifecycle.
+Pass `{ device }` to share hardware. Pass `{ session, foreground }` to share scheduling and rendering too. An idle model can keep its weights without holding the queue. Destroy borrowing apps first, then the host. Klein exposes `pipelineOptions` and `app.pipeline`; SuperMat exposes `adapterOptions` and `app.adapter`.
 
 UniMate uses the same runner through its existing host-injected `createUniMateConsumer(host)`: provide a skeleton and prompt, receive an animated GLB, and retain solver controls and partial motion. Its `run/read/togglePause/stop/destroy` interface borrows your rendering host. [Animate a skeleton](./docs/model-applications.md#animate-a-skeleton-with-unimate) shows the host integration.
 
-[U2Net](https://github.com/lyonsno/kaminos/tree/main/models/u2net) uses `createU2NetApp().removeForeground(...)` for RGBA cutouts. It shares the application controls and preserves the loaded low-level runner at `app.model`.
+**[One photo, two models](./docs/model-applications.md#one-photo-two-models)** shows how to remove the background with [U2Net](https://github.com/lyonsno/kaminos/tree/main/models/u2net) and estimate materials with SuperMat on the same device. One app supplies the session and foreground service; no separate scheduler to build.
 
 ## Segment Images With SAM 3
 
@@ -108,6 +108,12 @@ The port is built on this kit: generation runs as a queued route invocation, its
 For a visual first run, [brighten a photo while a renderer stays active](./docs/getting-started.md#try-the-photo-walkthrough). The worked example walks through sharing a GPU device, queuing an operation, and displaying its result.
 
 ## Compose Routes Directly
+
+For a custom port or a host that creates its own session, install the runtime directly:
+
+```sh
+npm install @kaminos/webgpu-inference-kit
+```
 
 Kaminos WebGPU Inference Kit gives model ports a shared session and device lifecycle, persistent model routes, queued invocations, cooperative scheduling, progress and terminal state, resource residency, and runtime telemetry. Ports retain ownership of their weights, kernels, tensor semantics, execution order, and output construction.
 

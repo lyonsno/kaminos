@@ -9,7 +9,7 @@ import { installedKit, kitDependencies } from './installed-kit.mjs';
 
 const exec = promisify(execFile);
 
-export async function packSuperMatModule({ out, version = '0.1.2' } = {}) {
+export async function packSuperMatModule({ out, version = '0.2.0' } = {}) {
   if (typeof out !== 'string' || !out.trim()) throw new Error('SuperMat package output directory is required');
   const destination = path.resolve(out);
   await fs.mkdir(destination, { recursive: true });

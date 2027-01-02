@@ -23,6 +23,8 @@ try {
       'standalone module build does not yet provide an installable model package');
   }
   const { packSuperMatModule } = await import('../scripts/pack-supermat-module.mjs');
+  const release = await packSuperMatModule({ out: output });
+  assert.equal(release.version, '0.2.0', 'external Kit imports require an opt-in upgrade from 0.1.x');
   const packed = await packSuperMatModule({ out: output, version: '0.2.3' });
   assert.equal(packed.name, '@kaminos/supermat');
   assert.equal(packed.version, '0.2.3');
