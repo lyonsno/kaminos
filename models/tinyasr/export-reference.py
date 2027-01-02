@@ -2,8 +2,8 @@
 """Native references for the TinyASR Zipformer port, computed with TinyASR's own model code.
 
 The model code is not vendored. Pass --code-dir pointing at `train/zipformer_v9a` from
-https://huggingface.co/TelegramMessenger/TinyASR (Apache-2.0). It needs torch; the full mode also
-needs torchaudio, soundfile and safetensors.
+https://huggingface.co/TelegramMessenger/TinyASR (Apache-2.0). It needs torch and torchaudio; the full mode also
+needs soundfile and safetensors.
 
   tiny:  a small random-weight model of the same architecture, written as one JSON fixture
          (weights, input features, per-stage outputs, greedy TDT tokens) for the committed tests.
@@ -14,7 +14,7 @@ needs torchaudio, soundfile and safetensors.
   python3 export-reference.py full --code-dir <zipformer_v9a> --checkpoint model.safetensors \
       --tokens tokens.json --wav clip.wav --out <dir> [--lang 0] [--chunk -1] [--left-context-chunks -1]
 """
-import argparse, base64, hashlib, json, os, sys, types
+import argparse, base64, hashlib, json, math, os, sys, types
 
 import numpy as np
 import torch
@@ -101,35 +101,46 @@ def forward(parts, cfg, feats, lang, chunk, left_chunks, save, allowed=None):
     for h in hooks:
         h.remove()
 
-    # Greedy TDT search: one token and one duration per step; a zero duration stays on the frame.
+    # Greedy TDT search as in TinyASR's runtime (greedy_tdt in src/model.rs): a blank advances by the best
+    # duration of at least one frame; a token by the best duration, and after five zero-duration tokens in a
+    # row by one frame.
     durations, ctx_size = cfg["durations"], cfg["context"]
-    hyp, hist, t, stuck, steps = [], [0], 0, 0, []
+    hyp, hist, t, run, steps = [], [0], 0, 0, []
     enc_proj = joiner.encoder_proj(enc)
     save("joiner.encoder_proj", enc_proj)
     while t < enc.shape[0]:
         ctx = ([-1] * (ctx_size - 1) + [0] + hyp)[-ctx_size:]
         d_out = decoder(torch.tensor([ctx]), need_pad=False, hist=[hist])[0, 0]
         h = torch.tanh(enc_proj[t] + joiner.decoder_proj(d_out))
-        logits = joiner.output_linear(h)
-        if allowed is not None:
-            logits = logits.masked_fill(~allowed, -1e9)
-        y, d = int(logits.argmax()), durations[int(joiner.duration_linear(h).argmax())]
+        logits, dl = joiner.output_linear(h), joiner.duration_linear(h)
         if not steps:
             save("decode.first.decoder_out", d_out)
-            save("decode.first.logits", joiner.output_linear(h))
-            save("decode.first.duration_logits", joiner.duration_linear(h))
-        steps.append([t, y, d])
-        if y != 0:
+            save("decode.first.logits", logits)
+            save("decode.first.duration_logits", dl)
+        if allowed is not None:
+            logits = logits.masked_fill(~allowed, -1e9)
+        y = int(logits.argmax())
+        if y == 0:
+            d, run = durations[1 + int(dl[1:].argmax())], 0
+        else:
+            d = durations[int(dl.argmax())]
             hyp.append(y)
             hist.append(y)
-        if d == 0:
-            stuck += 1
-            if y == 0 or stuck >= 8:
-                d = 1
-        if d > 0:
-            stuck = 0
+            run = run + 1 if d == 0 else 0
+            if run >= 5:
+                d, run = 1, 0
+        steps.append([t, y, d])
         t += d
     return hyp, steps
+
+
+def kaldi_fbank(wave):
+    """The training front end: lhotse Fbank defaults, i.e. Kaldi fbank on unscaled float samples."""
+    import torchaudio
+    return torchaudio.compliance.kaldi.fbank(
+        wave, num_mel_bins=80, sample_frequency=16000.0, dither=0.0, snip_edges=False, frame_length=25.0,
+        frame_shift=10.0, low_freq=20.0, high_freq=-400.0, preemphasis_coefficient=0.97, window_type="povey",
+        remove_dc_offset=True, round_to_power_of_two=True, use_energy=False, energy_floor=1e-10)
 
 
 def b64(a):
@@ -150,6 +161,10 @@ def tiny(args):
             # embeddings cannot hide a missing term.
             p.add_(0.25 * torch.randn_like(p) if p.ndim else torch.tensor(0.3))
             weights[f"{prefix}.{name}"] = p
+    # Random weights almost never choose blank or a zero duration, so favour both enough that the search
+    # meets blanks, zero-duration tokens and the forced advance after a run of them.
+    parts["joiner"].output_linear.bias[0] += args.blank_bias
+    parts["joiner"].duration_linear.bias[0] += args.zero_duration_bias
     feats = torch.randn(args.frames, cfg["feature_dim"]) * 2.0 - 4.0
     cases = {}
     for label, chunk, left in (("full", -1, -1), ("chunk8", 8, 2)):
@@ -157,13 +172,21 @@ def tiny(args):
         hyp, steps = forward(parts, cfg, feats, args.lang, chunk, left, lambda n, t: stages.__setitem__(n, t.detach().clone()))
         cases[label] = {"chunk": chunk, "left_context_chunks": left, "tokens": hyp, "steps": steps,
                         "stages": {n: {"shape": list(t.shape), "data": b64(t.numpy())} for n, t in stages.items()}}
+    # A short synthetic waveform through the training front end, for the CPU feature extractor.
+    n = 5607
+    t = torch.arange(n) / 16000.0
+    wave = (0.3 * torch.sin(2 * math.pi * 440 * t) + 0.1 * torch.sin(2 * math.pi * 3100 * t + 0.5)
+            + 0.05 * torch.randn(n, generator=torch.Generator().manual_seed(args.seed + 1)))
+    fb = kaldi_fbank(wave.unsqueeze(0))
+    fbank = {"wave": b64(wave.numpy()), "frames": int(fb.shape[0]), "bins": int(fb.shape[1]), "data": b64(fb.numpy()),
+             "source": "torchaudio.compliance.kaldi.fbank"}
     fixture = {
         "schema": "kaminos.tinyasr-zipformer-reference.v1",
         "source": {"model_code": "TelegramMessenger/TinyASR train/zipformer_v9a", "model_code_revision": args.code_revision,
                    "torch": torch.__version__, "seed": args.seed, "weights": "random, every parameter perturbed"},
         "config": cfg, "lang": args.lang,
         "weights": {n: {"shape": list(p.shape), "data": b64(p.detach().numpy())} for n, p in weights.items()},
-        "cases": cases,
+        "cases": cases, "fbank": fbank,
     }
     with open(args.out, "w") as f:
         json.dump(fixture, f)
@@ -173,7 +196,6 @@ def tiny(args):
 
 def full(args):
     import soundfile as sf
-    import torchaudio
     from safetensors.torch import load_file
     cfg = {"feature_dim": 80, "embed_channels": [8, 32, 128], "encoder_dim": [192, 256, 384, 512, 384, 256],
            "downsampling_factor": [1, 2, 4, 8, 4, 2], "num_encoder_layers": [2, 2, 3, 3, 3, 2],
@@ -191,10 +213,7 @@ def full(args):
     if rate != 16000:
         raise SystemExit(f"expected 16 kHz audio, got {rate}")
     wave = torch.from_numpy(wave[:, 0]).unsqueeze(0)
-    feats = torchaudio.compliance.kaldi.fbank(
-        wave, num_mel_bins=80, sample_frequency=16000.0, dither=0.0, snip_edges=False, frame_length=25.0,
-        frame_shift=10.0, low_freq=20.0, high_freq=-400.0, preemphasis_coefficient=0.97, window_type="povey",
-        remove_dc_offset=True, round_to_power_of_two=True, use_energy=False, energy_floor=1e-10)
+    feats = kaldi_fbank(wave)
     os.makedirs(args.out, exist_ok=True)
     manifest = {"schema": "kaminos.tinyasr-zipformer-reference-dump.v1", "tensors": [], "wav": os.path.abspath(args.wav),
                 "checkpoint_sha256": hashlib.sha256(open(args.checkpoint, "rb").read()).hexdigest(), "lang": args.lang,
@@ -223,7 +242,8 @@ if __name__ == "__main__":
     t = sub.add_parser("tiny")
     t.add_argument("--code-dir", required=True); t.add_argument("--code-revision", default="unrecorded")
     t.add_argument("--out", required=True); t.add_argument("--seed", type=int, default=7)
-    t.add_argument("--frames", type=int, default=61); t.add_argument("--lang", type=int, default=1)
+    t.add_argument("--frames", type=int, default=77); t.add_argument("--lang", type=int, default=1)
+    t.add_argument("--blank-bias", type=float, default=1.0); t.add_argument("--zero-duration-bias", type=float, default=2.0)
     f = sub.add_parser("full")
     f.add_argument("--code-dir", required=True); f.add_argument("--checkpoint", required=True)
     f.add_argument("--tokens", required=True); f.add_argument("--wav", required=True); f.add_argument("--out", required=True)

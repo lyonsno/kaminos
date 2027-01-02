@@ -311,10 +311,11 @@ export function createZipformerEncoder({ device, tensors, config: rawConfig, max
     const bindGroup = device.createBindGroup({ label: `${label}:${step.tag}`, layout: pipeline.getBindGroupLayout(0),
       entries: step.resources.map((resource, binding) => ({ binding,
         resource: resource === UNIFORM ? { buffer: uniforms, offset: index * slotBytes, size: SLOT_WORDS * 4 } : resource })) });
-    return { pipeline, bindGroup, params: step.params, groups: step.groups, label: step.tag };
+    return { pipeline, bindGroup, params: step.params, groups: step.groups, label: step.tag, kind: step.key.split(':')[0] };
   });
 
-  async function run(featureData, frames, { chunk = 0, leftContextChunks = -1, read = ['joiner.encoder_proj'] } = {}) {
+  // Writes the features, the positional encodings and every step's sizes for one utterance.
+  function prepare(featureData, frames, { chunk = 0, leftContextChunks = -1 } = {}) {
     if (frames > maxFeatureFrames) throw new RangeError(`${frames} feature frames exceed this encoder's capacity of ${maxFeatureFrames}`);
     if (featureData.length < frames * F) throw new RangeError('feature data is shorter than frames x feature_dim');
     const d = zipformerDims(config, frames, { chunk, leftContextChunks });
@@ -327,6 +328,37 @@ export function createZipformerEncoder({ device, tensors, config: rawConfig, max
       for (const [word, v] of Object.entries(f)) floats[base + Number(word)] = v;
     });
     device.queue.writeBuffer(uniforms, 0, words);
+    return d;
+  }
+
+  // Diagnostic: each dispatch in its own timestamped pass (needs the timestamp-query feature).
+  // Returns [{ label, kind, ms }] in order; the split into passes changes the timing it measures.
+  async function profile(featureData, frames, options = {}) {
+    const d = prepare(featureData, frames, options), count = steps.length;
+    const querySet = device.createQuerySet({ type: 'timestamp', count: 2 * count });
+    const resolved = device.createBuffer({ size: 16 * count, usage: GPUBufferUsage.QUERY_RESOLVE | GPUBufferUsage.COPY_SRC });
+    const staging = device.createBuffer({ size: 16 * count, usage: U.MAP_READ | U.COPY_DST });
+    const encoder = device.createCommandEncoder({ label: `${label}:profile` });
+    steps.forEach((step, i) => {
+      const pass = encoder.beginComputePass({ timestampWrites: { querySet, beginningOfPassWriteIndex: 2 * i, endOfPassWriteIndex: 2 * i + 1 } });
+      pass.setPipeline(step.pipeline);
+      pass.setBindGroup(0, step.bindGroup);
+      pass.dispatchWorkgroups(...step.groups(d));
+      pass.end();
+    });
+    encoder.resolveQuerySet(querySet, 0, 2 * count, resolved, 0);
+    encoder.copyBufferToBuffer(resolved, 0, staging, 0, 16 * count);
+    device.queue.submit([encoder.finish()]);
+    await staging.mapAsync(1);
+    const stamps = new BigUint64Array(staging.getMappedRange().slice(0));
+    staging.unmap();
+    for (const b of [staging, resolved]) b.destroy();
+    querySet.destroy();
+    return steps.map((step, i) => ({ label: step.label, kind: step.kind, ms: Number(stamps[2 * i + 1] - stamps[2 * i]) / 1e6 }));
+  }
+
+  async function run(featureData, frames, { read = ['joiner.encoder_proj'], ...options } = {}) {
+    const d = prepare(featureData, frames, options);
     const encoder = device.createCommandEncoder({ label: `${label}:run` }), pass = encoder.beginComputePass();
     for (const step of steps) {
       pass.setPipeline(step.pipeline);
@@ -353,6 +385,6 @@ export function createZipformerEncoder({ device, tensors, config: rawConfig, max
     return { dims: d, outputs: result };
   }
 
-  return Object.freeze({ config, capacity: cap, steps, stageNames: () => [...named.keys()], run, setLanguage,
+  return Object.freeze({ config, capacity: cap, steps, stageNames: () => [...named.keys()], run, profile, setLanguage,
     dispose() { for (const b of owned) b.destroy(); } });
 }
