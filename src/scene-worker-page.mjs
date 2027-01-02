@@ -58,12 +58,13 @@ export function createSceneWorkerPage({entryUrl='/src/scene-worker.entry.bundle.
  function invalidateView(){drawnView=awaitingProjection=null;viewGeneration++;}
  let deviceEpoch=0,recovering=null;
  let worker=null,client=null,startPromise=null,retirePromise=null,rafId=null,pendingFrame=null,epoch=null,projectionError=null;
- const pending=new Map(),listeners=[];
+ const pending=new Map(),listeners=[],subscribers=new Set();
+ const notifySubscribers=()=>{for(const fn of subscribers)observe(fn,state);};
  function listen(type,callback){worker.addEventListener(type,callback);listeners.push([type,callback]);}
  function detach(){for(const [type,callback] of listeners)worker?.removeEventListener(type,callback);listeners.length=0;}
  const state={phase:'new',firstDraw:null,deviceRecoveryPending:false,initialized:false,entryUrl,initializations:0,frameRequests:0,frameCompletions:0,error:null,lastFrame:null,ui:null,observerErrors:[]};
  function observe(callback,...args){try{callback(...args);}catch(error){state.observerErrors.push(String(error?.message??error));}}
- const phase=value=>{if(value!=='active')invalidateView();state.phase=value;observe(onPhase,value);};
+ const phase=value=>{if(value!=='active')invalidateView();state.phase=value;observe(onPhase,value);if(value==='active')notifySubscribers();};
  function stopFrames(){if(rafId!==null){caf(rafId);rafId=null;}}
  function fail(error){state.error=String(error?.message??error);if(!['retiring','closed','retired'].includes(state.phase))phase('held');stopFrames();observe(onError,error);}
  function epochChanged(){
@@ -86,6 +87,7 @@ export function createSceneWorkerPage({entryUrl='/src/scene-worker.entry.bundle.
   if(awaitingProjection&&awaitingProjection.sceneGeneration===ui.sceneGeneration){
    recordDraw(awaitingProjection,ui,viewGeneration);
   }
+  notifySubscribers();
  }
  function progress(event,generation){
   epochChanged();
@@ -139,7 +141,7 @@ export function createSceneWorkerPage({entryUrl='/src/scene-worker.entry.bundle.
    if(!drawnView)input.needPickObjects=true;
    const handle=track(client.request('frame',input),'frame');pendingFrame=handle;state.frameRequests++;
    handle.completion.then(result=>{
-    state.lastFrame=result;state.frameCompletions++;
+    state.lastFrame=result;state.frameCompletions++;notifySubscribers();
     // A successful request can skip rendering while lighting is held. Only
     // record a confirmed scene draw. This does not time GPU presentation.
     if(!recordDraw(result.output?.result,result.output?.result?.ui,generation,input.camera))return;
@@ -211,6 +213,7 @@ export function createSceneWorkerPage({entryUrl='/src/scene-worker.entry.bundle.
   holdFrames(reason='Worker frame requests held'){if(['retiring','retired','closed'].includes(state.phase))return;stopFrames();state.error=reason;phase('held');},
   resumeFrames(){if(!client||client.read().closed||!state.initialized||state.phase!=='held')throw Error('Worker page cannot resume frame requests');state.error=null;phase('active');schedule();},
   disconnect(){stopFrames();client?.disconnect();detach();phase('closed');},
+  subscribe(listener){if(typeof listener!=='function')return ()=>{};subscribers.add(listener);return ()=>subscribers.delete(listener);},
   read:()=>({...state,pendingFrame:pendingFrame?.requestId??null,transport:client?.read()??null}),
  });
 }

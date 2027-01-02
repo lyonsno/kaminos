@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { realpathSync, writeFileSync } from 'node:fs';
+import { existsSync, realpathSync, writeFileSync } from 'node:fs';
 
 export const WITNESS_SERVED_FILES = Object.freeze([
   'index.html',
@@ -232,33 +232,86 @@ export function verifyPostReplacementResidentReadback({
   };
 }
 
+export function resolveIndependentTestingBrowser({
+  requestedPath,
+  existsFn = existsSync,
+  realpathFn = realpathSync,
+} = {}) {
+  if (typeof requestedPath !== 'string' || !requestedPath.trim()) {
+    throw new Error('Independent testing browser executable path is required (set KAMINOS_BROWSER or --chrome to Chrome for Testing)');
+  }
+  if (!existsFn(requestedPath)) {
+    throw new Error(`Independent testing browser executable not found: ${requestedPath}`);
+  }
+  const resolved = realpathFn(requestedPath);
+  if (typeof resolved !== 'string' || !resolved.trim()) {
+    throw new Error(`Failed to resolve browser executable realpath for ${requestedPath}`);
+  }
+  const guiChromeBundleRe = /\/(?:Google Chrome(?: Canary| Beta| Dev)?|Chromium)\.app\/Contents\/MacOS\//i;
+  const isChromeForTesting = /Google Chrome for Testing\.app\/Contents\/MacOS\/Google Chrome for Testing$/i.test(resolved);
+  if (!isChromeForTesting && guiChromeBundleRe.test(resolved)) {
+    throw new Error(
+      `Refusing installed GUI Google Chrome executable (${resolved}); supply an independent Chrome for Testing executable instead`,
+    );
+  }
+  return resolved;
+}
+
 export function stepReadbackReleaseTracker(tracker, {
+  preReleaseObservedSteps,
   fireObsHeader,
   residentObsHeader,
   simSteps,
   observedSteps,
   requiredFrozenSimSteps = 4,
 }) {
-  if (fireObsHeader !== false || residentObsHeader !== false || !Number.isInteger(simSteps) || !Number.isInteger(observedSteps)) {
-    return { settled: false, tracker };
+  if (!Number.isInteger(preReleaseObservedSteps) || preReleaseObservedSteps < 1) {
+    throw new Error(`stepReadbackReleaseTracker requires positive integer preReleaseObservedSteps (observed ${String(preReleaseObservedSteps)})`);
   }
   if (!tracker) {
+    if (fireObsHeader !== false || residentObsHeader !== false) {
+      return { settled: false, tracker: null };
+    }
+    if (!Number.isInteger(simSteps) || !Number.isInteger(observedSteps)) {
+      throw new Error(`Malformed counters on initial release sample (simSteps=${String(simSteps)}, observedSteps=${String(observedSteps)})`);
+    }
+    if (observedSteps < preReleaseObservedSteps || observedSteps > simSteps) {
+      throw new Error(
+        `Release observedSteps (${observedSteps}) lost continuity with pre-release resident observation (${preReleaseObservedSteps}, simSteps=${simSteps})`,
+      );
+    }
     return {
       settled: false,
       tracker: {
+        preReleaseObservedSteps,
         releaseDetectedAtSimSteps: simSteps,
         anchorSimSteps: simSteps,
         anchorObservedSteps: observedSteps,
         preReleaseDrains: 0,
+        samples: [{ simSteps, observedSteps, fireObsHeader, residentObsHeader }],
       },
     };
+  }
+  if (fireObsHeader !== false || residentObsHeader !== false) {
+    throw new Error(
+      `Contradictory observation header state during release interval (fireObsHeader=${String(fireObsHeader)}, residentObsHeader=${String(residentObsHeader)})`,
+    );
+  }
+  if (!Number.isInteger(simSteps) || !Number.isInteger(observedSteps)) {
+    throw new Error(
+      `Missing or non-integer counters during release interval (simSteps=${String(simSteps)}, observedSteps=${String(observedSteps)})`,
+    );
+  }
+  if (simSteps < tracker.anchorSimSteps) {
+    throw new Error(`Simulation step counter regressed during release interval (${tracker.anchorSimSteps} -> ${simSteps})`);
   }
   if (observedSteps > tracker.releaseDetectedAtSimSteps) {
     throw new Error(
       `Post-release GPU readback was scheduled after release step ${tracker.releaseDetectedAtSimSteps} (observedSteps=${observedSteps})`,
     );
   }
-  let nextTracker = tracker;
+  const samples = [...tracker.samples, { simSteps, observedSteps, fireObsHeader, residentObsHeader }];
+  let nextTracker = { ...tracker, samples };
   if (observedSteps !== tracker.anchorObservedSteps) {
     if (observedSteps < tracker.anchorObservedSteps || tracker.preReleaseDrains >= 1) {
       throw new Error(
@@ -266,10 +319,12 @@ export function stepReadbackReleaseTracker(tracker, {
       );
     }
     nextTracker = {
+      preReleaseObservedSteps: tracker.preReleaseObservedSteps,
       releaseDetectedAtSimSteps: tracker.releaseDetectedAtSimSteps,
       anchorSimSteps: simSteps,
       anchorObservedSteps: observedSteps,
       preReleaseDrains: tracker.preReleaseDrains + 1,
+      samples,
     };
   }
   if (simSteps >= nextTracker.anchorSimSteps + requiredFrozenSimSteps) {
@@ -277,15 +332,39 @@ export function stepReadbackReleaseTracker(tracker, {
       settled: true,
       tracker: nextTracker,
       receipt: {
+        preReleaseObservedSteps: nextTracker.preReleaseObservedSteps,
         releaseDetectedAtSimSteps: nextTracker.releaseDetectedAtSimSteps,
         preReleaseDrains: nextTracker.preReleaseDrains,
         frozenObservedSteps: nextTracker.anchorObservedSteps,
         simStepsAtFreezeAnchor: nextTracker.anchorSimSteps,
         simStepsAfterAdvance: simSteps,
+        samples: nextTracker.samples,
       },
     };
   }
   return { settled: false, tracker: nextTracker };
+}
+
+export function verifyReplacementAndCloseState({
+  particlesOpenRead,
+  particlesState,
+  afterClose,
+}) {
+  if (particlesState?.id !== 'optical-particles') {
+    throw new Error(`Expected replacement experiment id 'optical-particles' (observed ${JSON.stringify(particlesState)})`);
+  }
+  if (!particlesOpenRead || typeof particlesOpenRead !== 'object') {
+    throw new Error(`Expected non-null optical-particles open() read receipt (observed ${JSON.stringify(particlesOpenRead)})`);
+  }
+  if (!afterClose || afterClose.state?.id !== null || afterClose.contentChildCount !== 0) {
+    throw new Error(`Expected closed Workbench experiment container after close() (observed ${JSON.stringify(afterClose)})`);
+  }
+  if (afterClose.fireObservationHeader !== false || afterClose.residentObservationHeader !== false) {
+    throw new Error(
+      `Expected both fire and resident observationHeader=false after close() (observed ${JSON.stringify(afterClose)})`,
+    );
+  }
+  return true;
 }
 
 export async function finalizeWitnessCleanup({

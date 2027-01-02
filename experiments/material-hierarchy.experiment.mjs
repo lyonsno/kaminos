@@ -14,7 +14,7 @@ export default {
   const settings=host.fire.adaptiveMaterial;
   await settings.adopt(inputs);
   let coverageStatus,mountedDoc=null;
-  let overlay=pageSceneAvailable?Boolean(inputs.overlay??false):false,lastRevision=-1,status,panel,controlError=null,disposed=false;
+  let overlay=pageSceneAvailable?Boolean(inputs.overlay??false):false,lastRevision=-1,status,panel,controlError=null,observationError=null,acquireInFlight=false,disposed=false;
   let root=null,asset=null,unitEdges=null,materials=[];
   if(session){
    root=new Group();root.name='Material refinement';root.userData.kaminosEditorHelper=true;
@@ -27,12 +27,24 @@ export default {
    if(typeof settings.observe==='function')return settings.observe(opts);
    return source()?.observeAdaptiveMaterial?.(opts);
   };
+  const acquireObservation=()=>{
+   if(disposed||session||acquireInFlight)return;
+   acquireInFlight=true;
+   Promise.resolve()
+    .then(()=>requestObservation({header:true,topology:false}))
+    .then(()=>{if(!disposed){observationError=null;sync();}})
+    .catch(err=>{if(!disposed){observationError=err?.message||String(err);sync();}})
+    .finally(()=>{acquireInFlight=false;});
+  };
   const runtimeState=()=>source()?.adaptiveMaterialState?.()??host.fire.read?.()?.adaptiveMaterialState??null;
   const read=()=>{
    const {enabled,options}=settings.read(),rt=runtimeState(),emitter=host.fire.read?.();
+   const obsStatus=observationError?'observation-failed':(rt?.effective?.observation?.status??(session?'direct':'pending'));
    return {
     enabled,requested:options,overlay,objectId:asset?.id??null,
-    error:controlError??rt?.error??null,effective:rt?.effective??null,
+    error:controlError??observationError??rt?.error??null,
+    observationError,observationStatus:obsStatus,
+    effective:rt?.effective??null,
     status:(source()?.adaptiveMaterialState||emitter?.active)?'available':'awaiting-fire-runtime',
    };
   };
@@ -40,9 +52,10 @@ export default {
   const clear=()=>{if(!root)return;for(const child of [...root.children]){root.remove(child);child.geometry.dispose();}};
   const sync=()=>{
    if(disposed)return;
+   if(!session&&observationError!==null&&!acquireInFlight)acquireObservation();
    const state=read(),effective=state.effective,{enabled,requested}=state;
    if(session)source()?.observeAdaptiveMaterial?.({header:true,topology:overlay});
-   if(status)status.textContent=state.error?`Allocation unchanged: ${state.error}`:Number.isFinite(effective?.allocatedBricks)?`${effective.leafBricks.toLocaleString()} leaf bricks · ${effective.allocatedBricks.toLocaleString()} / ${effective.capacity.toLocaleString()} resident bricks · ${(effective.materialBytes/1048576).toFixed(1)} MiB material · ${effective.estimatedCellWork.toLocaleString()} estimated cell updates/restrictions. ${effective.error??''}`:effective?'GPU allocation active · awaiting observed counts.':enabled?'Enable the world field in the fire Quality controls to allocate material.':'Adaptive material off; ordinary world transport active.';
+   if(status)status.textContent=controlError?`Allocation unchanged: ${controlError}`:observationError?`Observation unavailable: ${observationError}`:state.error?`Allocation unchanged: ${state.error}`:Number.isFinite(effective?.allocatedBricks)?`${effective.leafBricks.toLocaleString()} leaf bricks · ${effective.allocatedBricks.toLocaleString()} / ${effective.capacity.toLocaleString()} resident bricks · ${(effective.materialBytes/1048576).toFixed(1)} MiB material · ${effective.estimatedCellWork.toLocaleString()} estimated cell updates/restrictions. ${effective.error??''}`:effective?'GPU allocation active · awaiting observed counts.':enabled?'Enable the world field in the fire Quality controls to allocate material.':'Adaptive material off; ordinary world transport active.';
    const activeEl=mountedDoc?.activeElement??(pageSceneAvailable?host.controls.document.activeElement:null);
    if(panel){for(const el of panel.querySelectorAll('[data-setting]')){if(activeEl===el)continue;const k=el.dataset.setting;el.value=String(k.startsWith('weight.')?requested.weights[k.slice(7)]:requested[k]);}for(const el of panel.querySelectorAll('[data-toggle]'))el.checked=el.dataset.toggle==='setEnabled'?enabled:overlay;}
    if(coverageStatus){const c=host.fire.coverage.read();for(const el of panel.querySelectorAll('[data-coverage]'))if(activeEl!==el&&!el.classList.contains('scrubbing'))el.value=String(c.options[el.dataset.coverage]);
@@ -77,7 +90,7 @@ export default {
   const operations={
    setCoverage(patch){if(!host.fire.coverage)throw Error('Fine coverage controls unavailable');return after(host.fire.coverage.set(patch),()=>{controlError=null;sync();return host.fire.coverage.read();});},
    setOptions(patch){return after(settings.set({options:patch}),()=>{controlError=null;persist();sync();record({kind:'material-allocation.policy',requested:patch,effective:read()});return read();});},
-   setEnabled(value){return after(settings.set({enabled:value}),()=>{if(!disposed&&!session)Promise.resolve(requestObservation({header:true,topology:false})).catch(()=>{});lastRevision=-1;controlError=null;persist();sync();record({kind:'material-allocation.enabled',effective:read()});return read();});},
+   setEnabled(value){return after(settings.set({enabled:value}),()=>{if(!disposed&&!session)acquireObservation();lastRevision=-1;controlError=null;persist();sync();record({kind:'material-allocation.enabled',effective:read()});return read();});},
    setOverlay(value){if(!session)throw Error('3D brick refinement overlay requires the page scene host');overlay=!!value;lastRevision=-1;persist();sync();session.redraw();return read();},
   };
   const drags=[];
@@ -105,7 +118,7 @@ export default {
      coverageStatus=document.createElement('p');coverageStatus.style.cssText='font-size:12px;line-height:1.6;color:#b2c6d2';coverageStatus.setAttribute('role','status');group.append(coverageStatus);
     }
     status=document.createElement('p');status.style.cssText='font-size:12px;line-height:1.6;color:#b2c6d2';status.setAttribute('role','status');target.append(status);
-    if(!session)Promise.resolve(requestObservation({header:true,topology:false})).catch(()=>{});
+    if(!session)acquireObservation();
     sync();
     if(!session&&typeof document?.defaultView?.requestAnimationFrame==='function'){
      rafWin=document.defaultView;
@@ -118,8 +131,10 @@ export default {
     if(rafId!==null)rafWin?.cancelAnimationFrame?.(rafId);rafId=null;
     stop();for(const d of drags)d?.dispose?.();clear();for(const m of materials)m.dispose();
     if(pendingWrites.size)await Promise.allSettled([...pendingWrites]);
-    try{await requestObservation({header:false,topology:false});}catch{}
+    let releaseError=null;
+    try{await requestObservation({header:false,topology:false});}catch(err){releaseError=err;}
     if(session)await session.dispose();
+    if(releaseError)throw releaseError;
    },
   };
  },

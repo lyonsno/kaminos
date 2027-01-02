@@ -1,6 +1,8 @@
-// Pure Workbench host capability declarations shared by both the page
-// `*.host.mjs` capability modules and the worker Workbench host composer.
-// Imports ONLY `./contract.mjs` (zero `stage.mjs` or `src/page/*` imports).
+// Pure Step 5a Workbench host capability declarations consumed by `fire.host.mjs`
+// (which adds `adaptiveMaterial.observe`) and `src/scene-worker-workbench-host.mjs`.
+// Kept separate from the remaining 7 baseline `*.host.mjs` files during Step 5a to
+// avoid sibling merge conflicts; scheduled for retirement when Step 5b introduces
+// shared declaration discovery. Imports ONLY `./contract.mjs`.
 
 import { live, mount, operation, snapshot } from './contract.mjs';
 

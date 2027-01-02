@@ -2224,27 +2224,10 @@ test('WWH-13 r5: reopening a previously transformed group across scene.applyDocu
   await fx.page.retire();
 });
 
-test('WWH-14 r5: untouched page *.host.mjs files remain clean against base main while real sibling host contributions compose individually and together without weakening duplicate or leaf-namespace checks', async () => {
-  const untouchedHostFiles = [
-    'src/workbench-host/atmosphere.host.mjs',
-    'src/workbench-host/controls.host.mjs',
-    'src/workbench-host/flame.host.mjs',
-    'src/workbench-host/fluid.host.mjs',
-    'src/workbench-host/rendering.host.mjs',
-    'src/workbench-host/scene.host.mjs',
-    'src/workbench-host/volume.host.mjs',
-  ];
-  let mergeBase = null;
-  try {
-    mergeBase = execFileSync('git', ['-C', repoRoot, 'merge-base', 'HEAD', 'c37c9482eaa8810a0f8a0bac5a5385851994faae'], { encoding: 'utf8' }).trim();
-  } catch {}
-  if (mergeBase === 'c37c9482eaa8810a0f8a0bac5a5385851994faae') {
-    const touched = execFileSync('git', ['-C', repoRoot, 'diff', '--name-only', 'c37c9482eaa8810a0f8a0bac5a5385851994faae', '--', ...untouchedHostFiles], { encoding: 'utf8' })
-      .split('\n')
-      .map(s => s.trim())
-      .filter(Boolean);
-    assert.deepEqual(touched, [], 'WWH-14 r5: untouched *.host.mjs files must remain unmodified relative to c37c9482e to prevent sibling merge conflicts');
-  }
+test('WWH-14 & WWH-16 r6: real sibling host contributions and modified baseline host implementations compose cleanly without historical file-freeze pins or weakened duplicate/leaf-namespace checks', async () => {
+  // WWH-16: Verify no historical git ancestor pin or baseline file-diff freeze remains in this test file
+  const selfSource = fs.readFileSync(fileURLToPath(import.meta.url), 'utf8');
+  assert.equal(selfSource.includes('merge' + '-base'), false, 'WWH-16: permanent test suite must never freeze baseline host files against a historical commit');
 
   // Verify composer still strictly enforces duplicate member and leaf-vs-namespace protections!
   const canonical = await composeFromCheckout(repoRoot);
@@ -2297,7 +2280,16 @@ test('WWH-14 r5: untouched page *.host.mjs files remain clean against base main 
       contractFns.operation,
       contractFns.snapshot,
     );
-    const stubInstall = () => Object.fromEntries(Object.keys(parsedMembers).map(k => [k, () => {}]));
+    const stubInstall = () => {
+      const root = {};
+      for (const k of Object.keys(parsedMembers)) {
+        const segs = k.split('.');
+        let cur = root;
+        for (const seg of segs.slice(0, -1)) cur = (cur[seg] ??= {});
+        cur[segs.at(-1)] = () => {};
+      }
+      return root;
+    };
     return { source: relPath, module: { group: parsedGroup, needs: [], members: parsedMembers, install: stubInstall } };
   };
   const realSpotBlob = tryLoadGitHostDecl('f92cbcf90', 'src/workbench-host/scene-spot-light.host.mjs');
@@ -2326,6 +2318,24 @@ test('WWH-14 r5: untouched page *.host.mjs files remain clean against base main 
     });
     await assert.rejects(async () => hostBoth.scene.clearSelection(), /unavailable in the worker editor/i);
     await assert.rejects(async () => hostBoth.controls.edits(), /unavailable in the worker editor/i);
+  }
+
+  // WWH-16: Verify the two named active sibling revisions that modify existing baseline host implementations
+  // (`origin/cc/flame-placement-0101` editing `volume.host.mjs` and `origin/agy/distributed-lighting-0101` editing `scene.host.mjs`)
+  // compose cleanly when substituted into checkout contributions!
+  const declMod = await import(new URL('../src/workbench-host/declarations.mjs', import.meta.url));
+  for (const [rev, relPath] of [
+    ['origin/cc/flame-placement-0101', 'src/workbench-host/volume.host.mjs'],
+    ['origin/agy/distributed-lighting-0101', 'src/workbench-host/scene.host.mjs'],
+  ]) {
+    const siblingReplacement = tryLoadGitHostDecl(rev, relPath);
+    if (!siblingReplacement) continue;
+    const replacedContributions = canonical.contributions.map(c => c.source === relPath ? siblingReplacement : c);
+    const composedReplaced = composeWorkbenchHost({ contributions: replacedContributions, bind: noopBind });
+    const replacedMembers = workbenchHostMembers(composedReplaced);
+    for (const [memberPath, expectedDecl] of Object.entries(declMod.CANONICAL_HOST_DECLARATIONS)) {
+      assert.deepEqual(replacedMembers[memberPath], expectedDecl, `${rev}:${relPath} must compose cleanly with Step 5a declarations`);
+    }
   }
 });
 
@@ -2371,7 +2381,7 @@ test('WWH-15 r5: promoted tools/worker-workbench-host-witness-contract.mjs refus
   }
 
   assert.equal(fs.existsSync(promotedContractPath), true, 'witness contract must live under tools/worker-workbench-host-witness-contract.mjs');
-  assert.equal(fs.existsSync(path.join(repoRoot, 'tools/worker-workbench-host-witness.mjs')), true, 'executable witness must live under tools/worker-workbench-host-witness.mjs');
+  assert.equal(fs.existsSync(path.join(repoRoot, 'tools/worker-workbench-host-witness.mjs')), false, 'lane-specific browser runner must stay out of tools/');
   assert.equal(fs.existsSync(legacyHelperPath), false, 'scratch helper under tests/helpers/ must be removed');
 
   // Wrapper input-shaping tests (missing/null runtimeConfig.source.dirty, missing/null/mismatched lsof observedServerCwd even when runtimeConfig.source.repoRoot matches!)
@@ -2488,18 +2498,147 @@ test('WWH-15 r5: promoted tools/worker-workbench-host-witness-contract.mjs refus
     }), /coverage|mode|margin|source-only/i);
   }
 
-  // Single in-flight mapAsync drain vs post-release readback rejection
-  let tr = stepReadbackReleaseTracker(null, { fireObsHeader: false, residentObsHeader: false, simSteps: 16, observedSteps: 13 }).tracker;
+  // Single in-flight mapAsync drain vs post-release readback rejection & WWH-18 uninterrupted interval checks
+  let tr = stepReadbackReleaseTracker(null, { preReleaseObservedSteps: 13, fireObsHeader: false, residentObsHeader: false, simSteps: 16, observedSteps: 13 }).tracker;
   // Single pre-release mapAsync encoded at step 16 drains once (13 -> 16 <= 16)
-  tr = stepReadbackReleaseTracker(tr, { fireObsHeader: false, residentObsHeader: false, simSteps: 17, observedSteps: 16 }).tracker;
+  tr = stepReadbackReleaseTracker(tr, { preReleaseObservedSteps: 13, fireObsHeader: false, residentObsHeader: false, simSteps: 17, observedSteps: 16 }).tracker;
   assert.equal(tr.preReleaseDrains, 1);
   // Any second drain or any step > 16 must throw!
-  assert.throws(() => stepReadbackReleaseTracker(tr, { fireObsHeader: false, residentObsHeader: false, simSteps: 18, observedSteps: 17 }), /after release step/i);
-  const trEarly = stepReadbackReleaseTracker(null, { fireObsHeader: false, residentObsHeader: false, simSteps: 16, observedSteps: 12 }).tracker;
-  const trDrain1 = stepReadbackReleaseTracker(trEarly, { fireObsHeader: false, residentObsHeader: false, simSteps: 17, observedSteps: 14 }).tracker;
-  assert.throws(() => stepReadbackReleaseTracker(trDrain1, { fireObsHeader: false, residentObsHeader: false, simSteps: 18, observedSteps: 15 }), /single pre-release mapAsync drain/i);
+  assert.throws(() => stepReadbackReleaseTracker(tr, { preReleaseObservedSteps: 13, fireObsHeader: false, residentObsHeader: false, simSteps: 18, observedSteps: 17 }), /after release step/i);
+  const trEarly = stepReadbackReleaseTracker(null, { preReleaseObservedSteps: 12, fireObsHeader: false, residentObsHeader: false, simSteps: 16, observedSteps: 12 }).tracker;
+  const trDrain1 = stepReadbackReleaseTracker(trEarly, { preReleaseObservedSteps: 12, fireObsHeader: false, residentObsHeader: false, simSteps: 17, observedSteps: 14 }).tracker;
+  assert.throws(() => stepReadbackReleaseTracker(trDrain1, { preReleaseObservedSteps: 12, fireObsHeader: false, residentObsHeader: false, simSteps: 18, observedSteps: 15 }), /single pre-release mapAsync drain/i);
   // Frozen for 4 steps settles cleanly
-  const settledRelease = stepReadbackReleaseTracker(tr, { fireObsHeader: false, residentObsHeader: false, simSteps: 21, observedSteps: 16 });
+  const settledRelease = stepReadbackReleaseTracker(tr, { preReleaseObservedSteps: 13, fireObsHeader: false, residentObsHeader: false, simSteps: 21, observedSteps: 16 });
   assert.equal(settledRelease.settled, true);
   assert.equal(settledRelease.receipt.frozenObservedSteps, 16);
+
+  // WWH-18 negative replays: contradictory intermediate header/missing-counter/counter-regression and zero-counter substitution must throw!
+  const anchor17 = stepReadbackReleaseTracker(null, { preReleaseObservedSteps: 13, fireObsHeader: false, residentObsHeader: false, simSteps: 17, observedSteps: 13 }).tracker;
+  assert.throws(
+    () => stepReadbackReleaseTracker(anchor17, { preReleaseObservedSteps: 13, fireObsHeader: true, residentObsHeader: true, simSteps: 19, observedSteps: 13 }),
+    /contradictory|header/i,
+  );
+  assert.throws(
+    () => stepReadbackReleaseTracker(anchor17, { preReleaseObservedSteps: 13, fireObsHeader: undefined, residentObsHeader: undefined, simSteps: null, observedSteps: null }),
+    /contradictory|header|counter/i,
+  );
+  assert.throws(
+    () => stepReadbackReleaseTracker(anchor17, { preReleaseObservedSteps: 13, fireObsHeader: true, residentObsHeader: true, simSteps: 19, observedSteps: 19 }),
+    /contradictory|header|after release step/i,
+  );
+  assert.throws(
+    () => stepReadbackReleaseTracker(null, { preReleaseObservedSteps: 13, fireObsHeader: false, residentObsHeader: false, simSteps: 17, observedSteps: 0 }),
+    /pre-release|regressed|continuity/i,
+  );
+
+  // WWH-18 & WWH-19 contract helpers: verifyReplacementAndCloseState + resolveIndependentTestingBrowser
+  const extraContract = await import('../tools/worker-workbench-host-witness-contract.mjs');
+  assert.equal(typeof extraContract.verifyReplacementAndCloseState, 'function');
+  assert.equal(typeof extraContract.resolveIndependentTestingBrowser, 'function');
+
+  assert.throws(() => extraContract.verifyReplacementAndCloseState({
+    particlesOpenRead: null,
+    particlesState: { id: 'optical-particles' },
+    afterClose: { state: { id: null }, contentChildCount: 0, fireObservationHeader: false, residentObservationHeader: false },
+  }), /optical-particles.*read/i);
+  assert.throws(() => extraContract.verifyReplacementAndCloseState({
+    particlesOpenRead: { enabled: true },
+    particlesState: { id: 'optical-particles' },
+    afterClose: { state: { id: null }, contentChildCount: 0, fireObservationHeader: false, residentObservationHeader: true },
+  }), /observationHeader|false/i);
+
+  // WWH-19: Refuse missing binary, GUI /Applications/Google Chrome.app, and symlinks resolving into GUI Chrome!
+  assert.throws(() => extraContract.resolveIndependentTestingBrowser({
+    requestedPath: '/nonexistent/chrome',
+    existsFn: () => false,
+    realpathFn: p => p,
+  }), /not found|unavailable/i);
+  assert.throws(() => extraContract.resolveIndependentTestingBrowser({
+    requestedPath: '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+    existsFn: () => true,
+    realpathFn: p => p,
+  }), /GUI Google Chrome|independent testing/i);
+  assert.throws(() => extraContract.resolveIndependentTestingBrowser({
+    requestedPath: '/tmp/fake-cft-symlink',
+    existsFn: () => true,
+    realpathFn: () => '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+  }), /GUI Google Chrome|independent testing/i);
+  const cftResolved = extraContract.resolveIndependentTestingBrowser({
+    requestedPath: '/tmp/cft-link',
+    existsFn: () => true,
+    realpathFn: () => '/Users/tester/Caches/ms-playwright/chromium-1223/chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing',
+  });
+  assert.match(cftResolved, /Google Chrome for Testing/);
+});
+
+test('WWH-17 r6: failed worker observation acquisition is distinguishable from pending first observation, and failed release surfaces disposal failure while reconciling to header=false on renewed worker availability', async t => {
+  const fx = await createRealPortWorkerHostFixture(t);
+  await fx.host.fire.add('vsp-' + 'c'.repeat(64));
+
+  const matModule = (await import('../experiments/material-hierarchy.experiment.mjs')).default;
+  const prevWin = globalThis.window;
+  globalThis.window = { addEventListener() {}, removeEventListener() {} };
+  try {
+    // 1. Failed acquisition at mount must be distinguishable from legitimately pending first observation, and recover when transport returns!
+    const dom1 = makeMiniDom();
+    const panel1 = dom1.createElement('div');
+    let failObserveCount = 1;
+    const origPage = fx.owner.page;
+    fx.owner.page = {
+      ...origPage,
+      request(cmd, input) {
+        if (cmd === 'fire.observeAdaptiveMaterial' && failObserveCount > 0) {
+          failObserveCount--;
+          return { completion: Promise.reject(new Error('Simulated acquire RPC rejection')) };
+        }
+        return origPage.request(cmd, input);
+      },
+    };
+    const matAcq = await openExperiment(matModule, { host: fx.host });
+    await matAcq.mount({ root: panel1, document: dom1 });
+    await new Promise(setImmediate);
+
+    const failedAcqRead = await matAcq.read();
+    assert.equal(failedAcqRead.observationStatus, 'observation-failed', 'WWH-17: failed acquisition must report observation-failed rather than pending');
+    assert.match(failedAcqRead.error ?? '', /Simulated acquire RPC rejection/);
+    const statusNodes1 = panel1.querySelectorAll('[role="status"]');
+    assert.equal(statusNodes1.some(s => /Observation unavailable:.*Simulated acquire RPC rejection/.test(s.textContent)), true);
+    assert.equal(statusNodes1.some(s => /awaiting observed counts/.test(s.textContent)), false);
+
+    // Restore real transport and advance frames -> acquisition reconciles and observes resident brick counts!
+    fx.owner.page = origPage;
+    await matAcq.invoke('setEnabled', true);
+    await fx.stepFrame();
+    await fx.stepFrame();
+    assert.equal(fx.readObserveHeader(), true, 'WWH-17: observation acquisition must recover once worker transport is available');
+    const recoveredAcqRead = await matAcq.read();
+    assert.equal(recoveredAcqRead.error, null);
+    assert.equal(recoveredAcqRead.effective?.allocatedBricks, 72);
+
+    // 2. Refused release during dispose() must surface an actionable failure AND reconcile header=false when worker availability returns!
+    let failReleaseCount = 1;
+    fx.owner.page = {
+      ...origPage,
+      request(cmd, input) {
+        if (cmd === 'fire.observeAdaptiveMaterial' && input?.options?.header === false && failReleaseCount > 0) {
+          failReleaseCount--;
+          return { completion: Promise.reject(new Error('Simulated release RPC rejection')) };
+        }
+        return origPage.request(cmd, input);
+      },
+    };
+    await assert.rejects(matAcq.dispose(), /Simulated release RPC rejection/, 'WWH-17: dispose() must surface observation release failure to lifetime owner');
+
+    // Restore original transport and advance two worker frames -> retired panel must NOT leave header readback enabled!
+    fx.owner.page = origPage;
+    await fx.stepFrame();
+    await fx.stepFrame();
+    assert.equal(fx.readObserveHeader(), false, 'WWH-17: reconciled release must clear resident header readback once worker becomes available');
+    assert.equal(fx.owner.read().ui.fireAdaptiveMaterialObservation?.header, false);
+  } finally {
+    fx.owner.page = fx.page;
+    globalThis.window = prevWin;
+  }
+  await fx.page.retire();
 });

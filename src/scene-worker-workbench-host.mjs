@@ -175,7 +175,54 @@ export function createSceneWorkerWorkbenchHost({
     const gen = activeSceneGeneration();
     return gen !== undefined ? { ...input, sceneGeneration: gen } : { ...input };
   };
+  const subscribedPages = new WeakSet();
+  let desiredObservation = null;
+  let observationSeq = 0;
+  let observationReconcilePending = false;
+  let observationReconcileInFlight = false;
+
+  const tryReconcileObservation = () => {
+    if (!observationReconcilePending || observationReconcileInFlight || !desiredObservation) return;
+    if (!owner.page || typeof owner.page.request !== 'function') return;
+    const workerPhase = owner.read()?.worker?.phase;
+    if (workerPhase === 'closed' || workerPhase === 'retired' || workerPhase === 'retiring') {
+      observationReconcilePending = false;
+      return;
+    }
+    const target = { ...desiredObservation };
+    const seqAtDispatch = observationSeq;
+    observationReconcileInFlight = true;
+    Promise.resolve()
+      .then(() => owner.page.request('fire.observeAdaptiveMaterial', { options: target }).completion)
+      .then(() => {
+        if (observationSeq === seqAtDispatch) {
+          observationReconcilePending = false;
+        }
+      })
+      .catch(() => {
+        // Keep observationReconcilePending = true for the next available worker turn
+      })
+      .finally(() => {
+        observationReconcileInFlight = false;
+        if (observationReconcilePending && observationSeq !== seqAtDispatch) {
+          tryReconcileObservation();
+        }
+      });
+  };
+
+  const attachPageSubscriber = () => {
+    const p = owner.page;
+    if (p && typeof p === 'object' && typeof p.subscribe === 'function' && !subscribedPages.has(p)) {
+      subscribedPages.add(p);
+      p.subscribe(tryReconcileObservation);
+    }
+  };
+  attachPageSubscriber();
+  owner.editor?.edits?.subscribe?.(tryReconcileObservation);
+  owner.flame?.subscribe?.(tryReconcileObservation);
+
   const ensureTransport = command => {
+    attachPageSubscriber();
     if (!owner.page || typeof owner.page.request !== 'function') {
       throw new Error(`Worker command ${command} is unavailable: worker transport is not mounted`);
     }
@@ -288,8 +335,17 @@ export function createSceneWorkerWorkbenchHost({
         return Boolean(out?.adopted);
       },
       observe: async options => {
-        const out = await requestOrdered('fire.observeAdaptiveMaterial', { options: options ?? {} });
-        return out?.observation ?? null;
+        const target = { header: Boolean(options?.header), topology: Boolean(options?.topology) };
+        desiredObservation = target;
+        const seq = ++observationSeq;
+        try {
+          const out = await requestOrdered('fire.observeAdaptiveMaterial', { options: target });
+          if (seq === observationSeq) observationReconcilePending = false;
+          return out?.observation ?? target;
+        } catch (err) {
+          if (seq === observationSeq) observationReconcilePending = true;
+          throw err;
+        }
       },
     },
     select: () => {
