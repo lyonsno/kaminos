@@ -63,6 +63,16 @@ test("everything the Space page loads is in the Space, and nothing else", async 
   for (const file of files) assert.match(file, /^(README\.md|inference-kit\/trellis2\/index\.html|models\/(?:trellis2|u2net)\/|src\/trellis-surfels\.mjs|lib\/|webgpu-inference-kit\/src\/)/, `${file} does not belong to the TRELLIS.2 page`);
 });
 
+test("links that leave the page open a new tab: Hugging Face shows the Space in a frame those sites refuse", async () => {
+  const space = await assembled(), { field } = card(space);
+  const links = [...fs.readFileSync(path.join(space, field("app_file")), "utf8").matchAll(/<a\b[^>]*\bhref="https?:[^"]*"[^>]*>/g)].map(match => match[0]);
+  assert.ok(links.length >= 5, "the page links to its source, weights and licenses");
+  for (const link of links) {
+    assert.match(link, /\btarget="_blank"/, link);
+    assert.match(link, /\brel="noopener"/, link);
+  }
+});
+
 test("assembling refuses to write into an existing folder", async () => {
   const space = await assembled();
   const { assembleTrellisSpace } = await import(path.join(repoRoot, "scripts", "assemble-trellis-space.mjs"));

@@ -94,17 +94,19 @@ function trackDownload(){
 async function generate(){
   if(running||!image)return;
   const {file,name}=image,stages=trackStages(),download=trackDownload(),began=performance.now();let generated=0;
-  fail('');$('clear').hidden=true;$('save').hidden=true;$('progress').hidden=false;$('pause').textContent='Pause';$('pause').disabled=true;$('caption').textContent='';
+  fail('');$('clear').hidden=true;$('save').hidden=true;$('progress').hidden=false;$('pause').textContent='Pause';$('pause').disabled=true;$('stop').textContent='Stop';$('stop').disabled=false;$('caption').textContent='';
   // Until the first stage: decoding, and the background model (176 MB on a first visit).
   $('download').hidden=false;$('download-bar').style.width='0';$('download-text').textContent='Getting the picture ready…';
   navigator.storage?.persist?.().catch(()=>{});
   const stop=stopping=new AbortController();
+  // The turntable shares the GPU with the run: a few frames a second until it ends.
+  viewer?.spinEvery(125);
   running=(async()=>{
     app??=await createTrellisApp({weights});
     lock=await navigator.wakeLock?.request('screen').catch(()=>null);
     return app.generate({image:file,signal:stop.signal,onPreview:showShape,onPhase:event=>{
       if(event.phase==='weight-download')return download(event);
-      $('download').hidden=true;$('pause').disabled=false;generated||=performance.now();stages.enter(event.phase);}});
+      $('download').hidden=true;$('pause').disabled=stop.signal.aborted;generated||=performance.now();stages.enter(event.phase);}});
   })();ready();
   try{
     const result=await running;stages.finish();await keep(result.glb,name);
@@ -116,7 +118,7 @@ async function generate(){
     // A lost device or an unreleased run cannot be reused; the next run gets a new one.
     if(app?.snapshot().error){await app.destroy().catch(()=>{});app=null;}
   }finally{
-    running=null;lock?.release().catch(()=>{});lock=null;$('progress').hidden=true;$('download').hidden=true;ready();describeWeights().catch(()=>{});
+    running=null;viewer?.spinEvery(0);lock?.release().catch(()=>{});lock=null;$('progress').hidden=true;$('download').hidden=true;ready();describeWeights().catch(()=>{});
     console.info(`TRELLIS.2 run ended after ${clock(performance.now()-began)}`);
   }
 }
@@ -130,11 +132,12 @@ addEventListener('beforeunload',e=>{if(running)e.preventDefault();});
 document.addEventListener('visibilitychange',async()=>{if(running&&document.visibilityState==='visible')lock=await navigator.wakeLock?.request('screen').catch(()=>null);});
 $('go').addEventListener('click',generate);
 $('clear').addEventListener('click',async()=>{$('clear').hidden=$('go').disabled=true;try{await weights.clear();await clearU2NetWeights();await describeWeights();}finally{ready();}});
-$('stop').addEventListener('click',()=>{stopping?.abort(new DOMException('Stopped','AbortError'));});
+// A stage that is loading weights can take a while to stop; say so at once.
+$('stop').addEventListener('click',()=>{$('stop').textContent='Stopping…';$('stop').disabled=true;$('pause').disabled=true;stopping?.abort(new DOMException('Stopped','AbortError'));});
 $('pause').addEventListener('click',async()=>{
   const paused=app.snapshot().control?.pauseRequested;$('pause').disabled=true;
   try{await (paused?app.resume():app.pause());$('pause').textContent=paused?'Pause':'Resume';}catch{/* the run ended first */}
-  $('pause').disabled=false;
+  $('pause').disabled=!!stopping?.signal.aborted;
 });
 for(const [file,label] of SAMPLES){
   const button=document.createElement('button'),img=new Image();img.src=asset(file);img.alt=label;button.append(img);button.title=label;

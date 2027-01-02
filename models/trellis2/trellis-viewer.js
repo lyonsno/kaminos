@@ -26,6 +26,20 @@ export function placeInView(content,object){
   const box=new Box3().setFromObject(object),center=box.getCenter(new Vector3()),scale=1.55/(box.getSize(new Vector3()).length()||1);
   content.add(object);content.scale.setScalar(scale);content.position.copy(center).multiplyScalar(-scale);
 }
+// Frames of the idle spin. They come every display frame, or only every so many milliseconds while a
+// generation needs the same GPU: a turntable at full rate would take time from it for the whole run.
+export function createSpinFrames({requestFrame=draw=>requestAnimationFrame(draw),wait=(fn,ms)=>setTimeout(fn,ms),cancel=id=>clearTimeout(id)}={}){
+  let interval=0,waiting=null;
+  const drop=()=>{const was=waiting;waiting=null;if(was)cancel(was.id);return was;};
+  // Draw the waiting frame now: a drag, a zoom or a new model must not sit out the spin's pause.
+  const hurry=()=>{const was=drop();if(was)requestFrame(was.draw);};
+  return {interval:()=>interval,hurry,drop,
+    every(ms){if(!Number.isFinite(ms)||ms<0)throw RangeError('spin interval must be zero or more milliseconds');interval=ms;if(!ms)hurry();},
+    request(draw){
+      if(!interval)return requestFrame(draw);
+      waiting={draw,id:wait(()=>{waiting=null;requestFrame(draw);},interval)};
+    }};
+}
 export async function createTrellisViewer(canvas){
   const renderer=new WebGPURenderer({canvas,antialias:true,alpha:true});await renderer.init();
   renderer.toneMapping=ACESFilmicToneMapping;renderer.setClearColor(0,0);
@@ -37,16 +51,21 @@ export async function createTrellisViewer(canvas){
   const pmrem=new PMREMGenerator(renderer);scene.environment=pmrem.fromScene(studio,.04).texture;
   const key=new DirectionalLight(0xffffff,1.6);key.position.set(2,4,3);scene.add(key,new AmbientLight(0xffffff,.15));
 
-  let yaw=.6,pitch=.25,distance=3,spin=true,queued=false,disposed=false,last=performance.now();
+  let yaw=.6,pitch=.25,distance=3,spin=true,queued=false,disposed=false,last=performance.now();const spinFrames=createSpinFrames();
   function draw(now){
     queued=false;if(disposed)return;
     const w=canvas.clientWidth,h=canvas.clientHeight,ratio=Math.min(devicePixelRatio,2);if(!w||!h)return;
     if(canvas.width!==Math.round(w*ratio)||canvas.height!==Math.round(h*ratio)){renderer.setPixelRatio(ratio);renderer.setSize(w,h,false);camera.aspect=w/h;camera.fov=w<h?2*Math.atan(Math.tan(Math.PI*16/180)*h/w)*180/Math.PI:32;camera.updateProjectionMatrix();}
-    if(spin)yaw+=Math.min(now-last,50)*.0003;last=now;
+    if(spin)yaw+=Math.min(now-last,Math.max(50,spinFrames.interval()*2))*.0003;last=now;
     camera.position.set(Math.sin(yaw)*Math.cos(pitch),Math.sin(pitch),Math.cos(yaw)*Math.cos(pitch)).multiplyScalar(distance);camera.lookAt(0,0,0);
-    renderer.render(scene,camera);if(spin)render();
+    renderer.render(scene,camera);if(spin)render(true);
   }
-  function render(){if(!queued&&!disposed){queued=true;requestAnimationFrame(draw);}}
+  // A drag, zoom or new model draws on the next display frame; only the idle spin is paced.
+  function render(idle=false){
+    if(disposed)return;
+    if(queued){if(!idle)spinFrames.hurry();return;}
+    queued=true;if(idle)spinFrames.request(draw);else requestAnimationFrame(draw);
+  }
   const pointers=new Map();let pinch=0;
   canvas.addEventListener('pointerdown',e=>{canvas.setPointerCapture(e.pointerId);pointers.set(e.pointerId,e);spin=false;pinch=0;});
   canvas.addEventListener('pointermove',e=>{const before=pointers.get(e.pointerId);if(!before)return;pointers.set(e.pointerId,e);
@@ -57,7 +76,7 @@ export async function createTrellisViewer(canvas){
   canvas.addEventListener('wheel',e=>{e.preventDefault();spin=false;zoom(Math.exp(e.deltaY*.0012));},{passive:false});
   canvas.addEventListener('keydown',e=>{const step={ArrowLeft:[-.15,0],ArrowRight:[.15,0],ArrowUp:[0,.1],ArrowDown:[0,-.1]}[e.key];
     if(step){e.preventDefault();spin=false;yaw+=step[0];pitch=Math.max(-1.45,Math.min(1.45,pitch+step[1]));render();}});
-  const observer=new ResizeObserver(render);observer.observe(canvas);
+  const observer=new ResizeObserver(()=>render());observer.observe(canvas);
 
   function show(object){placeInView(content,object);render();}
   async function texture(blob,colorSpace){const t=new Texture(await createImageBitmap(blob,{colorSpaceConversion:'none',premultiplyAlpha:'none'}));t.flipY=false;t.colorSpace=colorSpace;t.anisotropy=8;t.needsUpdate=true;return t;}
@@ -80,6 +99,8 @@ export async function createTrellisViewer(canvas){
     },
     async snapshot(){queued=true;draw(performance.now());return new Promise(done=>canvas.toBlob(done,'image/png'));},
     view(next){({yaw=yaw,pitch=pitch,distance=distance}=next);spin=false;render();},
-    dispose(){disposed=true;observer.disconnect();renderer.dispose();},
+    // Milliseconds between frames of the idle spin; 0 is every display frame.
+    spinEvery(ms){spinFrames.every(ms);},
+    dispose(){disposed=true;spinFrames.drop();observer.disconnect();renderer.dispose();},
   };
 }
