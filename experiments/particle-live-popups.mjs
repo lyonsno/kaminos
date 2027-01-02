@@ -268,7 +268,7 @@ export function mountParticleLivePopups({document,root,lightingHost=root,particl
   ['thickness','Thickness · Z','Multiply only the local Z radius before projection. 1× keeps your authored thickness.','#75e0c8'],
   ['footprint','Footprint','Multiply radii before pixel limits. This also changes the optical amount transferred to smoke. Zero hides the carrier.','#e9a2b1'],
   ['opacity','Opacity','Multiply optical depth. Direct emission stays independent.','#8bd8f3'],
-  ['gridTransfer','Smoke grid share','Cold on the left. Fresh fuel and air must burn first. At 50%, half the original particle weight moves in total. Transferred smoke cannot reignite.','#ffbe70']
+  ['gridTransfer','Smoke grid share','Cold on the left. Fresh fuel and air wait until they burn or carry soot that stops warming. At 50%, half the original weight moves in total. That share scatters light but loses its glow and cannot burn again.','#ffbe70']
  ]){
   const transfer=kind==='gridTransfer';
   if(transfer&&!readHandoff)continue;
