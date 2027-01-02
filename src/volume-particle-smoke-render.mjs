@@ -49,7 +49,9 @@ fn smokeCoefficient(p:vec3<f32>)->f32{
    // The next representable coordinate advances topology, not an iteration cap.
    if(edge<=cursor){cursor=bitcast<f32>(bitcast<u32>(cursor)+1u);continue;}
    let center=ro+rd*((cursor+edge)*.5);let sigma=smokeCoefficient(center);let ds=edge-cursor;
-   integral+=vec4<f32>(distributedMeanIncident(center)*sigma*u.material.z*u.lighting.x*u.lighting.z*ds,sigma*u.gain.y*ds);
+   if(sigma>0.0){
+    integral+=vec4<f32>(distributedMeanIncident(center)*sigma*u.material.z*u.lighting.x*u.lighting.z*ds,sigma*u.gain.y*ds);
+   }
    cursor=edge;
   }
   let at=id.xy+vec2<u32>(layer%slices.size.z,layer/slices.size.z)*slices.size.xy;

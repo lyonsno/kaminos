@@ -24,6 +24,7 @@ struct AirParams {
  controls:vec4<f32>, // spacing, volume fraction, oxygen floor, fuel floor
  lifetime:f32,
  accept:u32,
+ macroStride:u32,
 }
 @group(0) @binding(9) var<uniform> air:AirParams;
 @group(0) @binding(10) var<storage,read> binOffsets:array<u32>;
@@ -56,6 +57,45 @@ fn airWidth(c:vec3<u32>)->vec3<f32>{
 fn airCenter(c:vec3<u32>)->vec3<f32>{
  return vec3<f32>(c)*air.controls.x+0.5*airWidth(c)-1.0;
 }
+// Append the candidate free stack and coarse rich-fuel bitmask after the
+// parcel free list. This keeps claimAir within eight storage bindings.
+fn stackBase()->u32{return 3u+u.size.z-air.allocation.x;}
+fn macroBase()->u32{return stackBase()+1u+air.dims.w;}
+fn macroDims()->vec3<u32>{return (air.dims.xyz+vec3<u32>(3u))>>vec3<u32>(2u);}
+fn macroWordsX(md:vec3<u32>)->u32{return (md.x+31u)>>5u;}
+
+var<workgroup> macroFound:atomic<u32>;
+@compute @workgroup_size(64) fn buildRichMacro(@builtin(workgroup_id) group:vec3<u32>,@builtin(local_invocation_index) tid:u32){
+ if(tid==0u){atomicStore(&macroFound,0u);}
+ workgroupBarrier();
+ let md=macroDims();
+ let macroCount=md.x*md.y*md.z;
+ let m=group.x+air.macroStride*group.y;
+ if(m<macroCount){
+  let mc=vec3<u32>(m%md.x,m/md.x%md.y,m/(md.x*md.y));
+  let cell=(mc<<vec3<u32>(2u))+vec3<u32>(tid&3u,(tid>>2u)&3u,tid>>4u);
+  if(all(cell<air.dims.xyz)){
+   let c=cell.x+air.dims.x*(cell.y+air.dims.y*cell.z);
+   let start=binOffsets[c];
+   let end=binOffsets[c+1u];
+   for(var j=start;j<end;j++){
+    if(atomicLoad(&macroFound)!=0u){break;}
+    let p=particles[binIds[j]];
+    if(p.anchor.w>0.0&&p.state.x-p.state.w/u.chemistry.x>air.controls.w){
+     atomicStore(&macroFound,1u);
+     break;
+    }
+   }
+  }
+ }
+ workgroupBarrier();
+ if(tid==0u&&m<macroCount&&atomicLoad(&macroFound)!=0u){
+  let mc=vec3<u32>(m%md.x,m/md.x%md.y,m/(md.x*md.y));
+  let wordIdx=macroBase()+((mc.z*md.y+mc.y)*macroWordsX(md)+(mc.x>>5u));
+  atomicOr(&airFree[wordIdx],1u<<(mc.x&31u));
+ }
+}
+
 // The exchange owns fresh bins at this point. Test the actual separation
 // from rich carriers. Corner overlap alone flickers under bulk translation.
 // The original eight-corner support at a cell center is three cells wide.
@@ -66,20 +106,46 @@ fn richContact(pos:vec3<f32>)->bool{
  let center=pos+1.0;
  let lo=min(vec3<u32>(max(center-halfWidth,vec3<f32>(0))/h),dims-1u);
  let hi=min(vec3<u32>((center+halfWidth)/h),dims-1u);
- for(var z=lo.z;z<=hi.z;z++){for(var y=lo.y;y<=hi.y;y++){
-  let row=dims.x*(y+dims.y*z);
-  let end=binOffsets[row+hi.x+1u];
-  for(var j=binOffsets[row+lo.x];j<end;j++){
-   let p=particles[binIds[j]];
-   if(p.anchor.w>0.0&&all(abs(p.anchor.xyz-pos)<=vec3<f32>(halfWidth))&&
-      p.state.x-p.state.w/u.chemistry.x>air.controls.w){return true;}
+ let md=macroDims();
+ let wordsX=macroWordsX(md);
+ let mBase=macroBase();
+ let mlo=lo>>vec3<u32>(2u);
+ let mhi=hi>>vec3<u32>(2u);
+ let wlo=mlo.x>>5u;
+ let whi=mhi.x>>5u;
+ for(var mz=mlo.z;mz<=mhi.z;mz++){
+  let z0=max(lo.z,mz<<2u);
+  let z1=min(hi.z,(mz<<2u)+3u);
+  for(var my=mlo.y;my<=mhi.y;my++){
+   let y0=max(lo.y,my<<2u);
+   let y1=min(hi.y,(my<<2u)+3u);
+   let rowWordBase=mBase+(mz*md.y+my)*wordsX;
+   for(var wx=wlo;wx<=whi;wx++){
+    let b0=select(0u,mlo.x&31u,wx==wlo);
+    let b1=select(31u,mhi.x&31u,wx==whi);
+    let rangeMask=(0xffffffffu<<b0)&(0xffffffffu>>(31u-b1));
+    var bits=atomicLoad(&airFree[rowWordBase+wx])&rangeMask;
+    while(bits!=0u){
+     let bit=firstTrailingBit(bits);
+     let mx=(wx<<5u)+bit;
+     let x0=max(lo.x,mx<<2u);
+     let x1=min(hi.x,(mx<<2u)+3u);
+     for(var z=z0;z<=z1;z++){for(var y=y0;y<=y1;y++){
+      let row=dims.x*(y+dims.y*z);
+      let end=binOffsets[row+x1+1u];
+      for(var j=binOffsets[row+x0];j<end;j++){
+       let p=particles[binIds[j]];
+       if(p.anchor.w>0.0&&all(abs(p.anchor.xyz-pos)<=vec3<f32>(halfWidth))&&
+          p.state.x-p.state.w/u.chemistry.x>air.controls.w){return true;}
+      }
+     }}
+     bits&=bits-1u;
+    }
+   }
   }
- }}
+ }
  return false;
 }
-// Append the candidate free stack after the parcel free list. This keeps
-// the claim shader within eight storage bindings, including both bin arrays.
-fn stackBase()->u32{return 3u+u.size.z-air.allocation.x;}
 // Each cell initially contributes one inexpensive moving quadrature point.
 // It has no optics, chemistry or carrier slot until the field spends it.
 // A spent point cannot spread back into its neighbors by interpolation.
@@ -160,6 +226,11 @@ fn releaseSite(i:u32){
 }
 `;
 
+function macroWordsFor(cellDims,cellCount){
+ if(!cellDims)return Math.max(1,cellCount);
+ const mx=(cellDims[0]+3)>>>2,my=(cellDims[1]+3)>>>2,mz=(cellDims[2]+3)>>>2;
+ return ((mx+31)>>>5)*my*mz;
+}
 export function createParticleAir(device,computeWgsl,retire){
  let pipes=null,banks=null,free=null,params=null,fresh=true;
  const make=(label,size,usage=GPUBufferUsage.STORAGE)=>device.createBuffer({label,size,usage});
@@ -167,16 +238,18 @@ export function createParticleAir(device,computeWgsl,retire){
   if(free)retire([...(banks??[]),free,params]);
   banks=free=params=null;fresh=true;
  }
- function prepare(encoder,{s,stepping,particles,options,cellCount,profileWrites}){
+ function prepare(encoder,{s,stepping,particles,options,cellCount,cellDims,profileWrites}){
   const slots=airSlots(s);
   if(!slots||!stepping)return;
   if(!pipes){
    const module=device.createShaderModule({label:'ambient air at the fuel sheet',code:computeWgsl+WGSL});
-   pipes=Object.fromEntries(['findAirSlots','claimAir','admitInflow'].map(entryPoint=>
+   pipes=Object.fromEntries(['findAirSlots','buildRichMacro','claimAir','admitInflow'].map(entryPoint=>
     [entryPoint,device.createComputePipeline({label:entryPoint,layout:'auto',compute:{module,entryPoint}})]));
   }
-  if(!free){
-   free=make('air candidates and free slots',4*(3+slots+1+cellCount),GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST|GPUBufferUsage.COPY_SRC);
+  const freeBytes=4*(3+slots+1+cellCount+macroWordsFor(cellDims,cellCount));
+  if(!free||free.size<freeBytes){
+   if(free)retire([free,params]);
+   free=make('air candidates and free slots',freeBytes,GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST|GPUBufferUsage.COPY_SRC);
    params=make('ambient air settings',64,GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST);
   }
   const data=new Uint32Array(16);data[4]=s.capacity;
@@ -205,11 +278,17 @@ export function createParticleAir(device,computeWgsl,retire){
     make('incoming air volume',4*plan.cellCount),
    ];
    const groups=Math.ceil(plan.cellCount/64),stride=Math.min(device.limits.maxComputeWorkgroupsPerDimension,groups);
+   const mDims=plan.cellDims.map(n=>(n+3)>>>2),macroCount=mDims[0]*mDims[1]*mDims[2];
+   const macroWords=((mDims[0]+31)>>>5)*mDims[1]*mDims[2];
+   const macroStride=Math.max(1,Math.min(device.limits.maxComputeWorkgroupsPerDimension,macroCount));
+   const sampling=reason==='sampling';
    const data=new Uint32Array(16),f=new Float32Array(data.buffer);
    data.set([...plan.cellDims,plan.cellCount,s.capacity,Math.min(s.airBand,Math.max(...plan.cellDims)),stride*64,Number(fresh)]);
    f.set([plan.spacing,s.airVolume,s.airOxygenMin,s.airFuelMin,s.airLifetime],8);
-   data[13]=Number(reason==='sampling');
+   data[13]=Number(sampling);
+   data[14]=macroStride;
    device.queue.writeBuffer(params,0,data);
+   if(sampling)encoder.clearBuffer(free,4*(3+slots+1+plan.cellCount),4*macroWords);
    // The current grouping excludes all free slots. Claiming one cannot
    // mutate any carrier visited by richContact in the same dispatch.
    // No lookup is made on a held species cadence.
@@ -223,6 +302,7 @@ export function createParticleAir(device,computeWgsl,retire){
      ({binding,resource:views[binding]??{buffer:buffers[binding]}}))}));
     pass.dispatchWorkgroups(x,y);
    }
+   if(sampling&&macroCount>0)run(pipes.buildRichMacro,[0,4,9,10,11,13],macroStride,Math.ceil(macroCount/macroStride));
    run(pipes.claimAir,[0,2,3,4,7,9,10,11,12,13,14,16,17]);
    if(s.transportEnabled&&s.flow>0){
     run(pipes.admitInflow,[0,2,3,4,9,10,11,12,13,15]);

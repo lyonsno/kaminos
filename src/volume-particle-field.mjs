@@ -1,5 +1,5 @@
 import {createParticleExchange,particleExchangePlan} from './volume-particle-exchange.mjs';
-const GROUP=64;
+const GROUP=64,NODES_PER_GROUP=8;
 const WGSL=/* wgsl */`
 struct FieldNode {state:vec4<f32>,mass:vec4<f32>}
 struct FieldParams {grid:vec4<u32>,nodes:vec4<u32>,domain:vec4<f32>,fraction:vec4<f32>,dispatch:vec4<u32>,fineStart:vec4<u32>,fineNodes:vec4<u32>,coreLo:vec4<f32>,coreHi:vec4<f32>}
@@ -32,16 +32,19 @@ override measureBurn:bool=false;
   if(offsets[row+lo.x]!=offsets[row+hi.x]){
    let rank=atomicAdd(&schedule[3],1u);
    atomicStore(&schedule[4u+rank],n);
-   atomicMax(&schedule[0],min(rank+1u,u.dispatch.x));
-   if(rank%u.dispatch.x==0u){atomicMax(&schedule[1],1u+rank/u.dispatch.x);}
-   if(rank==0u){atomicStore(&schedule[2],1u);}
+   if((rank&7u)==0u){
+    let wg=rank>>3u;
+    atomicMax(&schedule[0],min(wg+1u,u.dispatch.x));
+    if(wg%u.dispatch.x==0u){atomicMax(&schedule[1],1u+wg/u.dispatch.x);}
+    if(wg==0u){atomicStore(&schedule[2],1u);}
+   }
    return;
   }
  }}
  // Keep the entire readable heat field current, even for newly vacated nodes.
  nodes[n]=FieldNode(vec4<f32>(0),vec4<f32>(0));
 }
-var<workgroup> selectedNode:u32;
+var<workgroup> selectedNodes:array<u32,8>;
 fn burnActivity(p:Particle)->f32{
  if(u.coreLo.w==0.0){return select(0.0,1.0,p.motion.x>0.0);}
  return smoothstep(0.0,u.coreLo.w,max(0.0,p.motion.x));
@@ -56,56 +59,62 @@ fn fineShare(q:vec3<f32>)->f32{
 }
 fn fieldWeight(p:Particle)->f32{return max(1e-12,p.shape.x*p.shape.x*p.shape.w);}
 @compute @workgroup_size(64) fn reduceField(@builtin(workgroup_id) group:vec3<u32>,@builtin(local_invocation_index) tid:u32){
- let rank=group.x+group.y*u.dispatch.x;
+ let slot=tid>>3u;
+ let lane=tid&7u;
+ let rank=(group.x+group.y*u.dispatch.x)*8u+slot;
  var n=rank;
  if(wholeSheet){
-  if(tid==0u){
-   selectedNode=u.nodes.w;
-   if(rank<atomicLoad(&schedule[3])){selectedNode=atomicLoad(&schedule[4u+rank]);}
+  if(lane==0u){
+   var chosen=u.nodes.w;
+   if(rank<atomicLoad(&schedule[3])){chosen=atomicLoad(&schedule[4u+rank]);}
+   selectedNodes[slot]=chosen;
   }
-  n=workgroupUniformLoad(&selectedNode);
+  workgroupBarrier();
+  n=selectedNodes[slot];
  }
- if(n>=u.nodes.w+u.fineNodes.w){return;}
- let fine=refined && n>=u.nodes.w;
- let index=select(n,n-u.nodes.w,fine);
- let dims=select(u.nodes.xyz,u.fineNodes.xyz,fine);
- var node=vec3<i32>(i32(index%dims.x),i32(index/dims.x%dims.y),i32(index/(dims.x*dims.y)));
- var first=node-vec3<i32>(1);var last=node;
- if(fine){
-  node+=vec3<i32>(u.fineStart.xyz);
-  // A fine node on a coarse face receives contributions from both bins.
-  let divisions=i32(u.fineStart.w);last=node/divisions;
-  first=last-select(vec3<i32>(0),vec3<i32>(1),node%divisions==vec3<i32>(0));
- }
- first=max(vec3<i32>(0),first);last=min(last,vec3<i32>(u.grid.xyz)-vec3<i32>(1));
+ let activeNode=n<u.nodes.w+u.fineNodes.w;
  var slip=vec3<f32>(0);var sum=vec4<f32>(0);var moments=vec4<f32>(0);
- for(var z=first.z;z<=last.z;z++){for(var y=first.y;y<=last.y;y++){for(var x=first.x;x<=last.x;x++){
-  let cell=vec3<i32>(x,y,z);
-  let c=u32(cell.x)+u.grid.x*(u32(cell.y)+u.grid.y*u32(cell.z));
-  for(var at=offsets[c]+tid;at<offsets[c+1u];at+=64u){
-   let p=particles[ids[at]];let q=(p.anchor.xyz+vec3<f32>(1))/u.domain.w;
-   let w=max(vec3<f32>(0),vec3<f32>(1)-abs(q*select(1.0,f32(u.fineStart.w),fine)-vec3<f32>(node)));
-   let kernel=w.x*w.y*w.z;
-   var weight=kernel*fieldWeight(p);
-   // Optical density on each lattice is sampled before the exchange partitions mass.
-   if(measureBurn){moments.z+=weight*burnActivity(p);}
-   if(refined){let share=fineShare(q);weight*=select(1.0-share,share,fine);}
-   if(mixVelocity){slip+=velocities[ids[at]].xyz*weight;}
-   if(mixFuelReference){moments.w+=p.emission.w*weight;}
-   sum+=p.state*weight;moments.x+=weight;
-   if(fine||wholeSheet){moments.y+=weight*weight;}
+ if(activeNode){
+  let fine=refined && n>=u.nodes.w;
+  let index=select(n,n-u.nodes.w,fine);
+  let dims=select(u.nodes.xyz,u.fineNodes.xyz,fine);
+  var node=vec3<i32>(i32(index%dims.x),i32(index/dims.x%dims.y),i32(index/(dims.x*dims.y)));
+  var first=node-vec3<i32>(1);var last=node;
+  if(fine){
+   node+=vec3<i32>(u.fineStart.xyz);
+   // A fine node on a coarse face receives contributions from both bins.
+   let divisions=i32(u.fineStart.w);last=node/divisions;
+   first=last-select(vec3<i32>(0),vec3<i32>(1),node%divisions==vec3<i32>(0));
   }
- }}}
+  first=max(vec3<i32>(0),first);last=min(last,vec3<i32>(u.grid.xyz)-vec3<i32>(1));
+  for(var z=first.z;z<=last.z;z++){for(var y=first.y;y<=last.y;y++){for(var x=first.x;x<=last.x;x++){
+   let cell=vec3<i32>(x,y,z);
+   let c=u32(cell.x)+u.grid.x*(u32(cell.y)+u.grid.y*u32(cell.z));
+   for(var at=offsets[c]+lane;at<offsets[c+1u];at+=8u){
+    let p=particles[ids[at]];let q=(p.anchor.xyz+vec3<f32>(1))/u.domain.w;
+    let w=max(vec3<f32>(0),vec3<f32>(1)-abs(q*select(1.0,f32(u.fineStart.w),fine)-vec3<f32>(node)));
+    let kernel=w.x*w.y*w.z;
+    var weight=kernel*fieldWeight(p);
+    // Optical density on each lattice is sampled before the exchange partitions mass.
+    if(measureBurn){moments.z+=weight*burnActivity(p);}
+    if(refined){let share=fineShare(q);weight*=select(1.0-share,share,fine);}
+    if(mixVelocity){slip+=velocities[ids[at]].xyz*weight;}
+    if(mixFuelReference){moments.w+=p.emission.w*weight;}
+    sum+=p.state*weight;moments.x+=weight;
+    if(fine||wholeSheet){moments.y+=weight*weight;}
+   }
+  }}}
+ }
  if(mixVelocity){slipTotals[tid]=slip;}
  totals[tid]=sum;masses[tid]=moments;workgroupBarrier();
- for(var stride=32u;stride>0u;stride/=2u){if(tid<stride){totals[tid]+=totals[tid+stride];masses[tid]+=masses[tid+stride];if(mixVelocity){slipTotals[tid]+=slipTotals[tid+stride];}}workgroupBarrier();}
- if(tid==0u){
+ for(var stride=4u;stride>0u;stride/=2u){if(lane<stride){totals[tid]+=totals[tid+stride];masses[tid]+=masses[tid+stride];if(mixVelocity){slipTotals[tid]+=slipTotals[tid+stride];}}workgroupBarrier();}
+ if(lane==0u&&activeNode){
   var mean=vec4<f32>(0);
-  if(masses[0].x>0){
-   mean=totals[0]/masses[0].x;
-   if(mixVelocity){velocities[2u*u.dispatch.z+n]=vec4<f32>(slipTotals[0]/masses[0].x,0);}
+  if(masses[tid].x>0){
+   mean=totals[tid]/masses[tid].x;
+   if(mixVelocity){velocities[2u*u.dispatch.z+n]=vec4<f32>(slipTotals[tid]/masses[tid].x,0);}
   }
-  nodes[n]=FieldNode(mean,masses[0]);
+  nodes[n]=FieldNode(mean,masses[tid]);
  }
 }
 fn interpolate(q:vec3<f32>,dims:vec3<u32>,offset:u32,fallback:vec4<f32>,ownBurn:f32,peer:ptr<function,f32>,slip:ptr<function,vec3<f32>>,ownSlip:vec3<f32>,reference:ptr<function,f32>,ownReference:f32)->vec4<f32>{
@@ -171,7 +180,7 @@ export function particleFieldPlan(limits,input){
  const coarseCount=nodeDims.reduce((a,b)=>a*b,1),patch=wholeSheet?null:emitterPatch(input.refineEmitter,plan,input.pitch,input.exchangeEmitterPadding,input.exchangeEmitterSubdivisions);
  const nodeCount=coarseCount+(patch?.nodeCount??0),fieldBytes=nodeCount*32;
  if(!Number.isSafeInteger(nodeCount)||nodeCount>0xffffffff||fieldBytes>Math.min(limits.maxBufferSize,limits.maxStorageBufferBindingSize))throw Error('Particle exchange field exceeds effective storage capacity');
- const fieldDispatch=dispatch(nodeCount,limits.maxComputeWorkgroupsPerDimension),gatherDispatch=dispatch(Math.ceil(input.slots/GROUP),limits.maxComputeWorkgroupsPerDimension);
+ const fieldDispatch=dispatch(Math.ceil(nodeCount/NODES_PER_GROUP),limits.maxComputeWorkgroupsPerDimension),gatherDispatch=dispatch(Math.ceil(input.slots/GROUP),limits.maxComputeWorkgroupsPerDimension);
  const velocityBytes=16*((input.carryVelocity||input.velocityExchange>0?2*input.slots:0)+(input.velocityExchange>0?nodeCount:0));
  if(velocityBytes>Math.min(limits.maxBufferSize,limits.maxStorageBufferBindingSize))throw Error('Particle velocity storage exceeds effective binding capacity');
  const selection=wholeSheet?dispatch(Math.ceil(nodeCount/GROUP),limits.maxComputeWorkgroupsPerDimension):null;
