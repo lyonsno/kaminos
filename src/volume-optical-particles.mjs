@@ -944,10 +944,10 @@ export function createOpticalParticles(device,{transparent=false,indexedQuads=tr
    };
    for(const [name,bindings,groups] of [
     // Row totals first: the ordered scan below accumulates them after the burner's cells.
-    ...(emitterPlan.rows?[['measureSurfaceRows',[9,10,18],Math.ceil(emitterPlan.rows/64)]]:[]),
+    ...(emitterPlan.rows?[['measureSurfaceRows',[9,10,14,18],Math.ceil(emitterPlan.rows/64)]]:[]),
     ['measureEmitter',[9,10,12,13,14,15],1],
     ['findFreeEmitterSlots',[0,11],Math.ceil(primarySlots/64)],
-    ['birthFromEmitter',[0,2,3,4,5,7,8,9,10,11,16,17,18],Math.ceil(Math.min(emitterPlan.count,primarySlots)/64)],
+    ['birthFromEmitter',[0,2,3,4,5,7,8,9,10,11,14,16,17,18],Math.ceil(Math.min(emitterPlan.count,primarySlots)/64)],
    ]){
     const pipeline=emitterPipelines[name];p.setPipeline(pipeline);p.setBindGroup(0,device.createBindGroup({layout:pipeline.getBindGroupLayout(0),entries:bindings.map(binding=>({binding,resource:entries[binding]}))}));p.dispatchWorkgroups(groups);
    }

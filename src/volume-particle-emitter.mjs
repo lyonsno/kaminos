@@ -17,9 +17,34 @@ struct EmitterBirth {
 @group(0) @binding(14) var sourceSolids:texture_3d<u32>;
 // Gas that burning surfaces released into the fluid this step, on the Fine grid.
 @group(0) @binding(18) var surfaceGas:texture_3d<f32>;
+fn surfaceOpen(c:vec3<i32>)->bool{
+ return any(textureDimensions(sourceSolids)!=textureDimensions(surfaceGas))||textureLoad(sourceSolids,c,0).x==0u;
+}
 // The share of a cell that gas replaces in one step: the fluid's own entry law.
+// A solid cell takes none, as in the burner's measure below.
 fn surfaceEntry(c:vec3<i32>)->f32{
+ if(!surfaceOpen(c)){return 0.0;}
  return 1.0-exp(-max(0.0,textureLoad(surfaceGas,c,0).x)*emitter.surfaceStep.x);
+}
+fn surfaceCellState(c:vec3<i32>)->vec4<f32>{
+ let dims=vec3<i32>(u.fine.xyz);let m=fine[4u*u32(c.x+dims.x*(c.y+dims.y*c.z))+1u];
+ return vec4<f32>(m.z,m.y,m.x,textureLoad(reactants,c,0).x);
+}
+// The fluid keeps nothing in solid cells. A carrier born beside a surface
+// takes its material from the open cells around it, never a blend with the wall.
+fn surfaceBirthState(p:vec3<f32>,home:vec3<i32>)->vec4<f32>{
+ let dims=vec3<i32>(u.fine.xyz);
+ let cell=clamp((p+vec3<f32>(1))/source.flow.z-vec3<f32>(.5),vec3<f32>(0),vec3<f32>(dims)-1.001);let base=vec3<i32>(floor(cell));let f=fract(cell);
+ var state=vec4<f32>(0);var open=0.0;
+ for(var z=0;z<2;z++){for(var y=0;y<2;y++){for(var x=0;x<2;x++){
+  let c=clamp(base+vec3<i32>(x,y,z),vec3<i32>(0),dims-1);
+  if(surfaceOpen(c)){
+   let w=select(vec3<f32>(1)-f,f,vec3<bool>(x==1,y==1,z==1));
+   state+=surfaceCellState(c)*w.x*w.y*w.z;open+=w.x*w.y*w.z;
+  }
+ }}}
+ if(open<=0.0){return max(surfaceCellState(home),vec4<f32>(0));}
+ return max(state/open,vec4<f32>(0));
 }
 // The supply measure continues past the burner's cells with one interval per
 // row of the grid, so no bound on where a surface burns is needed: every row
@@ -138,7 +163,8 @@ fn nozzleExit(position:vec3<f32>,pitch:f32)->NozzleExit{
   }
  }else{cell=emitterCell(lo);}
  let position=(vec3<f32>(cell)+vec3<f32>(.05)+.9*jitter)*pitch-1.0;
- let material=particleGridState(position);
+ var material=vec4<f32>(0);
+ if(fromSurface){material=surfaceBirthState(position,cell);}else{material=particleGridState(position);}
  let intrinsic=particleIntrinsic(material,0.0);
  // pitch² × thickness = physical share in Fine-local volume units.
  let thickness=total*pitch/f32(count);

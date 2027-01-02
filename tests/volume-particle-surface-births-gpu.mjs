@@ -54,7 +54,14 @@ async function fixture(run){
    const {records}=await owner.sample();
    return Array.from({length:4},(_,i)=>Array.from(records.slice(i*24,(i+1)*24))).filter(p=>p[3]>0);
   }
-  try{await run({owner,draw,release,burner,noBurner,gas,tex});}
+  // Solid cells, as the fluid leaves them: no fuel, heat, smoke or oxygen.
+  function wall(cells){
+   const occupied=new Uint8Array(8);
+   for(const [x,y,z] of cells){const i=x+2*(y+2*z);occupied[i]=1;material.set([0,0,0,0],i*16+4);oxygen.set([0,0],i*2);}
+   d.queue.writeTexture({texture:solid},occupied,{bytesPerRow:2,rowsPerImage:2},[2,2,2]);
+   d.queue.writeBuffer(fine,0,material);d.queue.writeTexture({texture:reactants},oxygen,{bytesPerRow:16,rowsPerImage:2},[2,2,2]);
+  }
+  try{await run({owner,draw,release,wall,burner,noBurner,gas,tex});}
   finally{owner.dispose();for(const resource of [fine,reactants,sourceUniform,dummy,aperture,noise,collection,solid,target,depth,mask,planes,light,gas])resource.destroy();}
  });
 }
@@ -133,19 +140,42 @@ test('gas leaving a burning surface starts with the surrounding flow, not the bu
  });
 });
 
+test('a carrier born beside a solid takes the open gas around it, not a blend with the wall',async()=>{
+ await fixture(async({draw,release,wall})=>{
+  wall([[0,1,1]]);release([[[1,1,1],.25]]);
+  await draw(0);
+  const born=await draw(1);
+  assert.deepEqual(born.map(cellOf),['111','111','111','111']);
+  for(const p of born)assert.ok(Math.abs(p[20]-.8)<1e-6,'birth at x='+p[0].toFixed(3)+' carries material '+p[20]);
+ });
+});
+
+test('gas recorded inside a solid cell gives no births there',async()=>{
+ await fixture(async({draw,release,wall})=>{
+  wall([[0,1,1]]);release([[[0,1,1],.5],[[1,1,1],.25]]);
+  await draw(0);
+  const born=await draw(1);
+  assert.deepEqual(born.map(cellOf),['111','111','111','111']);
+  assert.ok(Math.abs(born.reduce((sum,p)=>sum+volumeOf(p),0)-.25)<1e-5,'only the open cell creates volume');
+ });
+});
+
 // The volume's own hand-off, run from its source with the step's state stubbed.
-function volumeEmitter(source,{burner=false,gas='admitted',particles=true}={}){
+// burners: null for a volume with one built-in source, or the admitted flags of
+// the burners an authored scene collected; encodedStep is the step that collection was encoded for.
+function volumeEmitter(source,{burner=false,burners=null,encodedStep=7,gas='admitted',particles=true,then=''}={}){
  const start=source.indexOf('  function captureParticleEmitterStep(){'),end=source.indexOf('  let integralReconstruction=null',start);
  assert.ok(start>0&&end>start,'the volume still captures its carrier emitter each step');
  const texture={label:'gas released this step'};
- const context=vm.createContext({lastParticleEmitter:'stale',texture,
+ const context=vm.createContext({lastParticleEmitter:'stale',particleEmitterRefusal:'stale',texture,
   particleSettings:{enabled:particles,acquisitionMode:2},immersedCollectionTexture:{},sceneSolidTexture:{},inflowCoverageTexture:{},inflowPerturbationTexture:{},
-  immersedCollectionRecords:null,immersedCollectionPrepared:null,immersedCollectionGPU:null,gridSize:8,gridHeight:8,
+  immersedCollectionRecords:burners?[]:null,immersedCollectionPrepared:burners?{sources:burners.map((admitted,i)=>({id:'burner-'+i,config:{effective:{admitted}}}))}:null,
+  immersedCollectionGPU:burners?{encodedStep}:null,gridSize:8,gridHeight:8,
   state:{simStepCount:7,thermalFluidAllocationId:3,immersedSource:{effective:{admitted:burner}},residentGasSource:{admitted:gas==='admitted'}},
   gpuThermalConsumer:gas==='none'?null:{gasSource:{texture}},
   immersedSourceIntegerBounds:()=>({lo:[1,2,3],span:[2,2,2]}),immersedSourceUniformValues:()=>new Array(24).fill(1)});
- vm.runInContext(source.slice(start,end)+';captureParticleEmitterStep();',context);
- return {emitter:context.lastParticleEmitter,texture};
+ context.drawn=vm.runInContext(source.slice(start,end)+';captureParticleEmitterStep();'+then,context);
+ return {emitter:context.lastParticleEmitter,refusal:context.particleEmitterRefusal,drawn:context.drawn,texture};
 }
 test('the volume offers released gas to carrier births, with or without a burner',()=>{
  const source=readFileSync(new URL('../src/volume-core.js',import.meta.url),'utf8');
@@ -162,6 +192,43 @@ test('the volume offers released gas to carrier births, with or without a burner
  assert.equal(volumeEmitter(source,{burner:true,gas:'none'}).emitter.resident,null);
  assert.equal(volumeEmitter(source,{gas:'none'}).emitter,null,'no burner and no burning surface means no emitter');
  assert.equal(volumeEmitter(source,{particles:false}).emitter,null);
+});
+
+test('an authored scene offers its one current burner, or says why it cannot',()=>{
+ const source=readFileSync(new URL('../src/volume-core.js',import.meta.url),'utf8');
+ const plain=value=>JSON.parse(JSON.stringify(value));
+ const none=volumeEmitter(source,{burners:[false]});
+ assert.deepEqual(plain(none.emitter.span),[0,0,0],'a scene with no admitted burner still gives birth at its burning surfaces');
+ assert.equal(none.refusal,null);
+ const one=volumeEmitter(source,{burners:[true]});
+ assert.deepEqual(plain([one.emitter.span,one.emitter.sourceId]),[[2,2,2],'burner-0']);
+ assert.equal(one.emitter.resident,one.texture);
+ // Carriers have a supply measure for one burner. Several burners feeding the
+ // fluid must not be reported as burning surfaces alone.
+ const several=volumeEmitter(source,{burners:[true,true]});
+ assert.equal(several.emitter,null);
+ assert.equal(several.refusal,'several-admitted-immersed-emitters');
+ const stale=volumeEmitter(source,{burners:[true],encodedStep:6});
+ assert.equal(stale.emitter,null);
+ assert.equal(stale.refusal,'immersed-emitter-collection-not-current');
+});
+
+test('gas that was detached after the step is not offered at the draw',()=>{
+ const source=readFileSync(new URL('../src/volume-core.js',import.meta.url),'utf8');
+ assert.ok(source.includes('  function currentParticleEmitter(){'),'the volume checks its captured emitter again when it draws');
+ // The step captured the emitter at step 7; the draw runs at step 8.
+ const draw=before=>before+';state.simStepCount=8;currentParticleEmitter()';
+ const kept=volumeEmitter(source,{then:draw('')});
+ assert.equal(kept.drawn.resident,kept.texture,'gas that is still bound is offered');
+ // A burning object removed between the step and the draw destroys its gas.
+ assert.equal(volumeEmitter(source,{then:draw('gpuThermalConsumer=null')}).drawn,null,'surfaces alone, and their gas is gone');
+ const burner=volumeEmitter(source,{burner:true,then:draw('gpuThermalConsumer=null')});
+ assert.equal(burner.drawn.resident,null,'the burner still gives birth without the gas');
+ assert.deepEqual(JSON.parse(JSON.stringify(burner.drawn.span)),[2,2,2]);
+ const replaced=volumeEmitter(source,{burner:true,then:draw('gpuThermalConsumer={gasSource:{texture:{label:"a later gas texture"}}}')});
+ assert.equal(replaced.drawn.resident,null,'a texture the consumer no longer owns is not bound');
+ assert.equal(volumeEmitter(source,{then:draw('state.thermalFluidAllocationId=4')}).drawn,null,'a rebuilt fluid has no emitter until its next step');
+ assert.equal(volumeEmitter(source,{then:'currentParticleEmitter()'}).drawn,null,'the emitter belongs to the step just taken');
 });
 
 test('gas on a different grid from the carriers is refused',async()=>{
