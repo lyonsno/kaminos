@@ -1,5 +1,9 @@
 # Getting Started
 
+**Using an existing model?** Start with [a model application](./model-applications.md#install). You can [turn a photo into a cutout and material maps](./model-applications.md#one-photo-two-models) without writing a shader or managing a queue.
+
+**Writing your own model?** Follow the example below. It runs without downloading any weights.
+
 This guide runs one complete browser-native WebGPU model port. The example creates one inference session, registers one reusable route, compiles a small affine WGSL kernel once, queues two invocations, reports three progress phases for each job, returns complete numeric outputs, and tears down the route and owned device session.
 
 The model is deliberately small so the runtime lifecycle remains visible. The same route shape scales to model-owned weights, kernels, preprocessing, cooperative boundaries, and output construction.

@@ -7,7 +7,7 @@ import {pathToFileURL} from 'node:url';
 import {buildU2NetModule} from './build-u2net-module.mjs';
 import {installedKit,kitDependencies} from './installed-kit.mjs';
 const exec=promisify(execFile);
-export async function packU2NetModule({out,version='0.1.1'}={}) {
+export async function packU2NetModule({out,version='0.2.0'}={}) {
   if(typeof out!=='string'||!out.trim())throw Error('U2Net package output directory required');
   const destination=path.resolve(out);await fs.mkdir(destination,{recursive:true});
   const stage=await fs.mkdtemp(path.join(os.tmpdir(),'u2net-pack-'));

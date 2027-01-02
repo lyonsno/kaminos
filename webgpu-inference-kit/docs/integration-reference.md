@@ -8,6 +8,8 @@ The result is a model runtime that can share a browser and GPU with a live rende
 
 ## Install
 
+For an existing model, start with the [application APIs](./model-applications.md). Install the runtime directly when writing a port or managing your own GPU session:
+
 ```sh
 npm install @kaminos/webgpu-inference-kit
 ```
@@ -1434,7 +1436,7 @@ Every concurrent matching requester joins one creator and receives the same `lea
 
 Managed route handles also gate enqueue and scheduler changes after device loss while still exposing each runtime for adapter kernels and buffers. If `device.lost` resolves, the session preserves the opaque browser reason/message, cancels pending jobs, rejects new managed work, invalidates all residency accounting, and leaves active work to complete or fail without claiming preemption. Recovery requires a new session and rebuilt device resources.
 
-`close()` requires every route queue to be idle. It destroys a device requested by the session and leaves a borrowed device untouched. `session.deviceLost` remains the exact asynchronous loss record, including intentional `destroyed` loss after an owned session closes.
+An idle application can keep its weights while other jobs run. In `session.snapshot()`, `applicationCount` counts applications holding resources and `unsettledApplicationWork` lists unfinished work. Stop new work, await each borrowing application's `destroy()`, then dispose the host's foreground service. `close()` refuses outstanding work, held models and active leases. A successful close destroys an owned device and leaves a borrowed device untouched. `session.deviceLost` records the asynchronous loss, including intentional destruction.
 
 ## Receipt And Evidence Layer
 

@@ -11,6 +11,8 @@ import { installWithKit, checkRunnerBinding } from './helpers/installed-model-ki
 
 const scratch = await fs.mkdtemp(path.join(os.tmpdir(), 'u2net-package-'));
 try {
+  const release = await packU2NetModule({out: scratch});
+  assert.equal(release.version, '0.2.0', 'external Kit imports require an opt-in upgrade from 0.1.x');
   const packed = await packU2NetModule({out: scratch, version: '0.2.3'});
   const manifest = JSON.parse(execFileSync('tar', ['-xOzf', packed.tarball, 'package/package.json'], {encoding: 'utf8'}));
   assert.equal(manifest.private, false, 'the U2Net release archive must be publishable');
