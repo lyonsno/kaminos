@@ -19,23 +19,24 @@ export function createSceneFireLightReceiver({THREE,sharedGpu,renderer,scene,cam
     format: 'rgba16float',
     usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST,
   }),value=>value.destroy?.());
-  const atlasExternalTexture = new THREE.ExternalTexture(blackAtlasTexture);
-  atlasExternalTexture.image = { width: 1, height: 1, depth: 1 };
-  atlasExternalTexture.format = THREE.RGBAFormat;
-  atlasExternalTexture.type = THREE.HalfFloatType;
-  atlasExternalTexture.colorSpace = THREE.NoColorSpace;
-  atlasExternalTexture.minFilter = THREE.LinearFilter;
-  atlasExternalTexture.magFilter = THREE.LinearFilter;
-  atlasExternalTexture.generateMipmaps = false;
-
-  const fluxDirExternalTexture = new THREE.ExternalTexture(blackAtlasTexture);
-  fluxDirExternalTexture.image = { width: 1, height: 1, depth: 1 };
-  fluxDirExternalTexture.format = THREE.RGBAFormat;
-  fluxDirExternalTexture.type = THREE.HalfFloatType;
-  fluxDirExternalTexture.colorSpace = THREE.NoColorSpace;
-  fluxDirExternalTexture.minFilter = THREE.LinearFilter;
-  fluxDirExternalTexture.magFilter = THREE.LinearFilter;
-  fluxDirExternalTexture.generateMipmaps = false;
+  // Bundled Three WebGPUTextureUtils.createTexture initializes each ExternalTexture
+  // wrapper at most once (mutating .version on an already-initialized wrapper throws
+  // "Texture already initialized"), while Bindings._update compares binding.generation
+  // against texture.version. Construct a fresh ExternalTexture with strictly increasing
+  // .version on every live or placeholder swap.
+  let nextAdoptedVersion = 0;
+  const makeAdoptedAtlasTexture = (sourceTexture, width, height, filter = THREE.LinearFilter) => {
+    const adopted = new THREE.ExternalTexture(sourceTexture);
+    adopted.image = { width, height, depth: 1 };
+    adopted.format = THREE.RGBAFormat;
+    adopted.type = THREE.HalfFloatType;
+    adopted.colorSpace = THREE.NoColorSpace;
+    adopted.minFilter = filter;
+    adopted.magFilter = filter;
+    adopted.generateMipmaps = false;
+    adopted.version = ++nextAdoptedVersion;
+    return adopted;
+  };
 
   const routeStrength = parseFloat(routeParams.get('volume_light_field_strength') ?? '');
   const baseStrength = Number.isFinite(routeStrength) ? Math.max(0, routeStrength) : 1.0;
@@ -50,15 +51,7 @@ export function createSceneFireLightReceiver({THREE,sharedGpu,renderer,scene,cam
     format: 'rgba16float',
     usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST,
   }),value=>value.destroy?.());
-  const metaExternalTexture = new THREE.ExternalTexture(blackMetaTexture);
-  metaExternalTexture.image = { width: 4, height: 1, depth: 1 };
-  metaExternalTexture.format = THREE.RGBAFormat;
-  metaExternalTexture.type = THREE.HalfFloatType;
-  metaExternalTexture.colorSpace = THREE.NoColorSpace;
-  metaExternalTexture.minFilter = THREE.NearestFilter;
-  metaExternalTexture.magFilter = THREE.NearestFilter;
-  metaExternalTexture.generateMipmaps = false;
-  const metaTextureNode = texture(metaExternalTexture);
+  const metaTextureNode = texture(makeAdoptedAtlasTexture(blackMetaTexture, 4, 1, THREE.NearestFilter));
   const isolateMix = uniform((routeParams.get('volume_light_field_isolate')==='1') ? 1.0 : 0.0);
   const atlasGrid = uniform(32.0);
   const atlasGridY = uniform(64.0);
@@ -70,8 +63,8 @@ export function createSceneFireLightReceiver({THREE,sharedGpu,renderer,scene,cam
   const atlasTilesX = uniform(8.0);
   const atlasTexelSize = uniform(new THREE.Vector2(1 / 256, 1 / 128));
 
-  const atlasTextureNode = texture(atlasExternalTexture);
-  const fluxDirTextureNode = texture(fluxDirExternalTexture);
+  const atlasTextureNode = texture(makeAdoptedAtlasTexture(blackAtlasTexture, 1, 1));
+  const fluxDirTextureNode = texture(makeAdoptedAtlasTexture(blackAtlasTexture, 1, 1));
   const depthSampleNode = sceneDepthNode.sample(viewportUV).r;
   // The output pass renders with a fullscreen quad camera, so the TSL
   // cameraProjectionMatrixInverse/cameraWorldMatrix nodes would resolve to the
@@ -282,32 +275,12 @@ export function createSceneFireLightReceiver({THREE,sharedGpu,renderer,scene,cam
     fallbackAuthority: false,
   };
 
-  // Adoption swaps a fresh THREE.ExternalTexture into the texture node's
-  // public value slot; increment .version so Three Bindings._update always
-  // rebuilds the GPU bind group instead of retaining a retired texture at version 0.
-  let nextAdoptedVersion = 1;
-  const makeAdoptedAtlasTexture = (sourceTexture, width, height) => {
-    const adopted = new THREE.ExternalTexture(sourceTexture);
-    adopted.image = { width, height, depth: 1 };
-    adopted.format = THREE.RGBAFormat;
-    adopted.type = THREE.HalfFloatType;
-    adopted.colorSpace = THREE.NoColorSpace;
-    adopted.minFilter = THREE.LinearFilter;
-    adopted.magFilter = THREE.LinearFilter;
-    adopted.generateMipmaps = false;
-    adopted.version = ++nextAdoptedVersion;
-    return adopted;
-  };
-
   let adoptedAtlas=null,adoptedFluxDir=null,adoptedMeta=null,adoptedMetaShape=null;
   const bindBlackAtlas = (reason) => {
     if (passState.adoptionKey !== 'black') {
-      atlasExternalTexture.version = ++nextAdoptedVersion;
-      fluxDirExternalTexture.version = ++nextAdoptedVersion;
-      metaExternalTexture.version = ++nextAdoptedVersion;
-      atlasTextureNode.value = atlasExternalTexture;
-      fluxDirTextureNode.value = fluxDirExternalTexture;
-      metaTextureNode.value = metaExternalTexture;
+      atlasTextureNode.value = makeAdoptedAtlasTexture(blackAtlasTexture, 1, 1);
+      fluxDirTextureNode.value = makeAdoptedAtlasTexture(blackAtlasTexture, 1, 1);
+      metaTextureNode.value = makeAdoptedAtlasTexture(blackMetaTexture, 4, 1, THREE.NearestFilter);
       passState.adoptionKey = 'black';
       passState.farFieldIdentity = null;
       passState.fluxVolumeIdentity = null;
@@ -413,17 +386,12 @@ export function createSceneFireLightReceiver({THREE,sharedGpu,renderer,scene,cam
         if (fluxDir) {
           fluxDirTextureNode.value = makeAdoptedAtlasTexture(fluxDir, lightField.atlasWidth, lightField.atlasHeight);
         } else {
-          fluxDirExternalTexture.version = ++nextAdoptedVersion;
-          fluxDirTextureNode.value = fluxDirExternalTexture;
+          fluxDirTextureNode.value = makeAdoptedAtlasTexture(blackAtlasTexture, 1, 1);
         }
         if (lightField.metaTexture && lightField.metaWidth === 4 && lightField.visualExtentIdentity === 'undiffused-emission-moments-v1') {
-          const adoptedMetaTex = makeAdoptedAtlasTexture(lightField.metaTexture, lightField.metaWidth, lightField.metaHeight);
-          adoptedMetaTex.minFilter = THREE.NearestFilter;
-          adoptedMetaTex.magFilter = THREE.NearestFilter;
-          metaTextureNode.value = adoptedMetaTex;
+          metaTextureNode.value = makeAdoptedAtlasTexture(lightField.metaTexture, lightField.metaWidth, lightField.metaHeight, THREE.NearestFilter);
         } else {
-          metaExternalTexture.version = ++nextAdoptedVersion;
-          metaTextureNode.value = metaExternalTexture;
+          metaTextureNode.value = makeAdoptedAtlasTexture(blackMetaTexture, 4, 1, THREE.NearestFilter);
         }
         adoptedAtlas=lightField.atlasTexture;adoptedFluxDir=fluxDir;adoptedMeta=meta;adoptedMetaShape=metaShape;
         passState.adoptionKey = adoptionKey;

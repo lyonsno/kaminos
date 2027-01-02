@@ -122,12 +122,89 @@ test('hybrid surface route activates standalone pyramid surface irradiance when 
     assert.ok(mesh.material.sceneRadianceNode, 'receiver material has sceneRadianceNode installed');
     assert.notEqual(envTexReceived, undefined, 'standalone pyramid lighting receives scene smoke environment updates');
 
-    // Now turn pyramid surface lighting OFF: both surfaceOn and useParticleDistVolume MUST reset to false!
+    // Track ExternalTexture wrappers in the installed TSL graph across resize + disable + re-enable:
+    // Three's WebGPUTextureUtils.createTexture throws "Texture already initialized" if an already-seen
+    // ExternalTexture instance ever has its .version mutated, while Bindings._update requires strictly
+    // increasing .version on each fresh ExternalTexture wrapper so retired GPUTextures are unbound.
+    const graphNodes = [];
+    const runJsFunc = (fn) => {
+      const st = THREE.TSL.stack();
+      THREE.TSL.setCurrentStack(st);
+      let out;
+      try {
+        out = fn([], { material: mesh.material, context: {} });
+      } finally {
+        THREE.TSL.setCurrentStack(null);
+      }
+      if (out?.traverse) out.traverse((n) => graphNodes.push(n));
+      for (const child of st.nodes) {
+        child.traverse?.((n) => graphNodes.push(n));
+        if (typeof child.ifNode?.jsFunc === 'function') runJsFunc(child.ifNode.jsFunc);
+      }
+    };
+    runJsFunc(mesh.material.sceneRadianceNode.node.shaderNode.jsFunc);
+    const fluenceTexNode = graphNodes.find((n) => n.value?.sourceTexture === fluenceAtlas);
+    const fluxDirTexNode = graphNodes.find((n) => n.value?.sourceTexture === fluxDirAtlas);
+    assert.ok(fluenceTexNode && fluxDirTexNode, 'sceneRadianceNode samples fluence and fluxDir ExternalTextures');
+    const seenWrappers = new Map([
+      [fluenceTexNode.value, fluenceTexNode.value.version],
+      [fluxDirTexNode.value, fluxDirTexNode.value.version],
+    ]);
+    let prevFluenceVersion = fluenceTexNode.value.version;
+    let prevFluxDirVersion = fluxDirTexNode.value.version;
+
+    // Now turn pyramid surface lighting OFF: both surfaceOn and useParticleDistVolume MUST reset to false,
+    // and fallback placeholder wrappers MUST be fresh ExternalTexture instances with higher .version!
     particleField = null;
     mount.prepareVisibleReceivers();
     assert.equal(mount.debugState().surfaceOn, false, 'disabling pyramid surface lighting resets surfaceOn to false');
     assert.equal(mount.debugState().useParticleDistVolume, false, 'disabling pyramid surface lighting resets useParticleDistVolume to false');
     assert.equal(mount.debugState().particleSurfaceActive, false);
+    assert.ok(!seenWrappers.has(fluenceTexNode.value), 'disable swap creates fresh fluence placeholder ExternalTexture');
+    assert.ok(!seenWrappers.has(fluxDirTexNode.value), 'disable swap creates fresh fluxDir placeholder ExternalTexture');
+    assert.ok(fluenceTexNode.value.version > prevFluenceVersion, 'disable swap increments fluence ExternalTexture.version');
+    assert.ok(fluxDirTexNode.value.version > prevFluxDirVersion, 'disable swap increments fluxDir ExternalTexture.version');
+    seenWrappers.set(fluenceTexNode.value, fluenceTexNode.value.version);
+    seenWrappers.set(fluxDirTexNode.value, fluxDirTexNode.value.version);
+    prevFluenceVersion = fluenceTexNode.value.version;
+    prevFluxDirVersion = fluxDirTexNode.value.version;
+
+    // Re-enable at a resized atlas dimension and disable a second time (this exact sequence threw
+    // "THREE.WebGPUTextureUtils: Texture already initialized." when default placeholders were reused!)
+    particleField = {
+      status: 'effective',
+      fluxVolumeIdentity: 'particle-distributed-fluence-flux-v1',
+      device,
+      fluenceAtlas: device.createTexture({ label: 'fluence-atlas-2' }),
+      fluxDirAtlas: device.createTexture({ label: 'fluxdir-atlas-2' }),
+      grid: 32,
+      gridY: 32,
+      gridZ: 32,
+      tilesX: 8,
+      tilesY: 4,
+      atlasWidth: 256,
+      atlasHeight: 128,
+      worldMin: [-80, -80, -80],
+      worldMax: [80, 80, 80],
+      generation: 2,
+    };
+    mount.prepareVisibleReceivers();
+    assert.ok(!seenWrappers.has(fluenceTexNode.value) && fluenceTexNode.value.version > prevFluenceVersion);
+    assert.ok(!seenWrappers.has(fluxDirTexNode.value) && fluxDirTexNode.value.version > prevFluxDirVersion);
+    seenWrappers.set(fluenceTexNode.value, fluenceTexNode.value.version);
+    seenWrappers.set(fluxDirTexNode.value, fluxDirTexNode.value.version);
+    prevFluenceVersion = fluenceTexNode.value.version;
+    prevFluxDirVersion = fluxDirTexNode.value.version;
+
+    particleField = null;
+    mount.prepareVisibleReceivers();
+    assert.ok(!seenWrappers.has(fluenceTexNode.value), 'second disable swap creates fresh fluence placeholder ExternalTexture instead of mutating initialized default');
+    assert.ok(!seenWrappers.has(fluxDirTexNode.value), 'second disable swap creates fresh fluxDir placeholder ExternalTexture instead of mutating initialized default');
+    assert.ok(fluenceTexNode.value.version > prevFluenceVersion);
+    assert.ok(fluxDirTexNode.value.version > prevFluxDirVersion);
+    for (const [wrapper, initialVersion] of seenWrappers) {
+      assert.equal(wrapper.version, initialVersion, 'no previously seen ExternalTexture had its .version mutated');
+    }
   } finally {
     await mount.dispose();
   }

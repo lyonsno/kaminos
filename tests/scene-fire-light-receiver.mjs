@@ -86,21 +86,55 @@ test('metadata-only replacement and validity changes update the actual metadata 
 
 test('particle distributed fluence and flux-direction atlas adopts P1 surface irradiance route and resets cleanly',()=>{
  const f=fixture(),fluxAtlas={id:'flux-dir-atlas'};
+ const initializedWrappers=new WeakSet();
+ const simulateThreeBackendBind=(ext)=>{
+  // Reproduces THREE.Textures.updateTexture + THREE.WebGPUTextureUtils.createTexture:
+  // each ExternalTexture object may be initialized at most once; mutating .version
+  // on an already-initialized ExternalTexture throws "Texture already initialized."
+  if(initializedWrappers.has(ext)){
+   assert.equal(ext.version,ext._initialVersion,'ExternalTexture.version must never be mutated after initialization');
+   return;
+  }
+  initializedWrappers.add(ext);
+  ext._initialVersion=ext.version;
+ };
+ const nodes=graphNodes(f.result.outputNode);
+ const blackPlaceholder=f.textures[0];
+ const uniqueWrappers=(pred)=>[...new Set(nodes.filter(pred).map(n=>n.value))];
+ const placeholderWrappers=uniqueWrappers(node=>node.value?.sourceTexture===blackPlaceholder);
+ assert.equal(placeholderWrappers.length,2,'initial atlas and fluxDir nodes start on black placeholder');
+ for(const w of placeholderWrappers)simulateThreeBackendBind(w);
+ const v0=Math.max(...placeholderWrappers.map(w=>w.version));
+
  const distField={...f.effective(),gridZ:6,fluxDirAtlas:fluxAtlas,fluxVolumeIdentity:'particle-distributed-fluence-flux-v1'};
  f.setField(distField);assert.equal(f.result.update(),true);
  const s=f.result.debugState();
  assert.equal(s.fluxVolumeIdentity,'particle-distributed-fluence-flux-v1');
  assert.equal(s.lightField.fluxDirAtlas,undefined);
- const nodes=graphNodes(f.result.outputNode);
  const fluxNode=nodes.find(node=>node.value?.sourceTexture===fluxAtlas);
  assert.ok(fluxNode,'output graph samples flux-direction atlas');
+ simulateThreeBackendBind(fluxNode.value);
  const v1=fluxNode.value.version;
+ assert.ok(v1>v0,'adopted flux-direction atlas exceeds initial placeholder version');
+
  const fluxAtlas2={id:'flux-dir-atlas-resized'};
  f.setField({...distField,generation:2,atlasWidth:32,atlasHeight:16,fluxDirAtlas:fluxAtlas2});
  assert.equal(f.result.update(),true);
+ assert.ok(!initializedWrappers.has(fluxNode.value),'resized atlas produces a fresh ExternalTexture wrapper');
+ simulateThreeBackendBind(fluxNode.value);
  assert.ok(fluxNode.value.version>v1,'resized flux-direction atlas increments ExternalTexture.version to rebuild Three bind group');
  const v2=fluxNode.value.version;
+
  f.setField(f.effective());assert.equal(f.result.update(),true);
+ assert.ok(!initializedWrappers.has(fluxNode.value),'fallback placeholder produces a fresh uninitialized ExternalTexture wrapper');
+ simulateThreeBackendBind(fluxNode.value);
  assert.ok(fluxNode.value.version>v2,'fallback placeholder increments ExternalTexture.version so retired flux atlas is unbound');
  assert.equal(f.result.debugState().fluxVolumeIdentity,null);
+
+ const v3=fluxNode.value.version;
+ f.setField( null );assert.equal(f.result.update(),false);
+ for(const n of nodes.filter(node=>node.value?.sourceTexture===blackPlaceholder)){
+  simulateThreeBackendBind(n.value);
+  assert.ok(n.value.version>=v3,'bindBlackAtlas produces fresh ExternalTexture wrappers without mutating initialized instances');
+ }
 });
