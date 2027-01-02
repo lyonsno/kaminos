@@ -30,6 +30,17 @@ const flat=opticalParticleSettings().coverage;
 assert.deepEqual(flat.footprint,[[0,1],[1,1]]);
 assert.deepEqual(flat.opacity,[[0,1],[1,1]]);
 assert.equal(flat.basis,'lifetime');
+assert.equal(Object.hasOwn(flat,'gridTransfer'),false,'old saves retain threshold transfer');
+for(const enabled of [false,true]){
+ const gridTransfer={enabled,points:[[0,1],[.25,.75],[1,0]]};
+ const saved=opticalParticleSettings({coverage:{basis:'mixing',heatMax:2,gridTransfer}});
+ assert.deepEqual(opticalParticleSettings(JSON.parse(JSON.stringify(saved))).coverage.gridTransfer,gridTransfer);
+ gridTransfer.points[1][1]=0;
+ assert.equal(saved.coverage.gridTransfer.points[1][1],.75);
+}
+for(const gridTransfer of [null,{}, {enabled:1,points:[[0,1],[1,0]]},{enabled:false,points:[[0,2],[1,0]]},{enabled:true,points:[[0,-1],[1,0]]},{enabled:true,points:[[0,1],[.9,0]]}]){
+ assert.throws(()=>opticalParticleSettings({coverage:{gridTransfer}}),/transfer|coverage/i);
+}
 assert.equal(flat.smoke.radius,1,'opening a previous preset does not spread smoke');
 assert.throws(()=>opticalParticleSettings({coverage:{footprint:[[0,1],[.5,2],[.5,0],[1,1]]}}),/ordered/);
 assert.throws(()=>opticalParticleSettings({coverage:{opacity:[[0,1],[1,-1]]}}),/nonnegative/);

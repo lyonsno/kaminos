@@ -916,7 +916,16 @@ test('F8 & F9 & active-nozzle F3 regression: paused optical edits invalidate LAM
    const sAlbedoEdit=await runDraw({step:0,held:true,settings:{birthsEnabled:false,opacity:4.0,coverage:{smoke:{radius:1.6},opacity:[[0,1.5],[1,1.5]]}},material:{density:1,extinction:2,albedo:0.1}});
    assert.equal(sAlbedoEdit.lamp.reused,false,'paused material.albedo edit without afterMaterialSubmit invalidates LAMP cache');
 
+   // Paused edit to maxAge under lifetime coverage curves MUST invalidate cache (N1)!
+   const sMaxAgeBase=await runDraw({step:0,held:true,settings:{birthsEnabled:false,opacity:4.0,maxAge:10,coverage:{basis:'lifetime',smoke:{radius:1.6},opacity:[[0,0.5],[1,1.8]]}},material:{density:1,extinction:2,albedo:0.1}});
+   assert.equal(sMaxAgeBase.lamp.reused,false);
+   const sMaxAgeEdit=await runDraw({step:0,held:true,settings:{birthsEnabled:false,opacity:4.0,maxAge:2,coverage:{basis:'lifetime',smoke:{radius:1.6},opacity:[[0,0.5],[1,1.8]]}},material:{density:1,extinction:2,albedo:0.1}});
+   assert.equal(sMaxAgeEdit.lamp.reused,false,'paused maxAge edit invalidates LAMP cache');
+
    // Active-nozzle F3 guard (WITHOUT calling setNozzles(null)): disabled nozzle stays configured while slots recycle!
+   // Zero fine-grid soot first (N2) so recycled non-nozzle slots start with soot = 0 and can only reach >0.05 via unscaled reaction!
+   for(let i=0;i<cellCount;i++)mat.set([1.2,0.8,0.0,0],i*16+4);
+   device.queue.writeBuffer(fine,0,mat);
    owner.reset();
    owner.setNozzles([
     {streamId:1,enabled:true,pos:[0,0,0],dir:[0,1,0],rx:0.1,rz:0.1,slab:0.05,birthsPerStep:32,speed:0,fuel:0.8,heat:0.9,soot:0,oxygen:1,sootYieldScale:0.0001},
@@ -940,5 +949,43 @@ test('F8 & F9 & active-nozzle F3 regression: paused optical edits invalidate LAM
   }finally{
    owner.dispose();births.destroy();uniform.destroy();fine.destroy();reactants.destroy();target.destroy();depth.destroy();
   }
+
+  // Carried-heat cumulative grid transfer (cc/pickle-grid-heat-0101) + LAMP composition check:
+  // A cooling soot cloud transferring 50% of its optical thickness via coverage.gridTransfer stays dark on its own
+  // and scatters world-space firelight continuously across both the remaining 50% particle carriers and 50% grid smoke!
+  await withOpticalHarness(device,async({owner:hOwner,setGrid,seedBirthRows,draw,readPixels})=>{
+   setGrid(p=>p[0]<0?{fuel:0.9,heat:1.1,soot:0.1,oxygen:1}:{fuel:0,heat:0.10,soot:1.5,oxygen:1});
+   seedBirthRows([
+    {pos:[-0.55,0,0],emission:[6.0,3.0,0.8],thickness:0.35,pitch:0.18}, // hot flame emitter (heat=1.1 -> 0% gridTransfer)
+    {pos:[0.35,0,0],emission:[0,0,0],thickness:0.30,pitch:0.20},        // cool soot parcel (heat=0.10 -> 50% gridTransfer!)
+   ]);
+   const cam5=makePerspectiveMatrix({fovY:Math.PI/3,aspect:1,near:0.2,far:8},[0,0,2.2],[0,0,0],[0,1,0]);
+   const curve={
+    basis:'heat',heatMax:1.0,
+    gridTransfer:{enabled:true,points:[[0,1],[0.10,0.5],[0.20,0],[1,0]]},
+   };
+   await draw(0,{birthsEnabled:true,smokeHandoff:0,smokeGridWidth:16,coverage:curve,cooling:1e9,smokeLife:1e9},cam5);
+   await draw(1,{birthsEnabled:false,updateEnabled:true,smokeHandoff:1,smokeGridWidth:16,coverage:curve,cooling:1e9,smokeLife:1e9},cam5);
+   const snap=await hOwner.smokeSnapshot();
+   const recs2=(await hOwner.sample()).records;
+   let sootSlot=-1;
+   for(let i=0;i<512;i++){if(recs2[i*24+3]>0&&recs2[i*24]>0.1){sootSlot=i;break;}}
+   assert.ok(snap.soot>0,'carried-heat gridTransfer deposited partial soot share to persistent smoke');
+   assert.ok(sootSlot>=0&&recs2[sootSlot*24+19]>0.10&&recs2[sootSlot*24+19]<0.20,`carrier retained ~50% of its original 0.30 thickness (slot=${sootSlot}, interval=${sootSlot>=0?recs2[sootSlot*24+19]:0})`);
+   let maxHotSoot=0;
+   for(let k=0;k<snap.records.length;k+=4)maxHotSoot=Math.max(maxHotSoot,snap.records[k+2]);
+   assert.equal(maxHotSoot,0,'cool heat=0.10 (460 K < 650 K) heat-curve smoke transfer stays strictly non-incandescent');
+   const illum=await hOwner.sampleLampIllumination();
+   assert.ok(illum.particles[sootSlot*4]>0,'remaining 50% particle soot receives LAMP firelight');
+   assert.ok(illum.activeParticipants>2,`transferred 50% persistent grid soot voxels participate in LAMP snapshot (activeParticipants=${illum.activeParticipants})`);
+   const pxLit=await readPixels();
+   let rightLit=0;
+   for(let y=0;y<32;y++)for(let x=18;x<32;x++){const o=(y*32+x)*4;rightLit+=pxLit[o]+pxLit[o+1]+pxLit[o+2];}
+   await draw(1,{birthsEnabled:false,updateEnabled:false,smokeHandoff:1,smokeGridWidth:16,coverage:curve,lampEnabled:false},cam5);
+   const pxNoLamp=await readPixels();
+   let rightNoLamp=0;
+   for(let y=0;y<32;y++)for(let x=18;x<32;x++){const o=(y*32+x)*4;rightNoLamp+=pxNoLamp[o]+pxNoLamp[o+1]+pxNoLamp[o+2];}
+   assert.ok(rightLit>0.008&&rightNoLamp<1e-4,`rendered frame displays combined particle + heat-transferred grid scattering (${rightLit} vs ${rightNoLamp} without LAMP)`);
+  });
  });
 });

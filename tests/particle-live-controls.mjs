@@ -70,7 +70,7 @@ test('lighting folds above spent smoke without interrupting edits or resetting p
   assert.equal(light.children[0].textContent,'Lighting');
   assert.equal(!!light.open,false);
   const groups=parent=>parent.children.filter(el=>el.tagName==='FIELDSET').map(el=>el.children[0].textContent);
-  assert.deepEqual(groups(light),['Captured light','Moving light slice','Whole-volume light history','Packet illumination','The LAMP (world-space optical integrator)']);
+  assert.deepEqual(groups(light),['The LAMP (world-space optical integrator)','Captured light','Moving light slice','Whole-volume light history','Packet illumination']);
   assert.deepEqual(groups(root).slice(0,3),['Persistent spent smoke','Overdraw and support bounds','Material-dependent representation survival']);
   for(const key of ['lightRefreshEvery','scatteredGain','scatteredLife'])assert.equal(x.field(key).parentNode.parentNode.parentNode,light,key);
   assert.equal(x.field('smokeLife').parentNode.parentNode.parentNode,root);
@@ -99,6 +99,25 @@ test('lighting folds above spent smoke without interrupting edits or resetting p
  }finally{await x.dispose();}
 });
 
+test('grid transfer curve edits persist and undo without losing the threshold settings',async()=>{
+ const edits=createSceneEdits({read:()=>null,write:()=>{}});
+ const x=await mounted({edits,inputs:{particles:{acquisitionMode:2,capacity:16,depthMode:1,smokeHandoff:1,smokeHandoffAge:40}}});
+ try{
+  const gridTransfer={enabled:true,points:[[0,1],[.25,.75],[1,0]]};
+  x.owner.operations.setCoverage({...x.accepted().coverage,gridTransfer});
+  assert.deepEqual(x.owner.snapshotInputs().particles.coverage.gridTransfer,gridTransfer);
+  const group=x.field('smokeGridWidth').parentNode.parentNode;
+  assert.ok(group.children.some(n=>n.tagName==='BUTTON'&&n.textContent==='Edit grid transfer curve'),'open the curve directly from the thresholds');
+  for(const key of ['Age','Steps','Heat','Fuel','Glow','Support'])assert.equal(x.field('smokeHandoff'+key).disabled,true);
+  assert.equal(x.field('smokeHandoff').disabled,false);
+  assert.equal(x.field('smokeGridWidth').disabled,false);
+  edits.undo();assert.equal(x.accepted().coverage.gridTransfer,undefined);
+  assert.equal(x.field('smokeHandoffAge').disabled,false);assert.equal(x.accepted().smokeHandoffAge,40);
+  edits.redo();assert.deepEqual(x.writes.at(-1).particles.coverage.gridTransfer,gridTransfer);
+  assert.equal(x.trace.reset.length,0);
+ }finally{await x.dispose();}
+});
+
 test('persistent smoke controls preserve the transfer thresholds and expose a stop-new-transfers switch',async()=>{
  const x=await mounted({inputs:{particles:{acquisitionMode:2,capacity:16,depthMode:1,smokeGridWidth:12,smokeHandoffAge:40}}});
  try{
@@ -123,19 +142,22 @@ test('invalid persistent smoke options reject before changing accepted Workbench
  }finally{x.owner.dispose();}
 });
 
-async function mounted({commandSearch,shared=false,inputs={},viewport=false,edits,preview=false,cohort=false,neighbors=false}={}){
+async function mounted({commandSearch,shared=false,inputs={},viewport=false,popups=false,edits,preview=false,cohort=false,neighbors=false}={}){
  const document=new EventTarget();document.activeElement=null;
  class Element extends EventTarget{
-  constructor(tag){super();this.ownerDocument=document;this.tagName=tag.toUpperCase();this.children=[];this.dataset={};this.style={};this.value='';this.min='';this.max='';const classes=new Set();this.classList={add:v=>classes.add(v),remove:v=>classes.delete(v),contains:v=>classes.has(v)};}
+  constructor(tag){super();this.ownerDocument=document;this.tagName=tag.toUpperCase();this.children=[];this.dataset={};this.style={};this.value='';this.min='';this.max='';this.hidden=false;const classes=new Set();this.classList={add:v=>classes.add(v),remove:v=>classes.delete(v),contains:v=>classes.has(v)};}
   append(...els){for(let el of els){if(typeof el==='string'){const node=new Element('span');node.textContent=el;el=node;}el.parentNode=this;this.children.push(el);}}
   setAttribute(k,v){(this.attrs??={})[k]=v;}
   getAttribute(k){return this.attrs?.[k]??null;}
   focus(){document.activeElement=this;}
   scrollIntoView(){this.scrolled=true;}
   remove(){if(this.parentNode)this.parentNode.children=this.parentNode.children.filter(x=>x!==this);}
+  replaceChildren(...els){this.children=[];this.append(...els);}
+  closest(){return null;}
+  querySelectorAll(){return [];}
   fire(type,init={}){const event=new Event(type,{bubbles:true,cancelable:true});Object.assign(event,init);this.dispatchEvent(event);}
  }
- document.createElement=t=>new Element(t);if(viewport)document.body=new Element('body');const native=new Map();document.getElementById=id=>native.get(id)??null;
+ document.createElement=t=>new Element(t);if(viewport)document.body=new Element('body');if(popups){document.head=new Element('head');document.body??=new Element('body');document.createElementNS=(_ns,t)=>new Element(t);}const native=new Map();document.getElementById=id=>native.get(id)??null;
  let accepted=opticalParticleSettings(),reaction=shared?{burnTime:3,cooling:50,heatRelease:6,sootYield:.1,smokeLife:90}:null,writes=[];
  if(cohort){
   const el=new Element('div');el.getBoundingClientRect=()=>({left:0,top:0,width:800,height:600});native.set('viewport',el);
@@ -147,7 +169,7 @@ async function mounted({commandSearch,shared=false,inputs={},viewport=false,edit
  for(const [key,id] of [['burnTime','volume-reactant-mixing-time'],['cooling','volume-reactant-cooling-time'],['sootYield','volume-reactant-soot-yield']]){
   const input=new Element('input'),label=new Element('span');input.value=String(reaction?.[key]??accepted[key]);input.addEventListener('input',()=>{trace.nativeEvents.push(key);runtime.setParticleSimulationReaction({[key]:Number(input.value)});});native.set(id,input);native.set(id+'-val',label);
  }
- document.defaultView={kaminosCommandSearch:commandSearch,__kaminosVolumePrototype:runtime,Event,crypto:globalThis.crypto,kaminosSceneEdits:edits};
+ document.defaultView=Object.assign(new EventTarget(),{kaminosCommandSearch:commandSearch,__kaminosVolumePrototype:runtime,Event,crypto:globalThis.crypto,kaminosSceneEdits:edits});
  let frame;
  const owner=await definition.create({host:{controls:{document,installNumberDrag:()=>({dispose(){}})},scene:{open:async()=>({onFrame:fn=>{frame=fn;return()=>{};},redraw(){trace.redraw.push(true);},dispose(){}})}},inputs:{...inputs,particles:{acquisitionMode:1,...inputs.particles}},record:r=>trace.records.push(r),updateInputs:s=>writes.push(s)});
  const root=new Element('div');owner.mount({root,document,invoke:async(op,v)=>owner.operations[op](v)});
@@ -704,4 +726,75 @@ test('smoke grid drag commits once on release and can be cancelled before resamp
   input.value='19';input.fire('input');input.fire('change');await Promise.resolve();
   assert.deepEqual(x.trace.settings.map(s=>s.smokeGridWidth),[19]);
  }finally{await x.dispose();}
+});
+
+test('Alt-F Distributed lighting popup and scene-worker particle controls actuate The LAMP live',async()=>{
+ // 1. Main-thread authoring popup (#particle-live-lighting via Alt-F)
+ const x=await mounted({viewport:true,popups:true});
+ try{
+  const all=el=>[el,...(el.children??[]).flatMap(all)];
+  const launcher=x.nodes().find(el=>el.getAttribute?.('aria-controls')==='particle-live-lighting');
+  assert.ok(launcher,'Distributed lighting Alt-F launcher button mounted');
+  const popup=all(x.document.body).find(el=>el.id==='particle-live-lighting');
+  assert.ok(popup&&popup.hidden===true,'Distributed lighting Alt-F popup starts closed');
+  launcher.fire('click');
+  assert.equal(popup.hidden,false,'clicking launcher opens Alt-F popup');
+  const lampCheck=all(popup).find(el=>el.dataset?.lampPopup==='lampEnabled');
+  const lampSub=all(popup).find(el=>el.dataset?.lampPopup==='lampSubdivision');
+  const lampGain=all(popup).find(el=>el.dataset?.lampPopup==='scatteredGain');
+  assert.ok(lampCheck&&lampSub&&lampGain,'Alt-F popup exposes LAMP toggle, sky directions, and scattered gain');
+  assert.equal(lampCheck.checked,false);
+  assert.equal(lampSub.disabled,true);
+  const tick=async()=>{await Promise.resolve();await Promise.resolve();await Promise.resolve();};
+  lampCheck.checked=true;lampCheck.fire('change');await tick();
+  assert.equal(x.accepted().lampEnabled,true);
+  assert.equal(lampSub.disabled,false);
+  lampSub.value='1';lampSub.fire('change');await tick();
+  assert.equal(x.accepted().lampSubdivision,1);
+  lampGain.value='1.75';lampGain.fire('input');lampGain.fire('change');await tick();
+  assert.equal(x.accepted().scatteredGain,1.75);
+ }finally{await x.dispose();}
+
+ // 2. Scene-worker authoring controls (definition.createWorker)
+ let workerSettings=opticalParticleSettings({enabled:true,acquisitionMode:2,capacity:1024,depthMode:1});
+ const document=new EventTarget();document.activeElement=null;
+ class WEl extends EventTarget{
+  constructor(tag){super();this.ownerDocument=document;this.tagName=tag.toUpperCase();this.children=[];this.dataset={};this.style={};this.value='';this.min='';this.max='';this.hidden=false;const classes=new Set();this.classList={add:v=>classes.add(v),remove:v=>classes.delete(v),contains:v=>classes.has(v)};}
+  append(...els){for(let el of els){if(typeof el==='string'){const n=new WEl('span');n.textContent=el;el=n;}el.parentNode=this;this.children.push(el);}}
+  setAttribute(k,v){(this.attrs??={})[k]=v;}
+  getAttribute(k){return this.attrs?.[k]??null;}
+  focus(){document.activeElement=this;}
+  remove(){if(this.parentNode)this.parentNode.children=this.parentNode.children.filter(x=>x!==this);}
+  querySelectorAll(){return [];}
+  fire(type,init={}){const e=new Event(type,{bubbles:true,cancelable:true});Object.assign(e,init);this.dispatchEvent(e);this.onchange?.(e);}
+ }
+ document.createElement=t=>new WEl(t);
+ document.createElementNS=(_ns,t)=>{const el=new WEl(t);el.replaceChildren=(...c)=>{el.children=c;};return el;};
+ document.head=new WEl('head');document.body=new WEl('body');document.defaultView=new EventTarget();
+ const persisted=[];
+ const flame={
+  read:()=>({active:true}),
+  readOpticalParticles:async()=>({settings:workerSettings,sceneOwnsSetup:true,effective:'world-optical-particles',lamp:workerSettings.lampEnabled?{effective:'lamp-world-optical-integrator',gridWidth:workerSettings.lampGridWidth,directions:workerSettings.lampSubdivision===1?12:42,transport:'3d-optical-transfer-widening'}:{effective:'off'},generation:1}),
+  setOpticalParticles:async patch=>{workerSettings=opticalParticleSettings({...workerSettings,...patch});return workerSettings;},
+  readLighting:async()=>null,
+  setLighting:async()=>null,
+  coverageGesture:async()=>({}),
+  setPaused:async()=>{},
+ };
+ const wOwner=await definition.createWorker({host:{flame},inputs:{},updateInputs:v=>persisted.push(v)});
+ const wRoot=new WEl('div');
+ wOwner.mount({root:wRoot,document,invoke:(op,v)=>wOwner.operations[op](v)});
+ try{
+  const all=el=>[el,...(el.children??[]).flatMap(all)];
+  const wLampToggle=all(wRoot).find(el=>el.dataset?.particle==='lampEnabled');
+  const wLampSub=all(wRoot).find(el=>el.dataset?.particle==='lampSubdivision');
+  const wGain=all(wRoot).find(el=>el.dataset?.particle==='scatteredGain');
+  assert.ok(wLampToggle&&wLampSub&&wGain,'worker particle controls mount LAMP toggle, sky directions, and scattered gain');
+  wLampToggle.checked=true;await wLampToggle.onchange();
+  assert.equal(workerSettings.lampEnabled,true);
+  wLampSub.value='1';await wLampSub.onchange();
+  assert.equal(workerSettings.lampSubdivision,1);
+  assert.equal(persisted.at(-1).particles.lampEnabled,true);
+  assert.equal(persisted.at(-1).particles.lampSubdivision,1);
+ }finally{await wOwner.dispose();}
 });

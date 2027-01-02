@@ -668,8 +668,8 @@ export function createSceneWorkerFireResources(input,{definitions,fetch:request=
    'fire.liveLighting'(_input,ctx){check(ctx);return radiance?.liveLightingState?.()??null;},
    'fire.readOpticalParticles'(_input,ctx){
    check(ctx);if(!volume?.isActive())throw Error('An active flame is required');
-   const {effective,reason,reactingFade,velocity,exchange,air}=volume.opticalParticleState();
-   return {settings:volume.opticalParticleSettings(),sceneOwnsSetup:Boolean(documentData?.opticalParticleSetup),effective,reason,reactingFade,velocity,exchange,air,generation:ordinary.workingScene.generation};
+   const {effective,reason,reactingFade,velocity,exchange,air,lamp}=volume.opticalParticleState();
+   return {settings:volume.opticalParticleSettings(),sceneOwnsSetup:Boolean(documentData?.opticalParticleSetup),effective,reason,reactingFade,velocity,exchange,air,lamp,generation:ordinary.workingScene.generation};
   },'fire.inspect'({id},ctx){check(ctx);return fireInspector.inspect(id);},'water.release'(_input,ctx){return waterOperation(ctx,()=>waterFeature.release());},'water.read'(_input,ctx){check(ctx);return readWater();},'fire.read'(_input,ctx){check(ctx);return {active:Boolean(volume?.isActive()),present:present(),source:prepared?.source?{presetId:prepared.source.presetId}:null,lighting:structuredClone(lightingStatus)};}},
   async retire(ctx){ctx.assertCurrent();retiring=true;if(volume)releaseParticles();if(volume)await volume.setActive(false);colliders.clear();await colliders.whenIdle();await releaseRadiance();for(const owner of receiverOwners){await owner.dispose();receiverOwners.delete(owner);}for(const object of pendingHandles){object.removeFromParent();object.traverse(node=>{node.geometry?.dispose();for(const material of [].concat(node.material??[]))material.dispose();});pendingHandles.delete(object);}waterSignature=null;waterFeature.clear();volume=null;},
  };

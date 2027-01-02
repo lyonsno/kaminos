@@ -34,6 +34,7 @@ function inactiveControls(settings,inspectingNeighbors,cohortActive=false,render
     ...(mode!==0?['fineAcquisition']:[]),
     ...(!following?['followFraction','followJitter','followFuel','followHeat','followSmoke']:!settings.followFraction?['followJitter','followFuel','followHeat','followSmoke']:[]),
     ...(!emitter?['emitterDepthScale','emitterBirthsPerStep','exchangeWholeSheet']:[]),
+    ...(settings.coverage.gridTransfer?.enabled?['smokeHandoffAge','smokeHandoffSteps','smokeHandoffSupport','smokeHandoffHeat','smokeHandoffFuel','smokeHandoffGlow']:[]),
     ...airKeys.filter(key=>airInactive(settings,key)),
     ...velocityKeys.filter(key=>velocityInactive(settings,key)),
     ...(emitter&&settings.exchangeWholeSheet?['exchangeRefineEmitter','exchangeEmitterPadding']:[]),
@@ -216,7 +217,7 @@ export default {
   }
   const value=(key,e,boundary)=>key in BOUNDARY_FIELDS?(key==='ambientWidthWorld'?boundary?.effective.widthWorld:boundary?.settings[BOUNDARY_FIELDS[key]]):key==='sourceRenderScale'?authoredSourceValue('renderScale')??e.sourceRenderScale:key==='sourceRaySteps'?authoredSourceValue('raySteps')??e.sourceRaySteps:key==='verticalRadius'?settings.radius*settings.stretch:key==='radius'?settings.radius:e.simulationReaction&&REACTION_KEYS.includes(key)?e.simulationReaction[key]:settings[key];
   const text=(el,next)=>{if(el.textContent!==next)el.textContent=next;};
-  let fadeStatus,controlPolicy,manualPolicy,neighborhoodPolicy,cohortPolicy,shutterPolicy,unavailable,stretchLegend;
+  let transferNote,fadeStatus,controlPolicy,manualPolicy,neighborhoodPolicy,cohortPolicy,shutterPolicy,unavailable,stretchLegend;
   function sync(force=false){if(!panel)return;let e;try{e=read().effective;}catch(err){error=err.message;e={};}
    if(packetStatus){const state=packetOwner?.read(),r=state?.receipt;const actual=packetInspection?.available?` · ${packetInspection.activePackets} occupied / ${r?.packetCapacity??'?'} · ${packetInspection.emittingPackets} emitting · supports at step ${packetInspection.identity.step}`:'';packetStatus.textContent=state?.error??`${state?.phase??'off'}${r?.available?(state.settings.mode==='material-packets'?` · ${r.packetDims.join(' × ')} packet capacity · ${r.settings.materialSubdivisions}³ material strata/packet`:' · '+r.settings.receivers+' material receivers · '+r.settings.sources+' source groups')+' · '+r.settings.width+'² transverse rays · '+r.settings.sections+' sections · step '+r.identity.step:''}${actual}`;}
    for(const {key,input,row,role} of packetFields){row.hidden=role==='common'&&packetSettings.mode!=='material-packets'||role==='reference'&&packetSettings.mode!=='fine-reference';row.style.display=row.hidden?'none':'grid';if(host.controls.document.activeElement===input||input.classList.contains('scrubbing'))continue;if(input.type==='checkbox')input.checked=packetSettings[key];else input.value=String(packetSettings[key]);}
@@ -260,6 +261,9 @@ export default {
      const input=fields.get(key)?.input;
      if(input)input.parentNode.style.display=(key==='emitterDepthScale')===(settings.acquisitionMode===2)?'grid':'none';
     }
+    if(transferNote)text(transferNote,settings.coverage.gridTransfer?.enabled?
+     'Carried heat sets the grid share. The limits below are inactive.':
+     'Using the limits below. Switch to carried heat in the curve editor.');
     unavailable=inactiveControls({...settings,lockIntegrationView:settings.lockIntegrationView||manualPolicy},neighborhoodPolicy==='paused-gather',cohortActive,renderedShutter);
    }
    for(const [key,{input,digits}] of fields){const disabled=(key in BOUNDARY_FIELDS&&!boundary)||unavailable.has(key);if(input.disabled!==disabled){input.disabled=disabled;input.style.opacity=disabled?'.4':'1';}if(key==='targetScale'&&e.budgets)input.max=String(e.budgets.maxTargetScale);if(key==='capacity'&&e.budgets)input.max=String(e.budgets.maxCapacity);if(host.controls.document.activeElement===input||input.classList.contains('scrubbing'))continue;const v=value(key,e,boundary);if(input.type==='checkbox'){input.checked=!!v;continue;}const next=Number.isFinite(v)?((key==='fillExtinction'||key==='shutterCutoffMicro'||key==='shutterFadeMicro'||key==='radius'||key==='verticalRadius'||key==='thicknessRadius'||key==='particleScale'||key==='emitterDepthScale')&&v>0&&v<10**-digits?String(v):v.toFixed(digits)):'';if(input.value!==next)input.value=next;}
@@ -315,7 +319,7 @@ export default {
    catch(e){coverageHistory.finish(false,before);throw e;}
    return settings.coverage;
   }
-  function saveCoverage(){persist();record({kind:'particle.coverage',coverage:settings.coverage});}
+  function saveCoverage(){persist();record({kind:'particle.coverage',coverage:settings.coverage});sync();}
   function commitOptions(patch,reactionOnly=false){
    if(Object.hasOwn(patch,'carrierView'))throw Error('Use setCarrierView for temporary inspection');
    const next=opticalParticleSettings({...settings,...patch}),reaction=Object.fromEntries(Object.entries(patch).filter(([key])=>REACTION_KEYS.includes(key)));
@@ -406,13 +410,34 @@ export default {
    lightingTitle.textContent='Lighting';
    lightingTitle.style.cssText='cursor:pointer;font-weight:600;padding:8px 0';
    lighting.append(lightingTitle,lightingHost);root.append(lighting);
+   section('The LAMP (world-space optical integrator)',lighting);
+   control('Use LAMP world lighting','lampEnabled','Sweep world-space directions through the optical population snapshot (particles + persistent smoke). Every extinction footprint acts as a light meter; scattered light rides the extinction profile.');
+   for(const [key,label,tip,choices] of [
+    ['lampTransport','Transport hierarchy','Compare 3D optical-transfer widening against straight directional sweeps.',[[1,'3D optical-transfer widening'],[0,'Straight-sweep control']]],
+    ['lampSubdivision','Sky directions','World-space antipodal projection axes covering 4π steradians.',[[1,'12 (6 icosahedral axes)'],[2,'42 (21 geodesic axes)'],[3,'92 (46 geodesic axes)']]],
+    ['lampGridWidth','Lighting grid width','Finest world-space orthographic lighting grid resolution.',[[16,'16³ cells'],[32,'32³ cells'],[64,'64³ cells']]],
+    ['lampBlocksPerLevel','Blocks before widening','Aligned longitudinal blocks traversed at each resolution level before pooling into the next coarser level.',[[1,'1 block'],[2,'2 blocks']]],
+    ['lampOrders','Scattering orders','1st order transports direct intrinsic flame emission; 2nd order feeds scattered light back as a distributed emitter.',[[1,'1st order (single)'],[2,'2nd order (multiple)']]],
+   ]){
+    const row=document.createElement('label'),name=document.createElement('span'),sel=document.createElement('select');
+    name.textContent=label;sel.dataset.particle=key;sel.setAttribute('aria-label',label);sel.title=tip;name.title=tip;row.title=tip;
+    for(const [v,textLabel] of choices){const op=document.createElement('option');op.value=String(v);op.textContent=textLabel;sel.append(op);}
+    fields.set(key,{input:sel,digits:0});
+    sel.addEventListener('change',()=>invoke('setOptions',{[key]:Number(sel.value)}).then(()=>{error=null;sync();}).catch(e=>{error=e.message;sel.value=String(settings[key]);sync();}));
+    row.style.cssText='display:grid;grid-template-columns:minmax(0,1fr) 9rem;gap:10px;align-items:center;margin:8px 0';sel.style.width='100%';row.append(name,sel);controlRoot.append(row);
+   }
+   control('Lighting domain focus','lampDomainScale','Scale of the world-space orthographic lighting box around the active flame-smoke interaction region. 1 covers the full circumscribed Fine domain; 0.5 spends twice the spatial resolution on the lower-to-mid reaction and smoke zone.',{step:.05,min:.25,max:2,digits:2});
    section('Captured light',lighting);
    control('Refresh light every N steps','lightRefreshEvery','Look up the shared incident light at existing carrier positions. 0 holds existing cached light. New emitter births still get initial illumination. Does not change carrier age, motion, reaction, or births.',{step:1,digits:0});
    control('Captured light gain','scatteredGain','Multiplier on scattered illumination captured at particle birth, independently from intrinsic emission and smoke extinction. 0 removes captured light while preserving the material. Older settings inherit their former carried-smoke gain when this value is absent.');
    control('Captured light lifetime (reference steps)','scatteredLife','E-folding lifetime of captured scattered illumination, using particle age in simulation reference steps. 0 follows Soot retirement time. Short values quench stale lighting without shortening reaction or soot persistence. It does not recompute current illumination.',{step:1});
    section('Persistent spent smoke');
-   control('Transfer spent smoke','smokeHandoff','Move cool, fuel-depleted, non-glowing carriers into a separately advected smoke field. Off stops new transfers; existing grid smoke persists. Reset clears both representations. Requires the ordinary full-population sliced mixture view.');
+   control('Transfer spent smoke','smokeHandoff','Move a share of carried soot and heat into a separately advected smoke field. Off stops new transfers; existing grid smoke persists. Reset clears both representations. Requires the ordinary full-population sliced mixture view.');
    control('Smoke grid width (cells)','smokeGridWidth','Resolution across the Fine domain width; height follows its aspect ratio. Release or press Enter to redistribute soot and heat. Coarsening loses detail.',{step:1,digits:0,min:1});
+   const editGrid=document.createElement('button');editGrid.type='button';editGrid.textContent='Edit grid transfer curve';
+   editGrid.addEventListener('click',()=>popups?.showGridTransfer());
+   transferNote=document.createElement('p');transferNote.style.cssText='font-size:12px;line-height:1.4;margin:6px 0;color:#b4cddd';
+   controlRoot.append(editGrid,transferNote);
    control('Minimum transfer age','smokeHandoffAge','Minimum carrier age in reaction reference steps before transfer.',{step:1,digits:1});
    control('Transfer duration (steps)','smokeHandoffSteps','Surrender the represented optical interval over this many reaction reference steps. 0 is an immediate transfer. Each deposited fraction leaves the carrier; pause holds both.',{step:1,digits:1});
    control('Minimum support (smoke cells)','smokeHandoffSupport','Require the narrowest one-sigma material support to span this fraction of a smoke cell before surrender. Uses the base radii, footprint curve and smoke spread. The visual Z curve and scale after the ceiling leave transfer unchanged. 0 disables the size test.',{step:.1,digits:2});
@@ -472,27 +497,10 @@ export default {
    }
    const inspect=document.createElement('button');inspect.textContent='Read actual packet supports';inspect.addEventListener('click',()=>void invoke('inspectPackets').catch(e=>{error=e.message;sync();}));controlRoot.append(inspect);
    packetStatus=document.createElement('p');packetStatus.setAttribute('role','status');packetStatus.dataset.packetLightingStatus='';controlRoot.append(packetStatus);
-   section('The LAMP (world-space optical integrator)',lighting);
-   control('Use LAMP world lighting','lampEnabled','Sweep world-space directions through the optical population snapshot (particles + persistent smoke). Every extinction footprint acts as a light meter; scattered light rides the extinction profile.');
-   for(const [key,label,tip,choices] of [
-    ['lampTransport','Transport hierarchy','Compare 3D optical-transfer widening against straight directional sweeps.',[[1,'3D optical-transfer widening'],[0,'Straight-sweep control']]],
-    ['lampSubdivision','Sky directions','World-space antipodal projection axes covering 4π steradians.',[[1,'12 (6 icosahedral axes)'],[2,'42 (21 geodesic axes)'],[3,'92 (46 geodesic axes)']]],
-    ['lampGridWidth','Lighting grid width','Finest world-space orthographic lighting grid resolution.',[[16,'16³ cells'],[32,'32³ cells'],[64,'64³ cells']]],
-    ['lampBlocksPerLevel','Blocks before widening','Aligned longitudinal blocks traversed at each resolution level before pooling into the next coarser level.',[[1,'1 block'],[2,'2 blocks']]],
-    ['lampOrders','Scattering orders','1st order transports direct intrinsic flame emission; 2nd order feeds scattered light back as a distributed emitter.',[[1,'1st order (single)'],[2,'2nd order (multiple)']]],
-   ]){
-    const row=document.createElement('label'),name=document.createElement('span'),sel=document.createElement('select');
-    name.textContent=label;sel.dataset.particle=key;sel.setAttribute('aria-label',label);sel.title=tip;name.title=tip;row.title=tip;
-    for(const [v,textLabel] of choices){const op=document.createElement('option');op.value=String(v);op.textContent=textLabel;sel.append(op);}
-    fields.set(key,{input:sel,digits:0});
-    sel.addEventListener('change',()=>invoke('setOptions',{[key]:Number(sel.value)}).then(()=>{error=null;sync();}).catch(e=>{error=e.message;sel.value=String(settings[key]);sync();}));
-    row.style.cssText='display:grid;grid-template-columns:minmax(0,1fr) 9rem;gap:10px;align-items:center;margin:8px 0';sel.style.width='100%';row.append(name,sel);controlRoot.append(row);
-   }
-   control('Lighting domain focus','lampDomainScale','Scale of the world-space orthographic lighting box around the active flame-smoke interaction region. 1 covers the full circumscribed Fine domain; 0.5 spends twice the spatial resolution on the lower-to-mid reaction and smoke zone.',{step:.05,min:.25,max:2,digits:2});
    controlRoot=root;
 
    if(document.body&&current?.opticalParticleViewport){hud=document.createElement('div');hud.setAttribute('aria-label','Live particle work');hud.style.cssText='position:fixed;pointer-events:none;z-index:90;color:#fff;font:11px ui-monospace,monospace;text-shadow:0 1px 2px #000;overflow:hidden';hudTop=document.createElement('div');hudBottom=document.createElement('div');hudTop.style.cssText='position:absolute;top:2px;left:6px;right:6px;background:#101820aa;padding:3px 5px';hudBottom.style.cssText='position:absolute;bottom:2px;left:6px;right:6px;background:#101820aa;padding:3px 5px;white-space:pre-wrap';hud.append(hudTop,hudBottom);document.body.append(hud);}
-   if(document.body&&document.createElementNS)popups=mountParticleLivePopups({document,root,lightingHost,controls:host.controls,readCoverage:()=>settings.coverage,coverageHistory,readCarrierView:()=>carrierView,setCarrierView,readSmokeGrid:()=>current?.opticalParticleState().smokeHandoff,readSupport:()=>({pixelFloor:settings.pixelFloor,maxFootprint:settings.maxFootprint}),readSmokeAvailable:()=>settings.acquisitionMode===2&&!settings.debugView,readLighting:()=>{const state=lightingRoute()?.liveLightingState();return state&&{...state,restoreError:lightingRestoreError};},setLighting});
+   if(document.body&&document.createElementNS)popups=mountParticleLivePopups({document,root,lightingHost,controls:host.controls,readCoverage:()=>settings.coverage,coverageHistory,readCarrierView:()=>carrierView,setCarrierView,readSmokeGrid:()=>current?.opticalParticleState().smokeHandoff,readHandoff:()=>settings,readSupport:()=>({pixelFloor:settings.pixelFloor,maxFootprint:settings.maxFootprint}),readSmokeAvailable:()=>settings.acquisitionMode===2&&!settings.debugView,readLighting:()=>{const state=lightingRoute()?.liveLightingState();return state&&{...state,restoreError:lightingRestoreError};},setLighting,readLamp:()=>({settings,receipt:current?.opticalParticleState().lamp}),setLamp:patch=>invoke('setOptions',patch)});
    const diagnostics=document.createElement('details'),diagnosticsTitle=document.createElement('summary');diagnosticsTitle.textContent='Allocation and GPU diagnostics';diagnostics.append(diagnosticsTitle);
    const status=document.createElement('div');status.setAttribute('aria-label','Particle allocation');status.style.cssText='display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.4fr);gap:4px 12px;font-variant-numeric:tabular-nums;margin:12px 0';
    for(const [key,label] of [['lamp','LAMP world lighting'],['smoke','Particle-origin smoke'],['target','Acquisition batch (px)'],['fresh','Fresh sample budget'],['output','Fire output (px)'],['particleTarget','Particle target (px)'],['depth','Depth field (px × slices)'],['population','Population grid'],['slots','Particle slots'],['memory','Optical buffers'],['step','Simulation step']]){const name=document.createElement('span'),v=document.createElement('span');name.textContent=label;v.dataset.particleStat=key;v.style.cssText='white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:right;font-family:monospace;min-width:0';status.append(name,v);stats.set(key,v);}diagnostics.append(status);

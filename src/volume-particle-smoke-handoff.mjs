@@ -24,7 +24,7 @@ struct SmokeParams {dims:vec4<u32>,extent:vec4<f32>,time:vec2<f32>,airStart:u32,
 @group(0) @binding(5) var<storage,read_write> additions:array<atomic<u32>>;
 @group(0) @binding(6) var<uniform> smoke:SmokeParams;
 @group(0) @binding(7) var<storage,read> generations:array<u32>;
-struct TransferProgress {generation:u32,interval:f32,elapsed:f32,pad:f32}
+struct TransferProgress {generation:u32,interval:f32,elapsed:f32,previousHeat:f32}
 @group(0) @binding(8) var<storage,read_write> progress:array<TransferProgress>;
 @group(0) @binding(9) var<uniform> previousSmoke:SmokeParams;
 // Average the old densities over each new cell. Integer intersections in
@@ -82,19 +82,48 @@ fn addSmoke(at:u32,value:f32){
  if(generations[i]==0u||generations[i]==0xffffffffu){return;}
  // Waiting air has never carried fuel. The smoke grid cannot accept its oxygen.
  if(i>=smoke.airStart&&!airHasMixed(p)){return;}
- let fuel=p.state.x/max(p.emission.w,1e-20);
- if(p.anchor.w-1.0+smoke.time.x<smoke.threshold.x||p.state.y>smoke.threshold.y||fuel>smoke.threshold.z||max(p.emission.x,max(p.emission.y,p.emission.z))>smoke.threshold.w){return;}
  if(any(p.anchor.xyz<vec3<f32>(-1))||any(p.anchor.xyz>=smoke.extent.xyz-vec3<f32>(1))){return;}
+ var transfer=progress[i];
+ let first=transfer.generation!=generations[i];
+ if(first){transfer=TransferProgress(generations[i],p.shape.w,0,0);}
+ // Heat is nonnegative. A negative sample means this birth has already
+ // burned or passed the warming check, even if its curve was still at 0%.
+ let eligible=-1.0;
+ if(p.motion.x>0.0&&transfer.previousHeat!=eligible){transfer.previousHeat=eligible;progress[i]=transfer;}
+ var remaining=0.0;
+ if(coverage.gridCount>0u){
+  // Exchange precedes reaction. Protect first contact and warming
+  // reactants. Soot from a neighbor can cool without ever burning here.
+  if(transfer.previousHeat!=eligible&&(p.state.x>0.0||(i>=smoke.airStart&&p.state.w>0.0))){
+   if(p.state.z<=0.0){return;}
+   if(first||p.state.y>transfer.previousHeat){
+    transfer.previousHeat=p.state.y;progress[i]=transfer;return;
+   }
+   transfer.previousHeat=eligible;progress[i]=transfer;
+  }
+  // Target a fraction of the original interval. A plateau, reheating or
+  // editing the curve down cannot redeposit or reclaim passive smoke.
+  let n=coverage.counts;
+  let heat=clamp(p.state.y/coverage.heatMax,0.0,1.0);
+  let share=coverageAt(heat,n.x+n.y+n.z+n.w,coverage.gridCount);
+  remaining=transfer.interval*(1.0-clamp(share,0.0,1.0));
+  if(remaining>=p.shape.w){return;}
+ }else{
+  let fuel=p.state.x/max(p.emission.w,1e-20);
+  if(p.anchor.w-1.0+smoke.time.x<smoke.threshold.x||p.state.y>smoke.threshold.y||fuel>smoke.threshold.z||max(p.emission.x,max(p.emission.y,p.emission.z))>smoke.threshold.w){return;}
+ }
  let style=coverageStyle(p,u);let radius=particleLightBaseRadius(p,u)*style.x;
- let pitch=smoke.extent.xyz/vec3<f32>(smoke.dims.xyz);
- let spread=mix(1.0,coverage.smokeOptics.x,smokeFootprintWeight(p,u));
- if(any(radius*spread<pitch*smoke.glow.w)){return;}
- var transfer=progress[i];if(transfer.generation!=generations[i]){transfer=TransferProgress(generations[i],p.shape.w,0,0);}
- transfer.elapsed+=smoke.time.x;
- let life=particleLifeAdvance(p.state,p.emission.w,p.motion.w,smoke.time.x,u.lives,u.chemistry.zw,u.lifeControl.z,u.lifeControl.x,u.lifeControl.y);
- let expiring=life.w>0.0||(u.gain.z>0.0&&p.anchor.w-1.0+smoke.time.x>=u.gain.z);
- var interval=p.shape.w;
- if(smoke.glow.z>0.0&&transfer.elapsed<smoke.glow.z&&!expiring){interval=min(interval,transfer.interval*smoke.time.x/smoke.glow.z);}
+ var interval=p.shape.w-remaining;
+ if(coverage.gridCount==0u){
+  let pitch=smoke.extent.xyz/vec3<f32>(smoke.dims.xyz);
+  let spread=mix(1.0,coverage.smokeOptics.x,smokeFootprintWeight(p,u));
+  if(any(radius*spread<pitch*smoke.glow.w)){return;}
+  transfer.elapsed+=smoke.time.x;
+  let life=particleLifeAdvance(p.state,p.emission.w,p.motion.w,smoke.time.x,u.lives,u.chemistry.zw,u.lifeControl.z,u.lifeControl.x,u.lifeControl.y);
+  let expiring=life.w>0.0||(u.gain.z>0.0&&p.anchor.w-1.0+smoke.time.x>=u.gain.z);
+  if(smoke.glow.z>0.0&&transfer.elapsed<smoke.glow.z&&!expiring){interval=min(interval,transfer.interval*smoke.time.x/smoke.glow.z);}
+  remaining=max(0.0,p.shape.w-interval);
+ }
  let fade=select(1.0,particleLifeFade(p.motion.w,u.lifeControl.y),u.lifeControl.x>0);
  // Same reference XY optical-area measure as the fixed extinction grid.
  // This is represented optical volume, not validated physical gas mass.
@@ -113,7 +142,7 @@ fn addSmoke(at:u32,value:f32){
   if(hotSootVal>0.0){addSmoke(at+2u,hotSootVal*weight);addSmoke(at+3u,hotHeatSootVal*weight);}
  }}}
  // The grid owns this contribution now. Reuse cannot deposit it twice.
- carriers[i].shape.w=max(0.0,p.shape.w-interval);progress[i]=transfer;
+ carriers[i].shape.w=remaining;progress[i]=transfer;
  if(carriers[i].shape.w==0.0){carriers[i].anchor.w=0.0;}
 }
 @compute @workgroup_size(64) fn mergeSmoke(@builtin(global_invocation_id) id:vec3<u32>){

@@ -4,7 +4,7 @@ import {bindParticleNumber} from '../src/particle-number-control.mjs';
 const SVG='http://www.w3.org/2000/svg';
 const clamp=(v,lo,hi)=>Math.min(hi,Math.max(lo,v));
 
-export function mountParticleLivePopups({document,root,lightingHost=root,particleQualityHost,controls,readCoverage,coverageHistory,readSupport,readSmokeAvailable,readCarrierView,setCarrierView,readSmokeGrid,readLighting,setLighting,edits=document.defaultView.kaminosSceneEdits}){
+export function mountParticleLivePopups({document,root,lightingHost=root,particleQualityHost,controls,readCoverage,coverageHistory,readSupport,readSmokeAvailable,readCarrierView,setCarrierView,readSmokeGrid,readHandoff,readLighting,setLighting,readLamp,setLamp,edits=document.defaultView.kaminosSceneEdits}){
  const win=document.defaultView;
  const create=(tag,text)=>{const e=document.createElement(tag);if(text)e.textContent=text;return e;};
  const cleanups=[];
@@ -87,6 +87,53 @@ export function mountParticleLivePopups({document,root,lightingHost=root,particl
   finally{pendingLighting--;sync(true);}
  }
  const lightFailed=e=>{lightError.hidden=false;lightError.textContent=e.message;};
+ const lampPopupFields=[];let lampPopupStatus=null,pendingLamp=0;
+ if(readLamp&&setLamp){
+  const lampBox=create('fieldset');
+  lampBox.style.cssText='margin:0 0 12px;padding:6px 10px 10px;min-width:0;border:1px solid #506171;border-radius:6px';
+  lampBox.append(create('legend','The LAMP (world-space firelight)'));
+  async function doLamp(patch){
+   pendingLamp++;
+   try{const result=await setLamp(patch);lightError.hidden=true;return result;}
+   finally{pendingLamp--;sync(true);}
+  }
+  const lampToggle=create('input');lampToggle.type='checkbox';lampToggle.dataset.lampPopup='lampEnabled';
+  lampBox.append(row('Use LAMP world lighting',lampToggle).label);
+  lampToggle.addEventListener('change',()=>{void Promise.resolve().then(()=>doLamp({lampEnabled:lampToggle.checked})).catch(e=>{sync(true);lightFailed(e);});});
+  lampPopupFields.push({key:'lampEnabled',input:lampToggle});
+
+  const gainIn=create('input');gainIn.type='number';gainIn.min='0';gainIn.step='0.05';gainIn.dataset.lampPopup='scatteredGain';
+  const gainRow=row('LAMP scattered gain',gainIn);lampBox.append(gainRow.label);
+  const gainBind=bindParticleNumber({input:gainIn,read:()=>readLamp()?.settings?.scatteredGain??1,apply:v=>doLamp({scatteredGain:v}),onError:lightFailed,onAccepted:()=>{lightError.hidden=true;}});
+  const gainDrag=controls.installNumberDrag?.({input:gainIn,grip:gainRow.caption,step:0.05});
+  cleanups.push(()=>{gainBind.dispose();gainDrag?.dispose?.();});
+  lampPopupFields.push({key:'scatteredGain',input:gainIn});
+
+  for(const [key,name,choices] of [
+   ['lampTransport','LAMP transport',[[1,'3D optical-transfer widening'],[0,'Straight-sweep control']]],
+   ['lampSubdivision','LAMP sky directions',[[1,'12 (6 icosahedral axes)'],[2,'42 (21 geodesic axes)'],[3,'92 (46 geodesic axes)']]],
+   ['lampGridWidth','LAMP grid width',[[16,'16³ cells'],[32,'32³ cells'],[64,'64³ cells']]],
+   ['lampBlocksPerLevel','LAMP blocks / level',[[1,'1 block'],[2,'2 blocks']]],
+   ['lampOrders','LAMP scattering orders',[[1,'1st order (single)'],[2,'2nd order (multiple)']]],
+  ]){
+   const sel=create('select');sel.dataset.lampPopup=key;
+   for(const [v,txt] of choices){const op=create('option',txt);op.value=String(v);sel.append(op);}
+   lampBox.append(row(name,sel).label);
+   sel.addEventListener('change',()=>{void Promise.resolve().then(()=>doLamp({[key]:Number(sel.value)})).catch(e=>{sync(true);lightFailed(e);});});
+   lampPopupFields.push({key,input:sel});
+  }
+
+  const domIn=create('input');domIn.type='number';domIn.min='0.25';domIn.max='2';domIn.step='0.05';domIn.dataset.lampPopup='lampDomainScale';
+  const domRow=row('LAMP domain focus',domIn);lampBox.append(domRow.label);
+  const domBind=bindParticleNumber({input:domIn,read:()=>readLamp()?.settings?.lampDomainScale??1,apply:v=>doLamp({lampDomainScale:v}),onError:lightFailed,onAccepted:()=>{lightError.hidden=true;}});
+  const domDrag=controls.installNumberDrag?.({input:domIn,grip:domRow.caption,step:0.05});
+  cleanups.push(()=>{domBind.dispose();domDrag?.dispose?.();});
+  lampPopupFields.push({key:'lampDomainScale',input:domIn});
+
+  lampPopupStatus=create('p');lampPopupStatus.setAttribute('role','status');lampPopupStatus.style.cssText='color:#b4cddd;margin:6px 0 0;font-size:12px';
+  lampBox.append(lampPopupStatus);
+  light.panel.append(lampBox);
+ }
  for(const [key,name,type,min,step,max] of [
   ['enabled','Distributed lighting','checkbox'],['intervalMs','Refresh interval (ms)','number',1,10],
   ['gain','Light gain','number',0,.05],
@@ -256,14 +303,52 @@ export function mountParticleLivePopups({document,root,lightingHost=root,particl
   const {label,caption}=row(name,input);caption.title=title;smokeFields.append(label);smokeInputs.push({key,input});
   bindCoverageNumber(input,caption,step,()=>current().smoke[key],value=>{const coverage=readCoverage();return {coverage:{...coverage,smoke:{...coverage.smoke,[key]:value}}};},name);
  }
+ // Start at the saved transfer heat and finish halfway to cold.
+ const initialGrid=()=>{
+  const edge=Math.fround(Math.min(1,readHandoff().smokeHandoffHeat/current().heatMax))||.2;
+  return [[0,1],...(Math.fround(edge/2)>0?[[edge/2,1]]:[]),...(edge<1?[[edge,0]]:[]),[1,0]];
+ };
  const editors=[];
+ let syncHandoff=()=>{},showGridTransfer;
  for(const [kind,title,note,color] of [
   ['scale','Scale after ceiling','Spread the same weight over a larger or smaller area. Multiplies Particle scale.','#f9b167'],
   ['thickness','Thickness · Z','Multiply only the local Z radius before projection. 1× keeps your authored thickness.','#75e0c8'],
   ['footprint','Footprint','Multiply radii before pixel limits. This also changes the optical amount transferred to smoke. Zero hides the carrier.','#e9a2b1'],
-  ['opacity','Opacity','Multiply optical depth. Direct emission stays independent.','#8bd8f3']
+  ['opacity','Opacity','Multiply optical depth. Direct emission stays independent.','#8bd8f3'],
+  ['gridTransfer','Smoke grid share','Cold on the left. Fresh fuel and air wait until they burn or carry soot that stops warming. At 50%, half the original weight moves in total. That share scatters light but loses its glow and cannot burn again.','#ffbe70']
  ]){
+  const transfer=kind==='gridTransfer';
+  if(transfer&&!readHandoff)continue;
   const positive=kind==='scale'||kind==='thickness';
+  const readPoints=()=>transfer?current().gridTransfer.points:current()[kind];
+  const withPoints=points=>({...current(),[kind]:transfer?{enabled:true,points}:points});
+  let body=coverageBody;
+  if(transfer){
+   const mode=create('select'),status=create('div');
+   for(const [value,text] of [['thresholds','Thresholds + time'],['heat','Carried heat']]){
+    const option=create('option',text);option.value=value;mode.append(option);
+   }
+   mode.addEventListener('change',()=>{
+    const gridTransfer={enabled:mode.value==='heat',points:current().gridTransfer?.points??initialGrid()};
+    if(!oneEdit({...current(),gridTransfer},'Change smoke grid transfer'))redraw();
+   });
+   body=create('div');
+   coverageBody.append(row('Grid transfer',mode).label,status,body);
+   showGridTransfer=()=>{
+    if(cover.panel.hidden)cover.toggle();
+    mode.scrollIntoView({block:'center'});mode.focus({preventScroll:true});
+   };
+   syncHandoff=()=>{
+    const enabled=!!current().gridTransfer?.enabled;
+    const selected=enabled?'heat':'thresholds';
+    if(mode.value!==selected)mode.value=selected;
+    if(body.hidden===enabled)body.hidden=!enabled;
+    const active=!!readHandoff().smokeHandoff;
+    const message=!active?'Intake off. Enable Transfer spent smoke to apply this rule.':
+     enabled?'The heat curve replaces thresholds and duration.':'Using the limits under Persistent spent smoke.';
+    if(status.textContent!==message){status.textContent=message;status.style.color=active?'#b4cddd':'#ffc181';}
+   };
+  }
   const label=create('strong',title),description=create('div',note),reset=create('button','Reset'),remove=create('button','Remove point'),chart=document.createElementNS(SVG,'svg');
   const line=document.createElementNS(SVG,'polyline'),grid=document.createElementNS(SVG,'path'),knots=document.createElementNS(SVG,'g');
   const top=create('div'),footer=create('div'),readout=create('span');
@@ -275,32 +360,35 @@ export function mountParticleLivePopups({document,root,lightingHost=root,particl
   grid.setAttribute('fill','none');grid.setAttribute('stroke','#354755');
   line.setAttribute('fill','none');line.setAttribute('stroke',color);line.setAttribute('stroke-width','2');
   const left=create('span'),right=create('span');
-  chart.append(grid,line,knots);top.append(label,remove,reset);footer.append(left,readout,right);coverageBody.append(top,description,chart,footer);
+  chart.append(grid,line,knots);top.append(label,remove,reset);footer.append(left,readout,right);body.append(top,description,chart,footer);
   let chosen=null,hovered=null,drag=null,upper=2;
   const px=x=>8+314*x,py=(y,limit)=>88-80*y/limit;
   function draw(){
-   const points=current()[kind];if(chosen>=points.length)chosen=null;
+   if(transfer&&body.hidden)return;
+   const points=readPoints();if(chosen>=points.length)chosen=null;
    remove.disabled=chosen===null||chosen===0||chosen===points.length-1;
-   const limit=drag?.limit??Math.ceil(points.reduce((limit,p)=>Math.max(limit,p[1]),2));
-   if(setCarrierView&&current().basis==='heat'){
+   const limit=transfer?1:drag?.limit??Math.ceil(points.reduce((limit,p)=>Math.max(limit,p[1]),2));
+   const heat=transfer||current().basis==='heat';
+   if(setCarrierView&&heat){
     const colors=HEAT_BANDS.map((c,i)=>c+'55 '+(100*px(i/5)/330)+'% '+(100*px((i+1)/5)/330)+'%');
     chart.style.backgroundImage='linear-gradient(to right,'+colors.join(',')+')';
    }else chart.style.backgroundImage='';
-   grid.setAttribute('d','M 8 8 V 88 H 322 M 8 '+py(1,limit)+' H 322 M 165 8 V 88');
+   grid.setAttribute('d','M 8 8 V 88 H 322 M 8 '+py(transfer?.5:1,limit)+' H 322 M 165 8 V 88');
    line.setAttribute('points',points.map(([x,y])=>px(x)+','+py(y,limit)).join(' '));
    const nodes=points.map(([x,y],i)=>{const dot=document.createElementNS(SVG,'circle');
     dot.setAttribute('cx',px(x));dot.setAttribute('cy',py(y,limit));dot.setAttribute('r',i===chosen||i===hovered?5:3.8);
     dot.setAttribute('fill',i===chosen?'#fff':color);return dot;});
    knots.replaceChildren(...nodes);
-   const scaleLabel=x=>current().basis==='heat'?String(Number((x*current().heatMax).toPrecision(4))):Math.round(x*100)+'%';
+   const scaleLabel=x=>heat?String(Number((x*current().heatMax).toPrecision(4))):Math.round(x*100)+'%';
    left.textContent=scaleLabel(0);right.textContent=scaleLabel(1);
-   readout.textContent=chosen===null?'0–'+limit+'×':scaleLabel(points[chosen][0])+' · '+Number(points[chosen][1].toFixed(2))+'×';
+   const amount=y=>transfer?Number((100*y).toFixed(1))+'%':Number(y.toFixed(2))+'×';
+   readout.textContent=chosen===null?'0–'+amount(limit):scaleLabel(points[chosen][0])+' · '+amount(points[chosen][1]);
    upper=limit;
   }
   const coordinates=e=>{const r=chart.getBoundingClientRect();return [clamp(((e.clientX-r.left)/r.width*330-8)/314,0,1),clamp((88-(e.clientY-r.top)/r.height*96)/80,0,1)*(drag?.limit??upper)];};
   const hit=e=>{
    const box=chart.getBoundingClientRect();let nearest=null,best=12;
-   current()[kind].forEach(([x,y],i)=>{
+   readPoints().forEach(([x,y],i)=>{
     const distance=Math.hypot(e.clientX-box.left-px(x)*box.width/330,e.clientY-box.top-py(y,upper)*box.height/96);
     if(distance<best){best=distance;nearest=i;}
    });
@@ -309,12 +397,12 @@ export function mountParticleLivePopups({document,root,lightingHost=root,particl
   const showHit=next=>{chart.style.cursor=drag&&gesture?'grabbing':next===null?'crosshair':'grab';if(hovered!==next){hovered=next;draw();}};
   const removePoint=()=>{
    if(remove.disabled)return;
-   const points=current()[kind].map(point=>[...point]);points.splice(chosen,1);chosen=null;oneEdit({...current(),[kind]:points},'Remove '+title.toLowerCase()+' point');
+   const points=readPoints().map(point=>[...point]);points.splice(chosen,1);chosen=null;oneEdit(withPoints(points),'Remove '+title.toLowerCase()+' point');
   };
   remove.addEventListener('click',removePoint);
   chart.addEventListener('pointerdown',e=>{
    if(e.button!==0||drag)return;
-   const [x,y]=coordinates(e),points=current()[kind].map(point=>[...point]),near=hit(e);
+   const [x,y]=coordinates(e),points=readPoints().map(point=>[...point]),near=hit(e);
    const i=points.findIndex(([xx])=>xx>x),insert=near===null&&i>0&&Math.fround(x)>points[i-1][0]&&Math.fround(x)<points[i][0];
    if(positive&&insert&&y===0)return;
    if(!beginCurve((insert?'Add ':'Move ')+title.toLowerCase()+' point'))return;
@@ -323,16 +411,16 @@ export function mountParticleLivePopups({document,root,lightingHost=root,particl
    const [startX,startY]=points[chosen];
    drag={id:e.pointerId,limit:upper,offset:[startX-x,startY-y]};
    chart.focus({preventScroll:true});chart.setPointerCapture(e.pointerId);showHit(chosen);
-   if(insert)edit({...current(),[kind]:points});else draw();
+   if(insert)edit(withPoints(points));else draw();
   });
   chart.addEventListener('pointermove',e=>{
    if(!drag){showHit(hit(e));return;}
    if(drag.id!==e.pointerId||chosen===null||!gesture)return;
-   const [a,b]=coordinates(e),points=current()[kind].map(point=>[...point]),point=points[chosen];
+   const [a,b]=coordinates(e),points=readPoints().map(point=>[...point]),point=points[chosen];
    const x=clamp(a+drag.offset[0],0,1),y=clamp(b+drag.offset[1],0,drag.limit);
    if(chosen>0&&chosen<points.length-1){const lo=points[chosen-1][0],hi=points[chosen+1][0],t=Math.fround(clamp(x,lo,hi));if(t>lo&&t<hi)point[0]=t;}
    if(positive&&y===0)return;
-   point[1]=y;edit({...current(),[kind]:points});
+   point[1]=y;edit(withPoints(points));
   });
   const finishPointer=(e,accept)=>{if(drag?.id!==e.pointerId)return;drag=null;finishCurve(accept);showHit(accept?hit(e):null);};
   chart.addEventListener('pointerup',e=>finishPointer(e,true));
@@ -342,24 +430,25 @@ export function mountParticleLivePopups({document,root,lightingHost=root,particl
   chart.addEventListener('keydown',e=>{
    if(!['Delete','Backspace','ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(e.key))return;
    e.preventDefault();e.stopPropagation();
-   const points=current()[kind].map(point=>[...point]);
+   const points=readPoints().map(point=>[...point]);
    if(chosen===null){chosen=0;draw();return;}
    if(e.key==='Delete'||e.key==='Backspace'){removePoint();return;}
    if(e.key==='ArrowLeft'||e.key==='ArrowRight'){chosen=clamp(chosen+(e.key==='ArrowLeft'?-1:1),0,points.length-1);draw();return;}
    if(positive&&e.key==='ArrowDown'&&points[chosen][1]<=Math.fround(.05))return;
-   points[chosen][1]=Math.max(0,points[chosen][1]+(e.key==='ArrowUp'?.05:-.05));oneEdit({...current(),[kind]:points},'Move '+title.toLowerCase()+' point');
+   points[chosen][1]=clamp(points[chosen][1]+(e.key==='ArrowUp'?.05:-.05),0,transfer?1:Infinity);oneEdit(withPoints(points),'Move '+title.toLowerCase()+' point');
   });
-  reset.addEventListener('click',()=>{chosen=null;oneEdit({...current(),[kind]:[[0,1],[1,1]]},'Reset '+title.toLowerCase()+' curve');});
+  reset.addEventListener('click',()=>{chosen=null;oneEdit(withPoints(transfer?initialGrid():[[0,1],[1,1]]),'Reset '+title.toLowerCase()+' curve');});
   editors.push(draw);
  }
  coverageBody.append(smokeFields);
  function redraw(){
   syncInspector();
   basis.value=current().basis;
-  heatRow.label.hidden=basis.value!=='heat';
+  syncHandoff();
+  heatRow.label.hidden=basis.value!=='heat'&&!current().gridTransfer?.enabled;
   heatRow.label.style.display=heatRow.label.hidden?'none':'grid';
   if(document.activeElement!==heatMax&&!heatMax.classList.contains('scrubbing'))heatMax.value=String(Number(current().heatMax.toPrecision(7)));
-  basisNote.textContent=basis.value==='heat'?'Cold on the left, hot on the right. Cooling moves left. Reheating runs the curve back. Higher heat holds the right endpoint.':basis.value==='mixing'?'Fuel consumed relative to birth. Fuel gained through exchange can move a carrier backward on this curve. Carriers born without fuel use lifetime.':'Uses the survival clock or an earlier maximum age. With neither set, carriers stay at the left endpoint.';
+  basisNote.textContent=basis.value==='heat'?'Cold on the left, hot on the right. Cooling moves left. Reheating reverses optical changes only. Higher heat holds the right endpoint.':basis.value==='mixing'?'Fuel consumed relative to birth. Fuel gained through exchange can move a carrier backward on this curve. Carriers born without fuel use lifetime.':'Uses the survival clock or an earlier maximum age. With neither set, carriers stay at the left endpoint.';
   editors.forEach(draw=>draw());
  }
  let last=0,lastCoverage=null,lastSupport='';
@@ -367,7 +456,7 @@ export function mountParticleLivePopups({document,root,lightingHost=root,particl
   if(search||!cover.panel.hidden||(inline&&(force||inline.isConnected&&inline.open&&!inline.closest('[hidden]')))){
    syncInspector();
    const coverage=readCoverage(),changed=lastCoverage!==coverage;
-   if(changed){lastCoverage=coverage;redraw();}
+   if(changed){lastCoverage=coverage;redraw();}else if(readHandoff)syncHandoff();
    const smokeAvailable=readSmokeAvailable(),smokeNote=smokeAvailable?'Strong extinction and weak emission. Age eases in the spread. 1× off.':'Available with emitter births in the normal optical view.';
    smokeFields.disabled=!smokeAvailable;
    if(smokeStatus.textContent!==smokeNote)smokeStatus.textContent=smokeNote;
@@ -375,8 +464,24 @@ export function mountParticleLivePopups({document,root,lightingHost=root,particl
    const support=readSupport(),key=JSON.stringify(support);
    if(force||key!==lastSupport){lastSupport=key;for(const {key,input} of supportFields)if(document.activeElement!==input&&!input.classList.contains('scrubbing'))input.value=String(support[key]);}
   }
-  if((light.panel.hidden&&!search)||pendingLighting||(!force&&performance.now()-last<250))return;
+  if((light.panel.hidden&&!search)||pendingLighting||pendingLamp||(!force&&performance.now()-last<250))return;
   last=performance.now();
+  if(readLamp&&lampPopupFields.length){
+   const lampState=readLamp(),ls=lampState?.settings,lr=lampState?.receipt;
+   for(const {key,input} of lampPopupFields){
+    const gated=!ls||(key!=='lampEnabled'&&key!=='scatteredGain'&&(!ls.lampEnabled||(key==='lampBlocksPerLevel'&&ls.lampTransport===0)));
+    input.disabled=gated;
+    if(!ls)continue;
+    if(input.type==='checkbox')input.checked=Boolean(ls[key]);
+    else if(document.activeElement!==input&&!input.classList.contains('scrubbing'))input.value=String(ls[key]);
+   }
+   if(lampPopupStatus){
+    const txt=!ls?'LAMP controls unavailable.':!ls.lampEnabled?'Off — particles and smoke use the scene distributed lighting below.':
+     lr?.effective==='lamp-world-optical-integrator'?`Active · ${lr.gridWidth}³ · ${lr.directions} dirs · ${lr.transport} · order ${lr.orders??ls.lampOrders}`:
+     `Enabled · ${ls.lampGridWidth}³ · ${ls.lampSubdivision===1?12:ls.lampSubdivision===2?42:92} dirs`;
+    if(lampPopupStatus.textContent!==txt)lampPopupStatus.textContent=txt;
+   }
+  }
   const s=readLighting(),v=liveValues(s);
   useScene.hidden=!s?.requested&&!s?.restoreError;
   for(const {key,input} of lightFields){
@@ -397,7 +502,7 @@ export function mountParticleLivePopups({document,root,lightingHost=root,particl
  }
  redraw();
  if(inline)sync(true);
- return {sync,searchPanels:[{...light,root:light.panel},{...cover,root:coverageBody}],dispose(){
+ return {sync,showGridTransfer,searchPanels:[{...light,root:light.panel},{...cover,root:coverageBody}],dispose(){
   finishCurve(false);document.removeEventListener('keydown',keyHandler,true);win.removeEventListener('keydown',historyKey,true);
   cleanups.forEach(fn=>fn());light.panel.remove();cover.panel.remove();inline?.remove();style.remove();
  }};

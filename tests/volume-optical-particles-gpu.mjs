@@ -722,6 +722,46 @@ test('smoke handoff conserves reference optical volume, stops new transfers, and
  }));
 });
 
+test('grid transfer curve targets a cumulative share by heat, independent of the optical axis and thresholds',async()=>{
+ await withKaminosGpu(async({device:d})=>opticalFixture(d,async({seed,draw,owner,setMaterial})=>{
+  setMaterial(()=>[0,.25,.4,1]);const rows=new Float32Array(16*16);rows.set([0,0,0,.4,0,0,0,1,-.2,.2,1,.1,0,0,0,0]);seed(rows);
+  const cfg={acquisitionMode:1,capacity:16,refresh:0,depthMode:1,smokeHandoff:1,smokeGridWidth:4,smokeHandoffSteps:30,smokeHandoffAge:100,smokeHandoffHeat:0,smokeHandoffSupport:50,reactionEnabled:false,transportEnabled:false,smokeLife:1e9,cooling:1e9};
+  await draw(0,cfg);
+  const initial=(await owner.sample()).records,s=opticalParticleSettings(cfg),heat=initial[21];
+  assert.ok(heat>0&&initial[19]>0&&initial[22]>0);
+  const volume=6.1281*(initial[16]*s.radius*2)**2*s.stretch*initial[19]*.5;
+  async function check(step,heatMax,share,{points=[[0,1],[1,0]],enabled=true,smokeHandoff=1}={}){
+   const coverage={basis:'mixing',heatMax,footprint:[[0,2],[1,2]],opacity:[[0,.5],[1,.5]],scale:[[0,1],[1,3]],thickness:[[0,1],[1,2]],gridTransfer:{enabled,points}};
+   await draw(step,{...cfg,birthsEnabled:false,coverage,smokeHandoff});
+   const p=(await owner.sample()).records,grid=await owner.smokeSnapshot();
+   assert.ok(Math.abs(p[19]/initial[19]-(1-share))<1e-5,'retained share at step '+step+' was '+p[19]/initial[19]);
+   assert.ok(Math.abs(grid.soot/volume/initial[22]-share)<1e-5,'soot share at step '+step);
+   assert.ok(Math.abs(grid.heat/volume/heat-share)<1e-5,'heat share at step '+step);
+   assert.equal(p[3]>0,share<1);
+  }
+  await check(0,2*heat,0); // held
+  await check(1,2*heat,0,{enabled:false});
+  await check(2,2*heat,.5);
+  await check(3,2*heat,.5); // plateau
+  await check(4,heat,.5); // lower target cannot pull smoke back
+  await check(5,4*heat,.5,{smokeHandoff:0});
+  await check(6,4*heat,.75);
+  await check(7,heat,1,{points:[[0,1],[1,1]]});
+
+  // Actual cooling halves the heat each step. Transfer reads the state
+  // entering that step, before the next reaction.
+  seed(rows);
+  const cooling={...cfg,reactionEnabled:true,cooling:1/Math.LN2,coverage:{heatMax:heat,gridTransfer:{enabled:true,points:[[0,1],[.25,1],[.5,.5],[1,0]]}}};
+  await draw(0,cooling);
+  for(const [step,left] of [[1,1],[2,.5],[3,0]]){
+   await draw(step,{...cooling,birthsEnabled:false});
+   const p=(await owner.sample()).records;
+   assert.ok(Math.abs(p[19]/initial[19]-left)<1e-5,'cooling into transfer at step '+step);
+   assert.equal(p[3]>0,left>0);
+  }
+ }));
+});
+
 test('gradual smoke surrender conserves the combined optical amount through completion',async()=>{
  await withKaminosGpu(async({device:d})=>opticalFixture(d,async({seed,draw,owner,setMaterial})=>{
   setMaterial(()=>[0,0,.4,1]);const rows=new Float32Array(16*16);rows.set([0,0,0,.4,0,0,0,1,-.2,.2,1,.1,0,0,0,0]);seed(rows);
@@ -1373,13 +1413,63 @@ test('emitter births use admitted supply without a ray batch, and light refresh 
      assert.equal(cold(resumed).length,0,'expired air stays spent on resuming movement');
     }
    }
+   // Cold fuel and air that has just picked up fuel, heat and soot are
+   // still reactants. Even full cold-side transfer must let them ignite.
+   owner.reset();grid.upload(([x])=>x>0?[0,0,0,1]:[.8,.05,.3,.6]);
+   const heatIntake={...air,depthMode:1,depthSlices:4,depthScale:1,smokeGridWidth:4,smokeHandoff:1,
+    reactionEnabled:true,coverage:{heatMax:1,gridTransfer:{enabled:true,points:[[0,1],[.1,1],[.2,0],[1,0]]}}};
+   const intakeOff={...heatIntake,smokeHandoff:0};
+   await draw(0,intakeOff);await draw(1,intakeOff);
+   const fresh=await draw(2,intakeOff),mixedCold=await draw(3,{...heatIntake,birthsEnabled:false});
+   assert.equal(cold(fresh).length,4);
+   assert.equal(cold(mixedCold).length,4,'first contact cannot surrender newly mixed oxygen');
+   assert.ok(cold(mixedCold).some(p=>p[20]>0&&p[21]>0&&p[22]>0&&p[23]>.5));
+   assert.ok(cohort(mixedCold).every(p=>p[3]>0&&p[20]>0),'cold fuel is still live');
+   for(const k of [20,23])check(total(mixedCold,k),total(fresh,k));
+   check((await owner.smokeSnapshot()).soot,0);
+   // Ignite one mixed air parcel. Keep it hot for a step, then force
+   // cooling while it still has fuel. History belongs to this birth.
+   const at=Array.from({length:8},(_,i)=>i+4).find(i=>mixedCold.records[i*24+20]>0);
+   // Give the other three soot and a rising temperature below ignition.
+   // Include air that picked up no fuel and air with only a trace of it.
+   const other=Array.from({length:8},(_,i)=>i+4).filter(i=>i!==at&&mixedCold.records[24*i+3]>0);
+   const heatAt=(step,value)=>assert.ok(owner.submitMaterialQuery(step,(_,frame)=>{
+    d.queue.writeBuffer(frame.particles,96*at+84,new Float32Array([value]));
+    for(const [j,i] of other.entries())d.queue.writeBuffer(frame.particles,96*i+80,new Float32Array([j*1e-6,.06+(step-3)*.01,.125,.9]));
+   }).available);
+   const apart={...heatIntake,birthsEnabled:false,exchangeEnabled:false,smokeLife:1e9};
+   heatAt(3,1);
+   const ignited=await draw(4,apart);
+   assert.ok(ignited.records[24*at+12]>0,'actual particle burn');
+   heatAt(4,1);
+   const quiet=await draw(5,{...apart,reactionEnabled:false});
+   assert.equal(cold(quiet).length,4);
+   heatAt(5,.05);
+   const cooled=await draw(6,apart);
+   assert.equal(cold(cooled).length,3,'still warming air survives while the burned parcel transfers');
+   assert.equal(cooled.records[24*at+3],0);
+   assert.ok(cold(cooled).every(p=>p[12]<=0&&p[22]>0));
+   const afterBurn=(await owner.smokeSnapshot()).soot;
+   assert.ok(afterBurn>0);
+   assert.ok(owner.submitMaterialQuery(6,(_,frame)=>{
+    d.queue.writeBuffer(frame.particles,96*at,mixedCold.records.slice(24*at,24*(at+1)));
+    d.queue.writeBuffer(frame.birthGenerations,4*at,new Uint32Array([2]));
+   }).available);
+   const reused=await draw(7,apart);
+   assert.ok(reused.records[24*at+3]>0,'slot reuse cannot inherit an earlier burn');
+   assert.equal(cold(reused).length,1,'cooled soot from the neighbors must transfer even without a local burn');
+   assert.ok((await owner.smokeSnapshot()).soot>afterBurn,'the grid receives their soot');
+   assert.ok(cohort(reused).every(p=>p[3]===0),'cold soot-bearing fuel also leaves the pool');
+   // Repeat the first observed temperature exactly, with no local burn.
+   assert.ok(owner.submitMaterialQuery(7,(_,frame)=>d.queue.writeBuffer(frame.particles,96*at+84,mixedCold.records.slice(24*at+21,24*at+22))).available);
+   assert.equal(cold(await draw(8,{...apart,reactionEnabled:false})).length,0,'a cold plateau can also clear');
    // A smoke-only transfer has nowhere to store unused oxygen. Hold
    // exchange after contact so these four remain untouched. Convert one
    // of those same air slots to spent soot to check ordinary transfer.
-   for(const smokeHandoffSteps of [0,4]){
+   for(const [smokeHandoffSteps,coverage] of [[0],[4],[0,{gridTransfer:{enabled:true,points:[[0,1],[.5,0],[1,0]]}}]]){
     owner.reset();grid.upload(split);
     const transfer={...air,depthMode:1,depthSlices:4,depthScale:1,smokeGridWidth:4,
-     smokeHandoff:1,smokeHandoffSteps,smokeHandoffAge:1,smokeHandoffSupport:0};
+     smokeHandoff:1,smokeHandoffSteps,smokeHandoffAge:1,smokeHandoffSupport:0,coverage};
     await draw(0,transfer);await draw(1,transfer);
     const before=await draw(2,transfer);
     assert.equal(cold(before).length,4);
