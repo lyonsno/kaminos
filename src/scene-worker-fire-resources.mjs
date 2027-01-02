@@ -1,6 +1,6 @@
 import {AIR_DEFAULTS} from './volume-particle-air.mjs';
 import {createSceneColliderCollection} from './scene-collider.mjs';
-import {opticalParticleSettings} from './volume-optical-particles.mjs';
+import {opticalParticleSettings,DISTRIBUTED_PARTICLE_LIGHT_DEFAULTS} from './volume-optical-particles.mjs';
 import {prepareFirstFlame,newWaterSource,checkWaterInsertion} from './scene-worker-sources.mjs';
 import {GRID_TUNING_FIELDS} from './volume-grid-tuning.mjs';
 import {FLAME_PROPERTY_GROUPS,FLAME_EMITTER_QUICK_GROUPS} from './flame-authoring.mjs';
@@ -646,8 +646,10 @@ export function createSceneWorkerFireResources(input,{definitions,fetch:request=
    'fire.setOpticalParticles'(settings,ctx){
     check(ctx);if(!volume?.isActive())throw Error('An active flame is required');
     settings=scenePatch(settings);
-    if(!settings||!Object.keys(settings).length||Object.keys(settings).some(key=>!['enabled','coverage','pixelFloor','maxFootprint','apertureBirth','carryVelocity','nozzleLength','nozzleRoughness','nozzleBlend','velocityDecay','velocityMemory','velocityExchange','exchangeWholeSheet','exchangeSpacing','exchangeRefineEmitter','exchangeEmitterPadding','exchangeEmitterSubdivisions','reactingFadeStart','reactingFadeFull','reactingFadeStrength','reactingFadeWeakBurn','reactingFadePeerBurn','reactingFadeAfterglow',...Object.keys(AIR_DEFAULTS)].includes(key))||('enabled' in settings&&typeof settings.enabled!=='boolean'))throw Error('Expected a particle toggle or coverage edit');
-    return volume.setOpticalParticles(settings);
+    if(!settings||!Object.keys(settings).length||Object.keys(settings).some(key=>!['enabled','coverage','pixelFloor','maxFootprint','apertureBirth','carryVelocity','nozzleLength','nozzleRoughness','nozzleBlend','velocityDecay','velocityMemory','velocityExchange','exchangeWholeSheet','exchangeSpacing','exchangeRefineEmitter','exchangeEmitterPadding','exchangeEmitterSubdivisions','reactingFadeStart','reactingFadeFull','reactingFadeStrength','reactingFadeWeakBurn','reactingFadePeerBurn','reactingFadeAfterglow',...Object.keys(AIR_DEFAULTS),...Object.keys(DISTRIBUTED_PARTICLE_LIGHT_DEFAULTS)].includes(key))||('enabled' in settings&&typeof settings.enabled!=='boolean'))throw Error('Expected a particle toggle or coverage edit');
+    const applied=volume.setOpticalParticles(settings);
+    if(applied.distributedLightEnabled&&applied.distributedLightSurfaces)prepareSurfaceMaterials();
+    return applied;
    },
    'fire.pause'({paused}={},ctx){
     check(ctx);
@@ -667,8 +669,8 @@ export function createSceneWorkerFireResources(input,{definitions,fetch:request=
    'fire.liveLighting'(_input,ctx){check(ctx);return radiance?.liveLightingState?.()??null;},
    'fire.readOpticalParticles'(_input,ctx){
    check(ctx);if(!volume?.isActive())throw Error('An active flame is required');
-   const {effective,reason,reactingFade,velocity,exchange,air}=volume.opticalParticleState();
-   return {settings:volume.opticalParticleSettings(),sceneOwnsSetup:Boolean(documentData?.opticalParticleSetup),effective,reason,reactingFade,velocity,exchange,air,generation:ordinary.workingScene.generation};
+   const {effective,reason,reactingFade,velocity,exchange,air,distributedLighting}=volume.opticalParticleState();
+   return {settings:volume.opticalParticleSettings(),sceneOwnsSetup:Boolean(documentData?.opticalParticleSetup),effective,reason,reactingFade,velocity,exchange,air,distributedLighting,generation:ordinary.workingScene.generation};
   },'fire.inspect'({id},ctx){check(ctx);return fireInspector.inspect(id);},'water.release'(_input,ctx){return waterOperation(ctx,()=>waterFeature.release());},'water.read'(_input,ctx){check(ctx);return readWater();},'fire.read'(_input,ctx){check(ctx);return {active:Boolean(volume?.isActive()),present:present(),source:prepared?.source?{presetId:prepared.source.presetId}:null,lighting:structuredClone(lightingStatus)};}},
   async retire(ctx){ctx.assertCurrent();retiring=true;if(volume)releaseParticles();if(volume)await volume.setActive(false);colliders.clear();await colliders.whenIdle();await releaseRadiance();for(const owner of receiverOwners){await owner.dispose();receiverOwners.delete(owner);}for(const object of pendingHandles){object.removeFromParent();object.traverse(node=>{node.geometry?.dispose();for(const material of [].concat(node.material??[]))material.dispose();});pendingHandles.delete(object);}waterSignature=null;waterFeature.clear();volume=null;},
  };

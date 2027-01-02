@@ -1,4 +1,5 @@
 import {airControls,airKeys,airInactive} from './particle-air-controls.mjs';
+import {distributedLightControls,distributedLightKeys,distributedLightInactive,distributedLightStatus} from './particle-distributed-lighting-controls.mjs';
 import {velocityControls,velocityKeys,velocityInactive} from './particle-velocity-controls.mjs';
 import {reactingFadeControls,reactingFadeStatus,reactingFadeStatusHelp} from './particle-reacting-fade-controls.mjs';
 import {createLiveCohortCockpit} from './particle-live-cohort-cockpit.mjs';
@@ -6,7 +7,7 @@ import {createParticleLightSliceCockpit} from './particle-light-slice-cockpit.mj
 import {createParticleIntegralDirection} from './particle-integral-direction.mjs';
 
 import {createWorkerParticleExperiment} from './worker-particle-controls.mjs';
-import {opticalParticleSettings} from '../src/volume-optical-particles.mjs';
+import {opticalParticleSettings,DISTRIBUTED_PARTICLE_LIGHT_FLAGS} from '../src/volume-optical-particles.mjs';
 import {particleProposalShares} from '../src/volume-particle-acquisition.mjs';
 import {PARTICLE_WORK_FLAGS} from '../src/volume-particle-work.mjs';
 import {bindParticleNumber} from '../src/particle-number-control.mjs';
@@ -35,6 +36,7 @@ function inactiveControls(settings,inspectingNeighbors,cohortActive=false,render
     ...(!following?['followFraction','followJitter','followFuel','followHeat','followSmoke']:!settings.followFraction?['followJitter','followFuel','followHeat','followSmoke']:[]),
     ...(!emitter?['emitterDepthScale','emitterBirthsPerStep','exchangeWholeSheet']:[]),
     ...airKeys.filter(key=>airInactive(settings,key)),
+    ...distributedLightKeys.filter(key=>distributedLightInactive(settings,key)),
     ...velocityKeys.filter(key=>velocityInactive(settings,key)),
     ...(emitter&&settings.exchangeWholeSheet?['exchangeRefineEmitter','exchangeEmitterPadding']:[]),
     ...(settings.capacity?['populationWidth','populationHeight']:[]),
@@ -215,8 +217,9 @@ export default {
   }
   const value=(key,e,boundary)=>key in BOUNDARY_FIELDS?(key==='ambientWidthWorld'?boundary?.effective.widthWorld:boundary?.settings[BOUNDARY_FIELDS[key]]):key==='sourceRenderScale'?authoredSourceValue('renderScale')??e.sourceRenderScale:key==='sourceRaySteps'?authoredSourceValue('raySteps')??e.sourceRaySteps:key==='verticalRadius'?settings.radius*settings.stretch:key==='radius'?settings.radius:e.simulationReaction&&REACTION_KEYS.includes(key)?e.simulationReaction[key]:settings[key];
   const text=(el,next)=>{if(el.textContent!==next)el.textContent=next;};
-  let fadeStatus,controlPolicy,manualPolicy,neighborhoodPolicy,cohortPolicy,shutterPolicy,unavailable,stretchLegend;
+  let fadeStatus,distLightStatusEl,controlPolicy,manualPolicy,neighborhoodPolicy,cohortPolicy,shutterPolicy,unavailable,stretchLegend;
   function sync(force=false){if(!panel)return;let e;try{e=read().effective;}catch(err){error=err.message;e={};}
+   if(distLightStatusEl)text(distLightStatusEl,distributedLightStatus(e.distributedLighting));
    if(packetStatus){const state=packetOwner?.read(),r=state?.receipt;const actual=packetInspection?.available?` · ${packetInspection.activePackets} occupied / ${r?.packetCapacity??'?'} · ${packetInspection.emittingPackets} emitting · supports at step ${packetInspection.identity.step}`:'';packetStatus.textContent=state?.error??`${state?.phase??'off'}${r?.available?(state.settings.mode==='material-packets'?` · ${r.packetDims.join(' × ')} packet capacity · ${r.settings.materialSubdivisions}³ material strata/packet`:' · '+r.settings.receivers+' material receivers · '+r.settings.sources+' source groups')+' · '+r.settings.width+'² transverse rays · '+r.settings.sections+' sections · step '+r.identity.step:''}${actual}`;}
    for(const {key,input,row,role} of packetFields){row.hidden=role==='common'&&packetSettings.mode!=='material-packets'||role==='reference'&&packetSettings.mode!=='fine-reference';row.style.display=row.hidden?'none':'grid';if(host.controls.document.activeElement===input||input.classList.contains('scrubbing'))continue;if(input.type==='checkbox')input.checked=packetSettings[key];else input.value=String(packetSettings[key]);}
    if(fadeStatus)text(fadeStatus,reactingFadeStatus(e.reactingFade));
@@ -386,7 +389,7 @@ export default {
   function syncHud(e,force=false){if(!hud)return;hud.style.display=settings.hud?'block':'none';if(!settings.hud)return;const firstTiming=e.timings?.ok&&!hadTiming;hadTiming=!!e.timings?.ok;if(!force&&!firstTiming&&Date.now()-lastHud<250)return;lastHud=Date.now();const rect=current?.opticalParticleViewport?.()?.getBoundingClientRect?.();if(rect){hud.style.left=rect.left+'px';hud.style.top=rect.top+'px';hud.style.width=rect.width+'px';hud.style.height=rect.height+'px';const bars=['authoring-viewport-tools','experiment-toolbar','transform-bar','info-bar'].map(id=>host.controls.document.getElementById(id)).map(el=>el?.getBoundingClientRect?.()).filter(b=>b&&b.width>0&&b.height>0&&b.left<rect.right&&b.right>rect.left);const top=bars.filter(b=>b.top<rect.top+rect.height/2).reduce((v,b)=>Math.max(v,b.bottom),rect.top),bottom=bars.filter(b=>b.top>=rect.top+rect.height/2).reduce((v,b)=>Math.min(v,b.top),rect.bottom);hudTop.style.top=Math.max(2,top-rect.top+4)+'px';hudBottom.style.bottom=Math.max(2,rect.bottom-bottom+4)+'px';}
    const w=e.work??{},count=n=>Number.isFinite(n)?Math.round(n).toLocaleString():'—',r=workPopulation;const live=r?.available?`~${count(r.active)} in-domain @step ${r.step}`:'live count awaits grouping';
    text(hudTop,`${frameMs?frameMs.toFixed(1)+' ms presentation · ':''}step ${count(e.step)} · ${live} / ${count(e.slots)} slots · fresh ${count(w.freshEvaluationBudget)} / ${count(w.configuredFreshBudget)}`);
-   const ex=e.exchange?.work,t=e.timings;const timingNames={airRetire:'retire air',air:'air',acquisition:'acq',exchangeSelect:'select',exchangeField:'field',exchangeGather:'gather',follow:'follow',update:'update',births:'birth',depthDeposit:'depth',gridExtinction:'fill',raster:'draw',shutterHistory:'history',shutterRaster:'trails',smokeAdvect:'smoke flow',smokeTransfer:'handoff',smokeMerge:'smoke merge',smokeMarch:'smoke march',smokeDepth:'smoke depth',smokeRaster:'smoke draw',resolve:'resolve',present:'present',referenceMarch:'march'};const timings=t?.ok?Object.entries(t.passes).filter(([name])=>name in timingNames).map(([name,ms])=>`${timingNames[name]} ${ms.toFixed(2)}`).join(' · ')+` ms @frame ${t.identity.frame}`:t?.reason??'GPU intervals pending';
+   const ex=e.exchange?.work,t=e.timings;const timingNames={airRetire:'retire air',air:'air',acquisition:'acq',exchangeSelect:'select',exchangeField:'field',exchangeGather:'gather',follow:'follow',update:'update',births:'birth',lightParticles:'light dep',lightDeposit:'light mip0',lightMips:'light mips',lightGather:'light gather',depthDeposit:'depth',gridExtinction:'fill',raster:'draw',shutterHistory:'history',shutterRaster:'trails',smokeAdvect:'smoke flow',smokeTransfer:'handoff',smokeMerge:'smoke merge',smokeMarch:'smoke march',smokeDepth:'smoke depth',smokeRaster:'smoke draw',resolve:'resolve',present:'present',referenceMarch:'march'};const timings=t?.ok?Object.entries(t.passes).filter(([name])=>name in timingNames).map(([name,ms])=>`${timingNames[name]} ${ms.toFixed(2)}`).join(' · ')+` ms @frame ${t.identity.frame}`:t?.reason??'GPU intervals pending';
    const field=e.exchange?.field,planned=e.exchange?.planned,fieldText=field?`${field.wholeSheet?'whole sheet @ '+field.spacing.toPrecision(3)+' · ':''}${field.nodeDims.join('×')}${field.patch?' + emitter '+field.patch.nodeDims.join('×')+' @ '+field.patch.spacing.toPrecision(3):''} @step ${field.step}`:'off',planText=planned&&field&&planned.nodeDims.join('×')!==field.nodeDims.join('×')?` → ${planned.nodeDims.join('×')} next`:'';
    const od=e.overdraw,odText=od?.effective==='active'?` · overdraw ${od.thinning==='active'?`thin≤${od.targetPx}px`:''}${od.thinning==='active'&&od.tightSupport==='active'?'+':''}${od.tightSupport==='active'?`tail=${od.tightSupportCutoff}`:''}`:'';
    text(hudBottom,`${e.air?.enabled?'air '+e.air.reason+' · '+count(e.air.slots)+' extra slots · ':''}field ${fieldText}${planText}${field?.wholeSheet&&r?.reducedNodes!=null?' · '+count(r.reducedNodes)+' reduced @'+r.reductionStep:''} · grouping ${ex?.grouping?'on':'held/off'} · exchange ${ex?.fieldGather?'on':'held/off'} · target ${e.targetSize?.join('×')??'—'} · depth ${e.depthField?[e.depthField.width,e.depthField.height,e.depthField.slices].join('×'):'off'}${odText} · ${(e.totalBytes/1048576||0).toFixed(1)} MiB\n${timings} · particle GPU intervals exclude shared simulation/lighting`);
@@ -405,6 +408,9 @@ export default {
    lightingTitle.textContent='Lighting';
    lightingTitle.style.cssText='cursor:pointer;font-weight:600;padding:8px 0';
    lighting.append(lightingTitle,lightingHost);root.append(lighting);
+   section('Pyramid distributed lighting',lighting);
+   for(const [key,label,tip,bounds] of distributedLightControls)control(label,key,tip,bounds);
+   distLightStatusEl=document.createElement('p');distLightStatusEl.dataset.distributedLightStatus='';distLightStatusEl.style.cssText='font:12px monospace;margin:4px 0 0';controlRoot.append(distLightStatusEl);
    section('Captured light',lighting);
    control('Refresh light every N steps','lightRefreshEvery','Look up the shared incident light at existing carrier positions. 0 holds existing cached light. New emitter births still get initial illumination. Does not change carrier age, motion, reaction, or births.',{step:1,digits:0});
    control('Captured light gain','scatteredGain','Multiplier on scattered illumination captured at particle birth, independently from intrinsic emission and smoke extinction. 0 removes captured light while preserving the material. Older settings inherit their former carried-smoke gain when this value is absent.');
@@ -483,7 +489,7 @@ export default {
     const el=document.createElement('div');el.dataset.particleStat=key;el.style.cssText='font-size:12px;opacity:.8;margin:0 0 8px';
     stats.set(key,el);controlRoot.append(el);
    }
-   function control(label,key,tooltip,{step=.1,digits=3,min=0,max,operation='setOptions'}={}){const row=document.createElement('label'),grip=document.createElement('span'),input=document.createElement('input');grip.textContent=label;input.className='transform-input';input.dataset.particle=key;input.setAttribute('aria-label',label);input.type=['airEnabled','fitShape','precomputeVisibility','autoCull','smokeHandoff','showSeedNeighbors','enabled','showParticles','showRaymarch','renewalDiagnostics',...PARTICLE_WORK_FLAGS].includes(key)?'checkbox':'number';
+   function control(label,key,tooltip,{step=.1,digits=3,min=0,max,operation='setOptions'}={}){const row=document.createElement('label'),grip=document.createElement('span'),input=document.createElement('input');grip.textContent=label;input.className='transform-input';input.dataset.particle=key;input.setAttribute('aria-label',label);input.type=['airEnabled','fitShape','precomputeVisibility','autoCull','smokeHandoff','showSeedNeighbors','enabled','showParticles','showRaymarch','renewalDiagnostics',...PARTICLE_WORK_FLAGS,...DISTRIBUTED_PARTICLE_LIGHT_FLAGS].includes(key)?'checkbox':'number';
     const fractions=['refresh','filmJitter','fineCoverage','coarseCoverage','sourceBias','fineAcquisition','flowAlignment','referenceEmission','fillExtinction','exchangeStrength','stateLife','lifeFade','followFraction','emissionEdgeSoftness','extinctionEdgeSoftness','largeSupportFade','detailStrength','detailCoreShift','detailSmokeCarve','detailBurialFade','overdrawThinStrength','overdrawMinKeep'];
     if(input.type==='number'){input.step='any';input.min=String(min);if(max!==undefined||fractions.includes(key))input.max=String(max??1);drags.push(host.controls.installNumberDrag({input,grip,step}));}input.title=input.type==='number'?tooltip+' · Drag to adjust; click to type; Shift for fine; Esc to cancel.':tooltip;grip.title=tooltip;row.title=tooltip;
     fields.set(key,{input,digits});

@@ -44,12 +44,20 @@ export function mountDistributedSceneRadiance({renderer,scene,prototype,device,d
   validateSmoke(smokeShadowSteps,smokeShadowResolution);
   const smokeEnvironment=createSceneSmokeEnvironment({renderer,scene,device,blur:smokeEnvironmentBlur});
   const exteriorLight=createExteriorSmokeLight(device,{beforeReplace:()=>prototype.setSceneDistributedLightFrame(null)});
-  const {uniform,vec2,vec3,textureLoad,ivec2,positionWorld,normalWorld,screenCoordinate,Fn,If}=THREE.TSL;
+  const {uniform,texture,vec2,vec3,textureLoad,ivec2,positionWorld,normalWorld,screenCoordinate,Fn,If}=THREE.TSL;
   // Deferred surfaces reconstruct their world position per pixel. The default
   // positionWorld is the fullscreen carrier geometry, not the visible surface.
   const receiverPosition=Fn(([],builder)=>builder.context.positionWorld??positionWorld)();
   const translation=uniform(new THREE.Vector3()),scale=uniform(1),surfaceGain=uniform(1);
   const surfaceOn=uniform(surfaceEnabled,'bool');
+  const distBlackTexture=device.createTexture({label:'hybrid particle distributed black atlas',size:[1,1],format:'rgba16float',usage:GPUTextureUsage.TEXTURE_BINDING|GPUTextureUsage.COPY_DST});
+  const makeDistExternal=(tex,w,h)=>{const ext=new THREE.ExternalTexture(tex);ext.image={width:w,height:h,depth:1};ext.format=THREE.RGBAFormat;ext.type=THREE.HalfFloatType;ext.colorSpace=THREE.NoColorSpace;ext.minFilter=ext.magFilter=THREE.LinearFilter;ext.generateMipmaps=false;return ext;};
+  const distFluenceDefault=makeDistExternal(distBlackTexture,1,1),distFluxDirDefault=makeDistExternal(distBlackTexture,1,1);
+  const distFluenceNode=texture(distFluenceDefault),distFluxDirNode=texture(distFluxDirDefault);
+  const useParticleDistVolume=uniform(false,'bool');
+  const distWorldMin=uniform(new THREE.Vector3(-1,-1,-1)),distWorldMax=uniform(new THREE.Vector3(1,3,1));
+  const distGrid=uniform(new THREE.Vector3(16,16,16)),distTilesX=uniform(8.0),distAtlasInvSize=uniform(new THREE.Vector2(1/128,1/32));
+  let adoptedDistKey=null,adoptedDistFluence=null,adoptedDistFluxDir=null;
   const paired=uniform(pointSampling==='paired','bool');
   const budgeted=uniform(pointEvaluationBudget>0,'bool'),evaluatedSources=uniform(sourceEvaluationCount(pointCount,pointEvaluationBudget,pointSampling),'int');
   let comparison=validateShadowComparison(shadowComparison);
@@ -88,19 +96,36 @@ export function mountDistributedSceneRadiance({renderer,scene,prototype,device,d
     prepareSurfaceSampling();
     const sum=vec3(0).toVar();
     If(surfaceOn,()=>{
-      // Three expands an expression separately in each branch that uses it.
-      // Select sources first so each shadow and smoke calculation has one site.
-      const pixel=screenCoordinate.x.floor().add(screenCoordinate.y.floor());
-      const phase=(grain?grain.bits.shiftRight(THREE.TSL.uint(4)).mod(THREE.TSL.uint(count)):pixel.mod(count)).toInt().toVar();
-      const firstPair=grain?.firstPair??pixel.mod(2).lessThan(1);
-      // sourceEvaluationCount includes the paired and all-source defaults.
-      const weight=THREE.TSL.float(count).div(evaluatedSources).toVar();
-      for(let i=0;i<count;i++){
-        const inBudget=THREE.TSL.int(i).sub(phase).add(count).mod(count).lessThan(evaluatedSources);
-        const inPair=i%2===0?firstPair:firstPair.not();
-        const selected=count===4?budgeted.select(inBudget,paired.not().or(inPair)):budgeted.not().or(inBudget);
-        If(selected,()=>sum.addAssign(currentLights[i].irradiance.mul(weight)));
-      }
+      If(useParticleDistVolume,()=>{
+        const uvw=receiverPosition.sub(distWorldMin).div(distWorldMax.sub(distWorldMin)).clamp(vec3(0.0),vec3(1.0));
+        const sliceCoord=uvw.z.mul(distGrid.z).sub(0.5);
+        const s0=sliceCoord.floor().clamp(0.0,distGrid.z.sub(1.0));
+        const s1=s0.add(1.0).clamp(0.0,distGrid.z.sub(1.0));
+        const sMix=sliceCoord.sub(s0).clamp(0.0,1.0);
+        const inTile=vec2(uvw.x.mul(distGrid.x),uvw.y.mul(distGrid.y)).clamp(vec2(0.5),vec2(distGrid.x,distGrid.y).sub(0.5));
+        const uvFor=s=>vec2(s.mod(distTilesX).mul(distGrid.x).add(inTile.x),s.div(distTilesX).floor().mul(distGrid.y).add(inTile.y)).mul(distAtlasInvSize);
+        const uv0=uvFor(s0),uv1=uvFor(s1);
+        const phi=distFluenceNode.sample(uv0).rgb.mix(distFluenceNode.sample(uv1).rgb,sMix);
+        const d=distFluxDirNode.sample(uv0).xyz.mix(distFluxDirNode.sample(uv1).xyz,sMix);
+        const exterior=distWorldMin.sub(receiverPosition).max(receiverPosition.sub(distWorldMax)).max(vec3(0.0)).length();
+        const falloff=THREE.TSL.float(1.0).div(exterior.mul(exterior).mul(3.0).add(exterior.mul(1.5)).add(1.0));
+        const p1=THREE.TSL.float(0.25).sub(d.dot(normalWorld).mul(0.5)).max(0.0);
+        sum.assign(phi.mul(p1).mul(falloff));
+      }).Else(()=>{
+        // Three expands an expression separately in each branch that uses it.
+        // Select sources first so each shadow and smoke calculation has one site.
+        const pixel=screenCoordinate.x.floor().add(screenCoordinate.y.floor());
+        const phase=(grain?grain.bits.shiftRight(THREE.TSL.uint(4)).mod(THREE.TSL.uint(count)):pixel.mod(count)).toInt().toVar();
+        const firstPair=grain?.firstPair??pixel.mod(2).lessThan(1);
+        // sourceEvaluationCount includes the paired and all-source defaults.
+        const weight=THREE.TSL.float(count).div(evaluatedSources).toVar();
+        for(let i=0;i<count;i++){
+          const inBudget=THREE.TSL.int(i).sub(phase).add(count).mod(count).lessThan(evaluatedSources);
+          const inPair=i%2===0?firstPair:firstPair.not();
+          const selected=count===4?budgeted.select(inBudget,paired.not().or(inPair)):budgeted.not().or(inBudget);
+          If(selected,()=>sum.addAssign(currentLights[i].irradiance.mul(weight)));
+        }
+      });
     });
     return sum.mul(surfaceGain);
   })();
@@ -176,9 +201,10 @@ export function mountDistributedSceneRadiance({renderer,scene,prototype,device,d
     validateSource:()=>validateLightPlan(lightingRequested),
     rejectSource(error,domain){lightingError=String(error.message);rejectedPlan=domain;},
     retain(domain){
+      syncParticleDistributedSurfaces();
       if(!lightingRequested)return;
-      if(!valid||domain!==frameDomain){lightingApplied=null;surfaceOn.value=false;prototype.setSceneDistributedLightFrame(null);}
-      else surfaceOn.value=lightingRequested.lightSurfaces&&frameSurface;
+      if(!valid||domain!==frameDomain){lightingApplied=null;surfaceOn.value=useParticleDistVolume.value&&surfacesInstalled&&wantsSurfaces();prototype.setSceneDistributedLightFrame(null);}
+      else surfaceOn.value=(lightingRequested.lightSurfaces&&frameSurface)||(useParticleDistVolume.value&&surfacesInstalled);
     },
   };
   let sourceTransform=validateSceneSourceTransform();
@@ -373,7 +399,36 @@ export function mountDistributedSceneRadiance({renderer,scene,prototype,device,d
     for(const [light,shadow] of current)if(!previous.has(light)||previous.get(light)!==shadow)return false;
     return true;
   }
+  function syncParticleDistributedSurfaces(){
+    if(disposed)return false;
+    const df=prototype.particleDistributedLightField?.();
+    const active=Boolean(df?.status==='effective'&&df.fluenceAtlas&&df.fluxDirAtlas&&df.device===device);
+    if(!active){
+      if(adoptedDistKey!==null){
+        distFluenceNode.value=distFluenceDefault;
+        distFluxDirNode.value=distFluxDirDefault;
+        adoptedDistKey=null;adoptedDistFluence=null;adoptedDistFluxDir=null;
+      }
+      useParticleDistVolume.value=false;
+      return false;
+    }
+    const key=`${df.generation}:${df.atlasWidth}x${df.atlasHeight}`;
+    if(adoptedDistKey!==key||adoptedDistFluence!==df.fluenceAtlas||adoptedDistFluxDir!==df.fluxDirAtlas){
+      distFluenceNode.value=makeDistExternal(df.fluenceAtlas,df.atlasWidth,df.atlasHeight);
+      distFluxDirNode.value=makeDistExternal(df.fluxDirAtlas,df.atlasWidth,df.atlasHeight);
+      adoptedDistKey=key;adoptedDistFluence=df.fluenceAtlas;adoptedDistFluxDir=df.fluxDirAtlas;
+    }
+    distWorldMin.value.set(...df.worldMin);
+    distWorldMax.value.set(...df.worldMax);
+    distGrid.value.set(df.grid,df.gridY,df.gridZ??df.grid);
+    distTilesX.value=df.tilesX;
+    distAtlasInvSize.value.set(1/df.atlasWidth,1/df.atlasHeight);
+    useParticleDistVolume.value=true;
+    if(surfacesInstalled&&wantsSurfaces())surfaceOn.value=true;
+    return true;
+  }
   function prepareVisibleReceivers(){
+    syncParticleDistributedSurfaces();
     if(!rebuild?.stage||!surfacesInstalled||disposed||!wantsSurfaces()||receiverRequest||rebuildTask||rejectedSurfaces)return;
     let arrivals,count=0,unchanged=!!failedArrivals;
     const full=failedArrivals?.full;
@@ -571,9 +626,11 @@ export function mountDistributedSceneRadiance({renderer,scene,prototype,device,d
         else casterScene.withCapture(()=>{for(const light of lights)light.shadow.render();},{flameBox});
       }
       frame={...frame,exterior,pointRegions:reduction,smokeShadow:medium,surfaceTransport:status.surfaceTransport,previewStale:false};
-      frameDomain=field.domainIdentity??null;frameSurface=renderSurfaces;surfaceOn.value=renderSurfaces;
+      frameDomain=field.domainIdentity??null;frameSurface=renderSurfaces;
+      const distActive=syncParticleDistributedSurfaces();
+      surfaceOn.value=renderSurfaces||(distActive&&surfacesInstalled&&wantsSurfaces());
       frameSettings={...recipe,sourceGrid:field.source.dimensions[0],sourceDimensions:field.source.dimensions.slice(),frame:frame.frame,generation:frame.generation};
-      prototype.setSceneDistributedLightFrame(smokeMode==='distributed'?{texture:gather.smoke,...frame,heldPolicy:'paced-last-solve',domainIdentity:frameDomain,appearanceEdit:editIdentity}:null);
+      prototype.setSceneDistributedLightFrame(smokeMode==='distributed'?{texture:gather.smoke,...frame,environmentTexture:environment?.texture??null,heldPolicy:'paced-last-solve',domainIdentity:frameDomain,appearanceEdit:editIdentity}:null);
       installed=true;if(candidate)previous.gather?.destroy();
       valid=true;status.status='submitted-awaiting-presentation';delete status.error;onStatus({...status});
     } catch(error){
@@ -669,6 +726,7 @@ export function mountDistributedSceneRadiance({renderer,scene,prototype,device,d
     dispose(){
       valid=false;disposed=true;cancelReceivers();prototype.setSceneSourceFrameConsumer(null);prototype.setSceneDistributedLightFrame(null);
       const cleanup=()=>{
+        distFluenceNode.value=distFluenceDefault;distFluxDirNode.value=distFluxDirDefault;distBlackTexture.destroy?.();
         releaseProxyAdapter?.();
         restoreMaterials();
         releasePoints();gather?.destroy();exteriorLight.destroy();casterScene.dispose();smokeEnvironment.dispose();

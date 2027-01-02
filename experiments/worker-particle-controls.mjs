@@ -1,5 +1,7 @@
 import {AIR_DEFAULTS} from '../src/volume-particle-air.mjs';
+import {DISTRIBUTED_PARTICLE_LIGHT_DEFAULTS} from '../src/volume-particle-distributed-lighting.mjs';
 import {airControls,airKeys,airInactive} from './particle-air-controls.mjs';
+import {distributedLightControls,distributedLightKeys,distributedLightInactive,distributedLightStatus} from './particle-distributed-lighting-controls.mjs';
 import {velocityControls,velocityKeys,velocityInactive} from './particle-velocity-controls.mjs';
 import {reactingFadeControls,reactingFadeKeys,reactingFadeStatus,reactingFadeStatusHelp} from './particle-reacting-fade-controls.mjs';
 import {PARTICLE_WORK_DEFAULTS} from '../src/volume-particle-work.mjs';
@@ -9,6 +11,7 @@ import {particleCoverage} from '../src/volume-particle-coverage.mjs';
 
 const refinement=settings=>({
  ...Object.fromEntries(airKeys.map(key=>[key,settings[key]??AIR_DEFAULTS[key]])),
+ ...Object.fromEntries(distributedLightKeys.map(key=>[key,settings[key]??DISTRIBUTED_PARTICLE_LIGHT_DEFAULTS[key]])),
  exchangeWholeSheet:settings.exchangeWholeSheet??false,
  exchangeSpacing:settings.exchangeSpacing??0,
  exchangeRefineEmitter:settings.exchangeRefineEmitter??false,
@@ -21,7 +24,7 @@ const support=({coverage,pixelFloor,maxFootprint})=>({coverage,pixelFloor,maxFoo
 export async function createWorkerParticleExperiment({host,inputs={},updateInputs}){
  const flame=host.flame;
  if(Object.keys(inputs).some(key=>!['particles','sharedLighting'].includes(key))||
-   Object.keys(inputs.particles??{}).some(key=>!['enabled','coverage','pixelFloor','maxFootprint','exchangeRefineEmitter','exchangeWholeSheet','exchangeSpacing','exchangeEmitterPadding','exchangeEmitterSubdivisions',...velocityKeys,...reactingFadeKeys,...airKeys].includes(key)))throw Error('Unsupported worker particle controls');
+   Object.keys(inputs.particles??{}).some(key=>!['enabled','coverage','pixelFloor','maxFootprint','exchangeRefineEmitter','exchangeWholeSheet','exchangeSpacing','exchangeEmitterPadding','exchangeEmitterSubdivisions',...velocityKeys,...reactingFadeKeys,...airKeys,...distributedLightKeys].includes(key)))throw Error('Unsupported worker particle controls');
  let before=await flame.readOpticalParticles(),priorLight=await flame.readLighting();
  let lighting=priorLight,settings=before.settings;
  try{
@@ -48,7 +51,7 @@ export async function createWorkerParticleExperiment({host,inputs={},updateInput
   settings=await flame.setOpticalParticles({exchangeRefineEmitter:value},generation);persist();return settings.exchangeRefineEmitter;
  });
  const setEmitterNeighborhood=patch=>ordered(async()=>{
-  if(!patch||!Object.keys(patch).length||Object.keys(patch).some(k=>!['exchangeWholeSheet','exchangeSpacing','exchangeEmitterPadding','exchangeEmitterSubdivisions',...velocityKeys,...reactingFadeKeys,...airKeys].includes(k)))throw Error('Expected emitter neighborhood, air, velocity or reacting fade settings');
+  if(!patch||!Object.keys(patch).length||Object.keys(patch).some(k=>!['exchangeWholeSheet','exchangeSpacing','exchangeEmitterPadding','exchangeEmitterSubdivisions',...velocityKeys,...reactingFadeKeys,...airKeys,...distributedLightKeys].includes(k)))throw Error('Expected emitter neighborhood, air, velocity, reacting fade or distributed lighting settings');
   settings=await flame.setOpticalParticles(patch,generation);persist();return refinement(settings);
  });
  const send=(phase,token,extra={})=>flame.coverageGesture({phase,token,generation,...extra});
@@ -93,6 +96,7 @@ export async function createWorkerParticleExperiment({host,inputs={},updateInput
     catch(error){patch.checked=!!settings.exchangeRefineEmitter;fail(error);}finally{patch.disabled=false;}};
    const neighborhood=[];
    for(const [key,title,min,step,tip,max] of [
+    ...distributedLightControls.map(([key,title,tip,{step=null,min=0,max}])=>[key,title,min,step,tip,max]),
     ['exchangeWholeSheet','Fine exchange over whole sheet',0,null,'Emitter births only. Divide the field spacing throughout the volume and skip empty reductions. Overrides local refinement and padding. Finer spacing uses more storage everywhere. Changes on the next exchange.'],
     ['exchangeSpacing','Base field spacing',0,.01,'Domain width is 2. Zero uses the saved cell-scaled spacing.'],
     ['exchangeEmitterPadding','Emitter extent (padding in coarse cells)',0,.25,'Padding around the source. Ignored with whole sheet on.'],
@@ -131,6 +135,7 @@ export async function createWorkerParticleExperiment({host,inputs={},updateInput
        patch.disabled=!!whole;
        for(const [key,input] of neighborhood){
         if(airKeys.includes(key))input.disabled=airInactive(settings,key);
+        if(distributedLightKeys.includes(key))input.disabled=distributedLightInactive(settings,key);
         if(velocityKeys.includes(key))input.disabled=velocityInactive(settings,key);
         if(key==='exchangeEmitterPadding')input.disabled=!!whole;
         if(key==='exchangeWholeSheet')input.disabled=settings.acquisitionMode!==2;
@@ -138,7 +143,8 @@ export async function createWorkerParticleExperiment({host,inputs={},updateInput
        popups.sync();
        const field=state.exchange?.field;
        const sheet=field?.wholeSheet&&field.valid?'Whole sheet · '+field.nodeDims.join('×')+' @ '+field.spacing.toPrecision(3)+' · ':'';
-       status.textContent=state.effective==='world-optical-particles'?sheet+(state.air?.enabled?'air '+state.air.reason+' · ':'')+reactingFadeStatus(state.reactingFade):state.reason??state.effective;
+       const distText=state.distributedLighting?.effective==='pyramid-12-cone-gather'?distributedLightStatus(state.distributedLighting)+' · ':'';
+       status.textContent=state.effective==='world-optical-particles'?distText+sheet+(state.air?.enabled?'air '+state.air.reason+' · ':'')+reactingFadeStatus(state.reactingFade):state.reason??state.effective;
       }
      }
     }catch(error){fail(error);}

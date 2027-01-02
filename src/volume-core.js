@@ -10,7 +10,7 @@ import {immersedSourceIntegerBounds} from './volume-immersed-source-geometry-gpu
 import {createGPUImmersedCollection} from './volume-immersed-source-gpu.mjs';
 import {createGPUImmersedWorldSources} from './volume-immersed-world-source-gpu.mjs';
 import {createDeferredPipelines} from './deferred-pipelines.mjs';
-import {createOpticalParticles,fieldSettings,showingSeedNeighbors,opticalParticleSettings,particleReactionFromSimulation} from './volume-optical-particles.mjs';
+import {createOpticalParticles,fieldSettings,showingSeedNeighbors,opticalParticleSettings,particleReactionFromSimulation,distributedLightProfilePasses} from './volume-optical-particles.mjs';
 import {createResidentVolume,residentVolumeSettings,residentVolumeProfilePasses} from './particle-resident-volume.mjs';
 import {createSplitIntegral,splitIntegralSettings,SPLIT_OPTICAL_OFF_WGSL,splitOpticalShader} from './volume-split-integral.mjs';
 import {EMPTY_SPACE_WGSL} from './volume-empty-space.mjs';
@@ -13290,6 +13290,44 @@ export function createKaminosVolumePrototype({
     const atlasTilesY = Math.ceil(irradianceGridSize / FIRE_IRRADIANCE_ATLAS_TILES_X);
     // The bounds the camera actually samples (the raymarch box, report §34).
     const bounds = fineDomainBounds();
+    const particleDist = particleSettings.enabled && particleSettings.distributedLightEnabled && particleSettings.distributedLightSurfaces
+      ? opticalParticles?.distributedLightField?.()
+      : null;
+    if (particleDist?.status === 'effective' && particleDist.fluenceAtlas && particleDist.fluxDirAtlas) {
+      return {
+        identity: FIRE_IRRADIANCE_ATLAS_IDENTITY,
+        latticeIdentity: FIRE_IRRADIANCE_LATTICE_IDENTITY,
+        propagationIdentity: 'particle-pyramid-12-cone-gather-v1',
+        fluxVolumeIdentity: particleDist.fluxVolumeIdentity,
+        requested: true,
+        status: 'effective',
+        reason: null,
+        device: gpuInitialized ? device : null,
+        deviceIdentity: configuredSharedGpuContext?.identity ?? null,
+        grid: particleDist.grid,
+        gridY: particleDist.gridY,
+        gridZ: particleDist.gridZ,
+        tilesX: particleDist.tilesX,
+        tilesY: particleDist.tilesY,
+        atlasWidth: particleDist.atlasWidth,
+        atlasHeight: particleDist.atlasHeight,
+        worldMin: particleDist.worldMin,
+        worldMax: particleDist.worldMax,
+        worldBoundsAuthority: 'full-volume-domain-equal-cell-pitch-v1',
+        raymarchWorldMax: [...particleDist.worldMax],
+        generation: particleDist.generation,
+        builtFrame: particleDist.builtFrame ?? state.frameCount,
+        frameCount: state.frameCount || 0,
+        producedAtMs: performance.now(),
+        cpuReadbackAuthority: false,
+        fallbackAuthority: false,
+        canvasAuthority: false,
+        atlasTexture: particleDist.fluenceAtlas,
+        fluxDirAtlas: particleDist.fluxDirAtlas,
+        metaTexture: null,
+        farFieldIdentity: null,
+      };
+    }
     const base = {
       identity: FIRE_IRRADIANCE_ATLAS_IDENTITY,
       latticeIdentity: FIRE_IRRADIANCE_LATTICE_IDENTITY,
@@ -14075,6 +14113,7 @@ export function createKaminosVolumePrototype({
       const materialContext=opticalParticleMaterialContext();
       state.opticalParticles=opticalParticles.encode(encoder,{view,emitter,solid:sceneSolidTexture,inspectionPaused:simulationPaused,residentVolume:{settings:residentParticleVolume,create:createResidentVolume,revision:residentParticleVolumeRevision},
         incident:lightField?{texture:lightField.texture,masks:lightField.masks,planes:lightField.planes,generation:distributedFrame.generation,frame:distributedFrame.frame,appearanceEdit:distributedFrame.appearanceEdit??null}:null,
+        environmentTexture:distributedFrame?.environmentTexture??null,worldBounds:fineDomainBounds(),
         materialTransform:productTransform,materialSourceIsCurrent:()=>opticalParticleMaterialContext().every((value,index)=>value===materialContext[index]),afterMaterialSubmit:after=>thermalSubmissions.record(encoder,after),opticalView:particleInspectionView?particleInspectionProjection(particleInspectionView,productTransform,state.width/state.height,camera.coordinateSystem):null,allowUnavailableGridExtinction:true,gridExtinction:particleSettings.fillExtinction>0||particleSettings.extinctionView>0?{...(particleExtinctionSource??sceneVolumeSource)?.describe(),expectedFrame:state.frameCount}:null,format:targetPipeline===readbackPipeline?'rgba8unorm':format,source:{...particleSourceFrame,held:simulationPaused||normalizeLookFreeze(controlsSnapshot.lookFreeze),reactionStepScale:resolveTimeStepConfig(controlsSnapshot).effective.dtScale},fine:fluidBuffers[currentFluid],reactants:reactantTextures[currentFluid],model:state.reactantCombustion.effective.model,material:{sharedIncidentEnabled:liveLightingMode()==='strict'||!!lightField,sharedIncidentOff:liveLightingMode()==='off',captureDistributedScatter:!!distributedGroup,density:uniforms[23],extinction:uniforms[EMISSIVE_UNIFORM_OFFSET],albedo:uniforms[EMISSIVE_UNIFORM_OFFSET+1],smokeVisible:uniforms[306]>.5?0:1,kelvinPerHeat:state.physicsAppearance.kelvinPerHeat,thermalGain:uniforms[371],cleanGain:uniforms[372],sootBurnoutRate:state.physicsAppearance.effective.sootBurnout?state.physicsAppearance.sootBurnoutRate:0,sootBurnoutKelvin:state.physicsAppearance.sootBurnoutKelvin},dims:[gridSize,gridHeight,gridSize],invViewProj:invViewProj.elements,settings:{...particleSettings,...particleReactionFromSimulation(state.reactantCombustion)},profileWrites:activeParticleProfileWrites??(()=>({})),cameraValues,depthZeroToOne:camera.coordinateSystem===THREE.WebGPUCoordinateSystem,depth:ordinarySceneDepthTexture??ordinarySceneDepthFallback,identity:JSON.stringify(emitterParticles?[productTransform,state.thermalFluidAllocationId]:[worldSmokeKey,intermediateKey,productTransform,state.particleSourceGeneration])});
       if(captureFresh)particleCaptureClock.mark(state.simStepCount,captureIdentity);
       state.opticalParticles.reference=referenceReceipt;state.opticalParticles.sourceColorOutput=!particleSourceOnly;
@@ -14389,7 +14428,7 @@ export function createKaminosVolumePrototype({
           passiveParticleSample=particleTimings.begin({enabled:true,every:particleSettings.timingEvery,frame:state.frameCount,step:state.simStepCount,route:state.effectiveRoute??state.backend,cohort:{
             view:opticalParticles?.liveCohortState().view??'off',acquisition:opticalParticles?.liveCohortState().acquisition??null,radiusCells:particleSettings.cohortRadiusCells,
             footprint:particleSettings.cohortFootprintScale,held:Boolean(simulationPaused||normalizeLookFreeze(controlsSnapshot.lookFreeze)),
-          },passNames:['acquisition',...plan.groupingProfilePasses,...plan.fieldProfilePasses,'airRetire','air','follow','update','births','lightRefresh','depthBounds','depthDeposit','depthPrefix','gridExtinction','raster','shutterHistory','shutterRaster','drawCull','smokeAdvect','smokeTransfer','smokeMerge','smokeBounds','smokeMarch','smokeDepth','smokeRaster','resolve','present','referenceMarch',...liveCohortProfilePasses,...(residentParticleVolume.mode==='off'?[]:residentVolumeProfilePasses)]});
+          },passNames:['acquisition',...plan.groupingProfilePasses,...plan.fieldProfilePasses,'airRetire','air','follow','update','births','lightRefresh','depthBounds','depthDeposit','depthPrefix','gridExtinction','raster','shutterHistory','shutterRaster','drawCull','smokeAdvect','smokeTransfer','smokeMerge','smokeBounds','smokeMarch','smokeDepth','smokeRaster','resolve','present','referenceMarch',...liveCohortProfilePasses,...(residentParticleVolume.mode==='off'?[]:residentVolumeProfilePasses),...(particleSettings.distributedLightEnabled?distributedLightProfilePasses:[])]});
         }
         encodeDraw(encoder, currentTexture.createView(), 'kaminos volume canvas pass',pipeline,{particleProfileWrites:passiveParticleSample?.writes});
         passiveParticleSample?.finish(encoder);
@@ -18450,7 +18489,7 @@ export function createKaminosVolumePrototype({
       const pausedBefore=capturePaused,simulationPausedBefore=simulationPaused;
       this.setCapturePaused(true);if(settleInputs)simulationPaused=true;await foregroundDrain;
       const plan=particleExchangePlanFor(particleSettings,particleBudget().slots);
-      const passNames=['acquisition',...plan.groupingProfilePasses,...plan.fieldProfilePasses,'airRetire','air','follow','update','births','lightRefresh','depthBounds','depthDeposit','depthPrefix','gridExtinction','raster','shutterHistory','shutterRaster','drawCull','smokeAdvect','smokeTransfer','smokeMerge','smokeBounds','smokeMarch','smokeDepth','smokeRaster','resolve','present','referenceMarch',...liveCohortProfilePasses,...(residentParticleVolume.mode==='off'?[]:residentVolumeProfilePasses)];
+      const passNames=['acquisition',...plan.groupingProfilePasses,...plan.fieldProfilePasses,'airRetire','air','follow','update','births','lightRefresh','depthBounds','depthDeposit','depthPrefix','gridExtinction','raster','shutterHistory','shutterRaster','drawCull','smokeAdvect','smokeTransfer','smokeMerge','smokeBounds','smokeMarch','smokeDepth','smokeRaster','resolve','present','referenceMarch',...liveCohortProfilePasses,...(residentParticleVolume.mode==='off'?[]:residentVolumeProfilePasses),...(particleSettings.distributedLightEnabled?distributedLightProfilePasses:[])];
       const labels=[],query=device.createQuerySet({type:'timestamp',count:passNames.length*2});
       const resolved=device.createBuffer({size:passNames.length*16,usage:GPUBufferUsage.QUERY_RESOLVE|GPUBufferUsage.COPY_SRC});
       const readback=device.createBuffer({size:passNames.length*16,usage:GPUBufferUsage.COPY_DST|GPUBufferUsage.MAP_READ});
@@ -18523,6 +18562,9 @@ export function createKaminosVolumePrototype({
     },
     async sampleOpticalParticles(){return opticalParticles?.sample()??{available:false};},
     async sampleParticleSmoke(){return opticalParticles?.smokeSnapshot()??{active:false,soot:0,heat:0};},
+    particleDistributedLightField(){return opticalParticles?.distributedLightField?.()??null;},
+    async sampleParticleDistributedLighting(){return opticalParticles?.sampleDistributedLighting?.()??{available:false};},
+    async sampleParticleDistributedSourceMip(level=0){return opticalParticles?.sampleDistributedSourceMip?.(level)??{available:false};},
     async sampleOpticalParticleStatistics(){return opticalParticles?.statistics()??{available:false,reason:"No current particle population"};},
     setSplitIntegral(next){assertIntegralSourceEditable('Split optical transport');const value=splitIntegralSettings({...splitSettings,...next});if(value.mode!==splitSettings.mode)splitIntegral?.reset();splitSettings=value;return {...splitSettings};},
     splitIntegralSettings(){return {...splitSettings};},

@@ -11,6 +11,7 @@ export function createSceneFireLightReceiver({THREE,sharedGpu,renderer,scene,cam
   const {uniform,texture,vec2,vec3,vec4,viewportUV,getViewPosition,floor,float,mod,mix,step,Fn}=TSL;
   const FIRE_LIGHT_FIELD_PASS_IDENTITY = 'world-position-fire-light-field-receiver-pass-v0';
   const FIRE_LIGHT_FIELD_ATLAS_IDENTITY = 'gpu-fire-irradiance-lattice-atlas-v0';
+  const FIRE_LIGHT_FIELD_FLUX_VOLUME_IDENTITY = 'particle-distributed-fluence-flux-v1';
   const FIRE_LIGHT_FIELD_MASK_AUTHORITY = 'scene-prepass-depth-world-position-normal-material-v0';
   const blackAtlasTexture = own(sharedGpu.device.createTexture({
     label: 'kaminos fire light field black atlas placeholder',
@@ -26,6 +27,15 @@ export function createSceneFireLightReceiver({THREE,sharedGpu,renderer,scene,cam
   atlasExternalTexture.minFilter = THREE.LinearFilter;
   atlasExternalTexture.magFilter = THREE.LinearFilter;
   atlasExternalTexture.generateMipmaps = false;
+
+  const fluxDirExternalTexture = new THREE.ExternalTexture(blackAtlasTexture);
+  fluxDirExternalTexture.image = { width: 1, height: 1, depth: 1 };
+  fluxDirExternalTexture.format = THREE.RGBAFormat;
+  fluxDirExternalTexture.type = THREE.HalfFloatType;
+  fluxDirExternalTexture.colorSpace = THREE.NoColorSpace;
+  fluxDirExternalTexture.minFilter = THREE.LinearFilter;
+  fluxDirExternalTexture.magFilter = THREE.LinearFilter;
+  fluxDirExternalTexture.generateMipmaps = false;
 
   const routeStrength = parseFloat(routeParams.get('volume_light_field_strength') ?? '');
   const baseStrength = Number.isFinite(routeStrength) ? Math.max(0, routeStrength) : 1.0;
@@ -52,6 +62,8 @@ export function createSceneFireLightReceiver({THREE,sharedGpu,renderer,scene,cam
   const isolateMix = uniform((routeParams.get('volume_light_field_isolate')==='1') ? 1.0 : 0.0);
   const atlasGrid = uniform(32.0);
   const atlasGridY = uniform(64.0);
+  const atlasGridZ = uniform(32.0);
+  const useFluxVolume = uniform(0.0);
   const fieldWorldMin = uniform(new THREE.Vector3(-1, -1, -1));
   const fieldWorldMax = uniform(new THREE.Vector3(1, 3, 1));
   const fieldCellPitch = uniform(2.0 / 32.0);
@@ -59,6 +71,7 @@ export function createSceneFireLightReceiver({THREE,sharedGpu,renderer,scene,cam
   const atlasTexelSize = uniform(new THREE.Vector2(1 / 256, 1 / 128));
 
   const atlasTextureNode = texture(atlasExternalTexture);
+  const fluxDirTextureNode = texture(fluxDirExternalTexture);
   const depthSampleNode = sceneDepthNode.sample(viewportUV).r;
   // The output pass renders with a fullscreen quad camera, so the TSL
   // cameraProjectionMatrixInverse/cameraWorldMatrix nodes would resolve to the
@@ -70,11 +83,11 @@ export function createSceneFireLightReceiver({THREE,sharedGpu,renderer,scene,cam
   const worldPositionNode = sceneCameraWorldMatrix.mul(vec4(viewPositionNode, 1.0)).xyz;
 
   // Trilinear sample of the rectangular equal-pitch lattice through its 2D tile atlas.
-  const sampleLatticeAt = (positionNode) => {
+  const sampleAtlasNodeAt = (texNode, positionNode) => {
     const uvw = positionNode.sub(fieldWorldMin).div(fieldWorldMax.sub(fieldWorldMin)).clamp(vec3(0.0), vec3(1.0));
-    const sliceCoord = uvw.z.mul(atlasGrid).sub(0.5);
-    const slice0 = floor(sliceCoord).clamp(float(0.0), atlasGrid.sub(1.0));
-    const slice1 = slice0.add(1.0).clamp(float(0.0), atlasGrid.sub(1.0));
+    const sliceCoord = uvw.z.mul(atlasGridZ).sub(0.5);
+    const slice0 = floor(sliceCoord).clamp(float(0.0), atlasGridZ.sub(1.0));
+    const slice1 = slice0.add(1.0).clamp(float(0.0), atlasGridZ.sub(1.0));
     const sliceMix = sliceCoord.sub(slice0).clamp(0.0, 1.0);
     const inTileTexel = vec2(uvw.x.mul(atlasGrid), uvw.y.mul(atlasGridY)).clamp(vec2(0.5), vec2(atlasGrid, atlasGridY).sub(0.5));
     const atlasUvForSlice = (sliceIndex) => {
@@ -86,11 +99,13 @@ export function createSceneFireLightReceiver({THREE,sharedGpu,renderer,scene,cam
       ).mul(atlasTexelSize);
     };
     return mix(
-      atlasTextureNode.sample(atlasUvForSlice(slice0)),
-      atlasTextureNode.sample(atlasUvForSlice(slice1)),
+      texNode.sample(atlasUvForSlice(slice0)),
+      texNode.sample(atlasUvForSlice(slice1)),
       sliceMix
     );
   };
+  const sampleLatticeAt = (positionNode) => sampleAtlasNodeAt(atlasTextureNode, positionNode);
+  const sampleFluxDirAt = (positionNode) => sampleAtlasNodeAt(fluxDirTextureNode, positionNode);
   const latticeUvw = worldPositionNode.sub(fieldWorldMin).div(fieldWorldMax.sub(fieldWorldMin)).clamp(vec3(0.0), vec3(1.0));
   const latticeSample = sampleLatticeAt(worldPositionNode);
 
@@ -157,10 +172,19 @@ export function createSceneFireLightReceiver({THREE,sharedGpu,renderer,scene,cam
     const farRadialRaw = firePower.mul(0.006).div(farDistanceSq.mul(2.5).add(0.25));
     const farRadial = farRadialRaw.div(farRadialRaw.mul(1.5).add(1.0));
     const farSignal = metaColor.rgb.mul(farRadial).mul(farNdotL).mul(farFieldStrength);
-    const nearSignal = sampleLatticeAt(positionNode).rgb
+    const phiSample = sampleLatticeAt(positionNode).rgb;
+    const nearSignal = phiSample
       .mul(exteriorFalloff)
       .mul(directionalResponse);
-    return { signal: nearSignal.add(farSignal), lightDirection, gradientConfidence, wrappedNdotL, directionalResponse, exteriorFalloff, farSignal };
+    const fluxDirSample = sampleFluxDirAt(positionNode).xyz;
+    const fluxDirLen = fluxDirSample.length();
+    const p1Factor = float(0.25).sub(fluxDirSample.dot(normalNode).mul(0.5)).max(0.0);
+    const p1Signal = phiSample.mul(p1Factor).mul(exteriorFalloff);
+    const signal = mix(nearSignal.add(farSignal), p1Signal, useFluxVolume);
+    const effectiveDirection = mix(lightDirection, fluxDirSample.negate().div(fluxDirLen.max(1e-6)), useFluxVolume);
+    const effectiveConfidence = mix(gradientConfidence, fluxDirLen.clamp(0.0, 1.0), useFluxVolume);
+    const effectiveDirectional = mix(directionalResponse, p1Factor, useFluxVolume);
+    return { signal, lightDirection: effectiveDirection, gradientConfidence: effectiveConfidence, wrappedNdotL, directionalResponse: effectiveDirectional, exteriorFalloff, farSignal };
   };
   // Only the native clear depth is background. A .999 cutoff rejects real
   // surfaces ~9.1 units away with this camera's .01/100 near/far planes,
@@ -265,15 +289,18 @@ export function createSceneFireLightReceiver({THREE,sharedGpu,renderer,scene,cam
     return adopted;
   };
 
-  let adoptedAtlas=null,adoptedMeta=null,adoptedMetaShape=null;
+  let adoptedAtlas=null,adoptedFluxDir=null,adoptedMeta=null,adoptedMetaShape=null;
   const bindBlackAtlas = (reason) => {
     if (passState.adoptionKey !== 'black') {
       atlasTextureNode.value = atlasExternalTexture;
+      fluxDirTextureNode.value = fluxDirExternalTexture;
       metaTextureNode.value = metaExternalTexture;
       passState.adoptionKey = 'black';
       passState.farFieldIdentity = null;
+      passState.fluxVolumeIdentity = null;
     }
-    adoptedAtlas=null;adoptedMeta=null;adoptedMetaShape=null;
+    adoptedAtlas=null;adoptedFluxDir=null;adoptedMeta=null;adoptedMetaShape=null;
+    useFluxVolume.value = 0;
     passState.effective = false;
     passState.reason = reason;
     passState.sameDevice = false;
@@ -345,7 +372,7 @@ export function createSceneFireLightReceiver({THREE,sharedGpu,renderer,scene,cam
       sceneProjectionMatrixInverse.value.copy(camera.projectionMatrixInverse);
       sceneCameraWorldMatrix.value.copy(camera.matrixWorld);
       const lightField = readLightField() ?? null;
-      passState.lightField = lightField ? { ...lightField, atlasTexture: undefined, device: undefined } : null;
+      passState.lightField = lightField ? { ...lightField, atlasTexture: undefined, fluxDirAtlas: undefined, device: undefined } : null;
       const sameDevice = !!lightField && lightField.device === sharedGpu.device;
       if (
         !lightField
@@ -364,10 +391,15 @@ export function createSceneFireLightReceiver({THREE,sharedGpu,renderer,scene,cam
         return false;
       }
       const adoptionKey = `${lightField.generation}:${lightField.atlasWidth}x${lightField.atlasHeight}`;
+      const hasFluxDir = lightField.fluxVolumeIdentity === FIRE_LIGHT_FIELD_FLUX_VOLUME_IDENTITY && !!lightField.fluxDirAtlas;
+      const fluxDir = hasFluxDir ? lightField.fluxDirAtlas : null;
       const meta=lightField.metaTexture&&lightField.metaWidth===4&&lightField.visualExtentIdentity==='undiffused-emission-moments-v1'?lightField.metaTexture:null;
       const metaShape=meta?`${lightField.metaWidth}x${lightField.metaHeight}`:null;
-      if (passState.adoptionKey !== adoptionKey||adoptedAtlas!==lightField.atlasTexture||adoptedMeta!==meta||adoptedMetaShape!==metaShape) {
+      if (passState.adoptionKey !== adoptionKey||adoptedAtlas!==lightField.atlasTexture||adoptedFluxDir!==fluxDir||adoptedMeta!==meta||adoptedMetaShape!==metaShape) {
         atlasTextureNode.value = makeAdoptedAtlasTexture(lightField.atlasTexture, lightField.atlasWidth, lightField.atlasHeight);
+        fluxDirTextureNode.value = fluxDir
+          ? makeAdoptedAtlasTexture(fluxDir, lightField.atlasWidth, lightField.atlasHeight)
+          : fluxDirExternalTexture;
         if (lightField.metaTexture && lightField.metaWidth === 4 && lightField.visualExtentIdentity === 'undiffused-emission-moments-v1') {
           const adoptedMeta = makeAdoptedAtlasTexture(lightField.metaTexture, lightField.metaWidth, lightField.metaHeight);
           adoptedMeta.minFilter = THREE.NearestFilter;
@@ -376,14 +408,17 @@ export function createSceneFireLightReceiver({THREE,sharedGpu,renderer,scene,cam
         } else {
           metaTextureNode.value = metaExternalTexture;
         }
-        adoptedAtlas=lightField.atlasTexture;adoptedMeta=meta;adoptedMetaShape=metaShape;
+        adoptedAtlas=lightField.atlasTexture;adoptedFluxDir=fluxDir;adoptedMeta=meta;adoptedMetaShape=metaShape;
         passState.adoptionKey = adoptionKey;
       }
       // Domain pose can change while the underlying textures stay resident.
       // Resource generations are local to each producer, not world coordinates.
       passState.farFieldIdentity = lightField.farFieldIdentity ?? null;
+      passState.fluxVolumeIdentity = hasFluxDir ? FIRE_LIGHT_FIELD_FLUX_VOLUME_IDENTITY : null;
+      useFluxVolume.value = hasFluxDir ? 1 : 0;
       atlasGrid.value = lightField.grid;
       atlasGridY.value = lightField.gridY;
+      atlasGridZ.value = lightField.gridZ ?? lightField.grid;
       fieldWorldMin.value.set(...lightField.worldMin);
       fieldWorldMax.value.set(...lightField.worldMax);
       fieldCellPitch.value = (lightField.worldMax[0] - lightField.worldMin[0]) / lightField.grid;

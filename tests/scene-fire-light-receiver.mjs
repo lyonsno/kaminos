@@ -83,3 +83,16 @@ test('metadata-only replacement and validity changes update the actual metadata 
  f.setField({...next,visualExtentIdentity:'unavailable'});f.result.update();assert.equal(meta.value.sourceTexture,f.textures[1]);
  f.setField({...next,metaHeight:2});f.result.update();assert.equal(meta.value.sourceTexture,next.metaTexture);assert.equal(meta.value.image.height,2);
 });
+
+test('particle distributed fluence and flux-direction atlas adopts P1 surface irradiance route and resets cleanly',()=>{
+ const f=fixture(),fluxAtlas={id:'flux-dir-atlas'};
+ const distField={...f.effective(),gridZ:6,fluxDirAtlas:fluxAtlas,fluxVolumeIdentity:'particle-distributed-fluence-flux-v1'};
+ f.setField(distField);assert.equal(f.result.update(),true);
+ const s=f.result.debugState();
+ assert.equal(s.fluxVolumeIdentity,'particle-distributed-fluence-flux-v1');
+ assert.equal(s.lightField.fluxDirAtlas,undefined);
+ const nodes=graphNodes(f.result.outputNode);
+ assert.ok(nodes.find(node=>node.value?.sourceTexture===fluxAtlas),'output graph samples flux-direction atlas');
+ f.setField(f.effective());assert.equal(f.result.update(),true);
+ assert.equal(f.result.debugState().fluxVolumeIdentity,null);
+});

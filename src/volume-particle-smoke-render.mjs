@@ -1,5 +1,6 @@
 import {DISTRIBUTED_SMOKE_WGSL} from './scene-smoke-reconstruction.mjs';
 import {PARTICLE_DEPTH_RENDER_WGSL} from './volume-particle-depth.mjs';
+import {PARTICLE_DISTRIBUTED_SCATTER_WGSL,particleDistributedVolumeLookupWgsl} from './volume-particle-distributed-lighting.mjs';
 
 const MARCH=`
 struct SliceParams {size:vec4<u32>}
@@ -48,12 +49,14 @@ fn smokeCoefficient(p:vec3<f32>)->f32{
    // Floating-point face rounding can leave the previous cell at the cursor.
    // The next representable coordinate advances topology, not an iteration cap.
    if(edge<=cursor){cursor=bitcast<f32>(bitcast<u32>(cursor)+1u);continue;}
-   let center=ro+rd*((cursor+edge)*.5);let sigma=smokeCoefficient(center);let ds=edge-cursor;
-   integral+=vec4<f32>(distributedMeanIncident(center)*sigma*u.material.z*u.lighting.x*u.lighting.z*ds,sigma*u.gain.y*ds);
+   let center=ro+rd*((cursor+edge)*.5);let sigma=smokeCoefficient(center);let ds=edge-cursor;let dtau=sigma*u.gain.y*ds;
+   SMOKE_SCATTER_ACCUMULATE
    cursor=edge;
   }
   let at=id.xy+vec2<u32>(layer%slices.size.z,layer/slices.size.z)*slices.size.xy;
-  textureStore(opticalSlices,vec2<i32>(at),min(integral,vec4<f32>(65504.0)));
+  let peak=max(max(integral.x,integral.y),max(integral.z,integral.w));
+  if(peak>65504.0){integral*=65504.0/peak;}
+  textureStore(opticalSlices,vec2<i32>(at),integral);
  }
 }
 `;
@@ -91,16 +94,23 @@ export function createSmokeRenderer(device,optionsWgsl){
    const bounds=depthField.entries()[1].resource.buffer;
    const pass=encoder.beginComputePass({label:'occupied persistent smoke depth range',...profileWrites('smokeBounds')});pass.setPipeline(pipeline);pass.setBindGroup(0,group(pipeline,[buffer(0,state.buffer),buffer(1,options),buffer(2,bounds),buffer(3,state.params)]));pass.dispatchWorkgroups(Math.ceil(state.count/64));pass.end();
   },
-  prepare(encoder,{state,options,depthField,layout,depth,incident,profileWrites=()=>({})}){
+  prepare(encoder,{state,options,depthField,layout,depth,incident,distributedLight=null,profileWrites=()=>({})}){
    const next=[layout.atlasWidth,layout.atlasHeight].join(':');if(key!==next){release();atlas=device.createTexture({label:'persistent smoke ray intervals',size:[layout.atlasWidth,layout.atlasHeight],format:'rgba16float',usage:GPUTextureUsage.STORAGE_BINDING|GPUTextureUsage.TEXTURE_BINDING});key=next;}
-   const ms=depth.sampleCount>1,lit=!!incident,variant=`march:${ms}:${lit}`;let pipeline=pipelines.get(variant);
+   const ms=depth.sampleCount>1,useDist=!!distributedLight,lit=!useDist&&!!incident,variant=`march:${ms}:${useDist?'dist':lit}`;let pipeline=pipelines.get(variant);
    if(!pipeline){
-    const code=optionsWgsl+(lit?DISTRIBUTED_SMOKE_WGSL:'fn distributedMeanIncident(p:vec3<f32>)->vec3<f32>{return vec3<f32>(0);}')+MARCH.replace('SCENE_DEPTH_TYPE',ms?'texture_depth_multisampled_2d':'texture_depth_2d').replace('SCENE_DEPTH_REDUCE',ms?'for(var i=1u;i<textureNumSamples(solidDepth);i++){solid=min(solid,textureLoad(solidDepth,pixel,i));}':'');
+    const scatterExpr=useDist
+     ?'integral+=vec4<f32>(u.material.z*distributedScatteredJAt(center,-rd)*dtau*u.lighting.x,dtau);'
+     :'integral+=vec4<f32>(distributedMeanIncident(center)*sigma*u.material.z*u.lighting.x*u.lighting.z*ds,dtau);';
+    const lightPrelude=useDist
+     ?(PARTICLE_DISTRIBUTED_SCATTER_WGSL+particleDistributedVolumeLookupWgsl(1,0))
+     :(lit?DISTRIBUTED_SMOKE_WGSL:'fn distributedMeanIncident(p:vec3<f32>)->vec3<f32>{return vec3<f32>(0);}');
+    const code=optionsWgsl+lightPrelude+MARCH.replace('SMOKE_SCATTER_ACCUMULATE',scatterExpr).replace('SCENE_DEPTH_TYPE',ms?'texture_depth_multisampled_2d':'texture_depth_2d').replace('SCENE_DEPTH_REDUCE',ms?'for(var i=1u;i<textureNumSamples(solidDepth);i++){solid=min(solid,textureLoad(solidDepth,pixel,i));}':'');
     pipeline=device.createComputePipeline({label:'march persistent smoke into shared depth intervals',layout:'auto',compute:{module:device.createShaderModule({code}),entryPoint:'march'}});pipelines.set(variant,pipeline);
    }
    const shared=depthField.entries();const entries=[buffer(0,state.buffer),buffer(1,options),{binding:2,resource:shared[0].resource},{binding:3,resource:shared[1].resource},{binding:4,resource:atlas.createView()},{binding:5,resource:depth.createView()},buffer(6,state.params)];
    const pass=encoder.beginComputePass({label:'persistent smoke ordered ray intervals',...profileWrites('smokeMarch')});pass.setPipeline(pipeline);pass.setBindGroup(0,group(pipeline,entries));
-   if(lit){pass.setBindGroup(1,group(pipeline,[],1));pass.setBindGroup(2,group(pipeline,[{binding:0,resource:incident.texture.createView()},buffer(1,incident.masks),buffer(2,incident.planes)],2));}
+   if(useDist){pass.setBindGroup(1,group(pipeline,distributedLight.entries(0),1));}
+   else if(lit){pass.setBindGroup(1,group(pipeline,[],1));pass.setBindGroup(2,group(pipeline,[{binding:0,resource:incident.texture.createView()},buffer(1,incident.masks),buffer(2,incident.planes)],2));}
    pass.dispatchWorkgroups(Math.ceil(layout.width/8),Math.ceil(layout.height/8));pass.end();
   },
   deposit(encoder,depthField,profileWrites=()=>({})){
