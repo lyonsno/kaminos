@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import {withKaminosGpu,withGpuErrorScopes} from '../tools/shader-herder.mjs';
 import {createOpticalParticles,opticalParticleSettings} from '../src/volume-optical-particles.mjs';
 import {createLampIntegrator,lampSkyAxes} from '../src/volume-lamp.mjs';
+import {createParticleTiming} from '../src/volume-particle-timing.mjs';
 
 function makeOrthographicMatrix({left=-1,right=1,bottom=-1,top=1,near=-2,far=2}={},eye=[0,0,0],forward=[0,0,-1],up=[0,1,0]){
  const norm=v=>{const l=Math.hypot(...v);return v.map(x=>x/l);};
@@ -643,4 +644,193 @@ test('multi-stream physical nozzles, instant stream quench, and second-order sca
   assert.ok(smokeDark>=smokeAfter,`cold smoke ribbon still persists after both flames quenched (${smokeDark} carriers)`);
   assert.ok(totalLightDark<1e-6,`all illumination vanishes to zero immediately when flames extinguish (got ${totalLightDark})`);
  }));
+});
+
+test('F1 regression: cool surrendered persistent smoke never fabricates blackbody glow while hot surrendered parcels retain pre-aggregation incandescence',async()=>{
+ await withKaminosGpu(async({device})=>withOpticalHarness(device,async({owner,setGrid,seedBirthRows,draw,readPixels})=>{
+  // 32 cool spent carriers (heat = 0.17 -> 572 K < 650 K blackbody gate, emission = 0, soot = 1.8)
+  // surrender into the central persistent smoke cells (V = (2/16)^3 = 1.953e-3, so extensive sum(heat*vol)/V >> 1).
+  setGrid(()=>({fuel:0,heat:0.17,soot:1.8,oxygen:1}));
+  const coolPop=[];
+  for(let i=0;i<32;i++){
+   coolPop.push({pos:[(i%4-1.5)*0.02,((i>>2)%4-1.5)*0.02,((i>>4)-0.5)*0.02],emission:[0,0,0],thickness:0.35,pitch:0.22});
+  }
+  // Probe carrier at x = +0.45 kept alive by unburned cold fuel > smokeHandoffFuel
+  setGrid(p=>p[0]>0.3?{fuel:0.5,heat:0,soot:0.8,oxygen:1}:{fuel:0,heat:0.17,soot:1.8,oxygen:1});
+  coolPop.push({pos:[0.45,0,0],emission:[0,0,0],thickness:0.20,pitch:0.16});
+  const cam=makePerspectiveMatrix({fovY:Math.PI/3,aspect:1,near:0.2,far:8},[0,0,2.2],[0,0,0],[0,1,0]);
+  const cfg={
+   smokeGridWidth:16,smokeHandoffAge:0,smokeHandoffHeat:0.30,smokeHandoffFuel:0.05,
+   smokeHandoffGlow:0.01,smokeHandoffSteps:0,smokeHandoffSupport:0,
+   smokeLife:1e9,cooling:1e9,radius:1,stretch:1,pixelFloor:0,maxFootprint:0,
+  };
+  seedBirthRows(coolPop);
+  await draw(0,{...cfg,birthsEnabled:true,smokeHandoff:0},cam,{albedo:0.7,kelvinPerHeat:1600,thermalGain:2.0});
+  await draw(1,{...cfg,birthsEnabled:false,updateEnabled:true,smokeHandoff:1},cam,{albedo:0.7,kelvinPerHeat:1600,thermalGain:2.0});
+  const snapCool=await owner.smokeSnapshot();
+  assert.ok(snapCool.soot>0&&snapCool.heat>0,'cool carriers surrendered soot and heat moments into persistent smoke');
+  const illumCool=await owner.sampleLampIllumination();
+  const pxCool=await readPixels();
+  const maxPxCool=pxCool.reduce((m,v,i)=>i%4<3?Math.max(m,v):m,0);
+  const maxJCool=illumCool.particles.reduce((m,v,i)=>i%4<3?Math.max(m,v):m,0);
+  assert.ok(maxJCool<1e-6,`cool surrendered smoke (<650 K) must emit zero thermal light regardless of voxel aggregation (got J=${maxJCool})`);
+  assert.ok(maxPxCool<1e-5,`cool surrendered smoke without external light source must render completely dark (got pixel=${maxPxCool})`);
+
+  // Conversely, 1 hot glowing soot carrier (heat = 0.90 -> 1740 K) surrendering alongside 20 cold soot carriers (heat = 0)
+  // into the same voxel must NOT lose its thermal light source to temperature averaging (§1)!
+  setGrid(p=>{
+   if(p[0]<-0.2)return {fuel:0,heat:0.90,soot:0.7,oxygen:1};
+   if(p[0]>0.3)return {fuel:0.5,heat:0,soot:0.8,oxygen:1};
+   return {fuel:0,heat:0,soot:2.0,oxygen:1};
+  });
+  const mixedPop=[{pos:[-0.30,0,0],emission:[2,1,0.2],thickness:0.30,pitch:0.20}];
+  for(let i=0;i<20;i++)mixedPop.push({pos:[-0.30+(i%2)*0.01,0,0],emission:[0,0,0],thickness:0.30,pitch:0.20});
+  mixedPop.push({pos:[0.45,0,0],emission:[0,0,0],thickness:0.20,pitch:0.16});
+  // Place cold carriers at x = 0? Wait: setGrid samples at carrier pos! Put hot carrier at (-0.30,0,0) and cold carriers at (-0.18,0,0) within same coarse smokeGridWidth=4 cell [-1,0]!
+  seedBirthRows([
+   {pos:[-0.30,0,0],emission:[2,1,0.2],thickness:0.30,pitch:0.20},
+   ...Array.from({length:16},()=>({pos:[-0.15,0,0],emission:[0,0,0],thickness:0.30,pitch:0.20})),
+   {pos:[0.45,0,0],emission:[0,0,0],thickness:0.20,pitch:0.16},
+  ]);
+  const hotCfg={...cfg,smokeGridWidth:4,smokeHandoffHeat:2.0,smokeHandoffGlow:100.0};
+  await draw(0,{...hotCfg,birthsEnabled:true,smokeHandoff:0},cam,{albedo:0.5,kelvinPerHeat:1600,thermalGain:2.0});
+  await draw(1,{...hotCfg,birthsEnabled:false,updateEnabled:true,smokeHandoff:1},cam,{albedo:0.5,kelvinPerHeat:1600,thermalGain:2.0});
+  const illumMixed=await owner.sampleLampIllumination();
+  const recordsMixed=(await owner.sample()).records;
+  let probeSlot=-1;for(let i=0;i<512;i++){if(recordsMixed[i*24+3]>0&&recordsMixed[i*24]>0.3)probeSlot=i;}
+  assert.ok(probeSlot>=0,'probe carrier remains active');
+  assert.ok(illumMixed.particles[probeSlot*4]>1e-4,`hot surrendered parcel continues illuminating receiver despite 16x cold soot in same smoke cell (got ${illumMixed.particles[probeSlot*4]})`);
+ }));
+});
+
+test('F2 & F3 & F7.3 regression: shutter spark trails + overdraw thinning compose cleanly with LAMP, and recycled nozzle slots do not leak sootYieldScale or streamId',async()=>{
+ await withKaminosGpu(async({device})=>withOpticalHarness(device,async({owner,setGrid,seedBirthRows,draw})=>{
+  // F7.3: strict streamId validation
+  assert.throws(()=>owner.setNozzles([{streamId:0,pos:[0,0,0]}]),/streamId/i);
+  assert.throws(()=>owner.setNozzles([{streamId:-3,pos:[0,0,0]}]),/streamId/i);
+
+  // F2: LAMP + shutter trails + overdraw thinning must encode and submit with zero WebGPU bind-group validation errors
+  setGrid(()=>({fuel:0.6,heat:0.9,soot:0.5,oxygen:1,vel:[0,0.3,0]}));
+  seedBirthRows([
+   {pos:[-0.3,0,0],emission:[6,3,1],thickness:0.25,pitch:0.16},
+   {pos:[0.3,0,0],emission:[0,0,0],thickness:0.25,pitch:0.18},
+  ]);
+  const shutterCfg={
+   birthsEnabled:true,updateEnabled:true,transportEnabled:true,
+   shutterSteps:1.5,shutterFraction:0.5,overdrawTargetPx:4,overdrawThinStrength:0.8,
+  };
+  await draw(0,shutterCfg);
+  await draw(1,{...shutterCfg,birthsEnabled:false});
+
+  // F3: Nozzle slot retirement via maxAge must not poison subsequent non-nozzle carriers born into the same slots
+  owner.reset();
+  setGrid(()=>({fuel:0.8,heat:0.9,soot:0,oxygen:1,vel:[0,0,0]}));
+  owner.setNozzles([
+   {streamId:1,enabled:true,pos:[0,0,0],dir:[0,1,0],rx:0.1,rz:0.1,slab:0.05,birthsPerStep:16,speed:0,fuel:0.8,heat:0.9,soot:0,oxygen:1,sootYieldScale:0.0001},
+  ]);
+  await draw(1,{acquisitionMode:2,emitterBirthsPerStep:0,birthsEnabled:true,updateEnabled:true,reactionEnabled:true,maxAge:0.5});
+  // Step 3 expires all nozzle carriers (age >= 0.5) inside update() without calling quenchStream!
+  owner.setNozzles(null);
+  await draw(3,{acquisitionMode:2,emitterBirthsPerStep:0,birthsEnabled:false,updateEnabled:true,reactionEnabled:true,maxAge:0.5});
+
+  // Now acquire ordinary non-nozzle carriers into the pool without changing pool identity (same capacity!)
+  // Actually acquisitionMode is part of poolIdentity, so use emitter/seed or keep acquisitionMode=1 after testing nozzle births in acquisitionMode=1!
+  owner.setNozzles([
+   {streamId:1,enabled:true,pos:[0,0,0],dir:[0,1,0],rx:0.1,rz:0.1,slab:0.05,birthsPerStep:16,speed:0,fuel:0.8,heat:0.9,soot:0,oxygen:1,sootYieldScale:0.0001},
+  ]);
+  await draw(1,{acquisitionMode:1,birthsEnabled:true,acquisitionSamples:1,refresh:0,updateEnabled:true,reactionEnabled:true,maxAge:0.5});
+  owner.setNozzles(null);
+  await draw(3,{acquisitionMode:1,birthsEnabled:false,refresh:0,updateEnabled:true,reactionEnabled:true,maxAge:0.5});
+  // Birth 8 ordinary carriers (without resetting pool!) by turning birthsEnabled on at step 4 with maxAge=0!
+  // Manually upload births without calling owner.reset():
+  await draw(4,{acquisitionMode:1,birthsEnabled:true,acquisitionSamples:16,refresh:1,updateEnabled:false,reactionEnabled:false,maxAge:0});
+  await draw(5,{acquisitionMode:1,birthsEnabled:false,refresh:0,updateEnabled:true,reactionEnabled:true,burnTime:1.0,sootYield:0.5,maxAge:0});
+  // Also attempt quenchStream(1): must NOT kill the non-nozzle carriers!
+  owner.quenchStream(1);
+  await draw(6,{acquisitionMode:1,birthsEnabled:false,refresh:0,updateEnabled:false,reactionEnabled:false,maxAge:0});
+  const recs=(await owner.sample()).records;
+  let activeRecycled=0,maxSoot=0;
+  for(let i=0;i<32;i++){
+   if(recs[i*24+3]>0){activeRecycled++;maxSoot=Math.max(maxSoot,recs[i*24+22]);}
+  }
+  assert.ok(activeRecycled>0,'quenchStream(1) did not kill recycled non-nozzle carriers');
+  assert.ok(maxSoot>0.05,`recycled non-nozzle carriers burn with unscaled sootYield rather than stale 0.0001x nozzle metadata (got maxSoot=${maxSoot})`);
+ },{capacity:16}));
+});
+
+test('F4, F5, F6, F7.4 & F7.5 regression: flowAlignment=0 stretched anisotropy, blocksPerLevel=2 & subdivision=3 closure, receiver sub-texel invariance, stale-receipt clear, and full multi-axis GPU timing',async()=>{
+ await withKaminosGpu(async({device})=>{
+  const lamp=createLampIntegrator(device);
+  try{
+   // F7.5: blocksPerLevel = 2 and subdivision = 3 close 3D distributed energy conservation
+   const repB2S3=await lamp.evaluateSyntheticAccounting({
+    gridWidth:32,transport:1,subdivision:3,blocksPerLevel:2,albedo:0.5,
+    participants:[
+     {pos:[-0.3,0.1,0.0],Q:[5.0,2.0,1.0],M:0.2,radius:0.10},
+     {pos:[0.25,-0.15,0.1],Q:[0,0,0],M:0.9,radius:0.14},
+    ],
+   });
+   for(let c=0;c<3;c++){
+    const gen=repB2S3.generated[c],sum=repB2S3.escaped[c]+repB2S3.scattered[c]+repB2S3.absorbed[c];
+    assert.ok(Math.abs(sum-gen)/gen<5e-5,`subdivision=3 blocksPerLevel=2 channel ${c} energy closure: ${sum} vs ${gen}`);
+   }
+
+   // F7.5: Receiver sub-texel radius invariance (20x range: 0.005 .. 0.10)
+   const recJ=[];
+   for(const recR of [0.005,0.025,0.10]){
+    const r=await lamp.evaluateSyntheticAccounting({
+     gridWidth:32,transport:1,subdivision:2,albedo:0.5,
+     participants:[
+      {pos:[-0.7,0,0],Q:[6,6,6],M:0,radius:0.06},
+      {pos:[0.7,0,0],Q:[0,0,0],M:0.02,radius:recR},
+     ],
+    });
+    recJ.push(r.participantJ[1][0]);
+   }
+   const meanRecJ=recJ.reduce((a,b)=>a+b,0)/recJ.length;
+   for(const j of recJ)assert.ok(Math.abs(j-meanRecJ)/meanRecJ<0.10,`receiver sub-texel J=${j} invariant across 20x radius (mean ${meanRecJ})`);
+  }finally{lamp.dispose();}
+
+  // F5, F6, F7.4 on full optical harness
+  await withOpticalHarness(device,async({owner,setGrid,seedBirthRows,draw})=>{
+   // F5: flowAlignment = 0 with stretch = 4.0 produces a 4:1 Y-elongated vertical extinction column, NOT an isotropic sphere!
+   // On 4x4x4 Fine grid (cell centers at -0.75, -0.25, +0.25, +0.75), use |x|<0.35 for the central absorber and x>0.4 for receivers.
+   setGrid(p=>Math.abs(p[0])<0.35?{fuel:0,heat:0,soot:4.5,oxygen:1}:(p[0]>0.4?{fuel:0,heat:0,soot:0.5,oxygen:1}:{fuel:0,heat:0,soot:0,oxygen:1}));
+   seedBirthRows([
+    {pos:[-0.6,0.26,0],emission:[12,12,12],thickness:0.4,pitch:0.08},
+    {pos:[0,0,0],emission:[0,0,0],thickness:0.9,pitch:0.09},          // stretched Y absorber: rX=0.09, rY=0.36, rZ=0.09!
+    {pos:[0.6,0.26,0],emission:[0,0,0],thickness:0.2,pitch:0.08},     // probe Y (behind vertical tip y=+0.26 < 0.36)
+   ]);
+   await draw(0,{birthsEnabled:true,flowAlignment:0,radius:1.0,stretch:4.0,thicknessRadius:1.0},{...makePerspectiveMatrix({},[0,0,2.4],[0,0,0])},{extinction:4.0,albedo:0});
+   const jY=(await owner.sampleLampIllumination()).particles[2*4];
+
+   seedBirthRows([
+    {pos:[-0.6,0,0.26],emission:[12,12,12],thickness:0.4,pitch:0.08},
+    {pos:[0,0,0],emission:[0,0,0],thickness:0.9,pitch:0.09},          // same stretched Y absorber: narrow along Z (rZ=0.09 << 0.26)!
+    {pos:[0.6,0,0.26],emission:[0,0,0],thickness:0.2,pitch:0.08},     // probe Z (clear of narrow Z waist!)
+   ]);
+   await draw(0,{birthsEnabled:true,flowAlignment:0,radius:1.0,stretch:4.0,thicknessRadius:1.0},{...makePerspectiveMatrix({},[0,0,2.4],[0,0,0])},{extinction:4.0,albedo:0});
+   const jZ=(await owner.sampleLampIllumination()).particles[2*4];
+   assert.ok(jZ>0&&jY<jZ*0.75,`flowAlignment=0 stretch=4 absorber casts tall vertical Y shadow (${jY}) while leaving Z flank unblocked (${jZ})`);
+
+   // F7.4: Bypassing LAMP (e.g. debugView=1 or showParticles=false) clears stale illumination receipt
+   await draw(0,{birthsEnabled:false,showParticles:false});
+   const bypassed=await owner.sampleLampIllumination();
+   assert.equal(bypassed.available,false,'sampleLampIllumination reports unavailable when LAMP is bypassed');
+
+   // F6: Multi-axis GPU timestamp span measures all axes*orders rather than 1/21 single-axis sample
+   if(device.features.has('timestamp-query')){
+    const timing=createParticleTiming(device);
+    const directLamp=createLampIntegrator(device);
+    try{
+     await directLamp.evaluateSyntheticAccounting({gridWidth:32,transport:1,subdivision:1,participants:[{pos:[0,0,0],Q:[1,1,1],M:0.1,radius:0.1}]});
+     const tSmall=await directLamp.measureSyntheticTiming({gridWidth:32,transport:1,subdivision:1,orders:1,timing,participants:[{pos:[0,0,0],Q:[1,1,1],M:0.1,radius:0.1}]});
+     const tLarge=await directLamp.measureSyntheticTiming({gridWidth:32,transport:1,subdivision:3,orders:2,timing,participants:[{pos:[0,0,0],Q:[1,1,1],M:0.1,radius:0.1}]});
+     assert.equal(tSmall.ok,true,`6-axis LAMP timing succeeds: ${JSON.stringify(tSmall)}`);
+     assert.equal(tLarge.ok,true,`92-axis LAMP timing succeeds: ${JSON.stringify(tLarge)}`);
+     assert.ok(tLarge.passes.lampTransport>tSmall.passes.lampTransport*4.0,`lampTransport timing scales with full axes*orders span (${tLarge.passes.lampTransport}ms vs ${tSmall.passes.lampTransport}ms)`);
+    }finally{directLamp.dispose();timing.dispose();}
+   }
+  });
+ });
 });

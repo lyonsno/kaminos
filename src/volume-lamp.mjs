@@ -16,6 +16,7 @@ export const LAMP_DEFAULTS=Object.freeze({
  lampSubdivision:2,    // 1 = 6 icosahedral axes (12 dirs), 2 = 21 geodesic axes (42 dirs), 3 = 46 axes (92 dirs)
  lampBlocksPerLevel:1, // 1 or 2 aligned blocks traversed at each level before coarsening
  lampOrders:1,         // 1 = single scattering, 2 = two-pass second-order scattering (§8)
+ lampDomainScale:1,    // scale of world-space lighting box around the active interaction zone (0.25..2)
 });
 
 export function validateLampSettings(s){
@@ -25,6 +26,7 @@ export function validateLampSettings(s){
  if(![1,2,3].includes(s.lampSubdivision))throw Error('Invalid lampSubdivision (expected 1, 2, or 3)');
  if(![1,2].includes(s.lampBlocksPerLevel))throw Error('Invalid lampBlocksPerLevel (expected 1 or 2)');
  if(![1,2].includes(s.lampOrders))throw Error('Invalid lampOrders (expected 1 or 2)');
+ if(!Number.isFinite(s.lampDomainScale)||s.lampDomainScale<0.25||s.lampDomainScale>2||!Number.isFinite(Math.fround(s.lampDomainScale)))throw Error('Invalid lampDomainScale (expected 0.25..2)');
  return s;
 }
 
@@ -253,13 +255,14 @@ struct ParticleThermalTable {values:array<vec4<f32>,${THERMAL_LUT_COUNT}>}
  let idx=atomicAdd(&activeCounter[0],1u);
  if(idx>=lamp.sizes.z){return;}
  let align=select(0.0,u.raster.z,u.support.w>=0.5);
- let iso=select(0.0,1.0,align==0.0||(rE.x==rE.y&&rE.y==rE.z));
+ let iso=select(0.0,1.0,rE.x==rE.y&&rE.y==rE.z&&rT.x==rT.y&&rT.y==rT.z);
+ let shapeYZ=select(vec2<f32>(0.0,1.0),vec2<f32>(p.shape.y,p.shape.z),align>0.0);
  participants[idx]=LampParticipant(
   vec4<f32>(p.anchor.xyz,M),
   vec4<f32>(Q,clamp(u.material.z,0.0,1.0)),
   vec4<f32>(rE,bitcast<f32>(i)),
   vec4<f32>(rT,0.0),
-  vec4<f32>(p.shape.y,p.shape.z,align,iso),
+  vec4<f32>(shapeYZ.x,shapeYZ.y,align,iso),
   vec4<f32>(0.0)
  );
  accumJ[idx]=vec4<f32>(0.0);
@@ -269,21 +272,28 @@ struct ParticleThermalTable {values:array<vec4<f32>,${THERMAL_LUT_COUNT}>}
  let k=id.x;if(k>=lamp.counts.z){return;}
  let cell=smokeCells[k];
  let soot=max(0.0,cell.x);
- let heat=max(0.0,cell.y);
  if(soot<=0.0){smokeBaseline[k]=vec4<f32>(0.0);return;}
  let V=smoke.extent.w;
  let sigmaRaw=soot*u.material.x*u.material.y;
  let sigmaEff=sigmaRaw*u.material.w*u.gain.y;
  let albedo=clamp(u.material.z,0.0,1.0);
- let kelvin=300.0+heat*u.appearance.x;
+ // Pre-aggregated incandescent soot moments (.z = hotSootDensity, .w = hotSootHeatDensity):
+ // cool surrendered smoke (<650 K) has .z == 0 (never fabricates blackbody emission regardless of V),
+ // while genuinely incandescent parcels retain their intensive temperature without cold-soot dilution (§1).
+ let hotSoot=max(0.0,cell.z);
  var jThermal=vec3<f32>(0.0);
- if(kelvin>650.0){
-  let gate=smoothstep(650.0,800.0,kelvin);
-  let t=(clamp(kelvin,800.0,6000.0)-800.0)/10.0;
-  let lo=min(u32(floor(t)),${THERMAL_LUT_COUNT-2}u);
-  let a=thermal.values[lo];let b=thermal.values[lo+1u];
-  let planck=mix(a.rgb*a.w,b.rgb*b.w,t-f32(lo));
-  jThermal=max(vec3<f32>(0.0),sigmaRaw*(1.0-albedo)*planck*u.appearance.y*u.gain.x*gate);
+ if(hotSoot>1e-12){
+  let hotHeat=max(0.0,cell.w)/hotSoot;
+  let kelvin=300.0+hotHeat*u.appearance.x;
+  if(kelvin>650.0){
+   let sigmaHot=hotSoot*u.material.x*u.material.y;
+   let gate=smoothstep(650.0,800.0,kelvin);
+   let t=(clamp(kelvin,800.0,6000.0)-800.0)/10.0;
+   let lo=min(u32(floor(t)),${THERMAL_LUT_COUNT-2}u);
+   let a=thermal.values[lo];let b=thermal.values[lo+1u];
+   let planck=mix(a.rgb*a.w,b.rgb*b.w,t-f32(lo));
+   jThermal=max(vec3<f32>(0.0),sigmaHot*(1.0-albedo)*planck*u.appearance.y*u.gain.x*gate);
+  }
  }
  smokeBaseline[k]=vec4<f32>(jThermal,sigmaEff);
  let Q=jThermal*V;
@@ -317,7 +327,7 @@ ${LAMP_PARTICIPANT_STRUCT_WGSL}
 
 @group(0) @binding(0) var<uniform> lamp:LampGlobal;
 @group(0) @binding(1) var<uniform> axis:LampAxis;
-@group(0) @binding(2) var<storage,read> activeCounter:array<u32>;
+@group(0) @binding(2) var<storage,read_write> activeCounter:array<atomic<u32>>;
 @group(0) @binding(3) var<storage,read_write> participants:array<LampParticipant>;
 @group(0) @binding(4) var<storage,read_write> projCache:array<LampProjCache>;
 @group(0) @binding(5) var<storage,read_write> texelCounts:array<atomic<u32>>;
@@ -328,6 +338,14 @@ ${LAMP_PARTICIPANT_STRUCT_WGSL}
 @group(0) @binding(10) var<storage,read_write> refs:array<u32>;
 @group(0) @binding(11) var<storage,read_write> projETau:array<vec4<f32>>;
 @group(0) @binding(12) var<storage,read_write> accumJ:array<vec4<f32>>;
+@group(0) @binding(13) var<storage,read_write> dispatchArgs:array<u32>;
+
+@compute @workgroup_size(1) fn prepareParticipantDispatch(){
+ let count=min(atomicLoad(&activeCounter[0]),lamp.sizes.z);
+ dispatchArgs[0]=(count+63u)/64u;
+ dispatchArgs[1]=1u;
+ dispatchArgs[2]=1u;
+}
 
 fn lampFootprintWeight(du:f32,dv:f32,ellipse:vec4<f32>,profile:vec4<f32>,isSmoke:bool)->f32{
  let rx= (du*ellipse.z+dv*ellipse.w)/ellipse.x;
@@ -382,8 +400,14 @@ fn lampDepthRadiusTex(radii:vec3<f32>,orient:vec4<f32>,h0:f32)->f32{
  return 1.0;
 }
 
+fn lampEllipseReachUV(ell:vec4<f32>)->vec2<f32>{
+ let ru=sqrt(ell.x*ell.x*ell.z*ell.z+ell.y*ell.y*ell.w*ell.w);
+ let rv=sqrt(ell.x*ell.x*ell.w*ell.w+ell.y*ell.y*ell.z*ell.z);
+ return 2.5*vec2<f32>(ru,rv);
+}
+
 @compute @workgroup_size(64) fn countOverlaps(@builtin(global_invocation_id) id:vec3<u32>){
- let count=min(activeCounter[0],lamp.sizes.z);
+ let count=min(atomicLoad(&activeCounter[0]),lamp.sizes.z);
  let pIdx=id.x;
  if(pIdx>=count){return;}
  let part=participants[pIdx];
@@ -399,19 +423,19 @@ fn lampDepthRadiusTex(radii:vec3<f32>,orient:vec4<f32>,h0:f32)->f32{
  let ellT=lampOrthoEllipse(part.radiiT.xyz,part.orient,h0);
  let rDepth=lampDepthRadiusTex(part.radiiT.xyz,part.orient,h0);
 
- let reachE=2.5*ellE.x;
- let reachT=2.5*ellT.x;
+ let reachE=lampEllipseReachUV(ellE);
+ let reachT=lampEllipseReachUV(ellT);
  let reachMax=max(reachE,reachT);
 
- let u0=u32(clamp(i32(floor(pu-reachMax)),0,i32(N)-1));
- let u1=u32(clamp(i32(floor(pu+reachMax)),0,i32(N)-1));
- let v0=u32(clamp(i32(floor(pv-reachMax)),0,i32(N)-1));
- let v1=u32(clamp(i32(floor(pv+reachMax)),0,i32(N)-1));
+ let u0=u32(clamp(i32(floor(pu-reachMax.x)),0,i32(N)-1));
+ let u1=u32(clamp(i32(floor(pu+reachMax.x)),0,i32(N)-1));
+ let v0=u32(clamp(i32(floor(pv-reachMax.y)),0,i32(N)-1));
+ let v1=u32(clamp(i32(floor(pv+reachMax.y)),0,i32(N)-1));
 
- let tu0=u32(clamp(i32(floor(pu-reachT)),0,i32(N)-1));
- let tu1=u32(clamp(i32(floor(pu+reachT)),0,i32(N)-1));
- let tv0=u32(clamp(i32(floor(pv-reachT)),0,i32(N)-1));
- let tv1=u32(clamp(i32(floor(pv+reachT)),0,i32(N)-1));
+ let tu0=u32(clamp(i32(floor(pu-reachT.x)),0,i32(N)-1));
+ let tu1=u32(clamp(i32(floor(pu+reachT.x)),0,i32(N)-1));
+ let tv0=u32(clamp(i32(floor(pv-reachT.y)),0,i32(N)-1));
+ let tv1=u32(clamp(i32(floor(pv+reachT.y)),0,i32(N)-1));
 
  let s0=u32(clamp(i32(floor(ps-rDepth)),0,i32(N)-1));
  let s1=u32(clamp(i32(floor(ps+rDepth)),0,i32(N)-1));
@@ -453,7 +477,12 @@ fn lampDepthRadiusTex(radii:vec3<f32>,orient:vec4<f32>,h0:f32)->f32{
  for(var is=s0;is<=s1;is++){
   if(lampDepthWeight(f32(is)+0.5-ps,rDepth)<=0.0){continue;}
   for(var iv=v0;iv<=v1;iv++){
+   let dv=f32(iv)+0.5-pv;
    for(var iu=u0;iu<=u1;iu++){
+    let du=f32(iu)+0.5-pu;
+    let wE=select(0.0,lampFootprintWeight(du,dv,ellE,profE,isSmoke),hasQ);
+    let wT=select(0.0,lampFootprintWeight(du,dv,ellT,lamp.kernelT,isSmoke),hasM);
+    if(wE<=0.0&&wT<=0.0){continue;}
     let texel=(is*N+iv)*N+iu;
     atomicAdd(&texelCounts[texel],1u);
    }
@@ -516,19 +545,30 @@ var<workgroup> scanShared:array<u32,256>;
 }
 
 @compute @workgroup_size(64) fn scatterRefs(@builtin(global_invocation_id) id:vec3<u32>){
- let count=min(activeCounter[0],lamp.sizes.z);
+ let count=min(atomicLoad(&activeCounter[0]),lamp.sizes.z);
  let pIdx=id.x;
  if(pIdx>=count){return;}
  let c=projCache[pIdx];
  if(c.center.w<=0.0){return;}
  let N=lamp.sizes.x;
+ let isSmoke=(c.boundsS.z&1u)!=0u;
+ let useOrder1=(c.boundsS.z&2u)!=0u;
+ let profE=select(lamp.kernelE,lamp.kernelT,useOrder1);
+ let hasE=c.norms.x>0.0;
+ let hasT=c.norms.y>0.0;
  for(var is=c.boundsS.x;is<=c.boundsS.y;is++){
   if(lampDepthWeight(f32(is)+0.5-c.center.z,c.norms.w)<=0.0){continue;}
   for(var iv=c.boundsUV.z;iv<=c.boundsUV.w;iv++){
+   let dv=f32(iv)+0.5-c.center.y;
    for(var iu=c.boundsUV.x;iu<=c.boundsUV.y;iu++){
+    let du=f32(iu)+0.5-c.center.x;
+    let wE=select(0.0,lampFootprintWeight(du,dv,c.ellipseE,profE,isSmoke),hasE);
+    let wT=select(0.0,lampFootprintWeight(du,dv,c.ellipseT,lamp.kernelT,isSmoke),hasT);
+    if(wE<=0.0&&wT<=0.0){continue;}
     let texel=(is*N+iv)*N+iu;
     let slot=atomicAdd(&texelCursors[texel],1u);
     if(slot<lamp.sizes.w){refs[slot]=pIdx;}
+    else{atomicAdd(&activeCounter[1],1u);}
    }
   }
  }
@@ -876,7 +916,8 @@ export function createLampIntegrator(device,{declarations='',particleProjectionW
  const globalUniform=device.createBuffer({label:'LAMP global parameters',size:112,usage:uniformUsage});
  const thermalUniform=device.createBuffer({label:'LAMP thermal table',size:THERMAL_LUT.byteLength,usage:uniformUsage});
  device.queue.writeBuffer(thermalUniform,0,THERMAL_LUT);
- const activeCounter=device.createBuffer({label:'LAMP active participant counter',size:16,usage:storage});
+ const activeCounter=device.createBuffer({label:'LAMP active participant and overflow counters',size:16,usage:storage});
+ const participantDispatchBuf=device.createBuffer({label:'LAMP indirect participant workgroups',size:16,usage:storage|GPUBufferUsage.INDIRECT});
  const dummySmokeCells=device.createBuffer({label:'LAMP inactive smoke cells',size:16,usage:storage});
  const dummySmokeParams=device.createBuffer({label:'LAMP inactive smoke params',size:80,usage:uniformUsage});
 
@@ -889,7 +930,7 @@ export function createLampIntegrator(device,{declarations='',particleProjectionW
  let maxRefs=0,refsBuf=null;
  let particleCap=0,particleScatteredBuf=null;
  let smokeCap=0,smokeBaselineBuf=null,smokeOpticalBuf=null;
- let lastReceipt={effective:'off'};
+ let lastReceipt={effective:'off'},lastCacheKey=null;
  const retired=[];
  const drain=()=>{if(retired.length){const old=retired.splice(0);queueMicrotask(()=>device.queue.onSubmittedWorkDone().catch(()=>{}).then(()=>old.forEach(b=>b.destroy())));}};
 
@@ -901,7 +942,7 @@ fn particleFrame(encoded:vec2<f32>,alignment:f32,ribbon:bool)->mat3x3<f32>{
  function ensureTransportPipelines(){
   if(transportPipelines)return;
   const tMod=device.createShaderModule({label:'LAMP projection and binning',code:buildTransportShader(fallbackProjWgsl)});
-  transportPipelines=Object.fromEntries(['countOverlaps','scanTexelBlocks','scanBlockSums','addBlockOffsets','scatterRefs','reduceTexels'].map(ep=>[ep,device.createComputePipeline({label:'LAMP '+ep,layout:'auto',compute:{module:tMod,entryPoint:ep}})]));
+  transportPipelines=Object.fromEntries(['prepareParticipantDispatch','countOverlaps','scanTexelBlocks','scanBlockSums','addBlockOffsets','scatterRefs','reduceTexels'].map(ep=>[ep,device.createComputePipeline({label:'LAMP '+ep,layout:'auto',compute:{module:tMod,entryPoint:ep}})]));
 
   const pMod=device.createShaderModule({label:'LAMP 3D optical transfer hierarchy',code:LAMP_PYRAMID_WGSL});
   pyramidPipelines=Object.fromEntries(['initFineTransmittance','coarsenTransmittance','upwardSweep','downwardProlong','resolveFineRadiance'].map(ep=>[ep,device.createComputePipeline({label:'LAMP '+ep,layout:'auto',compute:{module:pMod,entryPoint:ep}})]));
@@ -951,8 +992,8 @@ fn particleFrame(encoded:vec2<f32>,alignment:f32,ribbon:bool)->mat3x3<f32>{
    participantTotalJBuf=device.createBuffer({label:'LAMP multi-order J accumulator',size:maxParticipants*16,usage:storage});
   }
   // Size footprint-texel reference workspace generously without exceeding GPU binding capacity.
-  const maxAllowedRefs=Math.floor(Math.min(limit,134217728)/4); // up to 128 MiB = 33.5M u32 refs
-  const targetRefs=Math.min(maxAllowedRefs,Math.max(N*N*N*8,neededPart*64));
+  const maxAllowedRefs=Math.floor(Math.min(limit,268435456)/4); // up to 256 MiB = 67.1M u32 refs
+  const targetRefs=Math.min(maxAllowedRefs,Math.max(N*N*N*16,neededPart*192));
   if(targetRefs>maxRefs){
    if(refsBuf)retired.push(refsBuf);
    maxRefs=targetRefs;
@@ -1020,10 +1061,22 @@ fn particleFrame(encoded:vec2<f32>,alignment:f32,ribbon:bool)->mat3x3<f32>{
  function encodeTransportOrders(encoder,{plan,h0,subdivision,transportMode,blocksPerLevel,orders,dispatchParticipants,globalUniformsByOrder,accounting=false,profileWrites=()=>({})}){
   ensureTransportPipelines();
   const sky=lampSkyAxes(subdivision);
-  const fc=plan.fineCells,N=plan.gridWidth;
+  const fc=plan.fineCells;
   const maxLevel=transportMode===0?0:plan.levels.length-2; // stop at 2x2x2 level (K-1)
   if(accounting)encoder.clearBuffer(escapedAccum);
   encoder.clearBuffer(participantTotalJBuf,0,dispatchParticipants*16);
+
+  // Span the single 'lampTransport' GPU timestamp pair across ALL orders x axes passes so
+  // passive HUD and measureOpticalParticleFrame report 100% of multi-axis sweep GPU time.
+  const sweepTw=profileWrites('lampTransport')?.timestampWrites??null;
+
+  {
+   const prep=encoder.beginComputePass({label:'LAMP prepare active participant dispatch'});
+   prep.setPipeline(transportPipelines.prepareParticipantDispatch);
+   prep.setBindGroup(0,bind(transportPipelines.prepareParticipantDispatch,[[0,globalUniformsByOrder[0]],[2,activeCounter],[13,participantDispatchBuf]]));
+   prep.dispatchWorkgroups(1);
+   prep.end();
+  }
 
   for(let order=0;order<orders;order++){
    const gBuf=globalUniformsByOrder[order];
@@ -1031,21 +1084,26 @@ fn particleFrame(encoded:vec2<f32>,alignment:f32,ribbon:bool)->mat3x3<f32>{
     const p=encoder.beginComputePass({label:'LAMP promote scattering order'});
     p.setPipeline(receptionPipelines.promoteScatteringOrder);
     p.setBindGroup(0,bind(receptionPipelines.promoteScatteringOrder,[[0,gBuf],[2,activeCounter],[3,participantsBuf],[6,accumJBuf],[10,participantTotalJBuf]]));
-    p.dispatchWorkgroups(Math.ceil(dispatchParticipants/64));
+    p.dispatchWorkgroupsIndirect(participantDispatchBuf,0);
     p.end();
    }
    for(let ai=0;ai<sky.axes.length;ai++){
     const ax=sky.axes[ai];
     const axBuf=getAxisUniform(subdivision,ai,ax);
+    const isFirstAxis=order===0&&ai===0;
+    const isLastAxis=order===orders-1&&ai===sky.axes.length-1;
     encoder.clearBuffer(texelCounts);
     encoder.clearBuffer(projLbarSum);
 
     // 1. Project & bin footprint overlaps + prefix sum + scatter + texel-owned local reduction.
     {
-     const p=encoder.beginComputePass({label:`LAMP project axis ${ai}`,...(ai===0&&order===0?profileWrites('lampProject'):{})});
+     const p=encoder.beginComputePass({
+      label:`LAMP project axis ${ai}`,
+      ...(isFirstAxis&&sweepTw?{timestampWrites:{querySet:sweepTw.querySet,beginningOfPassWriteIndex:sweepTw.beginningOfPassWriteIndex}}:{}),
+     });
      p.setPipeline(transportPipelines.countOverlaps);
      p.setBindGroup(0,bind(transportPipelines.countOverlaps,[[0,gBuf],[1,axBuf],[2,activeCounter],[3,participantsBuf],[4,projCacheBuf],[5,texelCounts]]));
-     p.dispatchWorkgroups(Math.ceil(dispatchParticipants/64));
+     p.dispatchWorkgroupsIndirect(participantDispatchBuf,0);
 
      const numBlocks=Math.ceil(fc/256);
      p.setPipeline(transportPipelines.scanTexelBlocks);
@@ -1062,7 +1120,7 @@ fn particleFrame(encoded:vec2<f32>,alignment:f32,ribbon:bool)->mat3x3<f32>{
 
      p.setPipeline(transportPipelines.scatterRefs);
      p.setBindGroup(0,bind(transportPipelines.scatterRefs,[[0,gBuf],[2,activeCounter],[4,projCacheBuf],[7,texelCursors],[10,refsBuf]]));
-     p.dispatchWorkgroups(Math.ceil(dispatchParticipants/64));
+     p.dispatchWorkgroupsIndirect(participantDispatchBuf,0);
 
      p.setPipeline(transportPipelines.reduceTexels);
      p.setBindGroup(0,bind(transportPipelines.reduceTexels,[[0,gBuf],[3,participantsBuf],[4,projCacheBuf],[6,texelOffsets],[10,refsBuf],[11,projETau]]));
@@ -1072,7 +1130,7 @@ fn particleFrame(encoded:vec2<f32>,alignment:f32,ribbon:bool)->mat3x3<f32>{
 
     // 2. Sweep both directions (+d and -d) along this axis, reusing projETau!
     {
-     const p=encoder.beginComputePass({label:`LAMP transport axis ${ai}`,...(ai===0&&order===0?profileWrites('lampTransport'):{})});
+     const p=encoder.beginComputePass({label:`LAMP transport axis ${ai}`});
      for(const dirSign of [0,1]){
       // Build transmittance pyramid for this direction ordering.
       const l0Buf=getLevelUniform(plan,0,dirSign,maxLevel,h0,ax.solidAngle);
@@ -1114,10 +1172,13 @@ fn particleFrame(encoded:vec2<f32>,alignment:f32,ribbon:bool)->mat3x3<f32>{
 
     // 3. Particle & persistent smoke reception over matching extinction footprints.
     {
-     const p=encoder.beginComputePass({label:`LAMP gather axis ${ai}`,...(ai===0&&order===0?profileWrites('lampGather'):{})});
+     const p=encoder.beginComputePass({
+      label:`LAMP gather axis ${ai}`,
+      ...(isLastAxis&&sweepTw?{timestampWrites:{querySet:sweepTw.querySet,endOfPassWriteIndex:sweepTw.endOfPassWriteIndex}}:{}),
+     });
      p.setPipeline(receptionPipelines.gatherAxis);
      p.setBindGroup(0,bind(receptionPipelines.gatherAxis,[[0,gBuf],[1,axBuf],[2,activeCounter],[3,participantsBuf],[4,projCacheBuf],[5,projLbarSum],[6,accumJBuf]]));
-     p.dispatchWorkgroups(Math.ceil(dispatchParticipants/64));
+     p.dispatchWorkgroupsIndirect(participantDispatchBuf,0);
      p.end();
     }
    }
@@ -1137,9 +1198,14 @@ fn particleFrame(encoded:vec2<f32>,alignment:f32,ribbon:bool)->mat3x3<f32>{
  }
 
  return {
-  encode(encoder,{particles,options,coverageBuffer,slots,airStart=slots,dims,settings:s,kernelE,kernelT,carryFrame=0,smokeState=null,profileWrites=()=>({})}){
+  invalidate(){lastCacheKey=null;},
+  markInactive(reason='off'){lastCacheKey=null;lastReceipt={effective:'off',reason};return lastReceipt;},
+  encode(encoder,{particles,options,coverageBuffer,slots,airStart=slots,dims,settings:s,kernelE,kernelT,carryFrame=0,smokeState=null,cacheKey=null,nextCacheKey=null,profileWrites=()=>({})}){
    validateLampSettings(s);
-   if(!s.lampEnabled){lastReceipt={effective:'off'};return lastReceipt;}
+   if(!s.lampEnabled){lastCacheKey=null;lastReceipt={effective:'off'};return lastReceipt;}
+   if(cacheKey!==null&&cacheKey===lastCacheKey&&lastReceipt.effective==='lamp-world-optical-integrator'){
+    return {...lastReceipt,reused:true};
+   }
    ensureSnapshotPipelines();
    ensureTransportPipelines();
 
@@ -1149,12 +1215,14 @@ fn particleFrame(encoded:vec2<f32>,alignment:f32,ribbon:bool)->mat3x3<f32>{
    const totalCap=slots+smokeCount;
    ensureCapacity({totalParticipants:totalCap,slots,smokeCount,N});
 
-   // Circumscribed cube around padded Fine domain [-1, 1] x [-1, 2*H/W - 1] x [-1, 1]
-   // so every direction d has identical isotropic cell pitch h0 and zero camera dependence.
+   // Isotropic world-space lighting box around the active interaction region (§6: spend spatial
+   // resolution where flame and smoke interpenetrate; lampDomainScale = 1 covers full Fine corners).
+   const dScale=s.lampDomainScale??1;
    const halfY=dims[1]/dims[0];
-   const center=[0,halfY-1,0];
+   const effHalfY=Math.min(halfY,Math.max(0.5,halfY*dScale));
+   const center=[0,effHalfY-1,0];
    const margin=0.35;
-   const radiusDomain=Math.hypot(1,halfY,1)+margin;
+   const radiusDomain=(Math.hypot(1,halfY,1)+margin)*dScale;
    const Lproj=2*radiusDomain;
    const h0=Lproj/N;
 
@@ -1230,11 +1298,12 @@ fn particleFrame(encoded:vec2<f32>,alignment:f32,ribbon:bool)->mat3x3<f32>{
      [0,globalUniform],[2,activeCounter],[3,participantsBuf],[6,accumJBuf],
      [7,particleScatteredBuf],[8,smokeBaselineBuf],[9,smokeOpticalBuf],[10,participantTotalJBuf],
     ]));
-    p.dispatchWorkgroups(Math.ceil(totalCap/64));
+    p.dispatchWorkgroupsIndirect(participantDispatchBuf,0);
     p.end();
    }
 
    const sky=lampSkyAxes(s.lampSubdivision);
+   lastCacheKey=nextCacheKey;
    lastReceipt={
     effective:'lamp-world-optical-integrator',
     transport:s.lampTransport===1?'3d-optical-transfer-widening':'straight-sweeps',
@@ -1243,7 +1312,9 @@ fn particleFrame(encoded:vec2<f32>,alignment:f32,ribbon:bool)->mat3x3<f32>{
     directions:sky.directions,
     blocksPerLevel:s.lampBlocksPerLevel,
     orders:s.lampOrders,
+    domainScale:dScale,
     cellPitch:h0,
+    reused:false,
     particleBuffer:particleScatteredBuf,
     smokeBuffer:smokeState?smokeOpticalBuf:null,
     slots,
@@ -1276,8 +1347,8 @@ fn particleFrame(encoded:vec2<f32>,alignment:f32,ribbon:bool)->mat3x3<f32>{
     device.queue.submit([e.finish()]);
     await Promise.all([readParticles.mapAsync(GPUMapMode.READ),readCounter.mapAsync(GPUMapMode.READ)]);
     const particles=new Float32Array(readParticles.getMappedRange().slice(0));
-    const active=new Uint32Array(readCounter.getMappedRange())[0];
-    return {available:true,activeParticipants:active,slots,particles,receipt:{...lastReceipt,particleBuffer:undefined,smokeBuffer:undefined}};
+    const counters=new Uint32Array(readCounter.getMappedRange());
+    return {available:true,activeParticipants:counters[0],refOverflow:counters[1],slots,particles,receipt:{...lastReceipt,particleBuffer:undefined,smokeBuffer:undefined}};
    }finally{
     readParticles.unmap();readCounter.unmap();
     readParticles.destroy();readCounter.destroy();slotJ.destroy();
@@ -1385,9 +1456,34 @@ fn particleFrame(encoded:vec2<f32>,alignment:f32,ribbon:bool)->mat3x3<f32>{
    }
   },
 
+  async measureSyntheticTiming({gridWidth=32,transport=1,subdivision=1,blocksPerLevel=1,orders=1,timing,participants=[]}={}){
+   ensureTransportPipelines();
+   const N=gridWidth,plan=ensureGridBuffers(N),count=Math.max(1,participants.length);
+   ensureCapacity({totalParticipants:count,slots:count,smokeCount:1,N});
+   const center=[0,0,0],h0=4.0/N;
+   const pData=new Float32Array(count*24),uView=new Uint32Array(pData.buffer);
+   participants.forEach((item,i)=>{
+    const base=i*24,pos=item.pos??[0,0,0],Q=item.Q??[0,0,0],M=item.M??0,r=item.radius??0.08,om=item.albedo??0.5;
+    pData.set([...pos,M],base);pData.set([...Q,om],base+4);pData.set([r,r,r,0],base+8);uView[base+11]=i;pData.set([r,r,r,0],base+12);pData.set([0,1,0,1],base+16);
+   });
+   device.queue.writeBuffer(participantsBuf,0,pData);
+   device.queue.writeBuffer(activeCounter,0,new Uint32Array([participants.length,0,0,0]));
+   const baseCfg={center,h0,N,fineCells:plan.fineCells,slots:count,airStart:count,smokeCount:0,carryFrame:0,kernelE:[1,0,1,0],kernelT:[1,0,1,0],transportMode:transport,blocksPerLevel,accounting:false,scatteredGain:1,syntheticMode:1};
+   writeLampGlobal(globalUniform,{...baseCfg,orderIndex:0});
+   if(orders>1)writeLampGlobal(order1Uniform,{...baseCfg,orderIndex:1});
+   const run=timing.begin({enabled:true,every:1,frame:0,step:0,route:'lamp-synthetic',passNames:['lampTransport']});
+   const e=device.createCommandEncoder();
+   e.clearBuffer(accumJBuf,0,count*16);
+   encodeTransportOrders(e,{plan,h0,subdivision,transportMode:transport,blocksPerLevel,orders,dispatchParticipants:count,globalUniformsByOrder:[globalUniform,order1Uniform],accounting:false,profileWrites:run.writes});
+   run.finish(e);
+   device.queue.submit([e.finish()]);
+   await run.submitted();
+   return timing.read();
+  },
+
   dispose(){
    retired.push(
-    globalUniform,order1Uniform,thermalUniform,activeCounter,dummySmokeCells,dummySmokeParams,
+    globalUniform,order1Uniform,thermalUniform,activeCounter,participantDispatchBuf,dummySmokeCells,dummySmokeParams,
     ...axisUniforms.values(),...levelUniforms.values(),
     ...[projETau,projLbarSum,texelCounts,texelOffsets,texelCursors,blockSums,blockOffsets,pyrT,pyrSurv,pyrLinLocal,pyrLinDown,escapedAccum,participantsBuf,projCacheBuf,accumJBuf,participantTotalJBuf,refsBuf,particleScatteredBuf,smokeBaselineBuf,smokeOpticalBuf].filter(Boolean),
    );

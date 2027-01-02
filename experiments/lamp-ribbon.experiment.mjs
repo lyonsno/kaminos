@@ -4,11 +4,11 @@ const DEFAULTS=Object.freeze({
  blueEnabled:true,
  orangeEnabled:true,
  ribbonEnabled:true,
- ribbonCurl:0.85,
- ribbonThickness:1.2,
- smokeAlbedo:0.90,
- smokeExtinction:3.2,
- scatteredGain:4.4,
+ ribbonCurl:0.90,
+ ribbonThickness:1.25,
+ smokeAlbedo:0.92,
+ smokeExtinction:3.4,
+ scatteredGain:1.0,
  smokeHandoff:1,
  lampEnabled:true,
  lampTransport:1,
@@ -16,6 +16,7 @@ const DEFAULTS=Object.freeze({
  lampGridWidth:32,
  lampBlocksPerLevel:1,
  lampOrders:1,
+ lampDomainScale:0.52,
 });
 
 function clamp(v,lo,hi){return Math.min(hi,Math.max(lo,v));}
@@ -118,9 +119,9 @@ export default {
   const ribbonHandle=makeNozzleHandle('Cold smoke ribbon',0xc8d4e3,true);
   const orangeHandle=makeNozzleHandle('Sooty orange flame',0xff8a24,false);
 
-  blueHandle.group.position.fromArray(domainToWorld(inputs.bluePos??[-0.42,-0.78,0]));
+  blueHandle.group.position.fromArray(domainToWorld(inputs.bluePos??[-0.56,-0.78,0]));
   ribbonHandle.group.position.fromArray(domainToWorld(inputs.ribbonPos??[0.0,-0.80,0]));
-  orangeHandle.group.position.fromArray(domainToWorld(inputs.orangePos??[0.44,-0.78,0]));
+  orangeHandle.group.position.fromArray(domainToWorld(inputs.orangePos??[0.58,-0.78,0]));
 
   const [blueAsset,ribbonAsset,orangeAsset]=await Promise.all([
    session.attach(blueHandle.group,{owned:true,metadata:{label:'Blue clean flame',type:'experiment'}}),
@@ -150,12 +151,12 @@ export default {
     ['volume-physical-smoke-extinction',state.smokeExtinction],
     ['volume-physical-smoke-albedo',state.smokeAlbedo],
     ['volume-physical-ambient',0.0],
-    ['volume-physical-kelvin-per-heat',1490],
+    ['volume-physical-kelvin-per-heat',1840],
     ['volume-physical-soot-burnout-rate',0],
-    ['volume-physical-thermal',1.0],
-    ['volume-physical-clean',5.0],
+    ['volume-physical-thermal',3.4],
+    ['volume-physical-clean',2.4],
     ['volume-physical-white',5400],
-    ['volume-physical-exposure',-0.25],
+    ['volume-physical-exposure',0.40],
    ]);
    runtime.setControls({
     raySteps:24,
@@ -168,12 +169,12 @@ export default {
     physicalSmokeExtinction:state.smokeExtinction,
     physicalSmokeAlbedo:state.smokeAlbedo,
     physicalAmbient:0.0,
-    physicalKelvinPerHeat:1490,
+    physicalKelvinPerHeat:1840,
     physicalSootBurnoutRate:0,
-    physicalThermalStrength:1.0,
-    physicalCleanStrength:5.0,
+    physicalThermalStrength:3.4,
+    physicalCleanStrength:2.4,
     physicalWhiteBalance:5400,
-    physicalExposureEV:-0.25,
+    physicalExposureEV:0.40,
    });
   }
 
@@ -233,6 +234,7 @@ export default {
     lampGridWidth:state.lampGridWidth,
     lampBlocksPerLevel:state.lampBlocksPerLevel,
     lampOrders:state.lampOrders,
+    lampDomainScale:state.lampDomainScale,
    });
   }
 
@@ -309,14 +311,14 @@ export default {
     {
      streamId:2,enabled:state.ribbonEnabled,shape:'ribbon',
      pos:ribbon.pos,dir:ribbonLaunch.dir,right:ribbon.right,
-     rx:0.048*Math.sqrt(thick),rz:0.26,slab:0.05,birthsPerStep:Math.round(104*Math.min(1.6,0.65+0.35*thick)),speed:0.56,
-     fuel:0.0,heat:0.0,soot:2.8*thick,oxygen:1.0,sootYieldScale:1.0,thickness:0,
+     rx:0.095*Math.sqrt(thick),rz:0.27,slab:0.052,birthsPerStep:Math.round(120*Math.min(1.6,0.65+0.35*thick)),speed:0.56,
+     fuel:0.0,heat:0.0,soot:3.4*thick,oxygen:1.0,sootYieldScale:1.0,thickness:0,
     },
     {
      streamId:3,enabled:state.orangeEnabled,
      pos:orange.pos,dir:orangeDir.dir,right:orange.right,
-     rx:0.078,rz:0.078,slab:0.052,birthsPerStep:68,speed:0.62,
-     fuel:0.85,heat:1.26,soot:1.65,oxygen:0.85,sootYieldScale:2.5,thickness:0,
+     rx:0.082,rz:0.082,slab:0.054,birthsPerStep:84,speed:0.62,
+     fuel:0.95,heat:1.35,soot:1.75,oxygen:0.92,sootYieldScale:2.6,thickness:0,
     },
    ]);
   }
@@ -334,8 +336,10 @@ export default {
    const {translate,scale}=domainFrame();
    const map=p=>p.map((v,i)=>v*scale+translate[i]);
    if(preset==='off-frustum-blue'){
-    // Blue burner at x = -0.42 is completely outside the left frustum edge while its blue illumination remains on the curling smoke ribbon!
-    session.setView({position:map([0.52,0.55,2.45]),target:map([0.42,0.52,0])});
+    // At 40° vertical FOV (aspect ~1.8) and z = 1.75, the left frustum plane at z = 0 sits at x ≈ -0.265,
+    // putting the entire blue nozzle and plume at x ≈ -0.56 strictly outside the viewport while keeping
+    // the blue-lit curling smoke ribbon (x ≈ -0.20..+0.15) and right orange flame (x ≈ +0.58) visible!
+    session.setView({position:map([0.88,0.38,1.75]),target:map([0.88,0.35,0])});
    }else if(preset==='underside-curl'){
     session.setView({position:map([-0.15,-0.02,2.75]),target:map([-0.20,0.48,0])});
    }else{
@@ -442,11 +446,17 @@ export default {
     return read();
    },
    setLamp(patch={}){
-    const next={...state,...patch};
-    state=next;
-    applyPhysicalControls();
-    applyParticleSettings();
-    applyNozzlesAndFluidSources();
+    const prev=state;
+    state={...state,...patch};
+    try{
+     applyPhysicalControls();
+     applyParticleSettings();
+     applyNozzlesAndFluidSources();
+    }catch(err){
+     state=prev;
+     try{applyPhysicalControls();applyParticleSettings();applyNozzlesAndFluidSources();}catch{}
+     throw err;
+    }
     persist();record({kind:'lamp.settings',patch});session.redraw();syncPanel();
     return read();
    },
@@ -567,6 +577,7 @@ export default {
      sel.onchange=()=>void invoke('setLamp',{[key]:Number(sel.value)});
      uiBindings.push(()=>sel.value=String(state[key]));
     }
+    addSlider(lampSec,'Lighting domain focus','lampDomainScale',0.25,2.0,0.05,v=>invoke('setLamp',{lampDomainScale:v}));
     addSlider(lampSec,'Scattering albedo','smokeAlbedo',0.05,0.98,0.02,v=>invoke('setLamp',{smokeAlbedo:v}));
     addSlider(lampSec,'Scattered light gain','scatteredGain',0,4,0.05,v=>invoke('setLamp',{scatteredGain:v}));
 

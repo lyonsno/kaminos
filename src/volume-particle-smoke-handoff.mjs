@@ -70,7 +70,8 @@ fn smokeVelocity(p:vec3<f32>)->vec3<f32>{
  let p=-vec3<f32>(1)+(vec3<f32>(c)+.5)*smoke.extent.xyz/vec3<f32>(smoke.dims.xyz);
  let v=smokeVelocity(p);let mid=p-v*smoke.time.y*.5;
  var state=smokeSample(p-smokeVelocity(mid)*smoke.time.y);
- state.x*=exp(-smoke.time.x/u.time.w);state.y*=exp(-smoke.time.x/u.reaction.y);nextSmoke[i]=state;
+ let sootDecay=exp(-smoke.time.x/u.time.w);let heatDecay=exp(-smoke.time.x/u.reaction.y);
+ state.x*=sootDecay;state.y*=heatDecay;state.z*=sootDecay;state.w*=sootDecay*heatDecay;nextSmoke[i]=state;
 }
 fn addSmoke(at:u32,value:f32){
  if(value<=0.0){return;}var old=atomicLoad(&additions[at]);
@@ -98,13 +99,18 @@ fn addSmoke(at:u32,value:f32){
  // Same reference XY optical-area measure as the fixed extinction grid.
  // This is represented optical volume, not validated physical gas mass.
  let volume=6.1281*radius.x*radius.y*interval*fade*style.y;
- let value=vec2<f32>(max(0.0,p.state.z)*volume,max(0.0,p.state.y)*volume)/smoke.extent.w;
+ let sootVal=max(0.0,p.state.z)*volume/smoke.extent.w;
+ let heatVal=max(0.0,p.state.y)*volume/smoke.extent.w;
+ let hot=300.0+max(0.0,p.state.y)*u.appearance.x>650.0;
+ let hotSootVal=select(0.0,sootVal,hot);
+ let hotHeatSootVal=select(0.0,sootVal*max(0.0,p.state.y),hot);
  let q=(p.anchor.xyz+vec3<f32>(1))/smoke.extent.xyz*vec3<f32>(smoke.dims.xyz)-.5;
  let base=vec3<i32>(floor(q));let f=fract(q);
  for(var z=0;z<2;z++){for(var y=0;y<2;y++){for(var x=0;x<2;x++){
   let c=clamp(base+vec3<i32>(x,y,z),vec3<i32>(0),vec3<i32>(smoke.dims.xyz)-1);
   let w=select(vec3<f32>(1)-f,f,vec3<bool>(x==1,y==1,z==1));let weight=w.x*w.y*w.z;let at=4u*smokeId(vec3<u32>(c));
-  addSmoke(at,value.x*weight);addSmoke(at+1u,value.y*weight);
+  addSmoke(at,sootVal*weight);addSmoke(at+1u,heatVal*weight);
+  if(hotSootVal>0.0){addSmoke(at+2u,hotSootVal*weight);addSmoke(at+3u,hotHeatSootVal*weight);}
  }}}
  // The grid owns this contribution now. Reuse cannot deposit it twice.
  carriers[i].shape.w=max(0.0,p.shape.w-interval);progress[i]=transfer;
@@ -112,7 +118,7 @@ fn addSmoke(at:u32,value:f32){
 }
 @compute @workgroup_size(64) fn mergeSmoke(@builtin(global_invocation_id) id:vec3<u32>){
  let i=id.x;if(i>=smoke.dims.w){return;}let at=4u*i;
- nextSmoke[i]+=vec4<f32>(bitcast<f32>(atomicLoad(&additions[at])),bitcast<f32>(atomicLoad(&additions[at+1u])),0,0);
+ nextSmoke[i]+=vec4<f32>(bitcast<f32>(atomicLoad(&additions[at])),bitcast<f32>(atomicLoad(&additions[at+1u])),bitcast<f32>(atomicLoad(&additions[at+2u])),bitcast<f32>(atomicLoad(&additions[at+3u])));
 }
 `;
 

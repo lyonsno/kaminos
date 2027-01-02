@@ -7,7 +7,8 @@ export function checkedParticleNozzles(records){
  if(!Array.isArray(records))throw Error('Particle nozzles require an array or null');
  return records.map((n,idx)=>{
   if(!n||typeof n!=='object')throw Error('Invalid particle nozzle record');
-  const streamId=Number.isSafeInteger(n.streamId)&&n.streamId>=1?n.streamId:(idx+1);
+  if(n.streamId!==undefined&&(!Number.isSafeInteger(n.streamId)||n.streamId<1||n.streamId>0x7fffffff))throw Error('Nozzle streamId must be a positive 31-bit integer');
+  const streamId=n.streamId??(idx+1);
   const enabled=n.enabled!==false;
   const pos=Array.from(n.pos??[0,-0.8,0],Number);
   const dir=Array.from(n.dir??[0,1,0],Number);
@@ -138,8 +139,6 @@ fn nozzleRand(seed:u32)->f32{return f32(hash32(seed)>>8u)/16777216.0;}
   vec4<f32>(pitch,shapeYZ,thickness),
   material
  );
- slotStreamMetaWrite[slot]=vec2<f32>(n.extra.y,n.posStream.w);
-
  if(u.carryVelocity!=0u){
   let grid=particleFineVelocity(pos);
   let jet=n.dirSpeed.xyz*(n.dirSpeed.w*pitch);
@@ -147,31 +146,32 @@ fn nozzleRand(seed:u32)->f32{return f32(hash32(seed)>>8u)/16777216.0;}
   velocities[u.size.z+slot]=vec4<f32>(grid,1.0);
  }
  recordParticleBirth(slot);
+ slotStreamMetaWrite[slot]=vec4<u32>(bitcast<u32>(n.extra.y),bitcast<u32>(n.posStream.w),birthGenerations[slot],0u);
 }
 
 @compute @workgroup_size(64) fn quenchNozzleStream(@builtin(global_invocation_id) id:vec3<u32>){
  let i=id.x;
  if(i>=nozzleBatch.info.y){return;}
- let streamBits=bitcast<u32>(slotStreamMetaWrite[i].y);
- if(streamBits==nozzleBatch.info.w){
+ let sMeta=slotStreamMetaWrite[i];
+ if(sMeta.y==nozzleBatch.info.w&&sMeta.z!=0u&&sMeta.z==birthGenerations[i]){
   particles[i].anchor.w=0.0;
   particles[i].emission=vec4<f32>(0.0);
   particles[i].state=vec4<f32>(0.0);
-  slotStreamMetaWrite[i]=vec2<f32>(0.0);
+  slotStreamMetaWrite[i]=vec4<u32>(0u);
  }
 }
 `;
 
 export function createParticleNozzles(device,computeBaseWgsl,retire){
  const storage=GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_SRC|GPUBufferUsage.COPY_DST;
- let configured=null,pendingQuenches=[];
+ let configured=null,pendingQuenches=[],clearMetaPending=false;
  let pipelines=null,batchUniform=null,nozzlesBuf=null,freeBuf=null;
 
  function ensurePipelines(){
   if(pipelines)return;
   const wgsl=computeBaseWgsl.replace(
-   '@group(0) @binding(18) var<storage,read> slotStreamMeta:array<vec2<f32>>;',
-   '@group(0) @binding(18) var<storage,read> slotStreamMeta:array<vec2<f32>>;\n@group(0) @binding(19) var<storage,read_write> slotStreamMetaWrite:array<vec2<f32>>;',
+   '@group(0) @binding(18) var<storage,read> slotStreamMeta:array<vec4<u32>>;',
+   '@group(0) @binding(18) var<storage,read> slotStreamMeta:array<vec4<u32>>;\n@group(0) @binding(19) var<storage,read_write> slotStreamMetaWrite:array<vec4<u32>>;',
   )+NOZZLE_WGSL;
   const module=device.createShaderModule({label:'multi-nozzle particle births and quench',code:wgsl});
   pipelines=Object.fromEntries(['findFreeNozzleSlots','birthFromNozzles','quenchNozzleStream'].map(ep=>[
@@ -181,19 +181,30 @@ export function createParticleNozzles(device,computeBaseWgsl,retire){
  }
 
  return {
-  set(records){configured=checkedParticleNozzles(records);return configured?structuredClone(configured):null;},
+  set(records){
+   const next=checkedParticleNozzles(records);
+   if(configured?.length&&!next?.length)clearMetaPending=true;
+   configured=next;
+   return configured?structuredClone(configured):null;
+  },
   read(){return configured?structuredClone(configured):null;},
   quench(streamId){
-   if(!Number.isSafeInteger(streamId)||streamId<1)throw Error('Stream ID must be a positive integer');
+   if(!Number.isSafeInteger(streamId)||streamId<1||streamId>0x7fffffff)throw Error('Stream ID must be a positive 31-bit integer');
    pendingQuenches.push(streamId);
   },
-  get active(){return !!configured?.length||pendingQuenches.length>0;},
+  get active(){return !!configured?.length||pendingQuenches.length>0||clearMetaPending;},
   encode(encoder,{primarySlots,step,dt,birthsEnabled,dims,nozzleBlend=1,particles,fine,sourceUniform,options,pool,reactants,thermal,birthGenerations,velocities,slotStreamMeta,profileWrites=()=>({})}){
-   if(!configured?.length&&!pendingQuenches.length)return null;
+   if(!configured?.length&&!pendingQuenches.length&&!clearMetaPending)return null;
    ensurePipelines();
    if(!freeBuf||freeBuf.size!==4*(primarySlots+1)){
     if(freeBuf)retire([freeBuf]);
     freeBuf=device.createBuffer({label:'nozzle free slots',size:4*(primarySlots+1),usage:storage});
+   }
+   let mutated=false;
+   if(clearMetaPending){
+    encoder.clearBuffer(slotStreamMeta);
+    clearMetaPending=false;
+    mutated=true;
    }
 
    // Execute any pending instant stream quenches first (works even while paused!).
@@ -210,15 +221,17 @@ export function createParticleNozzles(device,computeBaseWgsl,retire){
      entries:[
       {binding:0,resource:{buffer:particles}},
       {binding:9,resource:{buffer:qBuf}},
+      {binding:16,resource:{buffer:birthGenerations}},
       {binding:19,resource:{buffer:slotStreamMeta}},
      ],
     }));
     p.dispatchWorkgroups(Math.ceil(primarySlots/64));
     p.end();
     retire([qBuf]);
+    mutated=true;
    }
 
-   if(!configured?.length||!(dt>0)||!birthsEnabled)return {effective:'held-or-empty',streams:configured?.length??0,birthsRequested:0};
+   if(!configured?.length||!(dt>0)||!birthsEnabled)return {effective:'held-or-empty',streams:configured?.length??0,birthsRequested:0,mutated};
 
    const count=configured.length;
    const neededBytes=Math.max(1,count)*112;
@@ -243,7 +256,7 @@ export function createParticleNozzles(device,computeBaseWgsl,retire){
     u.set([totalBirths,nBirths,Number(n.enabled),step],24);
     totalBirths+=nBirths;
    });
-   if(totalBirths<=0)return {effective:'all-nozzles-off',streams:count,birthsRequested:0};
+   if(totalBirths<=0)return {effective:'all-nozzles-off',streams:count,birthsRequested:0,mutated};
    device.queue.writeBuffer(nozzlesBuf,0,recBuf);
 
    const bRaw=new ArrayBuffer(32);
@@ -285,11 +298,11 @@ export function createParticleNozzles(device,computeBaseWgsl,retire){
    p.dispatchWorkgroups(Math.ceil(Math.min(totalBirths,primarySlots)/64));
    p.end();
 
-   return {effective:'multi-nozzle-births',streams:count,birthsRequested:totalBirths};
+   return {effective:'multi-nozzle-births',streams:count,birthsRequested:totalBirths,mutated:true};
   },
-  reset(){pendingQuenches=[];},
+  reset(){pendingQuenches=[];clearMetaPending=false;},
   dispose(){
-   configured=null;pendingQuenches=[];
+   configured=null;pendingQuenches=[];clearMetaPending=false;
    retire([batchUniform,nozzlesBuf,freeBuf].filter(Boolean));
    batchUniform=nozzlesBuf=freeBuf=null;
   },
