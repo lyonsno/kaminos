@@ -70,9 +70,16 @@ test('lighting folds above spent smoke without interrupting edits or resetting p
   assert.equal(light.children[0].textContent,'Lighting');
   assert.equal(!!light.open,false);
   const groups=parent=>parent.children.filter(el=>el.tagName==='FIELDSET').map(el=>el.children[0].textContent);
-  assert.deepEqual(groups(light),['Captured light','Moving light slice','Whole-volume light history','Packet illumination']);
+  assert.deepEqual(groups(light),['Pyramid distributed lighting','Captured light','Moving light slice','Whole-volume light history','Packet illumination']);
   assert.deepEqual(groups(root).slice(0,3),['Persistent spent smoke','Overdraw and support bounds','Material-dependent representation survival']);
-  for(const key of ['lightRefreshEvery','scatteredGain','scatteredLife'])assert.equal(x.field(key).parentNode.parentNode.parentNode,light,key);
+  for(const key of ['distributedLightEnabled','phaseAsymmetry','lightRefreshEvery','scatteredGain','scatteredLife'])assert.equal(x.field(key).parentNode.parentNode.parentNode,light,key);
+  assert.equal(x.field('phaseAsymmetry').disabled,true,'pyramid lighting sub-controls stay gated while disabled');
+  const distToggle=x.field('distributedLightEnabled');distToggle.checked=true;distToggle.fire('change');
+  await Promise.resolve();
+  assert.equal(x.field('phaseAsymmetry').disabled,false,'enabling pyramid distributed lighting unlocks phase asymmetry');
+  const phase=x.field('phaseAsymmetry');phase.value='-0.45';phase.fire('input');phase.fire('change');
+  await Promise.resolve();
+  assert.equal(x.accepted().phaseAsymmetry,-0.45);
   assert.equal(x.field('smokeLife').parentNode.parentNode.parentNode,root);
   light.open=true;
   const gain=x.field('scatteredGain');gain.value='2';gain.fire('input');gain.fire('change');
