@@ -86,3 +86,89 @@ test('runtime admission converts retired appearance and explicitly reports unsup
  assert.equal(fallback.controls.reactionLaw,'reactant-v0');assert(calls.some(url=>url.includes('runtime=1')));
  assert.equal(unsupported.domControls['volume-reaction-law'].value,'legacy');
 });
+
+test('worker @reactant-preview preparation enables light-field controls identically to a saved copy and accepts rawValue-only select descriptors (P2-01, P2-04)',async()=>{
+ const {prepareFirstFlame}=await import('../src/scene-worker-sources.mjs');
+ const {resolveFlameLightingRoute}=await import('../src/scene-authoring.mjs');
+ const previewDoc=JSON.parse(execFileSync('python3',['-c',`
+import json, sys, tempfile, pathlib
+sys.path.insert(0, ${JSON.stringify(new URL('..',import.meta.url).pathname)})
+import serve
+with tempfile.TemporaryDirectory() as td:
+    doc = serve.read_runtime_volume_settings_preset([('local', pathlib.Path(td))], '@reactant-preview')
+    print(json.dumps(doc))
+`],{encoding:'utf8'}));
+ const savedCopy={...structuredClone(previewDoc),label:'Saved preview copy',requestedPresetRef:previewDoc.presetId};
+ delete savedCopy.runtimeFallback;
+
+ const makeLoader=responder=>api.createSceneWorkerFireSettingsLoader({
+  definitions,
+  mappingOptions:next=>{
+   const lightFieldParams=new URLSearchParams();
+   for(const [k,v] of Object.entries(next?.composition?.route??{}))lightFieldParams.set(k,v);
+   return {route:before.route,params:new URLSearchParams(),lightFieldParams:resolveFlameLightingRoute(lightFieldParams)};
+  },
+  fetch:responder,
+ });
+
+ const loader=makeLoader(async url=>{
+  if(url.includes('schema'))return {ok:true,json:async()=>schema};
+  if(url.includes(encodeURIComponent('@reactant-preview')))return {ok:true,json:async()=>previewDoc};
+  return {ok:true,json:async()=>savedCopy};
+ });
+
+ const builtIn=await prepareFirstFlame('@reactant-preview',loader,context());
+ const stored=await prepareFirstFlame(savedCopy.presetId,loader,context());
+ assert.equal(builtIn.field.composition.route.volume_light_field,'1');
+ assert.equal(builtIn.field.values.controls.fireLightField,true,'built-in @reactant-preview must prepare controls with the composition lighting route');
+ assert.equal(builtIn.field.values.controls.fireLightField,stored.field.values.controls.fireLightField);
+ assert.deepEqual(builtIn.field.composition.route,stored.field.composition.route);
+
+ // P2-02: saved artifact impersonating @reactant-preview without runtimeFallback must be rejected.
+ const spoofLoader=makeLoader(async url=>({
+  ok:true,
+  json:async()=>url.includes('schema')?schema:{...savedCopy,requestedPresetRef:'@reactant-preview'},
+ }));
+ await assert.rejects(prepareFirstFlame('@reactant-preview',spoofLoader,context()),/Reactant preview/);
+
+ // P2-02: same-ID runtimeFallback with empty warning on a saved request must still be rejected.
+ const silentFallbackLoader=makeLoader(async url=>({
+  ok:true,
+  json:async()=>url.includes('schema')?schema:{
+   ...savedCopy,
+   runtimeFallback:{requestedPresetRef:savedCopy.presetId,effectivePresetId:savedCopy.presetId,warning:'',historicalLookPreserved:false},
+  },
+ }));
+ await assert.rejects(prepareFirstFlame(savedCopy.presetId,silentFallbackLoader,context()),/Could not use the selected fire basin/);
+
+ // P2-04: rawValue-only select descriptors in a valid saved preset must prepare and place cleanly across worker, independent, and standard state projection.
+ const rawOnlyDoc=JSON.parse(execFileSync('python3',['-c',`
+import copy, json, sys
+sys.path.insert(0, ${JSON.stringify(new URL('..',import.meta.url).pathname)})
+import serve
+schema = json.loads(serve.VOLUME_SETTINGS_PRESET_SCHEMA_PATH.read_text())
+src = json.loads((serve.ROOT / 'artifacts/default-basin/reactant-preview-source.json').read_text())
+payload, proj = serve.normalize_volume_settings_preset_payload(src['preset'], schema, tolerate_foreign_controls=True)
+for k in ('volume-reaction-law', 'volume-emitter-source-law', 'volume-pressure-solver', 'volume-advection-scheme', 'volume-time-step', 'emitter-assay-family'):
+    d = payload['domControls'][k]
+    rv = str(d.pop('value'))
+    d['rawValue'] = rv
+h = serve._volume_settings_content_hash(payload, schema)
+doc = {
+    'identity': serve.VOLUME_SETTINGS_PRESET_ARTIFACT_IDENTITY,
+    'schemaIdentity': schema['identity'],
+    'presetId': f'vsp-{h}',
+    'contentHash': f'sha256:{h}',
+    'controlCount': payload['controlCount'],
+    'label': 'Raw select kiln',
+    'preset': payload,
+    'schemaProjection': proj,
+}
+assert serve._scene_flame_choice(doc) == {'mode': 'saved'}
+print(json.dumps(doc))
+`],{encoding:'utf8'}));
+ const rawLoader=makeLoader(async url=>({ok:true,json:async()=>url.includes('schema')?schema:rawOnlyDoc}));
+ const rawPrepared=await prepareFirstFlame(rawOnlyDoc.presetId,rawLoader,context());
+ assert.equal(rawPrepared.field.composition.flame.presetId,rawOnlyDoc.presetId);
+ assert.equal(rawPrepared.field.values.controls.emitterSourceLaw,'immersed-source');
+});

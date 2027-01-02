@@ -10,19 +10,28 @@ export async function prepareFirstFlame(presetId,loader,ctx){
  if(!presetId)throw Error('Choose a saved immersed-source basin for the first flame');
  const builtinPreview=presetId==='@reactant-preview';
  const route={volume_light_field:'1',volume_light_field_scene_depth:'1',volume_light_field_test_scene:'0',volume_light_field_shadows:'1',volume_collision:'off'};
- const initialComposition=builtinPreview
-  ?{flame:{presetId}}
-  :normalizeComposition({schema:COMPOSITION_SCHEMA,flame:{presetId,stationary:true,label:presetId},lightGainStops:0,route});
- const values=await loader.prepare({composition:initialComposition},ctx);
+ const placeholderId='vsp-'+'0'.repeat(64);
+ const initialComposition=normalizeComposition({
+  schema:COMPOSITION_SCHEMA,
+  flame:{presetId:builtinPreview?placeholderId:presetId,stationary:true,label:presetId},
+  lightGainStops:0,
+  route,
+ });
+ const values=await loader.prepare({
+  composition:initialComposition,
+  ...(builtinPreview?{presetRef:'@reactant-preview'}:{}),
+ },ctx);
+ const fb=values.source?.runtimeFallback;
  if(builtinPreview){
-  if(values.source?.requestedPresetRef!=='@reactant-preview'||!values.source?.presetId)
+  if(!fb||typeof fb!=='object'||fb.requestedPresetRef!=='@reactant-preview'||!values.source?.presetId||(fb.effectivePresetId&&fb.effectivePresetId!==values.source.presetId))
    throw Error('Could not load the built-in Reactant preview');
- }else if(values.warning||values.source?.presetId!==presetId){
-  throw Error('Could not use the selected fire basin. '+(values.warning??'Basin identity changed'));
+ }else if(values.warning||fb||values.source?.presetId!==presetId){
+  throw Error('Could not use the selected fire basin. '+(values.warning||fb?.warning||'Basin identity changed'));
  }
  const controls=values.settings.domControls;
- if(controls['volume-emitter-source-law']?.value!=='immersed-source')throw Error('Choose an immersed-source basin for a placeable scene emitter');
- if(controls['volume-pressure-solver']?.value!=='converged-open-top'||controls['volume-advection-scheme']?.value!=='maccormack'||controls['volume-time-step']?.value!=='uniform')
+ const val=id=>controls[id]?.rawValue??controls[id]?.value;
+ if(val('volume-emitter-source-law')!=='immersed-source')throw Error('Choose an immersed-source basin for a placeable scene emitter');
+ if(val('volume-pressure-solver')!=='converged-open-top'||val('volume-advection-scheme')!=='maccormack'||val('volume-time-step')!=='uniform')
   throw Error('Choose a converged open-top MacCormack basin with uniform time stepping');
  const effectivePresetId=values.source.presetId;
  const composition=builtinPreview

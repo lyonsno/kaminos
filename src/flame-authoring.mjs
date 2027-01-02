@@ -10,7 +10,7 @@ import {describeVolumeSettingsSaveOutcome} from './volume-settings-preset-contra
 // aperture, not a raw slider value whose meaning depends on that missing pose.
 export function portableFlamePreset(preset, localScale) {
   const result=structuredClone(preset);
-  if(result.domControls?.['volume-emitter-source-law']?.value!=='immersed-source')return result;
+  if((result.domControls?.['volume-emitter-source-law']?.rawValue??result.domControls?.['volume-emitter-source-law']?.value)!=='immersed-source')return result;
   if(localScale<0||!Number.isFinite(localScale))throw Error('Invalid emitter scale for preset aperture');
   const d=result.domControls['volume-immersed-radius'];
   const radius=Number(d.rawValue??d.value)*localScale;
@@ -32,7 +32,7 @@ export function flamePresetRadius(preset,localScale) {
 // Compare a portable receipt with local controls without changing its saved
 // identity. Scene snapshots retain their own raw radius plus authored pose.
 export function flamePresetForLocalControls(preset,localScale) {
-  if(!preset.sourceRadiusSpace || preset.domControls?.['volume-emitter-source-law']?.value!=='immersed-source')return preset;
+  if(!preset.sourceRadiusSpace || (preset.domControls?.['volume-emitter-source-law']?.rawValue??preset.domControls?.['volume-emitter-source-law']?.value)!=='immersed-source')return preset;
   const result=structuredClone(preset),radius=flamePresetRadius(preset,localScale);
   const d=result.domControls['volume-immersed-radius'];
   if(Object.hasOwn(d,'value'))d.value=radius;
@@ -86,8 +86,15 @@ export function createFlameAuthoring({ edits, read, write, check, load, canApply
       loading = true;
       try {
         const next = await load(presetId, options);
-        const preview = Boolean(next?.source?.runtimeFallback);
-        if (options.expectPreview !== undefined && (preview !== options.expectPreview || (!preview && next?.source?.presetId && next.source.presetId !== presetId))) {
+        const wantsPreview = presetId === '@reactant-preview', fb = next?.source?.runtimeFallback;
+        if (options.expectPreview !== undefined && Boolean(options.expectPreview) !== wantsPreview) {
+          throw Error('Basin availability changed. Refresh Basins to check the current choices.');
+        }
+        if (wantsPreview) {
+          if (!fb || typeof fb !== 'object' || fb.requestedPresetRef !== '@reactant-preview') {
+            throw Error('Could not load the built-in Reactant preview');
+          }
+        } else if (fb || (next?.source?.presetId && presetId.startsWith('vsp-') && next.source.presetId !== presetId)) {
           throw Error('Basin availability changed. Refresh Basins to check the current choices.');
         }
         if (JSON.stringify(read()) !== before || JSON.stringify(edits.state()) !== history) {
@@ -311,16 +318,19 @@ export function createFlameInspector({ document, host, gridTuning, scopeDescript
   basin.innerHTML='<summary>Basins</summary><p id="flame-basin-current" class="flame-scope"></p><label for="flame-basin-label">Basin name</label><input id="flame-basin-label" type="text" placeholder="New basin name" autocomplete="off"><button type="button" class="btn" id="flame-basin-save">Save basin</button><input id="flame-basin-search" type="search" placeholder="Find a basin" aria-label="Find a basin"><select id="flame-basin-select" aria-label="Fire basin"></select><div class="flame-basin-actions"><button type="button" class="btn" id="flame-basin-apply">Apply</button><button type="button" class="btn" id="flame-basin-refresh">Refresh</button></div><p id="flame-basin-status" role="status" class="flame-scope"></p>';
   sharedHost.insertBefore(basin,navigation);
   const byId=id=>document.getElementById(id);
-  let entries=[],retiredCount=0,basinChoices=new Map();
+  let entries=[],retiredCount=0,retiredCombustionCount=0,librarySummary='',basinApplying=false,basinChoices=new Map();
   const status=message=>byId('flame-basin-status').textContent=message;
+  const hiddenLabel=()=>!retiredCount?'':retiredCombustionCount===retiredCount?`${retiredCount} retired`:retiredCombustionCount===0?`${retiredCount} incompatible`:`${retiredCount} incompatible/retired`;
   function syncBasinChoice(announce=false) {
     const select=byId('flame-basin-select'),applyButton=byId('flame-basin-apply');
     const chosen=basinChoices.get(select.value);
-    applyButton.disabled=!chosen||chosen.blocked;
+    applyButton.disabled=basinApplying||!chosen||chosen.blocked;
     applyButton.textContent=chosen?.preview?'Apply Reactant preview':'Apply';
-    if(!announce||!chosen)return;
-    if(chosen.blocked)status(`${chosen.reason} Choose another basin or Reactant preview.`);
-    else if(chosen.preview)status(retiredCount>0?`Built-in cheap Reactant preview (replaces ${retiredCount} retired-combustion basin${retiredCount===1?'':'s'}).`:'Built-in cheap Reactant preview (no saved basin selected).');
+    if(!announce||basinApplying)return;
+    if(!chosen)status(librarySummary);
+    else if(chosen.blocked)status(`${chosen.reason} Choose another basin or Reactant preview.`);
+    else if(chosen.preview)status(retiredCount>0?`Built-in cheap Reactant preview (no saved basin selected; ${hiddenLabel()} hidden).`:'Built-in cheap Reactant preview (no saved basin selected).');
+    else status(librarySummary);
   }
   function renderOptions() {
     const select=byId('flame-basin-select'), previous=select.value, query=byId('flame-basin-search').value.toLowerCase();
@@ -345,11 +355,13 @@ export function createFlameInspector({ document, host, gridTuning, scopeDescript
   byId('flame-basin-select').onchange=()=>syncBasinChoice(true);
   async function refresh() {
     try {
-      const index=await listBasins(),all=[...index.entries,...(index.earlierVersions||[])];
-      retiredCount=all.filter(entry=>entry.sceneFlame?.mode==='preview').length;
+      const index=await listBasins(),all=[...index.entries,...(index.earlierVersions||[])],hidden=all.filter(entry=>entry.sceneFlame?.mode==='preview');
+      retiredCount=hidden.length;
+      retiredCombustionCount=hidden.filter(entry=>/retired combustion/i.test(entry.sceneFlame?.reason||'')).length;
       entries=all.filter(entry=>entry.sceneFlame?.mode!=='preview');
+      librarySummary=`${entries.length} presets${retiredCount?` · ${hiddenLabel()} hidden`:''}${index.unavailableEntries?.length?` · ${index.unavailableEntries.length} unavailable`:''}`;
       renderOptions();
-      status(`${entries.length} presets${retiredCount?` · ${retiredCount} retired hidden`:''}${index.unavailableEntries?.length?` · ${index.unavailableEntries.length} unavailable`:''}`);
+      if(!basinApplying)status(librarySummary);
     }
     catch(error){status(error.message);onError(error);}
   }
@@ -373,7 +385,8 @@ export function createFlameInspector({ document, host, gridTuning, scopeDescript
   byId('flame-basin-label').addEventListener('keydown',event=>{if(event.key==='Enter'){event.preventDefault();void byId('flame-basin-save').onclick();}});
   byId('flame-basin-apply').onclick=async()=>{
     const select=byId('flame-basin-select'),chosen=basinChoices.get(select.value);
-    if(!chosen||chosen.blocked)return;
+    if(basinApplying||!chosen||chosen.blocked)return;
+    basinApplying=true;
     const button=byId('flame-basin-apply');button.disabled=true;status(chosen.preview?'Loading Reactant preview…':'Loading basin…');
     try {
       const applied=await applyBasin(select.value,{expectPreview:chosen.preview});
@@ -381,7 +394,7 @@ export function createFlameInspector({ document, host, gridTuning, scopeDescript
       status(`${usedPreview?'Applied Reactant preview':'Applied'}${applied?.source?.sourceSizeRecovery==='clamped-to-valid-range'?' · emitter radius clamped to valid range':''} · Undo restores the previous settings`);
     }
     catch(error){status(error.message);onError(error);}
-    finally{syncBasinChoice(false);sync();}
+    finally{basinApplying=false;syncBasinChoice(false);sync();}
   };
   const gridInspector=gridTuning?createGridTuningInspector({document,host:panels.get('quality'),...gridTuning}):null;
   const gridControlIds=new Set(gridTuning?GRID_TUNING_FIELDS.map(f=>f[1]):[]);
