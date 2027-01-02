@@ -53,6 +53,58 @@ async function fixture(t, options = {}) {
   return { runner, host, foreground, calls, block(value) { blocked = value; } };
 }
 
+test('one resident runner takes the host request identity through admission and invocation', async t => {
+  const h = await fixture(t, {
+    identify: ({ request }) => request,
+    execute(_, { invocation }) {
+      const { routeId, runId } = h.foreground.snapshot().activeRun;
+      return { routeId, runId, invocationId: invocation.invocationId };
+    },
+  });
+  for (const request of [{ routeId: 'text', runId: 'one' }, { routeId: 'reference', runId: 'two' }]) {
+    assert.deepEqual(await h.runner.run({ request }), { ...request, invocationId: request.runId });
+  }
+  await h.runner.retire();
+});
+
+for (const keepCompletedOnStop of [false, true]) test('Stop during delivery: keep completed output ' + keepCompletedOnStop, async t => {
+  const stop = new DOMException('requested', 'AbortError');
+  const h = await fixture(t, { keepCompletedOnStop, execute() {
+    h.runner.stop(stop);
+    return 'complete';
+  } });
+  if (keepCompletedOnStop) assert.equal(await h.runner.run(), 'complete');
+  else await assert.rejects(h.runner.run(), e => e === stop);
+  await h.runner.retire();
+});
+
+test('a host can cancel a warmup without starting its model work', async t => {
+  const h = await fixture(t);
+  let ran = false;
+  const signal = AbortSignal.abort();
+  await assert.rejects(h.runner.warmup(() => { ran = true; }, { signal }), e => e === signal.reason);
+  assert.equal(ran, false);
+  await h.runner.retire();
+});
+
+test('a transformer replacement cannot overlap inference, and only unfinished uploads are returned', async t => {
+  const h = await fixture(t);
+  const started = Promise.withResolvers(), gate = Promise.withResolvers();
+  let released = 0;
+  const replacement = { routeId: 'transformer', jobPrefix: 'swap', signal: new AbortController().signal,
+    upload() { started.resolve(); return gate.promise; }, release() { released++; } };
+  const pending = h.runner.transferWeights(replacement);
+  await started.promise;
+  await assert.rejects(async () => h.runner.run(), /weight/);
+  gate.resolve();await pending;
+  assert.deepEqual(h.host.snapshot().routes, []);
+  assert.equal(await h.runner.run(), 'result');
+  await assert.rejects(h.runner.transferWeights({ ...replacement, upload() { throw Error('partial'); } }), /partial/);
+  assert.equal(released, 1);
+  await h.runner.retire();
+  assert.equal(released, 1);
+});
+
 test('a completion hook cannot replace the submitting queue receipt', async t => {
   const h = await fixture(t, { settle: async () => {} });
   h.block(true);

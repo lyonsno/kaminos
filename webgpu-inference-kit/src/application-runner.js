@@ -3,17 +3,17 @@ import { createApplicationLifetime } from './application-settlement.js';
 
 // The runner sequences model work. Its lifetime owns the queue, pending
 // handbacks, admission and retirement across preparation and invocation.
-export function createWebGpuApplicationRunner({ session, device, foreground, routeId,
+export function createWebGpuApplicationRunner({ session, device, foreground, routeId, identify, keepCompletedOnStop = false,
   label, phase, runtimeLabel, prepare, execute, scheduling = {},
   assertOpen, getError, onFatal, settle, weights } = {}) {
   const owner = createApplicationLifetime({ session, device, foreground, onFatal, settle });
-  let active = null, warming = null;
+  let active = null, warming = null, transferring = false;
   const reason = value => value?.name === 'AbortError' ? value
     : new DOMException(String(value?.message ?? value ?? `${label} stopped`), 'AbortError');
-  const checkResult = signal => {
+  const checkResult = (signal, keepCompleted = false) => {
     const error = getError();
     if (error) throw error;
-    signal.throwIfAborted();
+    if (!keepCompleted) signal.throwIfAborted();
   };
 
   function load(progress) {
@@ -34,15 +34,27 @@ export function createWebGpuApplicationRunner({ session, device, foreground, rou
     } finally { signal.removeEventListener('abort', abort); }
   }
 
-  function warmup(work) {
+  // The pipeline adopts the replacement after a successful upload. The
+  // runner still owns a failed upload, including partial allocations.
+  async function transferWeights({ signal, routeId, jobPrefix, upload, release }) {
+    assertOpen();
+    if (weights || active || warming || transferring) throw Error('cannot replace weights while the runner is busy or owns resident weights');
+    transferring = true;
+    try { await owner.load({ signal, routeId, jobPrefix, upload, release, transfer: true }); }
+    finally { transferring = false; }
+  }
+
+  function warmup(work, { signal, routeId: warmupRoute = routeId, runId = `${runtimeLabel}-warmup:${crypto.randomUUID()}` } = {}) {
     assertOpen();
     if (warming) throw Error('a warmup is already running');
+    if (transferring) throw Error('weights are being replaced');
     const abort = new AbortController();
-    const result = owner.admit({ routeId, runId: `${runtimeLabel}-warmup:${crypto.randomUUID()}`,
-      signal: abort.signal, message: `${label} warmup cleanup failed` }, async () => {
+    const stop = signal ? AbortSignal.any([signal, abort.signal]) : abort.signal;
+    const result = owner.admit({ routeId: warmupRoute, runId,
+      signal: stop, message: `${label} warmup cleanup failed` }, async () => {
       assertOpen();
       const value = await work();
-      checkResult(abort.signal);
+      checkResult(stop);
       return value;
     });
     warming = abort;
@@ -53,6 +65,7 @@ export function createWebGpuApplicationRunner({ session, device, foreground, rou
     assertOpen();
     owner.assertOpen();
     if (active) throw new Error(`a ${label} is already running`);
+    if (transferring) throw Error('weights are being replaced');
     if (Object.hasOwn(options, 'schedule')) throw new Error('use scheduling here, or the model directly for an existing invocation');
     for (const key of ['runtime', 'invocation', 'control', 'signal', 'withForeground']) {
       if (Object.hasOwn(scheduling, key) || Object.hasOwn(runScheduling, key)) throw new Error(`${label} owns scheduling.${key}`);
@@ -65,10 +78,12 @@ export function createWebGpuApplicationRunner({ session, device, foreground, rou
     current.promise = Promise.resolve().then(async () => {
       abort.signal.throwIfAborted();
       if (weights) await waitForWeights(abort.signal);
-      else await prepare(abort.signal);
+      else if (prepare) await prepare(abort.signal);
       abort.signal.throwIfAborted();
-      const runId = `${runtimeLabel}:${crypto.randomUUID()}`;
-      const result = await owner.admit({ routeId, runId, signal: abort.signal, message: `${label} cleanup failed`,
+      // Only a host-supplied resolver may bind caller identity to admission.
+      const identity = identify ? identify(options) : { routeId, runId: `${runtimeLabel}:${crypto.randomUUID()}` };
+      const result = await owner.admit({ routeId: identity.routeId, runId: identity.runId,
+        signal: abort.signal, message: `${label} cleanup failed`,
         onQueued: () => { current.phase = 'queued'; },
         onFinishing: () => { current.phase = 'finishing'; },
       }, async run => {
@@ -80,7 +95,8 @@ export function createWebGpuApplicationRunner({ session, device, foreground, rou
           return execute(options, schedule);
         });
       });
-      checkResult(abort.signal);
+      // Only a successful, fully settled invocation has a result to keep.
+      checkResult(abort.signal, keepCompletedOnStop);
       return result;
     }).finally(() => {
       signal?.removeEventListener('abort', forward);
@@ -94,7 +110,8 @@ export function createWebGpuApplicationRunner({ session, device, foreground, rou
     return owner.retire(Promise.allSettled([active?.promise, pending]), release);
   }
 
-  return Object.freeze({ allocations: owner.allocations, run, warmup, retire, load, prepareWeights: (work, discard) => owner.prepare(runtimeLabel, work, discard),
+  return Object.freeze({ allocations: owner.allocations, run, warmup, retire, load, transferWeights,
+    prepareWeights: (work, discard, jobPrefix = runtimeLabel) => owner.prepare(jobPrefix, work, discard),
     get loading() { return owner.loading; },
     get loaded() { return owner.loaded; },
     settleUploads: () => captureQueuePrefix(owner.queue),

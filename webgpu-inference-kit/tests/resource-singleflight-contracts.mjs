@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import * as kit from '../src/index.js';
-import { isResourceStop } from '../src/resource-factory.js';
+// The consuming model can bundle its own Kit alongside the host's copy.
+import { isResourceStop } from '../src/resource-factory.js?bundled-model';
 
 assert.equal(typeof kit.createWebGpuResourceFactory, 'function');
 

@@ -1,5 +1,5 @@
 import {readReferenceImage} from '../models/flux3-klein/reference-image.js';
-import {createApplicationLifetime} from '../webgpu-inference-kit/src/application-settlement.js';
+import {createWebGpuApplicationRunner} from '../webgpu-inference-kit/src/core.js';
 // Text -> image in the Authoring workspace with Klein on the Kaminos shared
 // device. The image is saved to the image inbox and becomes the selected source, so the
 // existing Prepare -> SF3D path turns a prompt into a mesh while the kiln keeps rendering.
@@ -136,7 +136,7 @@ export function createKleinAuthoringImageGeneration({context,deliver,weights,
     if(!previous)return;
     loaded=null;retiring=previous;
     previous.pipeline?.seal?.();
-    await previous.owner.retire(null,[
+    await previous.runner.retire(null,[
       ()=>previous.pipeline?.destroy(),
       async()=>{
         const handoff=context().handoff;
@@ -147,17 +147,9 @@ export function createKleinAuthoringImageGeneration({context,deliver,weights,
     ]);
     retiring=null;heldError=null;
   }
-  function runAdmitted(resource,{routeId,runId,label},work){
-    return resource.owner.admit({routeId,runId,signal:abort.signal,
-      runtimeOptions:{runtimeLabel:`${resource.model}-${label}-admission`},
-      message:`Klein ${label} settlement failed`},work);
-  }
-  async function runWarmup(resource,work){
-    const signal=abort.signal;
-    await runAdmitted(resource,{routeId:`${imageModel(resource.model).routeId}:warmup`,runId:`klein-warmup:${crypto.randomUUID()}`,label:'warmup'},async()=>{
-      await work();signal.throwIfAborted();
-    });
-    signal.throwIfAborted();
+  function runWarmup(resource,work){
+    return resource.runner.warmup(work,{signal:abort.signal,routeId:imageModel(resource.model).routeId+':warmup',
+      runId:`klein-warmup:${crypto.randomUUID()}`});
   }
   async function load(level,model){
     const spec=imageModel(model);
@@ -170,15 +162,21 @@ export function createKleinAuthoringImageGeneration({context,deliver,weights,
     const core=app?null:await kit();
     const session=app?await app.session():await core.createWebGpuInferenceSession({sessionId:`kaminos-klein:${crypto.randomUUID()}`,device,adapterName:sharedGpu.adapter?.info?.description||'kaminos-shared-device',deviceOwnership:'borrowed'});
     const foreground=app?null:core.createWebGpuForegroundService({routeId:spec.routeId,device});
-    const owner=createApplicationLifetime({session,device,foreground:app??foreground,onFatal:error=>{heldError=error;}});
-    const resource={session,foreground,owner,pipeline:null,base,app,level,model};
+    const runner=createWebGpuApplicationRunner({session,device,foreground:app??foreground,routeId:spec.routeId,
+      label:'Klein generation',phase:'generating',runtimeLabel:`${model}-klein`,
+      scheduling:{targetDutyMs:12,maxInFlight:2},keepCompletedOnStop:true,
+      identify:({routeId,runId})=>({routeId,runId}),
+      assertOpen(){if(heldError)throw heldError;},getError:()=>heldError,onFatal:error=>{heldError=error;},
+      execute:({generate},schedule)=>generate(schedule),
+    });
+    const resource={session,foreground,runner,pipeline:null,base,app,level,model};
     try{
-    const pipeline=resource.pipeline=await createPipeline(device,{textEncoderUrl:`${base}/te`,transformerUrl:`${base}/${KLEIN_WEIGHT_LEVELS[level]}`,vaeUrl:`${base}/vae`},model,owner.allocations);
-    await owner.prepare(spec.routeId+':load',()=>pipeline.load((part,name,{loadedBytes,totalBytes})=>{
+    const pipeline=resource.pipeline=await createPipeline(device,{textEncoderUrl:`${base}/te`,transformerUrl:`${base}/${KLEIN_WEIGHT_LEVELS[level]}`,vaeUrl:`${base}/vae`},model,runner.allocations);
+    await runner.prepareWeights(()=>pipeline.load((part,name,{loadedBytes,totalBytes})=>{
       if(abort?.signal.aborted)return;
       set({stage:'Loading weights',percent:totalBytes?Math.min(100,loadedBytes/totalBytes*100):null,progress:`Loading ${spec.name} weights (${part})`});
     },app?{runWarmup:work=>runWarmup(resource,work)}:undefined),
-      async()=>{await pipeline.destroy();resource.pipeline=null;});
+      async()=>{await pipeline.destroy();resource.pipeline=null;},spec.routeId+':load');
     return resource;
     }catch(error){
       retiring=resource;
@@ -272,8 +270,8 @@ export function createKleinAuthoringImageGeneration({context,deliver,weights,
           set({stage:'Loading weights',percent:null,progress:`Loading the ${level} transformer…`});
           await loaded.pipeline.loadTransformer(`${loaded.base}/${KLEIN_WEIGHT_LEVELS[level]}`,(part,name,{loadedBytes,totalBytes})=>{
             if(!abort.signal.aborted)set({stage:'Loading weights',percent:totalBytes?Math.min(100,loadedBytes/totalBytes*100):null,progress:`Loading the ${level} transformer`});},{
-            runUpload:(upload,release)=>loaded.owner.load({signal:abort.signal,routeId:spec.routeId+':transformer',
-              jobPrefix:'klein-transformer',transfer:true,upload,release}),
+            runUpload:(upload,release)=>loaded.runner.transferWeights({signal:abort.signal,routeId:spec.routeId+':transformer',
+              jobPrefix:'klein-transformer',upload,release}),
             runWarmup:loaded.app?work=>runWarmup(loaded,work):undefined,
           });
           loaded.level=level;
@@ -309,10 +307,9 @@ export function createKleinAuthoringImageGeneration({context,deliver,weights,
           queuedAt=clock();state.timing={loadMs:queuedAt-startedAt,queuedMs:0,generationMs:null};
           phase='admission';set({status:'queued',stage:'Waiting for shared GPU',percent:null,progress:'Waiting for the shared GPU…'});
         }
-        const image=await runAdmitted(loaded,{routeId,runId,label:'generation'},run=>{
-          startGeneration();
-          return run.invoke(`${model}-klein`,{targetDutyMs:12,maxInFlight:2},generate);
-        });
+        const image=await loaded.runner.run({routeId,runId,signal:abort.signal,generate:schedule=>{
+          startGeneration();return generate(schedule);
+        }});
         if(commandSignal?.aborted)throw runAbort.signal.reason;
         state.timing={...timing(),generationMs:clock()-generationStartedAt};generationFinished=true;
         // Completed pixels win a stop race; they are saved like any other result.
