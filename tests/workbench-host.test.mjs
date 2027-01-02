@@ -159,7 +159,7 @@ test('volume.followObject moves the flame domain with the object it follows',()=
   const {load,stage}=pageModules();
   const {flamePlacement}=load('src/page/flame-placement.mjs');
   flamePlacement.connect({
-    writeEmitterPoseHook:()=>record('pose')(),
+    applyRuntimeEmitterPose:()=>record('pose')(),
     refreshPreview:()=>record('preview')(),
     readLocalPrimitives:()=>{record('follow')(flamePlacement.domainTranslation());return 'primitives';},
   });

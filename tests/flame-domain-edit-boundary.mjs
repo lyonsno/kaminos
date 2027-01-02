@@ -5,10 +5,10 @@ import * as THREE from '../lib/three.core.js';
 import { createSceneEdits } from '../src/scene-edit-session.mjs';
 import {
   checkedFlameDomainPose,
-  createSceneFlamePlacement,
   domainTransformForPose,
   flameDomainTopYFromDimensions,
 } from '../src/scene-flame-placement.mjs';
+import { createPageFlamePlacement } from '../src/page/flame-placement.mjs';
 
 function createDomainEditFixture() {
   const engine = { translate: [0, 0, 0], scale: 1 };
@@ -30,7 +30,7 @@ function createDomainEditFixture() {
       new THREE.Vector3(translation[0] + scale, translation[1] + topY * scale, translation[2] + scale),
     );
   };
-  placement = createSceneFlamePlacement({
+  placement = createPageFlamePlacement({
     isAuthoredFlamePresent: () => true,
     hasRuntimeEmitterWriter: () => true,
     readEmitterReceipt: () => receipt,

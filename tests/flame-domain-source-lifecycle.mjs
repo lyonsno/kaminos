@@ -8,7 +8,7 @@ import vm from 'node:vm';
 import * as THREE from '../lib/three.core.js';
 import {flameDomainTopY,checkedFlameDomainPose,domainTransformForPose,primaryAuthoredFlameSource,projectAuthoredFlameSourceControls} from '../src/page/flame.mjs';
 import {publishStage} from '../src/workbench-state/stage.mjs';
-import {createSceneFlamePlacement} from '../src/scene-flame-placement.mjs';
+import {createPageFlamePlacement} from '../src/page/flame-placement.mjs';
 import {normalizeFlameEmitterPose,normalizeFlameDomainTranslation,normalizeFlameDomainScale,effectiveFlameDomainControls} from '../src/scene-flame-emitter.mjs';
 
 const html=fs.readFileSync(new URL('../index.html',import.meta.url),'utf8');
@@ -45,12 +45,12 @@ test('source-free field retains and reconstructs its own bounds for preview/canc
 });
 test('following a domain the runtime has moved does not ask it to move again',()=>{
  const log=[];
- const placement=createSceneFlamePlacement({
+ const placement=createPageFlamePlacement({
   initialDomainTranslation:[0,0,0],
   initialFollowSource:true,
   initialDomainDraft:{position:[0,1,0],rotation:[0,0,0],scale:[1,1,1]},
   relocateRuntimeDomain:()=>log.push(['relocate']),
-  writeEmitterPoseHook:pose=>log.push(['pose',pose,placement.domainTranslation()]),
+  applyRuntimeEmitterPose:pose=>log.push(['pose',pose,placement.domainTranslation()]),
   refreshPreview:()=>log.push(['preview']),
   readLocalPrimitives:()=>['primitive',...placement.domainTranslation()],
  });
@@ -63,11 +63,11 @@ test('following a domain the runtime has moved does not ask it to move again',()
 // The runtime puts its own translation back when the page's answer throws; the controller agrees with it again.
 for(const [name,failing] of [['placing the source',{pose:1}],['redrawing the box',{preview:1}],['reading the primitives',{primitives:1}],['placing the source, twice',{pose:2}]])test('a follow that fails while '+name+' puts the placement state back and reports the first failure',()=>{
  const draft={position:[0,1,0],rotation:[0,0,0],scale:[1,1,1]},placed=[],left={...failing},fail=step=>{if(left[step]>0){left[step]--;throw Error(step+' failed, '+left[step]+' left');}};
- const placement=createSceneFlamePlacement({
+ const placement=createPageFlamePlacement({
   initialDomainTranslation:[4,5,6],
   initialFollowSource:true,
   initialDomainDraft:draft,
-  writeEmitterPoseHook(){fail('pose');placed.push(placement.domainTranslation());},
+  applyRuntimeEmitterPose(){fail('pose');placed.push(placement.domainTranslation());},
   refreshPreview(){fail('preview');},
   readLocalPrimitives(){fail('primitives');return [];},
  });

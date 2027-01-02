@@ -5,7 +5,7 @@ import vm from 'node:vm';
 import {createFireProxySync} from '../src/fire-proxy-sync.mjs';
 import {createProxySnapshotRegistry} from '../src/proxy-snapshot.mjs';
 import {resolveWorldCalibration} from '../src/volume-world-calibration.mjs';
-import {createSceneFlamePlacement} from '../src/scene-flame-placement.mjs';
+import {createPageFlamePlacement} from '../src/page/flame-placement.mjs';
 
 const source = fs.readFileSync(new URL('../src/volume-core.js', import.meta.url), 'utf8');
 const method = source.match(/    relocateOrdinaryDomain\([\s\S]*?\n    },/)[0].replace(/,$/, '');
@@ -34,7 +34,7 @@ assert.throws(() => runtime.relocateOrdinaryDomain([0, 0, 0]), /following/);
 console.log('Live domain edits retain allocation and coalesce from the applied pose');
 
 let moves = 0, sources = 0, authoredFlamePresent = true;
-const previewPlacement = createSceneFlamePlacement({
+const previewPlacement = createPageFlamePlacement({
   isAuthoredFlamePresent: () => authoredFlamePresent,
   hasRuntimeEmitterWriter: () => true,
   readEmitterReceipt: () => ({effective: {family: 'disk'}}),
