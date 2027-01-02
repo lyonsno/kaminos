@@ -15,6 +15,7 @@ import {collectSceneSmokeLights} from './scene-smoke-lights.mjs';
 
 export function mountDistributedSceneRadiance({renderer,scene,prototype,device,directions=24,volumeGrid=16,getSourceGuide=null,getSourceRegions=null,smokeEnvironmentBlur=0,onStatus=()=>{}}) {
   const smokeEnvironment=createSceneSmokeEnvironment({renderer,scene,device,blur:smokeEnvironmentBlur});
+  let particleSmokeEnvironment=null;
   let gain=1,smokeMode='distributed',sourceSoftness=0,handle=null,revision=null,frame=null,external=null,externalBack=null,disposed=false;
   const originals=new Map();
   const editing=new Set();let editCommitted=false,rebuildAnnounced=false,retainComparisons=false;
@@ -259,8 +260,14 @@ export function mountDistributedSceneRadiance({renderer,scene,prototype,device,d
       finally{if(paused)prototype.setCapturePaused(!!before.capturePaused);}
       return result;
     },
+    projectSmokeEnvironment(blur=0){
+      if(disposed)throw Error('distributed lighting disposed');
+      particleSmokeEnvironment??=createSceneSmokeEnvironment({renderer,scene,device,blur});
+      particleSmokeEnvironment.setBlur(blur);
+      return particleSmokeEnvironment.frame();
+    },
     canRender(){return !disposed&&!status.error&&handle&&frame?.generation===prototype.sceneVolumeSourceField().generation;},
-    dispose(){disposed=true;prototype.setSceneSourceFrameConsumer(null);retire();smokeEnvironment.dispose();},
+    dispose(){disposed=true;prototype.setSceneSourceFrameConsumer(null);retire();smokeEnvironment.dispose();particleSmokeEnvironment?.dispose();},
   };
 }
 function lightingCount(value){if(!Number.isInteger(value)||value<2||value%2)throw new Error('even angular sample count required');}

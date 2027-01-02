@@ -2,6 +2,7 @@ import {BufferGeometry,Float32BufferAttribute,LineSegments,LineBasicMaterial} fr
 
 export function summarizePacketInspection(snapshot){
  if(!snapshot.available)return snapshot;
+ if(snapshot.mode==='distributed-grid')return {...snapshot};
  if(!snapshot.receipt||snapshot.packets?.length!==snapshot.receipt.packetCapacity*16||snapshot.kernels?.length!==snapshot.receipt.kernelCapacity*32||snapshot.stats?.length<9)throw Error('Incomplete packet observation');
  const p=snapshot.packets,diameters=[],active=[];
  for(let i=0;i<p.length/16;i++)if(p[i*16+3]>0){const at=i*16;active.push(i);diameters.push(Math.hypot(p[at+8]-p[at+4],p[at+9]-p[at+5],p[at+10]-p[at+6]));}

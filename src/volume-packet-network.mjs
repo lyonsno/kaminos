@@ -3,13 +3,16 @@ import {PARTICLE_STATE_WGSL} from './volume-particle-state.mjs';
 import {PACKET_BUNDLE_STRUCT_WGSL,packetBundlePlan,createPacketBundleTransport} from './volume-packet-bundle.mjs';
 
 export function packetNetworkSettings(input={}){
- const s={mode:"fine-reference",view:"off",packetWidth:4,materialSubdivisions:1,receiverBlend:1.25,receiverPatch:.25,packetSmoothing:1,supportSigmas:3,receivers:8,sources:2,width:8,sections:16,nearDirections:6,receiverRadius:.6,nearRatio:.75,gain:1,...input};
- for(const key of Object.keys(s))if(!['mode','view','packetWidth','materialSubdivisions','receiverBlend','receiverPatch','packetSmoothing','supportSigmas','receivers','sources','width','sections','nearDirections','receiverRadius','nearRatio','gain'].includes(key))throw Error('Unknown packet network setting '+key);
+ const s={mode:"fine-reference",view:"off",packetWidth:4,materialSubdivisions:1,receiverBlend:1.25,receiverPatch:.25,packetSmoothing:1,supportSigmas:3,receiverGrid:12,extinctionGrid:24,directions:24,smokeRefinement:2,environmentGain:1,sceneLightGain:1,environmentBlur:0,receivers:8,sources:2,width:8,sections:16,nearDirections:6,receiverRadius:.6,nearRatio:.75,gain:1,...input};
+ for(const key of Object.keys(s))if(!['mode','view','packetWidth','materialSubdivisions','receiverBlend','receiverPatch','packetSmoothing','supportSigmas','receiverGrid','extinctionGrid','directions','smokeRefinement','environmentGain','sceneLightGain','environmentBlur','receivers','sources','width','sections','nearDirections','receiverRadius','nearRatio','gain'].includes(key))throw Error('Unknown packet network setting '+key);
  if(!['off','packets','emission','extinction'].includes(s.view))throw Error('Unknown packet support view');
- if(!['fine-reference','material-packets'].includes(s.mode))throw Error('Unknown packet network mode');
- for(const key of ['packetWidth','materialSubdivisions','receivers','sources','width','sections','nearDirections'])if(!Number.isSafeInteger(s[key])||s[key]<1||s[key]>0xffffffff)throw Error('Invalid packet network '+key);
+ if(!['distributed-grid','fine-reference','material-packets'].includes(s.mode))throw Error('Unknown packet network mode');
+ for(const key of ['packetWidth','materialSubdivisions','receiverGrid','extinctionGrid','smokeRefinement','receivers','sources','width','sections','nearDirections'])if(!Number.isSafeInteger(s[key])||s[key]<1||s[key]>0xffffffff)throw Error('Invalid packet network '+key);
+ if(!Number.isSafeInteger(s.directions)||s.directions<2||s.directions%2!==0||s.directions>0xffffffff)throw Error('Invalid packet network directions');
  for(const key of ['receiverRadius','nearRatio','receiverBlend','receiverPatch','packetSmoothing','supportSigmas'])if(!(s[key]>0&&Number.isFinite(Math.fround(s[key]))))throw Error('Invalid packet network '+key);
- if(!(s.gain>=0&&Number.isFinite(Math.fround(s.gain))))throw Error('Invalid packet network gain');return s;
+ for(const key of ['gain','environmentGain','sceneLightGain'])if(!(s[key]>=0&&Number.isFinite(Math.fround(s[key]))))throw Error('Invalid packet network '+key);
+ if(!(s.environmentBlur>=0&&s.environmentBlur<=1&&Number.isFinite(Math.fround(s.environmentBlur))))throw Error('Invalid packet network environmentBlur');
+ return s;
 }
 
 // Source partitions reduce the current medium. Their query anchors survive
@@ -34,6 +37,7 @@ var<workgroup> lower:array<vec3<f32>,64>;
 var<workgroup> upper:array<vec3<f32>,64>;
 var<workgroup> intervals:array<f32,64>;
 var<workgroup> selected:array<u32,64>;
+var<workgroup> wgFlag:u32;
 fn packetKeyLive(key:vec2<u32>)->bool{
  return key.x<net.counts.x&&key.y>0u&&key.y<0xffffffffu&&birthGenerations[key.x]==key.y&&particles[key.x].anchor.w>0;
 }
@@ -43,12 +47,51 @@ fn packetPower(p:Particle)->f32{
  // Importance only. This area/interval proxy is not exported emitted power.
  return max(0.0,dot(particleLightIntrinsic(p),vec3<f32>(.2126,.7152,.0722)))*p.shape.w*radius.x*radius.y*fade;
 }
-@compute @workgroup_size(64) fn sourceSeeds(@builtin(workgroup_id) id:vec3<u32>,@builtin(local_invocation_index) tid:u32){
- let group=id.x;let first=group*net.counts.x/net.counts.z;let end=(group+1u)*net.counts.x/net.counts.z;var chosen=vec4<f32>(0);var slot=0u;
- let old=sourceKeys[group];let keep=packetKeyLive(old);
- if(!keep){for(var i=first+tid;i<end;i+=64u){let p=particles[i];let w=packetPower(p);let generation=birthGenerations[i];if(w>chosen.w&&generation>0u&&generation<0xffffffffu){chosen=vec4<f32>(p.anchor.xyz,w);slot=i;}}}
- sums[tid]=chosen;selected[tid]=slot;workgroupBarrier();for(var stride=32u;stride>0u;stride/=2u){if(tid<stride&&sums[tid+stride].w>sums[tid].w){sums[tid]=sums[tid+stride];selected[tid]=selected[tid+stride];}workgroupBarrier();}
- if(tid==0u){if(keep){seeds[group]=vec4<f32>(particles[old.x].anchor.xyz,1);}else{var key=vec2<u32>(0);if(sums[0].w>0){key=vec2<u32>(selected[0],birthGenerations[selected[0]]);}sourceKeys[group]=key;seeds[group]=vec4<f32>(sums[0].xyz,select(0.0,1.0,key.y>0u));}}
+@compute @workgroup_size(64) fn sourceSeeds(@builtin(local_invocation_index) tid:u32){
+ let groupCount=net.counts.z;
+ for(var group=0u;group<groupCount;group++){
+  if(tid==0u){
+   let old=sourceKeys[group];let keep=packetKeyLive(old)&&packetPower(particles[old.x])>0.0;
+   if(keep){seeds[group]=vec4<f32>(particles[old.x].anchor.xyz,1);}
+   else{sourceKeys[group]=vec2<u32>(0);seeds[group]=vec4<f32>(0);}
+  }
+ }
+ workgroupBarrier();
+ for(var group=0u;group<groupCount;group++){
+  if(tid==0u){wgFlag=select(0u,1u,seeds[group].w>0);}
+  workgroupBarrier();
+  let skipGroup=wgFlag!=0u;
+  let first=group*net.counts.x/groupCount;let end=(group+1u)*net.counts.x/groupCount;var chosen=vec4<f32>(0);var slot=0u;
+  if(!skipGroup){
+   for(var i=first+tid;i<end;i+=64u){
+    let p=particles[i];let w=packetPower(p);let generation=birthGenerations[i];
+    if(w<=0||generation==0u||generation==0xffffffffu){continue;}
+    var taken=false;for(var o=0u;o<groupCount;o++){if(seeds[o].w>0&&sourceKeys[o].x==i){taken=true;}}
+    if(!taken&&w>chosen.w){chosen=vec4<f32>(p.anchor.xyz,w);slot=i;}
+   }
+  }
+  sums[tid]=chosen;selected[tid]=slot;workgroupBarrier();for(var stride=32u;stride>0u;stride/=2u){if(tid<stride&&sums[tid+stride].w>sums[tid].w){sums[tid]=sums[tid+stride];selected[tid]=selected[tid+stride];}workgroupBarrier();}
+  if(tid==0u){wgFlag=select(0u,1u,!skipGroup&&sums[0].w<=0);}
+  workgroupBarrier();
+  let runFallback=wgFlag!=0u;
+  if(runFallback){
+   chosen=vec4<f32>(0);slot=0u;
+   for(var i=tid;i<net.counts.x;i+=64u){
+    let p=particles[i];let w=packetPower(p);let generation=birthGenerations[i];
+    if(w<=0||generation==0u||generation==0xffffffffu){continue;}
+    var taken=false;var minDist2=3.402823e38;var anyActive=false;
+    for(var o=0u;o<groupCount;o++){if(seeds[o].w>0){anyActive=true;if(sourceKeys[o].x==i){taken=true;}let diff=p.anchor.xyz-seeds[o].xyz;minDist2=min(minDist2,dot(diff,diff));}}
+    if(taken){continue;}
+    let score=w*select(1.0,max(minDist2,1e-8),anyActive);
+    if(score>chosen.w){chosen=vec4<f32>(p.anchor.xyz,score);slot=i;}
+   }
+   sums[tid]=chosen;selected[tid]=slot;
+  }
+  workgroupBarrier();
+  for(var stride=32u;stride>0u;stride/=2u){if(runFallback&&tid<stride&&sums[tid+stride].w>sums[tid].w){sums[tid]=sums[tid+stride];selected[tid]=selected[tid+stride];}workgroupBarrier();}
+  if(tid==0u&&!skipGroup){var key=vec2<u32>(0);if(sums[0].w>0){key=vec2<u32>(selected[0],birthGenerations[selected[0]]);}sourceKeys[group]=key;seeds[group]=vec4<f32>(sums[0].xyz,select(0.0,1.0,key.y>0u));}
+  workgroupBarrier();
+ }
 }
 @compute @workgroup_size(64) fn assignSources(@builtin(global_invocation_id) id:vec3<u32>){
  let i=id.x;if(i>=net.counts.x){return;}let p=particles[i];var selected=0xffffffffu;var nearest=3.402823e38;
@@ -114,7 +157,7 @@ export function createPacketNetwork(device){
    if(resources.bundles.size!==count*96){retire([resources.bundles]);resources.bundles=device.createBuffer({size:count*96,usage:GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST|GPUBufferUsage.COPY_SRC});}
    const r=resources,data=new ArrayBuffer(32);new Uint32Array(data).set([material.slots,s.receivers,s.sources,s.nearDirections]);new Float32Array(data).set([s.receiverRadius,s.nearRatio,material.domain.pitch,s.gain],4);device.queue.writeBuffer(r.params,0,data);
    for(const [entry,entries,groups] of [
-    ['sourceSeeds',[[0,material.particles],[1,material.options],[2,r.params],[3,r.seeds],[8,material.birthGenerations],[9,r.sourceKeys]],s.sources],
+    ['sourceSeeds',[[0,material.particles],[1,material.options],[2,r.params],[3,r.seeds],[8,material.birthGenerations],[9,r.sourceKeys]],1],
     ['assignSources',[[0,material.particles],[1,material.options],[2,r.params],[3,r.seeds],[4,r.membership]],Math.ceil(material.slots/64)],
     ['refitSources',[[0,material.particles],[1,material.options],[2,r.params],[4,r.membership],[5,r.groups]],s.sources],
     ['receiverSeeds',[[0,material.particles],[1,material.options],[2,r.params],[6,r.centers],[8,material.birthGenerations],[10,r.receiverKeys]],s.receivers],
