@@ -37,7 +37,7 @@ test("Pages site keeps the flame boutique at the root and publishes the model di
   }
   const extra = walk(site).filter(file => !fs.existsSync(path.join(atlas, file)));
   for (const file of extra) {
-    assert.match(file, /^(inference-kit\/index\.html|inference-kit\/trellis2\/index\.html|models\/(?:trellis2|u2net)\/[\w.-]+\.js|models\/trellis2\/assets\/[\w-]+\.(?:jpg|glb)|models\/trellis2\/vendor\/[\w-]+\/(?:[\w.-]+\.(?:mjs|wasm)|(?:LICENSE|NOTICE)[\w.-]*)|src\/trellis-surfels\.mjs|lib\/three-mesh-bvh\.module\.js|inference-kit\/hand-mesh\/[^/]+\.(html|js|css)|models\/(?:mobrecon|wilor-hand-detector)\/[^/]+\.js|inference-kit\/klein\/(?:[^/]+\.(html|js)|assets\/[^/]+\.(jpg|png))|inference-kit\/unimate\/(index\.html|unimate-[\w-]+\.js|clips\/[\w-]+\.json)|inference-kit\/flux2-klein\/klein-duties\.js|inference-kit\/material-photo\/(?:[^/]+\.(html|js|css|png)|(?:images|examples|icons)\/[^/]+)|webgpu-inference-kit\/src\/.+\.js|models\/supermat\/supermat-[^/]+\.js|lib\/(?:three\.[^/]+\.js|addons\/math\/SimplexNoise\.js|addons\/tsl\/display\/[^/]+\.(js|LICENSE))|assets\/hdr\/[^/]+|src\/finger-fluid-webgpu-core\.js|src\/(?:scene-gi(?:-(?:settings|history|convergence|source-comparison))?\.mjs|scene-reflection(?:s|-(?:settings|query|reconstruction|lighting))\.mjs|scene-(?:lighting-filter|surface-lighting)\.mjs|annular-burner\.mjs|scene-(?:geometry|liquid-support|edit-session)\.mjs|finger-fluid-[^/]+\.mjs|local-liquid-(?:transport|optical-query|inlet-continuity)\.mjs))$/, `${file} is outside the published set`);
+    assert.match(file, /^(inference-kit\/index\.html|inference-kit\/trellis2\/index\.html|models\/(?:trellis2|u2net)\/[\w.-]+\.js|models\/trellis2\/assets\/[\w-]+\.(?:jpg|webp|glb)|models\/trellis2\/vendor\/[\w-]+\/(?:[\w.-]+\.(?:mjs|wasm)|(?:LICENSE|NOTICE)[\w.-]*)|src\/trellis-surfels\.mjs|lib\/three-mesh-bvh\.module\.js|inference-kit\/hand-mesh\/[^/]+\.(html|js|css)|models\/(?:mobrecon|wilor-hand-detector)\/[^/]+\.js|inference-kit\/klein\/(?:[^/]+\.(html|js)|assets\/[^/]+\.(jpg|png))|inference-kit\/unimate\/(index\.html|unimate-[\w-]+\.js|clips\/[\w-]+\.json)|inference-kit\/flux2-klein\/klein-duties\.js|inference-kit\/material-photo\/(?:[^/]+\.(html|js|css|png)|(?:images|examples|icons)\/[^/]+)|webgpu-inference-kit\/src\/.+\.js|models\/supermat\/supermat-[^/]+\.js|lib\/(?:three\.[^/]+\.js|addons\/math\/SimplexNoise\.js|addons\/tsl\/display\/[^/]+\.(js|LICENSE))|assets\/hdr\/[^/]+|src\/finger-fluid-webgpu-core\.js|src\/(?:scene-gi(?:-(?:settings|history|convergence|source-comparison))?\.mjs|scene-reflection(?:s|-(?:settings|query|reconstruction|lighting))\.mjs|scene-(?:lighting-filter|surface-lighting)\.mjs|annular-burner\.mjs|scene-(?:geometry|liquid-support|edit-session)\.mjs|finger-fluid-[^/]+\.mjs|local-liquid-(?:transport|optical-query|inlet-continuity)\.mjs))$/, `${file} is outside the published set`);
   }
   assert.ok(fs.existsSync(path.join(site, "inference-kit", "klein", "index.html")));
   assert.ok(fs.existsSync(path.join(site, "inference-kit", "unimate", "index.html")));
@@ -59,6 +59,10 @@ test("published model directory routes visitors to existing demos and builder gu
     assert.ok(target.startsWith(site + path.sep), `${href} must stay in the assembled site`);
     assert.ok(fs.existsSync(target), `${href} must resolve in the assembled site`);
   }
+  // Every picture the directory shows is published with it.
+  const pictures = [...html.matchAll(/<(?:img|source)\b[^>]*?\bsrc(?:set)?="([^"]+)"/g)].map(match => match[1]).filter(src => !/^(?:https?:|data:)/.test(src));
+  assert.ok(pictures.length > 0);
+  for (const src of pictures) assert.ok(fs.existsSync(path.resolve(path.dirname(page), src)), `${src} must be published with the directory`);
   assert.match(html, /tree\/main\/models\/supermat/);
   assert.match(html, /tree\/main\/models\/unimate/);
   assert.doesNotMatch(html, /Development branch/);

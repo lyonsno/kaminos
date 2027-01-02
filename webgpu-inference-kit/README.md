@@ -209,7 +209,7 @@ Choose a port by its input, useful output and integration guide. Model implement
 
 TRELLIS 2 turns one picture into a textured 3D model.
 [Try it in your browser](https://lyonsno.github.io/kaminos/inference-kit/trellis2/),
-or call `createTrellisApp()` from the Kaminos repository. The
+or import `createTrellisApp()` from the published site or a Kaminos checkout. The
 [TRELLIS model guide](https://github.com/lyonsno/kaminos/tree/main/models/trellis2)
 covers both. Its weights download separately from this npm runtime.
 

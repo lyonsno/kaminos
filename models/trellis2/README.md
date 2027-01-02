@@ -4,6 +4,12 @@ Turn an image into a textured 3D mesh with [TRELLIS 2](https://github.com/micros
 running in the browser. This port runs the image encoder, shape generation and
 material generation on WebGPU, using the [Kaminos inference kit](../../webgpu-inference-kit/README.md).
 
+**[Try it in your browser](https://lyonsno.github.io/kaminos/inference-kit/trellis2/)**: drop in a picture, download a GLB. Nothing to install.
+
+[![A photograph of a brass diving helmet beside the textured 3D model TRELLIS 2 made from it in the browser, turning](assets/example-turntable.webp)](https://lyonsno.github.io/kaminos/inference-kit/trellis2/)
+
+*One photograph in, one textured model out, made by the page above.*
+
 The output is a **GLB**: a single 3D file containing the mesh and its textures,
 which you can open in Kaminos, Blender or another glTF-compatible application.
 Materials include color, roughness and metallic textures.
@@ -44,7 +50,7 @@ account to make. Your picture stays on your computer.
 ## Use it in your app
 
 ```js
-import { createTrellisApp } from './models/trellis2/trellis-app.js';
+import { createTrellisApp } from 'https://lyonsno.github.io/kaminos/models/trellis2/trellis-app.js';
 
 const trellis = await createTrellisApp();
 const { glb } = await trellis.generate({
@@ -59,19 +65,36 @@ await trellis.destroy();
 ```
 
 That one call downloads the weights if the browser does not have them, removes the
-background, generates, and finishes the mesh and textures. The code is plain browser
-modules: serve a Kaminos checkout over HTTPS or localhost and import the file. There
-is no npm package yet.
+background, generates, and finishes the mesh and textures.
+
+The import above needs nothing installed or built, in a page served over HTTPS or
+localhost. It follows Kaminos `main`. To pin a version, import the same file from
+jsDelivr at a commit,
+`https://cdn.jsdelivr.net/gh/lyonsno/kaminos@<commit>/models/trellis2/trellis-app.js`,
+or serve a Kaminos checkout and import `./models/trellis2/trellis-app.js`; the code is
+plain browser modules. There is no npm package yet.
+
+Two kinds of page need more:
+
+- **A Content-Security-Policy** must allow the host you import from in `script-src`,
+  that host, `huggingface.co` and the `hf.co` hosts it redirects downloads to in
+  `connect-src`, and `blob:` in `worker-src`. A browser
+  starts workers only from the page's own origin, so when the code comes from another
+  site the app starts each worker from a small same-origin module.
+- **A cross-origin-isolated page** (`Cross-Origin-Embedder-Policy: require-corp`) cannot
+  import from GitHub Pages, which does not send the header such pages require. jsDelivr
+  sends it.
 
 | To | Use |
 | --- | --- |
-| Download before the first image | `await trellis.load({ onProgress })` |
+| Download before the first image | `await trellis.load(onProgress)`, or `load({ signal, onProgress })` to be able to stop waiting |
 | Ask whether the weights are stored | `await trellis.weightStatus()` |
 | Delete them | `await trellis.clearWeights()` |
 | Pause, resume or stop | `trellis.pause()`, `trellis.resume()`, `trellis.stop()`, or pass `signal` |
 | Choose mesh and texture size | `generate({ image, targetFaces: 100000, textureSize: 2048 })` |
 | Show the rough shape early | `generate({ image, onPreview })` |
 | Share your renderer's GPU device | `createTrellisApp({ session, foreground })` |
+| Stop a run when a device you lend reports a GPU error | `createTrellisApp({ session, foreground, stopOnGpuError: true })`; on its own device the app always does |
 | Serve the weights yourself | copy [the package](https://huggingface.co/BasinShapers/trellis2-webgpu), then `createTrellisApp({ weights: { ...TRELLIS_HOSTED_WEIGHTS, baseUrl } })`; both come from `trellis-app.js` |
 
 The [page's own source](trellis-demo.js) is a complete example.

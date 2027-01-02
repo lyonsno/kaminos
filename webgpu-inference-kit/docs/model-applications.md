@@ -61,7 +61,7 @@ Pause applies to an admitted cooperative inference. It waits behind an active CP
 
 ## Turn an image into a 3D model with TRELLIS.2
 
-`createTrellisApp()` → `generate({ image })` returns a finished GLB. It has the same `load`, `pause`, `resume`, `stop`, `snapshot` and `destroy` as the applications above, and accepts the host's `session` and `foreground`. It is imported from a Kaminos checkout rather than npm; see the [TRELLIS.2 guide](https://github.com/lyonsno/kaminos/tree/main/models/trellis2#use-it-in-your-app).
+`createTrellisApp()` → `generate({ image })` returns a finished GLB. It has the same `load`, `pause`, `resume`, `stop`, `snapshot` and `destroy` as the applications above, and accepts the host's `session` and `foreground`. It is not in the npm package: import it from `https://lyonsno.github.io/kaminos/models/trellis2/trellis-app.js` or from a Kaminos checkout; see the [TRELLIS.2 guide](https://github.com/lyonsno/kaminos/tree/main/models/trellis2#use-it-in-your-app).
 
 ## Animate a skeleton with UniMate
 

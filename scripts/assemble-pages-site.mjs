@@ -37,7 +37,7 @@ export function copyTrellisPage(out){
   fs.mkdirSync(trellis,{recursive:true});
   fs.copyFileSync(path.join(repoRoot,"models","trellis2","index.html"),path.join(out,TRELLIS_PAGE));
   for(const file of browserFiles("models/trellis2/trellis-demo.js"))copyToSite(out,file);
-  for(const file of fs.readdirSync(path.join(repoRoot,"models","trellis2","assets")))if(file.endsWith('.jpg'))copyToSite(out,`models/trellis2/assets/${file}`);
+  for(const file of fs.readdirSync(path.join(repoRoot,"models","trellis2","assets")))if(/[.](?:jpg|webp)$/.test(file))copyToSite(out,`models/trellis2/assets/${file}`);
   for(const dir of fs.readdirSync(path.join(repoRoot,"models","trellis2","vendor")))
     for(const file of fs.readdirSync(path.join(repoRoot,"models","trellis2","vendor",dir)))if(/^(LICENSE|COPYING|NOTICE)/i.test(file))copyToSite(out,`models/trellis2/vendor/${dir}/${file}`);
 }
