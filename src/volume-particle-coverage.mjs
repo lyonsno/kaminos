@@ -19,11 +19,19 @@ export function particleCoverage(value={}){
   if(result[0][0]!==0||result.at(-1)[0]!==1||result.some(([x],i)=>i&&x<=result[i-1][0]))throw Error('Coverage knots must be strictly ordered from zero to one');
   return result;
  };
- return {basis,heatMax:Math.fround(heatMax),footprint:knots(footprint),opacity:knots(opacity),thickness:knots(thickness),scale:knots(scale),smoke:plume};
+ const result={basis,heatMax:Math.fround(heatMax),footprint:knots(footprint),opacity:knots(opacity),thickness:knots(thickness),scale:knots(scale),smoke:plume};
+ const {gridTransfer}=value;
+ if(gridTransfer!==undefined){
+  if(typeof gridTransfer?.enabled!=='boolean')throw Error('Grid transfer needs an explicit enabled flag');
+  const points=knots(gridTransfer.points);
+  if(gridTransfer.points.some(([,y])=>y>1))throw Error('Grid transfer share cannot exceed one');
+  result.gridTransfer={enabled:gridTransfer.enabled,points};
+ }
+ return result;
 }
 
 export const PARTICLE_COVERAGE_WGSL=/* wgsl */`
-struct CoverageCurves { counts:vec4<u32>, smokeOptics:vec4<f32>, smokeAge:vec4<f32>, basis:u32, heatMax:f32, spare:vec2<u32>, points:array<vec2<f32>> }
+struct CoverageCurves { counts:vec4<u32>, smokeOptics:vec4<f32>, smokeAge:vec4<f32>, basis:u32, heatMax:f32, gridCount:u32, spare:u32, points:array<vec2<f32>> }
 @group(0) @binding(10) var<storage,read> coverage:CoverageCurves;
 // Local material coefficients, independent of parcel weight, camera and draw gain.
 fn smokeFootprintWeight(p:Particle,u:Options)->f32{
@@ -62,15 +70,18 @@ fn coverageStyle(p:Particle,u:Options)->vec4<f32>{
 }
 `;
 
-export function coverageBufferData({basis,heatMax,footprint,opacity,thickness,scale,smoke}){
+export function coverageBufferData({basis,heatMax,footprint,opacity,thickness,scale,smoke,gridTransfer}){
  const curves=[footprint,opacity,thickness,scale].map(points=>points.every(([,y])=>y===1)?[]:points);
- const size=curves.reduce((total,points)=>total+points.length,0);
+ // A flat 100% means immediate transfer. Only disabled curves have no knots.
+ const grid=gridTransfer?.enabled?gridTransfer.points:[];
+ const size=curves.reduce((total,points)=>total+points.length,grid.length);
  const data=new ArrayBuffer(64+8*Math.max(2,size));
  new Uint32Array(data,0,4).set(curves.map(c=>c.length));
  new Float32Array(data,16,8).set([smoke.radius,smoke.minExtinction,smoke.maxEmission,smoke.maxFootprint,smoke.ageStart,smoke.ageRamp,0,0]);
  new Uint32Array(data,48,1)[0]=basis==='heat'?2:Number(basis==='mixing');
  new Float32Array(data,52,1)[0]=heatMax;
+ new Uint32Array(data,56,1)[0]=grid.length;
  const xy=new Float32Array(data,64);let i=0;
- for(const points of curves)for(const [x,y] of points){xy[i++]=x;xy[i++]=y;}
+ for(const points of [...curves,grid])for(const [x,y] of points){xy[i++]=x;xy[i++]=y;}
  return data;
 }

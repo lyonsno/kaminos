@@ -722,6 +722,46 @@ test('smoke handoff conserves reference optical volume, stops new transfers, and
  }));
 });
 
+test('grid transfer curve targets a cumulative share by heat, independent of the optical axis and thresholds',async()=>{
+ await withKaminosGpu(async({device:d})=>opticalFixture(d,async({seed,draw,owner,setMaterial})=>{
+  setMaterial(()=>[0,.25,.4,1]);const rows=new Float32Array(16*16);rows.set([0,0,0,.4,0,0,0,1,-.2,.2,1,.1,0,0,0,0]);seed(rows);
+  const cfg={acquisitionMode:1,capacity:16,refresh:0,depthMode:1,smokeHandoff:1,smokeGridWidth:4,smokeHandoffSteps:30,smokeHandoffAge:100,smokeHandoffHeat:0,smokeHandoffSupport:50,reactionEnabled:false,transportEnabled:false,smokeLife:1e9,cooling:1e9};
+  await draw(0,cfg);
+  const initial=(await owner.sample()).records,s=opticalParticleSettings(cfg),heat=initial[21];
+  assert.ok(heat>0&&initial[19]>0&&initial[22]>0);
+  const volume=6.1281*(initial[16]*s.radius*2)**2*s.stretch*initial[19]*.5;
+  async function check(step,heatMax,share,{points=[[0,1],[1,0]],enabled=true,smokeHandoff=1}={}){
+   const coverage={basis:'mixing',heatMax,footprint:[[0,2],[1,2]],opacity:[[0,.5],[1,.5]],scale:[[0,1],[1,3]],thickness:[[0,1],[1,2]],gridTransfer:{enabled,points}};
+   await draw(step,{...cfg,birthsEnabled:false,coverage,smokeHandoff});
+   const p=(await owner.sample()).records,grid=await owner.smokeSnapshot();
+   assert.ok(Math.abs(p[19]/initial[19]-(1-share))<1e-5,'retained share at step '+step+' was '+p[19]/initial[19]);
+   assert.ok(Math.abs(grid.soot/volume/initial[22]-share)<1e-5,'soot share at step '+step);
+   assert.ok(Math.abs(grid.heat/volume/heat-share)<1e-5,'heat share at step '+step);
+   assert.equal(p[3]>0,share<1);
+  }
+  await check(0,2*heat,0); // held
+  await check(1,2*heat,0,{enabled:false});
+  await check(2,2*heat,.5);
+  await check(3,2*heat,.5); // plateau
+  await check(4,heat,.5); // lower target cannot pull smoke back
+  await check(5,4*heat,.5,{smokeHandoff:0});
+  await check(6,4*heat,.75);
+  await check(7,heat,1,{points:[[0,1],[1,1]]});
+
+  // Actual cooling halves the heat each step. Transfer reads the state
+  // entering that step, before the next reaction.
+  seed(rows);
+  const cooling={...cfg,reactionEnabled:true,cooling:1/Math.LN2,coverage:{heatMax:heat,gridTransfer:{enabled:true,points:[[0,1],[.25,1],[.5,.5],[1,0]]}}};
+  await draw(0,cooling);
+  for(const [step,left] of [[1,1],[2,.5],[3,0]]){
+   await draw(step,{...cooling,birthsEnabled:false});
+   const p=(await owner.sample()).records;
+   assert.ok(Math.abs(p[19]/initial[19]-left)<1e-5,'cooling into transfer at step '+step);
+   assert.equal(p[3]>0,left>0);
+  }
+ }));
+});
+
 test('gradual smoke surrender conserves the combined optical amount through completion',async()=>{
  await withKaminosGpu(async({device:d})=>opticalFixture(d,async({seed,draw,owner,setMaterial})=>{
   setMaterial(()=>[0,0,.4,1]);const rows=new Float32Array(16*16);rows.set([0,0,0,.4,0,0,0,1,-.2,.2,1,.1,0,0,0,0]);seed(rows);
@@ -1376,10 +1416,10 @@ test('emitter births use admitted supply without a ray batch, and light refresh 
    // A smoke-only transfer has nowhere to store unused oxygen. Hold
    // exchange after contact so these four remain untouched. Convert one
    // of those same air slots to spent soot to check ordinary transfer.
-   for(const smokeHandoffSteps of [0,4]){
+   for(const [smokeHandoffSteps,coverage] of [[0],[4],[0,{gridTransfer:{enabled:true,points:[[0,1],[.5,0],[1,0]]}}]]){
     owner.reset();grid.upload(split);
     const transfer={...air,depthMode:1,depthSlices:4,depthScale:1,smokeGridWidth:4,
-     smokeHandoff:1,smokeHandoffSteps,smokeHandoffAge:1,smokeHandoffSupport:0};
+     smokeHandoff:1,smokeHandoffSteps,smokeHandoffAge:1,smokeHandoffSupport:0,coverage};
     await draw(0,transfer);await draw(1,transfer);
     const before=await draw(2,transfer);
     assert.equal(cold(before).length,4);
