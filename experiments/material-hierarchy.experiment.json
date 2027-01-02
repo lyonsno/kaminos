@@ -1,4 +1,5 @@
 {
   "id": "material-hierarchy",
-  "title": "Adaptive fire material"
+  "title": "Adaptive fire material",
+  "worker": true
 }

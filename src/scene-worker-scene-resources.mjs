@@ -233,9 +233,8 @@ export function createSceneWorkerSceneResources(context){
     shading=createViewportShading({createWireMaterial:()=>{const material=new THREE.MeshBasicNodeMaterial({color:0x15181c,wireframe:true,transparent:true,opacity:.42,depthWrite:false,side:THREE.DoubleSide});wireMaterials.push(material);return material;}});
     sceneBloom=createSceneBloom({bloom,convertToTexture:THREE.TSL.convertToTexture,vec4:THREE.TSL.vec4,rebuild:()=>display?.rebuild(),redraw(){},initial:bloomSettings});
     display=createSceneDisplayOwner({THREE,graphs,readSettings:()=>({...frameState(),...gi,sharedDeviceAvailable:!!readSharedGpu()?.device}),
-     readResources:()=>({...lighting(),sceneBloom,selectionFeedback:selection}),createFireLightFieldReceiverPass:(...args)=>required(domains.createFireLightFieldReceiverPass??domains.createFireLightReceiver,'fire light-field receiver')(...args),createSceneEmissiveCamera,onOutput:value=>{output=value;}});
+     readResources:()=>({...lighting(),sceneBloom,selectionFeedback:selection}),createFireLightFieldReceiverPass:(...args)=>required(domains.createFireLightFieldReceiverPass??domains.createFireLightReceiver,'fire light-field receiver')(...args),createSceneEmissiveCamera,onOutput:value=>{output=value;output?.fireLightFieldPass?.setWitnessMute?.(fireLightingWitnessMuted);}});
     display.rebuild();
-    if(fireLightingWitnessMuted)output?.fireLightFieldPass?.setWitnessMute?.(true);
     current(ctx);
  }
  async function releasePresentation(ctx){
@@ -280,11 +279,17 @@ export function createSceneWorkerSceneResources(context){
   return {...live,enabled:Boolean(reflections.enabled),settings:{...reflections},effective:Boolean(live.effective)&&(gi.mode==='gtao'||gi.view==='scene')};
  }
  function readFireLightingUi(domainLighting){
-  if(output?.fireLightFieldPass?.debugState)return {...plainCloneable(output.fireLightFieldPass.debugState()),witnessMuted:fireLightingWitnessMuted};
-  if(domainLighting&&typeof domainLighting==='object')return {...plainCloneable(domainLighting),witnessMuted:fireLightingWitnessMuted};
+  if(output?.fireLightFieldPass?.debugState){
+   const state=plainCloneable(output.fireLightFieldPass.debugState())??{};
+   return {...state,witnessMuted:Boolean(state.witnessMuted),witnessMuteRequested:fireLightingWitnessMuted};
+  }
+  if(domainLighting&&typeof domainLighting==='object'){
+   const state=plainCloneable(domainLighting)??{};
+   return {...state,witnessMuted:false,witnessMuteRequested:fireLightingWitnessMuted};
+  }
   let requested=false;
   try{requested=Boolean(domains&&frameState().fireLightFieldRoute);}catch{}
-  return {identity:'world-position-fire-light-field-receiver-pass-v0',requested,status:'pass-not-constructed',witnessMuted:fireLightingWitnessMuted};
+  return {identity:'world-position-fire-light-field-receiver-pass-v0',requested,status:'pass-not-constructed',witnessMuted:false,witnessMuteRequested:fireLightingWitnessMuted};
  }
  const sceneForegroundCommands={
   'rendering.setGI'(input,ctx){
@@ -292,22 +297,23 @@ export function createSceneWorkerSceneResources(context){
    const patch=input?.patch??input??{};
    gi=resolveSceneGIControlState({...gi,...patch});
    syncLighting();
-   if(fireLightingWitnessMuted)output?.fireLightFieldPass?.setWitnessMute?.(true);
-   return {value:structuredClone(gi),ui:shell.readUi()};
+   output?.fireLightFieldPass?.setWitnessMute?.(fireLightingWitnessMuted);
+   return {result:structuredClone(gi),ui:shell.readUi()};
   },
   'rendering.setReflections'(input,ctx){
    current(ctx);
    const patch=input?.patch??input??{};
    reflections=resolveReflectionSettings({...reflections,...patch});
    syncLighting();
-   if(fireLightingWitnessMuted)output?.fireLightFieldPass?.setWitnessMute?.(true);
-   return {value:readReflectionsUi(),ui:shell.readUi()};
+   output?.fireLightFieldPass?.setWitnessMute?.(fireLightingWitnessMuted);
+   return {result:readReflectionsUi(),ui:shell.readUi()};
   },
   'rendering.muteFireLighting'(input,ctx){
    current(ctx);
    fireLightingWitnessMuted=Boolean(input?.muted);
-   const value=plainCloneable(output?.fireLightFieldPass?.setWitnessMute?output.fireLightFieldPass.setWitnessMute(fireLightingWitnessMuted):readFireLightingUi(domains?.readUi?.()?.fireLighting));
-   return {value,ui:shell.readUi()};
+   if(output?.fireLightFieldPass?.setWitnessMute)output.fireLightFieldPass.setWitnessMute(fireLightingWitnessMuted);
+   const result=readFireLightingUi(domains?.readUi?.()?.fireLighting);
+   return {result,ui:shell.readUi()};
   },
  };
  const shell={ordinary,projection,
@@ -440,7 +446,7 @@ export function createSceneWorkerSceneResources(context){
       documentTemplate=structuredClone(data);
      },
      documentServices:{post:services.postSceneDocument??(body=>fetch('/api/save-scene',{method:'POST',headers:{'Content-Type':'application/json'},body})),restoreUrl:(_data,filename,address)=>savedSceneLocation(address.href,filename),readAddress:()=>{const url=new URL(payload.location?.href??payload.location);return {href:url.href,origin:url.origin,search:url.search,hash:url.hash};},...domains.documentServices}});
-    authoring=createSceneWorkerAuthoring({THREE,ordinary,editing:true,domainPlacement:domains.authoring?.domainPlacement,fireInspector:domains.authoring?.fireInspector,materialDefinitions:sceneMaterialPrograms,fields:()=>domains.authoring?.fields?.()??[],domainGuide:()=>domains.authoring?.domainGuide?.(),transformed(row){
+    authoring=createSceneWorkerAuthoring({THREE,ordinary,editing:true,extraUi:()=>shell.readUi(),domainPlacement:domains.authoring?.domainPlacement,fireInspector:domains.authoring?.fireInspector,materialDefinitions:sceneMaterialPrograms,fields:()=>domains.authoring?.fields?.()??[],domainGuide:()=>domains.authoring?.domainGuide?.(),transformed(row){
      if(row.type==='light')syncWorkerSpot(row.object,row.light);
      else domains.authoring?.transformed?.(row);
     },checkTransform:(row,pose)=>{

@@ -21,7 +21,20 @@ import {createFireLightFieldShadow,renderFireShadowBatch} from './fire-light-fie
 import {createFireShadowCasters} from './fire-shadow-casters.mjs';
 import {createSceneFlameHDR} from './scene-flame-hdr.mjs';
 import {patchFineCoverageControls,readFineCoverageControls} from './volume-fine-coverage-controls.mjs';
+import {FineCoverageController} from './volume-fine-coverage.mjs';
 import {hasAuthoredAdaptiveMaterial,patchAdaptiveMaterialControls,readAdaptiveMaterialControls} from './volume-adaptive-material-controls.mjs';
+
+function plainCloneableData(value,seen=new WeakSet()){
+ if(value===null||typeof value!=='object')return typeof value==='function'||typeof value==='symbol'?undefined:value;
+ if(seen.has(value))return undefined;
+ if(ArrayBuffer.isView(value))return Array.from(value);
+ if(Array.isArray(value)){seen.add(value);return value.map(item=>plainCloneableData(item,seen)).filter(item=>item!==undefined);}
+ const proto=Object.getPrototypeOf(value);
+ if(proto!==Object.prototype&&proto!==null)return typeof value.toArray==='function'?value.toArray():undefined;
+ seen.add(value);const out={};
+ for(const [k,v] of Object.entries(value)){const clean=plainCloneableData(v,seen);if(clean!==undefined)out[k]=clean;}
+ return out;
+}
 
 // These are the already-applied route coefficients supplied by the actual page
 // mapper. A saved control write clears preset UI identity, as on the page.
@@ -43,6 +56,7 @@ export function createSceneWorkerFireResources(input,{definitions,fetch:request=
  const url=new URL(payload.location?.href??payload.location??'http://localhost/');
  let volume=null,plan=null,prepared=null,radiance=null,hdr=null,retiring=false,transport=false,lightingStatus=null,configured=null,sourceSignature=null;
  let rendering=checkedFireRendering(),documentData=null,waterPreview=false,waterContext=null,waterSignature=null,adaptiveMaterialAuthored=false;
+ let fineCoverageController=new FineCoverageController(),fineCoverageStatus={status:'off'};
  const preparedDocuments=new WeakMap(),receiverOwners=new Set(),pendingHandles=new Set();
  const present=()=>Boolean(plan?.composition||plan?.hasVolumePrimitiveScene||url.searchParams.get('kaminos_volume_smoke')==='1');
  const route=(target=plan)=>{const result=new URLSearchParams(url.search);for(const [key,value]of new URLSearchParams(url.hash.slice(1)))if(!result.has(key))result.set(key,value);for(const [key,value]of Object.entries(target?.composition?.route??{}))if(!result.has(key))result.set(key,value);return result;};
@@ -139,6 +153,33 @@ export function createSceneWorkerFireResources(input,{definitions,fetch:request=
  }
  function syncSources(){
   if(volume&&plan?.composition)setSources(inputsForFrame(plan.flameDomainTranslation??[0,0,0],plan.flameDomainScale??1));
+ }
+ function updateAutomaticFineCoverage(now=performance.now()/1000){
+  try{
+   const options=fireInspector.readFineCoverage();
+   if(!options||options.mode==='off'){fineCoverageController.release();fineCoverageStatus={status:'off'};return;}
+   if(!present()||!volume?.isActive()){fineCoverageStatus={status:'awaiting-runtime'};return;}
+   if(retiring||ordinary.document?.session.state().blocked){fineCoverageStatus={status:'editing'};return;}
+   if(!fineCoverageController.due(options,now))return;
+   const input=volume.fineCoverageInputs?.({activity:options.mode==='fire'});
+   if(input?.status!=='active'){fineCoverageStatus={status:input?.status??'awaiting-runtime'};return;}
+   const result=fineCoverageController.update(input,options,now);
+   fineCoverageStatus={...result,demandStatus:input.demandStatus,demandSampledAt:input.demandSampledAt,demandRevision:input.demandRevision};
+   if(!result.target)return;
+   const previous=plan.flameDomainTranslation??[0,0,0],oldScale=plan.flameDomainScale??1;
+   const nextTranslate=result.target.translate,nextScale=result.target.scale;
+   const nextSources=inputsForFrame(nextTranslate,nextScale);
+   try{
+    volume.relocateOrdinaryDomain(nextTranslate,localPrimitives(nextTranslate,nextScale),nextScale);
+    setSources(nextSources);
+    if(configured)Object.assign(configured,{translation:nextTranslate,scale:nextScale,primitives:localPrimitives(nextTranslate,nextScale)});
+    plan={...plan,flameDomainTranslation:nextTranslate,flameDomainScale:nextScale};
+    fineCoverageController.accept(result.target,now);
+   }catch(error){
+    volume.relocateOrdinaryDomain(previous,localPrimitives(previous,oldScale),oldScale);
+    sourceSignature=null;syncSources();throw error;
+   }
+  }catch(error){fineCoverageStatus={status:'error',error:error.message};}
  }
  function localPrimitives(translation,scale){
   return (plan?.volumePrimitives?.primitives??[]).map(primitive=>{
@@ -470,10 +511,13 @@ export function createSceneWorkerFireResources(input,{definitions,fetch:request=
   if(sources.length&&controls.emitterSourceLaw==='immersed-source')flameSourceInputs(sources,{controls,translation:next.flameDomainTranslation??[0,0,0],scale:next.flameDomainScale??1,worldSources:controls.worldSmoke==='on'});
  }
  async function prepareDocument(data,next,meta){check(meta.context);const values=await loader.prepare(next,meta.context);check(meta.context);checkSources(next,values);const waterSetup=next.localLiquid?normalizeLocalLiquidSetup({...next.localLiquid,waterSampling:resolveAuthoredWaterSampling((next.objects??[]).filter(row=>row.type===LOCAL_LIQUID_EMITTER_TYPE),next.localLiquid)}):null;preparedDocuments.set(next,{values,rendering:renderingFor(data,next),waterSetup});}
- function accept(data,next,values,ctx,nextRendering=renderingFor(data,next)){
+ function accept(data,next,values,ctx,nextRendering=renderingFor(data,next),authoredAdaptiveOverride=undefined){
   check(ctx);checkSources(next,values);plan=next;prepared=values;rendering=nextRendering;
   const savedDomain=Array.isArray(data?.objects)?data.objects.find(row=>row.type==='simulation-domain'):null;
-  adaptiveMaterialAuthored=Boolean((savedDomain?.simulation?.settings&&Object.hasOwn(savedDomain.simulation.settings,'volume-adaptive-material'))||hasAuthoredAdaptiveMaterial(values?.source));
+  adaptiveMaterialAuthored=typeof authoredAdaptiveOverride==='boolean'
+   ?authoredAdaptiveOverride
+   :Boolean((savedDomain?.simulation?.settings&&Object.hasOwn(savedDomain.simulation.settings,'volume-adaptive-material'))||hasAuthoredAdaptiveMaterial(values?.source));
+  fineCoverageController=new FineCoverageController();fineCoverageStatus={status:values?'awaiting-scene':'off'};
   if(values)applyFlameControls(values.controls,ctx);
  }
  let recoveryState=null;
@@ -481,7 +525,7 @@ export function createSceneWorkerFireResources(input,{definitions,fetch:request=
   if(type===LOCAL_LIQUID_EMITTER_TYPE){
    waterFeature.clear();waterSignature=null;waterPreview=false;syncTransport();return;
   }
-  const dormant=priorFire??{plan:null,prepared:null,documentData:null,rendering:checkedFireRendering()};
+  const dormant=priorFire??{plan:null,prepared:null,documentData:null,rendering:checkedFireRendering(),adaptiveMaterialAuthored:false};
   releaseParticles();
   await volume.setActive(false);
   const outgoing=await releaseRadiance();
@@ -489,8 +533,10 @@ export function createSceneWorkerFireResources(input,{definitions,fetch:request=
   for(const row of ordinary.workingScene.objects)if(row.collision)row.collision=null;
   volume.setSceneCompositionPresentation(false);
   ({plan,prepared,documentData,rendering}=dormant);
+  adaptiveMaterialAuthored=Boolean(dormant.adaptiveMaterialAuthored);
+  fineCoverageController=new FineCoverageController();fineCoverageStatus={status:'off'};
   if(dormant.controls)applyFlameControls(dormant.controls,ctx);
-  priorFire=null;configured=null;sourceSignature=null;adaptiveMaterialAuthored=false;
+  priorFire=null;configured=null;sourceSignature=null;
   setSources([]);configure();refreshOrdinaryLighting();syncTransport();
   // Deletion and undo retire a field in place, without document replacement.
   // A failed retry stays visible on the owner. Finish removing the source
@@ -507,7 +553,7 @@ export function createSceneWorkerFireResources(input,{definitions,fetch:request=
    const {composition,flameDomainScale,flameDomainTranslation,flameDomainFollowSource,flameWorldFrame,opticalParticleSetup}=shell.authoring.capture();
    const memberships=ordinary.workingScene.objects.filter(row=>row.collision).map(row=>({id:row.id,collision:row.collision}));
    return structuredClone({composition,memberships,flameDomainScale,flameDomainTranslation,flameDomainFollowSource,flameWorldFrame,
-    opticalParticleSetup,rendering,values:{...prepared,source:prepared.source?{presetId:prepared.source.presetId}:null}});
+    opticalParticleSetup,rendering,adaptiveMaterialAuthored,values:{...prepared,source:prepared.source?{presetId:prepared.source.presetId,label:prepared.source.label??null}:null}});
   },
   async prepare(input,ctx){
    check(ctx);
@@ -523,7 +569,7 @@ export function createSceneWorkerFireResources(input,{definitions,fetch:request=
    check(ctx);
    if(record.type===FLAME_EMITTER_TYPE){
     if(!volume||present()||volume.isActive())throw Error('A dormant fire simulation is required');
-    priorFire={plan,prepared,documentData,rendering,controls:structuredClone(readFlameControls())};
+    priorFire={plan,prepared,documentData,rendering,adaptiveMaterialAuthored,controls:structuredClone(readFlameControls())};
    }else if(waterFeature.setup)throw Error('Water simulation already exists');
    startingSource=record;
    try{
@@ -535,7 +581,7 @@ export function createSceneWorkerFireResources(input,{definitions,fetch:request=
       flameDomainScale:field.flameDomainScale??1,flameDomainFollowSource:field.flameDomainFollowSource??true,flameWorldFrame:field.flameWorldFrame??null};
      documentData={...documentData,composition:next.composition,opticalParticleSetup:field.opticalParticleSetup};
      volume.setSceneCompositionPresentation(true);
-     accept(documentData,next,field.values,ctx,field.rendering);
+     accept(documentData,next,field.values,ctx,field.rendering,field.adaptiveMaterialAuthored);
      for(const member of field.memberships??[]){
       const row=ordinary.workingScene.objects.find(entry=>entry.id===member.id);
       if(!row)throw Error('Missing fire obstacle: '+member.id);
@@ -591,7 +637,7 @@ export function createSceneWorkerFireResources(input,{definitions,fetch:request=
    syncTransport();check(context);recoveryState=null;
   },
   prepareVisibleReceivers(){if(volume?.isActive()&&ordinary.visible('flame-field'))radiance?.prepareVisibleReceivers?.();},
-  prepareFrame(){syncSources();syncWaterSources();syncTransport();syncWaterPreview();},
+  prepareFrame(){syncSources();updateAutomaticFineCoverage();syncWaterSources();syncTransport();syncWaterPreview();},
   readFrameState(){syncTransport();const params=route(),waterState=waterFeature.host?.state();return {transportRequired:transport,radianceReady:!radiance||!volume?.isActive()||!ordinary.visible('flame-field')||radiance.canRender(),fireLightFieldRoute:present()&&params.get('volume_light_field')==='1',distributed:present()&&params.get('volume_light_field_distributed')==='1',
    simInputs:{flame:{active:Boolean(volume?.isActive()&&ordinary.visible('flame-field'))},water:{active:Boolean(waterFeature.active&&ordinary.visible('water-field')),pending:Boolean(waterState?.solver?.pending),backlogSeconds:waterState?.clock?.backlogSeconds},ash:{active:false,due:false}}};},
   readDrawSettings(){return {waterVisible:ordinary.visible('water-field'),flameHDRActive:transport,customToneMapping:readFlameControls().toneMapping==='custom',matchFlameCamera:present()&&rendering['rendering-match-flame-camera']};},
@@ -601,6 +647,7 @@ export function createSceneWorkerFireResources(input,{definitions,fetch:request=
    const activeSources=sourceRecords(),primary=activeSources.find(row=>row.id==='flame-emitter')??activeSources[0]??null;
    const fineOptions=fireInspector.readFineCoverage();
    const adaptiveValue=fireInspector.readAdaptiveMaterial().value;
+   const adaptiveRuntime=plainCloneableData(volume?.adaptiveMaterialState?.()??null)??null;
    return {
     domainGuide:domainGuide(),
     firePlayback:{active:Boolean(volume?.isActive()),paused:volume?.isActive()?volume.isSimulationPaused():null},
@@ -616,13 +663,15 @@ export function createSceneWorkerFireResources(input,{definitions,fetch:request=
      domainTranslation:[...(plan?.flameDomainTranslation??[0,0,0])],
      domainScale:plan?.flameDomainScale??1,
      followSource:plan?.flameDomainFollowSource??true,
-     source:null,
-     effectiveMode:null,
-     injectionSuspended:false,
+     source:prepared?.source?{presetId:prepared.source.presetId,label:prepared.source.label??null}:null,
+     effectiveMode:prepared?.controls?.emitterSourceLaw??null,
+     injectionSuspended:Boolean(primary&&primary.emissionEnabled===false),
+     adaptiveMaterialState:adaptiveRuntime,
     },
     fireSettings:prepared?.settings?structuredClone({...prepared.settings,...(prepared.source?{source:{presetId:prepared.source.presetId,label:prepared.source.label??null}}:{})}):null,
-    fireCoverage:fineOptions?{options:fineOptions,moves:0,checks:0,status:fineOptions.mode==='off'?'off':(volume?.isActive()?'active':'idle')}:null,
+    fireCoverage:fineOptions?plainCloneableData({options:fineOptions,...fineCoverageController.read(),...fineCoverageStatus}):null,
     fireAdaptiveMaterial:adaptiveValue,
+    fireAdaptiveMaterialState:adaptiveRuntime,
     fireSettingsWarning:prepared?.warning??null,
     water:readWater(),
     fireLighting:structuredClone(lightingStatus),

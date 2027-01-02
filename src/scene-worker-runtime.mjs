@@ -211,7 +211,12 @@ export function createSceneWorkerRuntimeFactory({THREE,createSceneResources,imag
     commands=register({'device.recover':recover},sceneResources.commands,imageCommands,meshCommands,assets?.commands);
     for(const [name,handler] of Object.entries(commands)){
      if(['device.recover','scene.captureDocument','scene.beginSave','scene.save'].includes(name))continue;
-     commands[name]=(...args)=>{if(held)throw Error('GPU device lost; recover the scene before continuing');return handler(...args);};
+     commands[name]=(...args)=>{
+      if(held)throw Error('GPU device lost; recover the scene before continuing');
+      const out=handler(...args);
+      const wrap=res=>res&&typeof res==='object'&&res.ui?{...res,ui:runtimeUi(res.ui)}:res;
+      return out&&typeof out.then==='function'?out.then(wrap):wrap(out);
+     };
     }
     foregroundCommands=register({'flame.controls':applyFlameControls},sceneResources.foregroundCommands);
     for(const name of Object.keys(foregroundCommands))if(Object.hasOwn(commands,name))throw Error(`scene worker command collision: ${name}`);

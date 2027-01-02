@@ -6,7 +6,7 @@ import {assertSelectionScene,createSceneWorkerEditing} from './scene-worker-edit
 
 // Authored state stays with the real worker registry. The page receives plain
 // records only, and these synchronous edits use the existing Kit boundaries.
-export function createSceneWorkerAuthoring({THREE,ordinary,fields=()=>[],domainGuide=()=>null,domainPlacement=null,checkTransform=()=>{},transformed=()=>{},changed=()=>{},editing=false,fireInspector=null,materialDefinitions=[]}){
+export function createSceneWorkerAuthoring({THREE,ordinary,fields=()=>[],domainGuide=()=>null,domainPlacement=null,checkTransform=()=>{},transformed=()=>{},changed=()=>{},editing=false,fireInspector=null,materialDefinitions=[],extraUi=()=>({})}){
  const scene=ordinary.workingScene;
  let workflow=null;
  function entry(id){const row=scene.find(id);if(!row)throw Error('Scene object is absent: '+id);return row;}
@@ -20,7 +20,7 @@ export function createSceneWorkerAuthoring({THREE,ordinary,fields=()=>[],domainG
   const ids=new Set(snapshot.selection.ids.flatMap(id=>id.startsWith('@group:')?scene.groups.find(g=>g.id===id.slice(7))?.objectIds??[]:[id]));
   for(const row of scene.objects)if(ids.has(row.id))box.expandByObject(row.object);
   const guide=domainGuide();
-  return {...snapshot,...(ordinary.document?{document:ordinary.document.session.state()}:{}),sceneGeneration:scene.generation,domainGuide:guide,fields:fields(),bounds:ordinary.readBounds(),selectionBounds:box.isEmpty()?null:{min:box.min.toArray(),max:box.max.toArray()},history:edits.state(),...(workflow?{materials:workflow.materialProjection()}:{})};
+  return {...extraUi(),...snapshot,...(ordinary.document?{document:ordinary.document.session.state()}:{}),sceneGeneration:scene.generation,domainGuide:guide,fields:fields(),bounds:ordinary.readBounds(),selectionBounds:box.isEmpty()?null:{min:box.min.toArray(),max:box.max.toArray()},history:edits.state(),...(workflow?{materials:workflow.materialProjection()}:{})};
  }
  const reply=()=>({ui:projection()});
  function replay(method,ctx){

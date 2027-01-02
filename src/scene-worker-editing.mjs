@@ -242,11 +242,15 @@ export function createSceneWorkerEditing({ordinary,edits,projection,beginPlaceme
     input.phase==='commit'?edits.commit():edits.cancel();coverageToken=null;
    }else throw Error('Unknown coverage gesture');
   }))}:{}),
-  ...(fireInspector?.readSourceEnabled?{'fire.setSourceEnabled':(input,ctx)=>operation(ctx,()=>commit(()=>{
-   const enabled=Boolean(input?.enabled),currentSource=fireInspector.readSourceEnabled();
-   edits.apply(sourceEnabledTarget,{id:currentSource.id,enabled},enabled?'Enable fire source':'Disable fire source');
-   return {enabled};
-  }))}:{}),
+  ...(fireInspector?.readSourceEnabled?{'fire.setSourceEnabled':(input,ctx)=>operation(ctx,()=>{
+   if(typeof input?.enabled!=='boolean')throw Error('Fire source enablement requires a Boolean');
+   const enabled=input.enabled;
+   return commit(()=>{
+    const currentSource=fireInspector.readSourceEnabled();
+    edits.apply(sourceEnabledTarget,{id:currentSource.id,enabled},enabled?'Enable fire source':'Disable fire source');
+    return {enabled};
+   });
+  })}:{}),
   ...(fireInspector?.readFineCoverage?{'fire.setCoverage':(input,ctx)=>operation(ctx,()=>commit(()=>{
    const patch=input?.patch??input??{},history=input?.history!==false;
    if(!history)return {options:fireInspector.writeFineCoverage(patch,ctx)};
@@ -260,13 +264,13 @@ export function createSceneWorkerEditing({ordinary,edits,projection,beginPlaceme
   ...(fireInspector?.readAdaptiveMaterial?{
    'fire.setAdaptiveMaterial':(input,ctx)=>operation(ctx,()=>commit(()=>{
     const patch=input?.patch??input??{},history=input?.history!==false;
-    if(!history)return {value:fireInspector.writeAdaptiveMaterial({patch,authored:true},ctx)};
+    if(!history)return {result:fireInspector.writeAdaptiveMaterial({patch,authored:true},ctx)};
     const before=fireInspector.readAdaptiveMaterial();
     if(!before?.value)throw Error('Add or load a flame before editing adaptive material');
     edits.assertCanRecordApplied(adaptiveMaterialTarget);
-    const value=fireInspector.writeAdaptiveMaterial({patch,authored:true},ctx);
+    const result=fireInspector.writeAdaptiveMaterial({patch,authored:true},ctx);
     edits.recordApplied(adaptiveMaterialTarget,before,fireInspector.readAdaptiveMaterial(),'Edit adaptive material');
-    return {value};
+    return {result};
    })),
    'fire.adoptAdaptiveMaterial':(input,ctx)=>operation(ctx,()=>commit(()=>({
     adopted:fireInspector.adoptAdaptiveMaterial(input?.inputs??input??{},ctx),

@@ -3,7 +3,7 @@ export default {
   createWorker({host,inputs}) {
     if(Object.keys(inputs).length)throw Error('Flame inputs cannot replace the existing scene');
     const playback=host.flame,fire=host.fire,scene=host.scene;
-    let stop,fireVisible=true;
+    let stopPlayback=null,stopAuthoring=null,fireVisible=true,actionError=null;
     const read=()=>({
       ...playback.read(),
       ...(fire?.read?{emitter:fire.read(),visible:fireVisible}:{}),
@@ -11,7 +11,7 @@ export default {
     const operations={
       setPaused:playback.setPaused,
       ...(fire?{
-        setEnabled:value=>fire.setEnabled(Boolean(value)),
+        setEnabled:value=>fire.setEnabled(value),
         setVisible:value=>{fireVisible=Boolean(value);fire.setVisible(fireVisible);return {visible:fireVisible};},
         select:target=>target==='domain'&&scene?.select?scene.select('flame-field'):fire.select(),
         addFlame:presetId=>fire.add(presetId),
@@ -22,11 +22,18 @@ export default {
         const actions=document.createElement('div');actions.className='flame-basin-actions';
         const label=document.createElement('label'),pause=document.createElement('input'),status=document.createElement('div');
         pause.type='checkbox';pause.setAttribute('aria-label','Pause flame');label.append(pause,' Pause flame');
-        let enabledInput=null,visibleInput=null;
+        let enabledInput=null,visibleInput=null,busy=false;
+        function sync(){
+          const {active,paused}=playback.read(),emitter=fire?.read?.();
+          if(!busy)pause.checked=paused===true;pause.disabled=busy||!active;
+          if(enabledInput){enabledInput.checked=emitter?.emissionEnabled===true;enabledInput.disabled=busy||!emitter?.authoredPresent;}
+          if(visibleInput){visibleInput.checked=fireVisible;visibleInput.disabled=busy;}
+          status.textContent=actionError??(active?(fire?.settings?.()?.source?.label||''):'No active flame');
+        }
         if(fire){
           for(const [text,target] of [['Emitter','emitter'],['Simulation box','domain']]){
             const button=document.createElement('button');button.type='button';button.className='btn';button.textContent=text;
-            button.addEventListener('click',()=>invoke('select',target).catch(err=>{status.textContent=err.message;}));
+            button.addEventListener('click',()=>{actionError=null;invoke('select',target).then(()=>sync(),err=>{actionError=err.message||String(err);sync();});});
             actions.append(button);
           }
           root.append(actions);
@@ -38,28 +45,27 @@ export default {
           const visibleRow=document.createElement('label');visibleInput=document.createElement('input');
           visibleInput.type='checkbox';visibleInput.setAttribute('aria-label','Flame layer visible');visibleInput.checked=fireVisible;visibleRow.append(visibleInput,' Fire layer visible');
           enabledInput.onchange=async()=>{
-            const next=enabledInput.checked;enabledInput.disabled=true;
-            try{await invoke('setEnabled',next);}catch(err){status.textContent=err.message;}finally{sync();}
+            const next=enabledInput.checked;actionError=null;enabledInput.disabled=true;
+            try{await invoke('setEnabled',next);}catch(err){actionError=err.message||String(err);}finally{sync();}
           };
-          visibleInput.onchange=()=>invoke('setVisible',visibleInput.checked).then(()=>sync(),err=>{status.textContent=err.message;});
+          visibleInput.onchange=()=>{actionError=null;return invoke('setVisible',visibleInput.checked).then(()=>sync(),err=>{actionError=err.message||String(err);sync();});};
           root.append(enabledRow,visibleRow);
         }
         status.setAttribute('role','status');root.append(status);
-        let busy=false;
-        function sync(){
-          const {active,paused}=playback.read(),emitter=fire?.read?.();
-          if(!busy)pause.checked=paused===true;pause.disabled=busy||!active;
-          if(enabledInput){enabledInput.checked=emitter?.emissionEnabled===true;enabledInput.disabled=busy||!emitter?.authoredPresent;}
-          if(visibleInput){visibleInput.checked=fireVisible;visibleInput.disabled=busy;}
-          status.textContent=active?(fire?.settings?.()?.source?.label||''):'No active flame';
-        }
         pause.onchange=async()=>{
-          const value=pause.checked;busy=true;sync();
+          const value=pause.checked;actionError=null;busy=true;sync();
           try{await invoke('setPaused',value);busy=false;sync();}
-          catch(error){busy=false;sync();status.textContent=error.message;}
+          catch(error){actionError=error.message||String(error);busy=false;sync();}
         };
-        stop=playback.subscribe(sync);sync();
-      },dispose(){stop?.();}};
+        stopPlayback=playback.subscribe(sync);
+        stopAuthoring=scene?.materials?.subscribe?.(sync)??null;
+        sync();
+      },
+      dispose(){
+        stopPlayback?.();stopPlayback=null;
+        stopAuthoring?.();stopAuthoring=null;
+        if(!fireVisible){fireVisible=true;fire?.setVisible?.(true);}
+      }};
   },
   async create({host,inputs}) {
     if(Object.keys(inputs).length)throw Error('Flame inputs cannot replace the existing scene; apply a preset explicitly');
