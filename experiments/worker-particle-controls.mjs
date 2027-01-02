@@ -85,6 +85,7 @@ export async function createWorkerParticleExperiment({host,inputs={},updateInput
  });
  return {read:()=>flame.readOpticalParticles(),operations:{setEnabled,setRefinement,setEmitterNeighborhood,setLighting,setPaused:flame.setPaused},
   mount({root,document,invoke}){
+   let lastDistributedReceipt=before.distributedLighting??null;
    const lightingHost=document.createElement('div');root.append(lightingHost);
    const label=document.createElement('label'),toggle=document.createElement('input');
    status=document.createElement('p');status.title=reactingFadeStatusHelp;toggle.type='checkbox';toggle.checked=settings.enabled;
@@ -117,8 +118,9 @@ export async function createWorkerParticleExperiment({host,inputs={},updateInput
     };
    }
    popups=mountParticleLivePopups({document,root,lightingHost,particleQualityHost:host.particleQualityHost,controls:{installNumberDrag:installRelativeNumberDrag},edits:flame.edits?{undo:()=>replay('undo'),redo:()=>replay('redo')}:null,
-    readCoverage:()=>settings.coverage,coverageHistory:history,readSupport:()=>settings,
-    readSmokeAvailable:()=>settings.acquisitionMode===2&&!settings.debugView,readLighting:()=>lighting,setLighting});
+    readCoverage:()=>settings.coverage,coverageHistory:history,readHandoff:()=>settings,readSupport:()=>settings,
+    readSmokeAvailable:()=>settings.acquisitionMode===2&&!settings.debugView,readLighting:()=>lighting,setLighting,
+    readPyramidLight:()=>({settings:refinement(settings),receipt:lastDistributedReceipt}),setPyramidLight:patch=>invoke('setEmitterNeighborhood',patch)});
    let timer;
    async function refresh(){
     try{
@@ -129,7 +131,7 @@ export async function createWorkerParticleExperiment({host,inputs={},updateInput
        const replaced=state.generation!==generation;
        if(replaced){before=state;priorLight=light;generation=state.generation;}
        const changed=JSON.stringify(support(settings))!==JSON.stringify(support(state.settings));
-       settings=state.settings;lighting=light;toggle.checked=settings.enabled;patch.checked=!!settings.exchangeRefineEmitter;if(changed||replaced)persist();
+       settings=state.settings;lighting=light;lastDistributedReceipt=state.distributedLighting??null;toggle.checked=settings.enabled;patch.checked=!!settings.exchangeRefineEmitter;if(changed||replaced)persist();
        for(const [key,input] of neighborhood)if(document.activeElement!==input){if(input.type==='checkbox')input.checked=!!refinement(settings)[key];else input.value=String(refinement(settings)[key]);}
        const whole=settings.acquisitionMode===2&&settings.exchangeWholeSheet;
        patch.disabled=!!whole;

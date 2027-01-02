@@ -374,6 +374,119 @@ test('hybrid surface route activates standalone pyramid surface irradiance when 
     } finally {
       await indexMount.dispose();
     }
+
+    // R4-F1 & R4 WO #4: Async rebuild.hold(true) A/B toggle race between Legacy and Pyramid distributed lighting
+    // plus supersession of legacy 240ms/500ms due() and legacy surfaceOn whenever pyramid distributed lighting is active.
+    let holdGate = null;
+    let pyramidModeActive = false;
+    let abParticleField = null;
+    let abPolicy = null;
+    let abConsumer = null;
+    const abMesh = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshStandardMaterial({ color: 0xdddddd }));
+    const abScene = new THREE.Scene();
+    abScene.add(abMesh);
+    const abMount = mountDistributedSceneRadiance({
+      renderer,
+      scene: abScene,
+      device,
+      volumeGrid: 2,
+      smokeRefinement: 1,
+      pointCount: 2,
+      surfaceLighting: { ...surfaceLighting, camera },
+      surfaceEnabled: true,
+      createShadow: () => ({ visibility: THREE.TSL.float(1), render() {}, debugState: () => ({}), dispose() {} }),
+      rebuild: {
+        hold(active) {
+          if (!active) return Promise.resolve();
+          return new Promise((resolve) => { holdGate = resolve; });
+        },
+        async prepare(apply) {
+          apply();
+        },
+      },
+      prototype: {
+        ...prototype,
+        setSceneDistributedLightFrame() {},
+        setSceneSourceFrameConsumer(consumer, policy) {
+          abConsumer = consumer;
+          abPolicy = policy;
+        },
+        wantsSceneEnvironmentTexture: () => pyramidModeActive,
+        isPyramidDistributedLightingActive: () => pyramidModeActive,
+        setSceneEnvironmentTexture() {},
+        particleDistributedLightField: () => abParticleField,
+      },
+    });
+    try {
+      const sampleField = (gen) => ({
+        status: 'effective',
+        fluxVolumeIdentity: 'particle-distributed-fluence-flux-v1',
+        device,
+        fluenceAtlas,
+        fluxDirAtlas,
+        grid: 16,
+        gridY: 16,
+        gridZ: 16,
+        tilesX: 8,
+        tilesY: 2,
+        atlasWidth: 128,
+        atlasHeight: 32,
+        worldMin: [-80, -80, -80],
+        worldMax: [80, 80, 80],
+        generation: gen,
+      });
+
+      // 1. Install surfaces via initial Pyramid ON
+      pyramidModeActive = true;
+      abParticleField = sampleField(10);
+      abPolicy.retain(null);
+      assert.ok(holdGate, 'initial surface install holds rebuild');
+      let release = holdGate; holdGate = null; release();
+      await abMount.whenRebuilt();
+      assert.equal(abMount.debugState().surfaceOn, true);
+
+      // 2. Turn Pyramid OFF completely while enabling Legacy ON (intervalMs: 5000):
+      // Rebuilding back to legacy graph must start eagerly, keeping surfaceOn = false and policy.due() = false
+      // until the legacy graph finishes compiling (so prepareLive does not waste the 5000ms cadence window!),
+      // and after whenRebuilt() resolves, surfaceOn stays false until a legacy solve populates points/shadows
+      // while policy.due() becomes true immediately!
+      pyramidModeActive = false;
+      abParticleField = null;
+      abMount.configureLiveLighting({ enabled: true, lightSurfaces: true, intervalMs: 5000 });
+      abPolicy.retain(null);
+      assert.equal(abMount.debugState().status, 'compiling-lighting', 'switching back to legacy surfaces starts legacy graph rebuild');
+      assert.equal(abMount.debugState().surfaceOn, false, 'surfaceOn stays false during legacy graph rebuild');
+      assert.equal(abPolicy.due('domain-1'), false, 'R4-F1: legacy due() waits for legacy graph rebuild so cadence window is not wasted');
+      assert.ok(abConsumer, 'consumer registered');
+      release = holdGate; holdGate = null; release();
+      await abMount.whenRebuilt();
+      assert.equal(abMount.debugState().surfaceOn, false, 'R4-F1: legacy graph rebuild finishes with surfaceOn=false until legacy solve populates points/shadows');
+      assert.equal(abPolicy.due('domain-1'), true, 'R4-F1: legacy cadence remains immediately due after legacy graph rebuild completes');
+
+      // 3. Switch Pyramid ON (with surfaces ON) while Legacy is still requested (Legacy ON -> Pyramid ON):
+      // Immediately after policy.retain() (while rebuild.hold(true) is still pending!),
+      // surfaceOn MUST stay false (compiling-lighting) and policy.due() MUST be false!
+      pyramidModeActive = true;
+      abParticleField = sampleField(11);
+      abPolicy.retain('domain-1');
+      assert.equal(abMount.debugState().status, 'compiling-lighting');
+      assert.equal(abMount.debugState().surfaceOn, false, 'R4-F1: surfaceOn must remain false while pyramid graph rebuild is pending');
+      assert.equal(abPolicy.due('domain-1'), false, 'R4-F1/WO#4: legacy solve must not be due while pyramid lighting or rebuild is active');
+      release = holdGate; holdGate = null; release();
+      await abMount.whenRebuilt();
+      assert.equal(abMount.debugState().surfaceOn, true, 'pyramid surfaceOn activates once pyramid graph finishes compiling');
+
+      // 4. Keep Pyramid volume lighting ON, but uncheck Light scene surfaces (abParticleField = null):
+      // Even though legacy lightingRequested still has { enabled: true, lightSurfaces: true },
+      // pyramid supersession must keep surfaceOn = false and policy.due() = false!
+      abParticleField = null;
+      abPolicy.retain('domain-1');
+      assert.equal(abMount.debugState().surfaceOn, false, 'pyramid mode with Light scene surfaces unchecked keeps legacy surfaceOn muted');
+      assert.equal(abPolicy.due('domain-1'), false, 'pyramid mode supersedes legacy 240ms/500ms due() solve');
+    } finally {
+      if (holdGate) holdGate();
+      await abMount.dispose();
+    }
   } finally {
     await mount.dispose();
   }

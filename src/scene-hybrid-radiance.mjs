@@ -184,6 +184,11 @@ export function mountDistributedSceneRadiance({renderer,scene,prototype,device,d
     if(!requested.enabled){lightingApplied=null;valid=false;surfaceOn.value=false;prototype.setSceneDistributedLightFrame(null);}
     if(!requested.lightSurfaces)surfaceOn.value=false;
     if(!requested.enabled||!requested.lightSurfaces)cancelReceivers();
+    else if(particleGraphMode&&!particleSurfacesActive()&&!pyramidSupersedesLegacy()){
+      particleGraphMode=false;
+      if(surfacesInstalled){surfaceOn.value=false;requestRebuild();}
+      else{releasePoints();buildPoints(pointCount);}
+    }
     return requested;
   }
   function lightingState(){
@@ -209,13 +214,13 @@ export function mountDistributedSceneRadiance({renderer,scene,prototype,device,d
   }
   const liveSourcePolicy={
     mode:()=>!lightingRequested?'strict':lightingRequested.enabled?'paced':'off',
-    due:domain=>cadence.due(performance.now())&&!rebuilding&&status.status!=='lighting-compile-failed'&&rejectedPlan!==domain,
+    due:domain=>!pyramidSupersedesLegacy()&&cadence.due(performance.now())&&!rebuildPending()&&status.status!=='lighting-compile-failed'&&rejectedPlan!==domain,
     sourceWidth:()=>lightingRequested.sourceGrid,
     validateSource:()=>validateLightPlan(lightingRequested),
     rejectSource(error,domain){lightingError=String(error.message);rejectedPlan=domain;},
     retain(domain){
       syncParticleDistributedSurfaces();
-      if(!lightingRequested||rebuilding)return;
+      if(!lightingRequested||rebuildPending()||pyramidSupersedesLegacy())return;
       if(!valid||domain!==frameDomain){lightingApplied=null;surfaceOn.value=useParticleDistVolume.value&&particleGraphMode&&surfacesInstalled&&wantsSurfaces();prototype.setSceneDistributedLightFrame(null);}
       else surfaceOn.value=((lightingRequested.lightSurfaces&&frameSurface&&!particleGraphMode)||(useParticleDistVolume.value&&particleGraphMode))&&surfacesInstalled&&wantsSurfaces();
     },
@@ -225,6 +230,8 @@ export function mountDistributedSceneRadiance({renderer,scene,prototype,device,d
     geometryBuilds:0,visibilityBuilds:0,previewStale:false,receiverSpacingRequested:0,surfaceReconstructionRequested:0,
     limitations:['point-region-surface-approximation','center-cube-area-shadow-approximation','GPU-smoke-visibility-refresh-on-transform','CPU-local-BVH-rebuild-on-vertex-or-topology-edit','no-surface-bounce']};
   let rebuildRevision=0,rebuildTask=null,rebuilding=false;
+  const rebuildPending=()=>Boolean(rebuilding||rebuildTask);
+  const pyramidSupersedesLegacy=()=>Boolean(!disposed&&prototype.isPyramidDistributedLightingActive?.());
   function replaceLighting(){
     releasePoints();buildPoints(pointCount);installAllMaterials();
     for(const row of originals.values())for(const material of row.owned){material.sceneRadianceNode=irradiance;surfaceLighting?.bind(material,irradiance,prepareSurfaceSampling);material.needsUpdate=true;}
@@ -233,7 +240,7 @@ export function mountDistributedSceneRadiance({renderer,scene,prototype,device,d
     const df=prototype.particleDistributedLightField?.();
     return Boolean(!disposed&&df?.status==='effective'&&df.fluenceAtlas&&df.fluxDirAtlas&&df.device===device);
   };
-  const hybridWantsSurfaces=()=>lightingRequested?lightingRequested.enabled&&lightingRequested.lightSurfaces:surfaceEnabled;
+  const hybridWantsSurfaces=()=>!pyramidSupersedesLegacy()&&(lightingRequested?lightingRequested.enabled&&lightingRequested.lightSurfaces:surfaceEnabled);
   const wantsSurfaces=()=>hybridWantsSurfaces()||particleSurfacesActive();
   let receiverTask=null,receiverRequest=null,receiverError=null,failedArrivals=null;
   function cancelReceivers(){
@@ -302,7 +309,7 @@ export function mountDistributedSceneRadiance({renderer,scene,prototype,device,d
           preparingReceivers=surfacesInstalled;
           if(layoutChanged)replaceLighting();
           else installAllMaterials();
-          if(surfacesInstalled&&useParticleDistVolume.value&&wantsSurfaces())surfaceOn.value=true;
+          surfaceOn.value=Boolean(surfacesInstalled&&useParticleDistVolume.value&&particleGraphMode&&wantsSurfaces());
         };
         try{
           if(rebuild.prepare)await rebuild.prepare(apply);
@@ -445,7 +452,7 @@ export function mountDistributedSceneRadiance({renderer,scene,prototype,device,d
         if(surfacesInstalled){surfaceOn.value=false;requestRebuild();}
         else{releasePoints();buildPoints(pointCount);}
       }else{
-        surfaceOn.value=Boolean(surfacesInstalled&&hybridWantsSurfaces()&&frameSurface&&!particleGraphMode&&!rebuilding);
+        surfaceOn.value=Boolean(surfacesInstalled&&hybridWantsSurfaces()&&frameSurface&&!particleGraphMode&&!rebuildPending());
       }
       return false;
     }
@@ -471,7 +478,7 @@ export function mountDistributedSceneRadiance({renderer,scene,prototype,device,d
       releasePoints();buildPoints(pointCount);
     }
     if(!surfacesInstalled&&!receiverError)prepareSurfaceMaterials();
-    surfaceOn.value=Boolean(surfacesInstalled&&!rebuilding);
+    surfaceOn.value=Boolean(surfacesInstalled&&!rebuildPending());
     return true;
   }
   function prepareVisibleReceivers(){
@@ -635,7 +642,7 @@ export function mountDistributedSceneRadiance({renderer,scene,prototype,device,d
       if(surfacesInstalled){surfaceOn.value=false;requestRebuild();}
       else{releasePoints();buildPoints(pointCount);}
     }
-    if(rebuilding||status.status==='lighting-compile-failed')throw Error(status.error??'lighting compilation pending');
+    if(rebuildPending()||status.status==='lighting-compile-failed')throw Error(status.error??'lighting compilation pending');
     try {
       sourceTransform=validateSceneSourceTransform(field.source.worldTransform);
       sourceDomain=sceneLightingDomain(field.source);

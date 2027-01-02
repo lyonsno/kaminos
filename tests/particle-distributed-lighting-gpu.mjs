@@ -540,6 +540,36 @@ test('Check 4 (Handoff) & Multiple Scattering: transferring soot from particles 
         assert.ok(maxFluenceDiff <= maxFluence * 1e-3 + 1e-3, `light volume fluence invariant across particle->smoke handoff (maxDiff=${maxFluenceDiff}, max=${maxFluence})`);
         assert.ok(maxDirDiff <= 2e-3, `light volume flux direction invariant across particle->smoke handoff (maxDirDiff=${maxDirDiff})`);
 
+        // Also verify carried-heat cumulative gridTransfer (cc/pickle-grid-heat-0101 / JET look) preserves Check-4 invariance at 50% transfer!
+        device.queue.writeBuffer(births, 0, rows);
+        owner.reset();
+        await stepSim(0, { smokeHandoff: 0 });
+        const gtBefore = await owner.sampleDistributedLighting();
+        await stepSim(1, {
+          birthsEnabled: false,
+          smokeHandoff: 1,
+          coverage: {
+            basis: 'heat',
+            heatMax: 1.0,
+            gridTransfer: { enabled: true, points: [[0, 0.5], [0.2, 0.5], [0.5, 0], [1, 0]] },
+          },
+        });
+        const gtSnap = await owner.smokeSnapshot();
+        assert.ok(gtSnap.soot > 0, 'gridTransfer curve transferred 50% of cool soot to persistent smoke field');
+        const gtAfter = await owner.sampleDistributedLighting();
+        let maxGtDiff = 0;
+        for (let i = 0; i < gtBefore.fluence.length; i++) {
+          if (i % 4 === 3) continue;
+          maxGtDiff = Math.max(maxGtDiff, Math.abs(gtAfter.fluence[i] - gtBefore.fluence[i]));
+        }
+        assert.ok(maxGtDiff <= maxFluence * 1e-3 + 1e-3, `gridTransfer 50% carried-heat handoff leaves light volume invariant (maxDiff=${maxGtDiff})`);
+
+        // Restore full-handoff state for the multi-scatter check below
+        device.queue.writeBuffer(births, 0, rows);
+        owner.reset();
+        await stepSim(0, { smokeHandoff: 0 });
+        await stepSim(1, { birthsEnabled: false, smokeHandoff: 1, smokeHandoffSteps: 1 });
+
         // Also check Step 4 (Optional multiple scattering): second frame with distributedMultiScatter=true boosts fluence in high-albedo (0.85) smoke!
         await stepSim(2, { birthsEnabled: false, smokeHandoff: 0, distributedMultiScatter: true });
         await stepSim(2, { birthsEnabled: false, smokeHandoff: 0, distributedMultiScatter: true });
@@ -903,7 +933,7 @@ test('R2 regressions: fire-only surface atlas & un-gained ambient sky (WO #1), c
     device.queue.writeBuffer(births, 0, rows);
     const camera = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 100, 0, 0, 0, 1, 0]);
     try {
-      const encodeHeld = (held, settingsPatch = {}, envGen = 1) => {
+      const encodeHeld = (held, settingsPatch = {}, envGen = 1, envOverride = envTex) => {
         const e = device.createCommandEncoder();
         const dp = e.beginRenderPass({ colorAttachments: [], depthStencilAttachment: { view: depth.createView(), depthLoadOp: 'clear', depthClearValue: 1, depthStoreOp: 'store' } });
         dp.end();
@@ -915,7 +945,7 @@ test('R2 regressions: fire-only surface atlas & un-gained ambient sky (WO #1), c
           reactants,
           dims: [8, 8, 8],
           invViewProj: identity,
-          environmentTexture: envTex,
+          environmentTexture: envOverride,
           environmentGeneration: envGen,
           settings: {
             enabled: true,
@@ -957,8 +987,100 @@ test('R2 regressions: fire-only surface atlas & un-gained ambient sky (WO #1), c
       // Updating Studio Look HDRI generation on the same GPUTexture while paused MUST also invalidate heldReused!
       const heldEnvEdit = encodeHeld(true, { radius: 1.0, phaseAsymmetry: 0.6 }, 2);
       assert.equal(heldEnvEdit.distributedLighting.heldReused, false, 'paused Studio Look environmentGeneration edit invalidates heldReused cache');
+      const heldEnvSettled = encodeHeld(true, { radius: 1.0, phaseAsymmetry: 0.6 }, 2);
+      assert.equal(heldEnvSettled.distributedLighting.heldReused, true, 'settled after envGeneration=2');
+
+      // R4-F2: Swapping to a distinct GPUTexture with the SAME numeric generation (= 2) while paused MUST also invalidate heldReused!
+      const envTex2 = device.createTexture({ size: [4, 2], format: 'rgba16float', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
+      try {
+        const heldEnvTextureSwap = encodeHeld(true, { radius: 1.0, phaseAsymmetry: 0.6 }, 2, envTex2);
+        assert.equal(heldEnvTextureSwap.distributedLighting.heldReused, false, 'R4-F2: swapping envTexture identity at identical numeric generation invalidates heldReused cache');
+        assert.equal(DISTRIBUTED_PARTICLE_LIGHT_DEFAULTS.distributedLightSurfaces, false, 'R4 WO#2: distributedLightSurfaces defaults to false so saved scenes do not unexpectedly replace shadowed surfaces');
+      } finally {
+        envTex2.destroy();
+      }
     } finally {
       owner.dispose(); births.destroy(); uniform.destroy(); fine.destroy(); reactants.destroy(); target.destroy(); depth.destroy(); envTex.destroy();
+    }
+
+    // 3. R4 WO #2: Solid-voxel occlusion (sceneSolidTexture r8uint) blocks both firelight wall-bleed and interior 360-deg sky leak!
+    const solidLighting = createParticleDistributedLighting(device);
+    const solidTex = device.createTexture({
+      size: [16, 16, 16],
+      dimension: '3d',
+      format: 'r8uint',
+      usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST,
+    });
+    try {
+      // Build a closed 1-voxel-thick solid wall plane at x = 11 separating fire at (8,8,8) from exterior x >= 12
+      const wallMask = new Uint8Array(16 * 16 * 16);
+      for (let z = 0; z < 16; z++) {
+        for (let y = 0; y < 16; y++) {
+          wallMask[11 + 16 * (y + 16 * z)] = 1;
+        }
+      }
+      device.queue.writeTexture({ texture: solidTex }, wallMask, { bytesPerRow: 16, rowsPerImage: 16 }, [16, 16, 16]);
+
+      const src = new Float32Array(16 * 16 * 16 * 4);
+      const cellVol = (2 / 16) ** 3;
+      const centerIdx = (8 + 16 * (8 + 16 * 8)) * 4;
+      src[centerIdx] = 8.0 / cellVol;
+      src[centerIdx + 1] = 8.0 / cellVol;
+      src[centerIdx + 2] = 8.0 / cellVol;
+
+      const enc = device.createCommandEncoder();
+      solidLighting.encodeFromSourceGrid(enc, {
+        dims: [16, 16, 16],
+        smokeGridWidth: 16,
+        sourceData: src,
+        kappaRgb: [1, 1, 1],
+        albedo: 0.5,
+        lightSurfaces: true,
+        solidTexture: solidTex,
+      });
+      device.queue.submit([enc.finish()]);
+      const wallVol = await solidLighting.readLightVolume();
+      const openLeftIdx = (1 + 8 * (4 + 8 * 4)) * 4;   // x=2..3 (unoccluded air side)
+      const walledRightIdx = (7 + 8 * (4 + 8 * 4)) * 4; // x=14..15 (behind solid wall at x=11)
+      assert.ok(wallVol.fluence[openLeftIdx] > 0.25, `unoccluded side receives firelight: ${wallVol.fluence[openLeftIdx]}`);
+      assert.ok(
+        wallVol.fluence[walledRightIdx] < wallVol.fluence[openLeftIdx] * 0.01,
+        `solid wall at x=11 blocks exterior firelight bleed: occluded=${wallVol.fluence[walledRightIdx]} vs open=${wallVol.fluence[openLeftIdx]}`
+      );
+
+      // Also verify 360-deg sealed hollow solid box occludes exterior skyRadiance inside the chamber
+      const boxMask = new Uint8Array(16 * 16 * 16);
+      for (let z = 0; z < 16; z++) {
+        for (let y = 0; y < 16; y++) {
+          for (let x = 0; x < 16; x++) {
+            const onShell = (x >= 2 && x <= 13 && y >= 2 && y <= 13 && z >= 2 && z <= 13)
+              && (x === 2 || x === 13 || y === 2 || y === 13 || z === 2 || z === 13);
+            if (onShell) boxMask[x + 16 * (y + 16 * z)] = 1;
+          }
+        }
+      }
+      device.queue.writeTexture({ texture: solidTex }, boxMask, { bytesPerRow: 16, rowsPerImage: 16 }, [16, 16, 16]);
+      const emptySrc = new Float32Array(16 * 16 * 16 * 4);
+      const encBox = device.createCommandEncoder();
+      solidLighting.encodeFromSourceGrid(encBox, {
+        dims: [16, 16, 16],
+        smokeGridWidth: 16,
+        sourceData: emptySrc,
+        kappaRgb: [1, 1, 1],
+        albedo: 0.5,
+        skyRadiance: 1.0,
+        solidTexture: solidTex,
+        solidGeneration: 2,
+      });
+      device.queue.submit([encBox.finish()]);
+      const boxVol = await solidLighting.readLightVolume();
+      const insideBoxIdx = (4 + 8 * (4 + 8 * 4)) * 4;  // (8..9)^3 inside sealed box
+      const outsideBoxIdx = (0 + 8 * (0 + 8 * 0)) * 4; // (0..1)^3 outside box exposed to sky
+      assert.ok(boxVol.fluence[outsideBoxIdx] > 4.0, `exterior receives ambient skyRadiance: ${boxVol.fluence[outsideBoxIdx]}`);
+      assert.equal(boxVol.fluence[insideBoxIdx], 0, `interior of sealed solid box receives 0 sky leak: ${boxVol.fluence[insideBoxIdx]}`);
+    } finally {
+      solidTex.destroy();
+      solidLighting.dispose();
     }
   });
 });

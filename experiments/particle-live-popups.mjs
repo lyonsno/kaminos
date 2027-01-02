@@ -1,10 +1,12 @@
 import {HEAT_BANDS,SOOT_PING,HEAT_PING} from '../src/volume-particle-inspector.mjs';
 import {bindParticleNumber} from '../src/particle-number-control.mjs';
+import {DISTRIBUTED_PARTICLE_LIGHT_FLAGS} from '../src/volume-particle-distributed-lighting.mjs';
+import {distributedLightControls,distributedLightInactive,distributedLightStatus} from './particle-distributed-lighting-controls.mjs';
 
 const SVG='http://www.w3.org/2000/svg';
 const clamp=(v,lo,hi)=>Math.min(hi,Math.max(lo,v));
 
-export function mountParticleLivePopups({document,root,lightingHost=root,particleQualityHost,controls,readCoverage,coverageHistory,readSupport,readSmokeAvailable,readCarrierView,setCarrierView,readSmokeGrid,readHandoff,readLighting,setLighting,edits=document.defaultView.kaminosSceneEdits}){
+export function mountParticleLivePopups({document,root,lightingHost=root,particleQualityHost,controls,readCoverage,coverageHistory,readSupport,readSmokeAvailable,readCarrierView,setCarrierView,readSmokeGrid,readHandoff,readLighting,setLighting,readPyramidLight,setPyramidLight,edits=document.defaultView.kaminosSceneEdits}){
  const win=document.defaultView;
  const create=(tag,text)=>{const e=document.createElement(tag);if(text)e.textContent=text;return e;};
  const cleanups=[];
@@ -87,6 +89,51 @@ export function mountParticleLivePopups({document,root,lightingHost=root,particl
   finally{pendingLighting--;sync(true);}
  }
  const lightFailed=e=>{lightError.hidden=false;lightError.textContent=e.message;};
+ const pyramidFieldGroups=[];let pendingPyramid=0;
+ async function doPyramidLight(patch){
+  pendingPyramid++;
+  try{const result=await setPyramidLight(patch);lightError.hidden=true;return result;}
+  finally{pendingPyramid--;sync(true);}
+ }
+ function buildPyramidSection(container,attrName){
+  const fields=[],statusEl=create('p');
+  for(const [key,name,tip,{min=0,max,step=.05}] of distributedLightControls){
+   const isFlag=DISTRIBUTED_PARTICLE_LIGHT_FLAGS.includes(key);
+   const input=create('input');input.type=isFlag?'checkbox':'number';
+   input.dataset[attrName]=key;
+   const {label,caption}=row(name,input);
+   if(tip){label.title=tip;input.title=tip;}
+   container.append(label);fields.push({key,input});
+   if(isFlag){
+    input.addEventListener('change',()=>{void Promise.resolve().then(()=>doPyramidLight({[key]:input.checked})).catch(e=>{sync(true);lightFailed(e);});});
+   }else{
+    input.min=String(min);input.step=key==='distributedPyramidWidth'?'1':'any';if(max!==undefined)input.max=String(max);
+    const snapInt=key==='distributedPyramidWidth';
+    const binding=bindParticleNumber({input,read:()=>readPyramidLight()?.settings?.[key]??0,apply:v=>doPyramidLight({[key]:v}),onError:lightFailed,onAccepted:()=>{lightError.hidden=true;},scrubCommit:snapInt?'release':'live'});
+    const drag=controls.installNumberDrag?.({input,grip:caption,step,...(snapInt?{snap:v=>Math.max(0,Math.round(v))}:{})});
+    cleanups.push(()=>{binding.dispose();drag?.dispose?.();});
+   }
+  }
+  statusEl.setAttribute('role','status');statusEl.style.cssText='color:#b4cddd;margin:6px 0 0;font:12px monospace';
+  container.append(statusEl);
+  pyramidFieldGroups.push({fields,statusEl});
+ }
+ let inlinePyramid=null;
+ if(readPyramidLight&&setPyramidLight){
+  const pyrBox=create('fieldset');
+  pyrBox.style.cssText='margin:0 0 12px;padding:6px 10px 10px;min-width:0;border:1px solid #506171;border-radius:6px';
+  pyrBox.append(create('legend','Pyramid distributed lighting'));
+  buildPyramidSection(pyrBox,'pyramidPopup');
+  light.panel.append(pyrBox);
+  if(particleQualityHost){
+   inlinePyramid=create('details');inlinePyramid.className='flame-inspector-section';inlinePyramid.open=true;
+   const inlineBody=create('div');inlineBody.className='particle-coverage-controls';
+   buildPyramidSection(inlineBody,'pyramidInline');
+   inlinePyramid.append(create('summary','Pyramid distributed lighting'),inlineBody);
+   if(inline)inline.before(inlinePyramid);else particleQualityHost.prepend(inlinePyramid);
+   inlinePyramid.addEventListener('toggle',()=>{if(inlinePyramid.open)sync(true);});
+  }
+ }
  for(const [key,name,type,min,step,max] of [
   ['enabled','Distributed lighting','checkbox'],['intervalMs','Refresh interval (ms)','number',1,10],
   ['gain','Light gain','number',0,.05],
@@ -273,7 +320,7 @@ export function mountParticleLivePopups({document,root,lightingHost=root,particl
   const transfer=kind==='gridTransfer';
   if(transfer&&!readHandoff)continue;
   const positive=kind==='scale'||kind==='thickness';
-  const readPoints=()=>transfer?current().gridTransfer.points:current()[kind];
+  const readPoints=()=>transfer?(current().gridTransfer?.points??initialGrid()):current()[kind];
   const withPoints=points=>({...current(),[kind]:transfer?{enabled:true,points}:points});
   let body=coverageBody;
   if(transfer){
@@ -417,30 +464,47 @@ export function mountParticleLivePopups({document,root,lightingHost=root,particl
    const support=readSupport(),key=JSON.stringify(support);
    if(force||key!==lastSupport){lastSupport=key;for(const {key,input} of supportFields)if(document.activeElement!==input&&!input.classList.contains('scrubbing'))input.value=String(support[key]);}
   }
-  if((light.panel.hidden&&!search)||pendingLighting||(!force&&performance.now()-last<250))return;
+  const pyramidOpen=Boolean(inlinePyramid&&(force||(inlinePyramid.isConnected&&inlinePyramid.open&&!inlinePyramid.closest('[hidden]'))));
+  if((light.panel.hidden&&!pyramidOpen&&!search)||pendingLighting||pendingPyramid||(!force&&performance.now()-last<250))return;
   last=performance.now();
+  let pyramidSupersedes=false;
+  if(readPyramidLight&&pyramidFieldGroups.length){
+   const pyrState=readPyramidLight(),ps=pyrState?.settings,pr=pyrState?.receipt;
+   pyramidSupersedes=Boolean(ps?.distributedLightEnabled&&pr?.reason!=='superseded-by-packet-lighting');
+   const statusTxt=!ps?'Pyramid distributed lighting unavailable.':distributedLightStatus(pr);
+   for(const {fields,statusEl} of pyramidFieldGroups){
+    for(const {key,input} of fields){
+     input.disabled=!ps||distributedLightInactive(ps,key);
+     if(!ps)continue;
+     if(input.type==='checkbox')input.checked=Boolean(ps[key]);
+     else if(document.activeElement!==input&&!input.classList.contains('scrubbing'))input.value=String(ps[key]);
+    }
+    if(statusEl.textContent!==statusTxt)statusEl.textContent=statusTxt;
+   }
+  }
   const s=readLighting(),v=liveValues(s);
-  useScene.hidden=!s?.requested&&!s?.restoreError;
+  useScene.hidden=pyramidSupersedes||(!s?.requested&&!s?.restoreError);
   for(const {key,input} of lightFields){
-   input.disabled=!s||(key!=='enabled'&&v.enabled===false);
+   input.disabled=pyramidSupersedes||!s||(key!=='enabled'&&v.enabled===false);
    if(gridWidth(key)){const step=String(qualityStep(key,s));if(input.step!==step)input.min=input.step=step;}
    if(input.type==='checkbox')input.checked=Boolean(v[key]);
    else if(document.activeElement!==input&&!input.classList.contains('scrubbing'))input.value=Number.isFinite(v[key])?String(v[key]):'';
   }
-  const effective=s?.applied??(!s?.requested?s?.native:null);
+  const effective=!pyramidSupersedes?(s?.applied??(!s?.requested?s?.native:null)):null;
   const quality=effective?'Field · '+effective.directions+' directions · receiver '+effective.volumeGrid+' · transport '+(effective.sourceDimensions?.join('×')??effective.sourceGrid):'';
   lightQuality.hidden=!quality;
   if(lightQuality.textContent!==quality)lightQuality.textContent=quality;
-  const status=!s?'This scene does not have the shared hybrid lighting route.':
+  const status=pyramidSupersedes?'Superseded while Pyramid distributed lighting is active.':
+    !s?'This scene does not have the shared hybrid lighting route.':
     s.restoreError?'Saved lighting settings were not applied to this scene: '+s.restoreError:s.error?'Lighting edit unavailable: '+s.error+(s.applied?' · holding the previous field.':''):s.requested?.enabled===false?'Distributed lighting is off. Turn it on to adjust light gain and refresh settings.':
     !s.requested?'Using scene defaults · edits enable paced refresh.':
     s.applied?(Object.entries(s.requested).every(([k,value])=>s.applied[k]===value)?'Holding the field':'Settings queued · holding the previous field')+' from source frame '+s.applied.frame+'.':'Waiting for the next lighting refresh.';
   if(lightStatus.textContent!==status)lightStatus.textContent=status;
  }
  redraw();
- if(inline)sync(true);
+ if(inline||inlinePyramid)sync(true);
  return {sync,showGridTransfer,searchPanels:[{...light,root:light.panel},{...cover,root:coverageBody}],dispose(){
   finishCurve(false);document.removeEventListener('keydown',keyHandler,true);win.removeEventListener('keydown',historyKey,true);
-  cleanups.forEach(fn=>fn());light.panel.remove();cover.panel.remove();inline?.remove();style.remove();
+  cleanups.forEach(fn=>fn());light.panel.remove();cover.panel.remove();inline?.remove();inlinePyramid?.remove();style.remove();
  }};
 }

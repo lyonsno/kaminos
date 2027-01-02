@@ -62,7 +62,7 @@ test('slice visibility and dim trail controls are live, reversible and persist w
 
 test('lighting folds above spent smoke without interrupting edits or resetting particles',async()=>{
  assert.equal(opticalParticleSettings().smokeHandoffSupport,0);
- const x=await mounted();
+ const x=await mounted({popups:true});
  try{
   const [root]=x.nodes(),light=root.children[0];
   assert.equal(light.tagName,'DETAILS');
@@ -77,14 +77,26 @@ test('lighting folds above spent smoke without interrupting edits or resetting p
   const distToggle=x.field('distributedLightEnabled');distToggle.checked=true;distToggle.fire('change');
   await Promise.resolve();
   assert.equal(x.field('phaseAsymmetry').disabled,false,'enabling pyramid distributed lighting unlocks phase asymmetry');
-  assert.equal(x.field('distributedLightSurfaces').checked,true);
-  assert.equal(x.field('distributedSootMask').disabled,true,'soot mask stays disabled while Light scene surfaces is checked');
-  const surfToggle=x.field('distributedLightSurfaces');surfToggle.checked=false;surfToggle.fire('change');
+  assert.equal(x.field('distributedLightSurfaces').checked,false,'Light scene surfaces defaults to false so saved scenes preserve shadowed surfaces unless explicitly checked');
+  assert.equal(x.field('distributedSootMask').disabled,false,'soot mask starts unlocked while Light scene surfaces is unchecked');
+  const surfToggle=x.field('distributedLightSurfaces');surfToggle.checked=true;surfToggle.fire('change');
+  await Promise.resolve();
+  assert.equal(x.field('distributedSootMask').disabled,true,'checking Light scene surfaces locks soot mask');
+  surfToggle.checked=false;surfToggle.fire('change');
   await Promise.resolve();
   assert.equal(x.field('distributedSootMask').disabled,false,'unchecking Light scene surfaces unlocks soot mask');
-  surfToggle.checked=true;surfToggle.fire('change');
-  await Promise.resolve();
-  assert.equal(x.field('distributedSootMask').disabled,true,'re-checking Light scene surfaces re-locks soot mask');
+  // Cockpit / Alt-F Distributed lighting popup (#particle-live-lighting) & Authoring Quality tab (#flame-properties-quality)
+  // must both expose live Pyramid distributed lighting controls and supersede legacy Distributed lighting!
+  const allNodes=(n)=>[n,...(n?.children??[]).flatMap(allNodes)];
+  const popupToggle=allNodes(x.document.body).find(n=>n.dataset?.pyramidPopup==='distributedLightEnabled');
+  assert.ok(popupToggle,'Alt-F #particle-live-lighting popup mounts Pyramid distributed lighting controls for Cockpit/Authoring actuation');
+  assert.equal(popupToggle.checked,true,'Alt-F popup reflects live distributedLightEnabled state');
+  const qualityRoot=x.document.getElementById('flame-properties-quality');
+  const inlineToggle=allNodes(qualityRoot).find(n=>n.dataset?.pyramidInline==='distributedLightEnabled');
+  assert.ok(inlineToggle,'Authoring/Cockpit Fire & smoke -> Quality tab mounts inline Pyramid distributed lighting controls');
+  assert.equal(inlineToggle.checked,true,'inline Cockpit Quality tab reflects live distributedLightEnabled state');
+  const supersededNote=allNodes(x.document.body).find(n=>n.textContent==='Superseded while Pyramid distributed lighting is active.');
+  assert.ok(supersededNote,'Alt-F popup reports legacy Distributed lighting as superseded while Pyramid distributed lighting is active');
   const phase=x.field('phaseAsymmetry');phase.value='-0.45';phase.fire('input');phase.fire('change');
   await Promise.resolve();
   assert.equal(x.accepted().phaseAsymmetry,-0.45);
@@ -132,7 +144,7 @@ test('persistent smoke controls preserve the transfer thresholds and expose a st
 });
 
 test('invalid persistent smoke options reject before changing accepted Workbench settings',async()=>{
- const x=await mounted();
+ const x=await mounted({popups:true});
  try{
   assert.throws(()=>x.owner.operations.setOptions({smokeHandoff:1}),/mixed-slice depth/);
   assert.equal(x.accepted().smokeHandoff,0);
@@ -142,11 +154,18 @@ test('invalid persistent smoke options reject before changing accepted Workbench
  }finally{x.owner.dispose();}
 });
 
-async function mounted({commandSearch,shared=false,inputs={},viewport=false,edits,preview=false,cohort=false,neighbors=false}={}){
+async function mounted({commandSearch,shared=false,inputs={},viewport=false,popups=false,edits,preview=false,cohort=false,neighbors=false}={}){
  const document=new EventTarget();document.activeElement=null;
  class Element extends EventTarget{
-  constructor(tag){super();this.ownerDocument=document;this.tagName=tag.toUpperCase();this.children=[];this.dataset={};this.style={};this.value='';this.min='';this.max='';const classes=new Set();this.classList={add:v=>classes.add(v),remove:v=>classes.delete(v),contains:v=>classes.has(v)};}
+  constructor(tag){super();this.ownerDocument=document;this.tagName=tag.toUpperCase();this.children=[];this.dataset={};this.style={};this.hidden=false;this.value='';this.min='';this.max='';const classes=new Set();this.classList={add:v=>classes.add(v),remove:v=>classes.delete(v),contains:v=>classes.has(v)};}
   append(...els){for(let el of els){if(typeof el==='string'){const node=new Element('span');node.textContent=el;el=node;}el.parentNode=this;this.children.push(el);}}
+  replaceChildren(...els){this.children=[];this.append(...els);}
+  prepend(...els){for(let el of [...els].reverse()){if(typeof el==='string'){const node=new Element('span');node.textContent=el;el=node;}el.parentNode=this;this.children.unshift(el);}}
+  before(...els){if(!this.parentNode)return;const idx=this.parentNode.children.indexOf(this);for(let i=0;i<els.length;i++){let el=els[i];if(typeof el==='string'){const node=new Element('span');node.textContent=el;el=node;}el.parentNode=this.parentNode;this.parentNode.children.splice(idx+i,0,el);}}
+  contains(target){for(let cur=target;cur;cur=cur.parentNode)if(cur===this)return true;return false;}
+  blur(){if(document.activeElement===this)document.activeElement=null;}
+  closest(){return null;}
+  get isConnected(){return true;}
   setAttribute(k,v){(this.attrs??={})[k]=v;}
   getAttribute(k){return this.attrs?.[k]??null;}
   focus(){document.activeElement=this;}
@@ -154,7 +173,11 @@ async function mounted({commandSearch,shared=false,inputs={},viewport=false,edit
   remove(){if(this.parentNode)this.parentNode.children=this.parentNode.children.filter(x=>x!==this);}
   fire(type,init={}){const event=new Event(type,{bubbles:true,cancelable:true});Object.assign(event,init);this.dispatchEvent(event);}
  }
- document.createElement=t=>new Element(t);if(viewport)document.body=new Element('body');const native=new Map();document.getElementById=id=>native.get(id)??null;
+ document.createElement=t=>new Element(t);
+ if(viewport||popups){document.body=new Element('body');document.head=new Element('head');}
+ if(popups){document.createElementNS=(_ns,t)=>new Element(t);}
+ const native=new Map();document.getElementById=id=>native.get(id)??null;
+ if(popups){native.set('flame-properties-quality',new Element('div'));}
  let accepted=opticalParticleSettings(),reaction=shared?{burnTime:3,cooling:50,heatRelease:6,sootYield:.1,smokeLife:90}:null,writes=[];
  if(cohort){
   const el=new Element('div');el.getBoundingClientRect=()=>({left:0,top:0,width:800,height:600});native.set('viewport',el);
@@ -166,7 +189,7 @@ async function mounted({commandSearch,shared=false,inputs={},viewport=false,edit
  for(const [key,id] of [['burnTime','volume-reactant-mixing-time'],['cooling','volume-reactant-cooling-time'],['sootYield','volume-reactant-soot-yield']]){
   const input=new Element('input'),label=new Element('span');input.value=String(reaction?.[key]??accepted[key]);input.addEventListener('input',()=>{trace.nativeEvents.push(key);runtime.setParticleSimulationReaction({[key]:Number(input.value)});});native.set(id,input);native.set(id+'-val',label);
  }
- document.defaultView={kaminosCommandSearch:commandSearch,__kaminosVolumePrototype:runtime,Event,crypto:globalThis.crypto,kaminosSceneEdits:edits};
+ document.defaultView=Object.assign(new EventTarget(),{kaminosCommandSearch:commandSearch,__kaminosVolumePrototype:runtime,Event,crypto:globalThis.crypto,kaminosSceneEdits:edits,requestAnimationFrame:fn=>{fn();return 1;},cancelAnimationFrame(){}});
  let frame;
  const owner=await definition.create({host:{controls:{document,installNumberDrag:()=>({dispose(){}})},scene:{open:async()=>({onFrame:fn=>{frame=fn;return()=>{};},redraw(){trace.redraw.push(true);},dispose(){}})}},inputs:{...inputs,particles:{acquisitionMode:1,...inputs.particles}},record:r=>trace.records.push(r),updateInputs:s=>writes.push(s)});
  const root=new Element('div');owner.mount({root,document,invoke:async(op,v)=>owner.operations[op](v)});
@@ -203,7 +226,7 @@ test('three independent particle axes, visible scale and emitter optical weight 
  }finally{await x.dispose();}
 });
 test('enabling the neighborhood view requests a real simulation pause even with Look Freeze already displayed',async()=>{
- const x=await mounted();
+ const x=await mounted({popups:true});
  const calls=[];
  x.document.defaultView.kaminosScenePlayback={read:()=>({paused:true}),setPaused:value=>calls.push(value)};
  try{
@@ -292,7 +315,7 @@ test('legacy proxy soot settings cannot silently rewrite the shared simulation o
 });
 
 test('typed acquisition edits debounce complete values, retain invalid drafts and preserve accepted policy',async()=>{
- const x=await mounted();try{
+ const x=await mounted({popups:true});try{
   const input=x.field('sourceBias');x.document.activeElement=input;
   input.value='0.05';input.fire('input');await Promise.resolve();
   assert.equal(x.accepted().sourceBias,.75,'a typed prefix must not immediately redefine accepted placement');
@@ -320,7 +343,7 @@ test('mixed reaction/options edits publish once and invalid mixed edits do not p
  }finally{await x.dispose();}
 });
 test('material controls expose exchange, survival, follow acquisition and normalized support through live operations',async()=>{
- const x=await mounted();try{
+ const x=await mounted({popups:true});try{
   const keys=['exchangeStrength','exchangeTime','exchangeCellSize','stateLife','lifeFuel','lifeHeat','lifeSmoke','lifeQuiet','lifeFade','followFraction','followJitter','followFuel','followHeat','followSmoke','debugView','emissionFalloff','extinctionFalloff','emissionEdgeSoftness','extinctionEdgeSoftness'];
   for(const key of keys)assert.ok(x.field(key),'missing usable material control '+key);
   for(const key of ['reactionSeedLength','reactionSupportCoupling','carriedSmokeGain','generatedSmokeGain'])assert.equal(x.field(key),undefined,'obsolete proxy/split control must not be exposed');
@@ -330,7 +353,7 @@ test('material controls expose exchange, survival, follow acquisition and normal
  }finally{await x.dispose();}
 });
 test('effective proposal shares expose normalized weights and an unassigned remainder',async()=>{
- const x=await mounted();try{
+ const x=await mounted({popups:true});try{
   x.owner.operations.setOptions({sourceBias:.9,fineCoverage:1,coarseCoverage:1});
   const p=x.owner.read().proposal;assert.ok(p,'effective placement is part of the agent and UI readout');
   assert.equal(p.conditionalOn,'no-accepted-tracking');assert.equal(p.trackingAttemptFraction,.75);assert.equal(p.acceptedTrackingFraction,null,'authored attempt share cannot impersonate a measured tracking success rate');
@@ -340,13 +363,13 @@ test('effective proposal shares expose normalized weights and an unassigned rema
  }finally{await x.dispose();}
 });
 test('scrubbed values apply immediately and disposal cancels pending typed writes',async()=>{
- const x=await mounted();const input=x.field('sourceBias');
+ const x=await mounted({popups:true});const input=x.field('sourceBias');
  input.classList.add('scrubbing');input.value='.4';input.fire('input');await Promise.resolve();assert.equal(x.accepted().sourceBias,.4);
  input.classList.remove('scrubbing');x.document.activeElement=input;input.value='.2';input.fire('input');const n=x.writes.length;await x.dispose();await settle();assert.equal(x.writes.length,n,'closed controls cannot publish an old delayed edit');
 });
 
 test('untouched numeric controls preserve accepted precision and one edit publishes once',async()=>{
- const x=await mounted();try{
+ const x=await mounted({popups:true});try{
   x.owner.operations.setOptions({cooling:30.4472070312505});const input=x.field('cooling'),before=x.writes.length;x.document.activeElement=input;input.fire('blur');await Promise.resolve();assert.equal(x.accepted().cooling,30.4472070312505,'tab navigation cannot write rounded display values');assert.equal(x.writes.length,before);
   input.value='27.25';input.fire('input');await settle();input.fire('change');input.fire('blur');await Promise.resolve();assert.equal(x.accepted().cooling,27.25);assert.equal(x.writes.length,before+1,'debounce/change/blur apply one draft once');
   const bias=x.field('sourceBias');x.document.activeElement=bias;bias.value='2';bias.fire('input');await settle();assert.ok(x.owner.read().error);bias.fire('keydown',{key:'Escape'});assert.equal(x.owner.read().error,null,'discarding an invalid draft clears its error');
@@ -389,7 +412,7 @@ test('hybrid march emission is independently editable and full reference ignores
 });
 
 test('the transport toggle is unavailable when the entire retained update is held',async()=>{
- const x=await mounted();try{
+ const x=await mounted({popups:true});try{
   assert.equal(x.field('transportEnabled').disabled,false);
   x.owner.operations.setOptions({updateEnabled:false});
   assert.equal(x.field('transportEnabled').disabled,true);
@@ -401,7 +424,7 @@ test('the transport toggle is unavailable when the entire retained update is hel
 });
 
 test('budget controls are adjacent and distinguish legacy, focused and emitter acquisition',async()=>{
- const x=await mounted();try{
+ const x=await mounted({popups:true});try{
   const fresh=x.field('acquisitionSamples'),slots=x.field('capacity'),replacement=x.field('refresh');
   const rows=slots.parentNode.parentNode.children;
   const position=input=>rows.indexOf(input.parentNode);
@@ -560,7 +583,7 @@ test('Escape cancels a typed particle number before the drag helper blurs the in
 });
 
 test('volumetric detail controls stay gated at zero, scrub live without pool reset and snapshot cleanly',async()=>{
- const x=await mounted();
+ const x=await mounted({popups:true});
  try{
   const keys=['detailStrength','detailSpace','detailTaps','detailScale','detailCoreShift','detailSmokeCarve','detailBurialFade'];
   for(const key of keys)assert.ok(x.field(key),'missing Play-2 volumetric detail control '+key);
@@ -712,7 +735,7 @@ test('mounted particle settings expose current values in search and focus the ac
 });
 
 test('smoke grid drag commits once on release and can be cancelled before resampling',async()=>{
- const x=await mounted();
+ const x=await mounted({popups:true});
  try{
   const input=x.field('smokeGridWidth');
   input.classList.add('scrubbing');

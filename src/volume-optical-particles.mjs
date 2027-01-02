@@ -1066,7 +1066,7 @@ export function createOpticalParticles(device,{transparent=false,indexedQuads=tr
    ?distributedLighting.encode(encoder,{
      particles,options,coverageBuffer,smokeState,
      reactingPeerSupport:exchangeState?.peerSupport??null,displayKeys,fadeActive,
-     slots,dims,settings:s,material,envTexture:environmentTexture,envGeneration:environmentGeneration,worldBounds,frameCount:frame,step,held,hasProfileWrites,reset:resetNeeded,profileWrites,
+     slots,dims,settings:s,material,envTexture:environmentTexture,envGeneration:environmentGeneration,solidTexture:solid??null,solidGeneration:source.solidGeneration??0,worldBounds,frameCount:frame,step,held,hasProfileWrites,reset:resetNeeded,profileWrites,
     })
    :(distributedLighting.reset(),null);
   const distLightReceipt=distLightFrame?.receipt??(s.distributedLightEnabled&&packetBuffer?{effective:'off',reason:'superseded-by-packet-lighting'}:{effective:'off'});

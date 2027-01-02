@@ -13285,14 +13285,23 @@ export function createKaminosVolumePrototype({
     return { min: world(box.min), max: world(box.max) };
   }
 
+  function pyramidDistributedLightingSupersedesLegacy() {
+    return Boolean(
+      particleSettings.enabled
+      && particleSettings.distributedLightEnabled
+      && state.opticalParticles?.distributedLighting?.reason !== 'superseded-by-packet-lighting'
+    );
+  }
+
   function fireIrradianceLightField() {
     const requested = fireLightFieldRequested();
     const atlasTilesY = Math.ceil(irradianceGridSize / FIRE_IRRADIANCE_ATLAS_TILES_X);
     // The bounds the camera actually samples (the raymarch box, report §34).
     const bounds = fineDomainBounds();
+    const pyramidActive = pyramidDistributedLightingSupersedesLegacy();
     // Yield to PBR hybrid surface receivers (mountDistributedSceneRadiance) whenever mounted
     // so scene_worker=1 does not double-light meshes via both PBR IrradianceNode and post-process fireLightFieldPass.
-    const particleDist = !sceneSourceFrameConsumer && particleSettings.enabled && particleSettings.distributedLightEnabled && particleSettings.distributedLightSurfaces
+    const particleDist = !sceneSourceFrameConsumer && pyramidActive && particleSettings.distributedLightSurfaces
       ? opticalParticles?.distributedLightField?.()
       : null;
     if (particleDist?.status === 'effective' && particleDist.fluenceAtlas && particleDist.fluxDirAtlas) {
@@ -13357,6 +13366,19 @@ export function createKaminosVolumePrototype({
     };
     if (!requested) {
       return { ...base, status: 'inactive', reason: 'fire-light-field-route-not-requested', atlasTexture: null, metaTexture: null };
+    }
+    if (pyramidActive) {
+      return {
+        ...base,
+        status: 'unavailable',
+        reason: sceneSourceFrameConsumer
+          ? 'superseded-by-hybrid-pyramid-surfaces'
+          : !particleSettings.distributedLightSurfaces
+            ? 'pyramid-surfaces-disabled'
+            : 'pyramid-light-field-not-built-yet',
+        atlasTexture: null,
+        metaTexture: null,
+      };
     }
     if (!gpuInitialized || !irradianceAtlasTexture || !state.fireLightFieldEffective) {
       return {
@@ -13814,8 +13836,9 @@ export function createKaminosVolumePrototype({
     const createEncoder=()=>device.createCommandEncoder({label:'same-source scene volume presentation'});
     let next;
     const mode=liveLightingMode();
+    const pyramidSupersedes=pyramidDistributedLightingSupersedesLegacy();
     const lightingDomain=mode==='paced'?liveLightingDomain():null;
-    let solve=sceneSourceFrameConsumer&&(mode==='strict'||(mode==='paced'&&sceneSourcePolicy.due(lightingDomain)&&uniforms[368]>1.5));
+    let solve=!pyramidSupersedes&&sceneSourceFrameConsumer&&(mode==='strict'||(mode==='paced'&&sceneSourcePolicy.due(lightingDomain)&&uniforms[368]>1.5));
     const width=mode==='paced'?sceneSourcePolicy.sourceWidth():SCENE_SOURCE_GRID;
     if(solve&&mode==='paced'){
       try{sceneSourcePolicy.validateSource();}catch(error){sceneSourcePolicy.rejectSource(error,lightingDomain);solve=false;}
@@ -13829,7 +13852,7 @@ export function createKaminosVolumePrototype({
         return encodeSharedSceneSource(encoder,{width});
       },submit,consume:sceneSourceFrameConsumer,renderHost:renderSceneTransportHost,createEncoder});
     } else {
-      if(mode==='paced'||mode==='off')sceneSourcePolicy?.retain?.(lightingDomain);
+      if(mode==='paced'||mode==='off'||pyramidSupersedes)sceneSourcePolicy?.retain?.(lightingDomain);
       if(fill)encodeSharedSceneSource(encoder,{fillOnly:separateFill});
       // The off/held route still owes the host a normal scene depth frame.
       submit([finishVolumeEncoder(encoder)]);renderSceneTransportHost();next=createEncoder();
@@ -14113,10 +14136,11 @@ export function createKaminosVolumePrototype({
       const lightField=emitterGridSupported&&distributedFrameIsUsable(sceneSource)&&(liveLightingMode()==='paced'||distributedFrame.frame===sceneSource.frame)&&!distributedFrame.previewStale?distributedFrame.smokeReconstruction:null;
       const emitter=emitterParticles&&lastParticleEmitter?.allocation===state.thermalFluidAllocationId&&lastParticleEmitter?.sourceStep===state.simStepCount-1?lastParticleEmitter:null;
       const materialContext=opticalParticleMaterialContext();
+      const pyramidSupersedesEnv=pyramidDistributedLightingSupersedesLegacy()&&Boolean(sceneEnvironmentTexture);
       state.opticalParticles=opticalParticles.encode(encoder,{view,emitter,solid:sceneSolidTexture,inspectionPaused:simulationPaused,residentVolume:{settings:residentParticleVolume,create:createResidentVolume,revision:residentParticleVolumeRevision},
         incident:lightField?{texture:lightField.texture,masks:lightField.masks,planes:lightField.planes,generation:distributedFrame.generation,frame:distributedFrame.frame,appearanceEdit:distributedFrame.appearanceEdit??null}:null,
-        environmentTexture:distributedFrame?.environmentTexture??sceneEnvironmentTexture??null,environmentGeneration:distributedFrame?.environmentTexture?(distributedFrame.generation??0):sceneEnvironmentGeneration,worldBounds:fineDomainBounds(),hasProfileWrites:Boolean(activeParticleProfileWrites),
-        materialTransform:productTransform,materialSourceIsCurrent:()=>opticalParticleMaterialContext().every((value,index)=>value===materialContext[index]),afterMaterialSubmit:after=>thermalSubmissions.record(encoder,after),opticalView:particleInspectionView?particleInspectionProjection(particleInspectionView,productTransform,state.width/state.height,camera.coordinateSystem):null,allowUnavailableGridExtinction:true,gridExtinction:particleSettings.fillExtinction>0||particleSettings.extinctionView>0?{...(particleExtinctionSource??sceneVolumeSource)?.describe(),expectedFrame:state.frameCount}:null,format:targetPipeline===readbackPipeline?'rgba8unorm':format,source:{...particleSourceFrame,held:simulationPaused||normalizeLookFreeze(controlsSnapshot.lookFreeze),reactionStepScale:resolveTimeStepConfig(controlsSnapshot).effective.dtScale},fine:fluidBuffers[currentFluid],reactants:reactantTextures[currentFluid],model:state.reactantCombustion.effective.model,material:{sharedIncidentEnabled:liveLightingMode()==='strict'||!!lightField,sharedIncidentOff:liveLightingMode()==='off',captureDistributedScatter:!!distributedGroup,density:uniforms[23],extinction:uniforms[EMISSIVE_UNIFORM_OFFSET],albedo:uniforms[EMISSIVE_UNIFORM_OFFSET+1],smokeVisible:uniforms[306]>.5?0:1,kelvinPerHeat:state.physicsAppearance.kelvinPerHeat,thermalGain:uniforms[371],cleanGain:uniforms[372],sootBurnoutRate:state.physicsAppearance.effective.sootBurnout?state.physicsAppearance.sootBurnoutRate:0,sootBurnoutKelvin:state.physicsAppearance.sootBurnoutKelvin},dims:[gridSize,gridHeight,gridSize],invViewProj:invViewProj.elements,settings:{...particleSettings,...particleReactionFromSimulation(state.reactantCombustion)},profileWrites:activeParticleProfileWrites??(()=>({})),cameraValues,depthZeroToOne:camera.coordinateSystem===THREE.WebGPUCoordinateSystem,depth:ordinarySceneDepthTexture??ordinarySceneDepthFallback,identity:JSON.stringify(emitterParticles?[productTransform,state.thermalFluidAllocationId]:[worldSmokeKey,intermediateKey,productTransform,state.particleSourceGeneration])});
+        environmentTexture:pyramidSupersedesEnv?sceneEnvironmentTexture:(distributedFrame?.environmentTexture??sceneEnvironmentTexture??null),environmentGeneration:pyramidSupersedesEnv?sceneEnvironmentGeneration:(distributedFrame?.environmentTexture?(distributedFrame.generation??0):sceneEnvironmentGeneration),worldBounds:fineDomainBounds(),hasProfileWrites:Boolean(activeParticleProfileWrites),
+        materialTransform:productTransform,materialSourceIsCurrent:()=>opticalParticleMaterialContext().every((value,index)=>value===materialContext[index]),afterMaterialSubmit:after=>thermalSubmissions.record(encoder,after),opticalView:particleInspectionView?particleInspectionProjection(particleInspectionView,productTransform,state.width/state.height,camera.coordinateSystem):null,allowUnavailableGridExtinction:true,gridExtinction:particleSettings.fillExtinction>0||particleSettings.extinctionView>0?{...(particleExtinctionSource??sceneVolumeSource)?.describe(),expectedFrame:state.frameCount}:null,format:targetPipeline===readbackPipeline?'rgba8unorm':format,source:{...particleSourceFrame,solidGeneration:state.sceneSolidMaskUploads??0,held:simulationPaused||normalizeLookFreeze(controlsSnapshot.lookFreeze),reactionStepScale:resolveTimeStepConfig(controlsSnapshot).effective.dtScale},fine:fluidBuffers[currentFluid],reactants:reactantTextures[currentFluid],model:state.reactantCombustion.effective.model,material:{sharedIncidentEnabled:liveLightingMode()==='strict'||!!lightField,sharedIncidentOff:liveLightingMode()==='off',captureDistributedScatter:!!distributedGroup,density:uniforms[23],extinction:uniforms[EMISSIVE_UNIFORM_OFFSET],albedo:uniforms[EMISSIVE_UNIFORM_OFFSET+1],smokeVisible:uniforms[306]>.5?0:1,kelvinPerHeat:state.physicsAppearance.kelvinPerHeat,thermalGain:uniforms[371],cleanGain:uniforms[372],sootBurnoutRate:state.physicsAppearance.effective.sootBurnout?state.physicsAppearance.sootBurnoutRate:0,sootBurnoutKelvin:state.physicsAppearance.sootBurnoutKelvin},dims:[gridSize,gridHeight,gridSize],invViewProj:invViewProj.elements,settings:{...particleSettings,...particleReactionFromSimulation(state.reactantCombustion)},profileWrites:activeParticleProfileWrites??(()=>({})),cameraValues,depthZeroToOne:camera.coordinateSystem===THREE.WebGPUCoordinateSystem,depth:ordinarySceneDepthTexture??ordinarySceneDepthFallback,identity:JSON.stringify(emitterParticles?[productTransform,state.thermalFluidAllocationId]:[worldSmokeKey,intermediateKey,productTransform,state.particleSourceGeneration])});
       if(captureFresh)particleCaptureClock.mark(state.simStepCount,captureIdentity);
       state.opticalParticles.reference=referenceReceipt;state.opticalParticles.sourceColorOutput=!particleSourceOnly;
       state.opticalParticles.acquisition=acquisitionPlan;
@@ -18565,6 +18589,7 @@ export function createKaminosVolumePrototype({
     async sampleOpticalParticles(){return opticalParticles?.sample()??{available:false};},
     async sampleParticleSmoke(){return opticalParticles?.smokeSnapshot()??{active:false,soot:0,heat:0};},
     particleDistributedLightField(){return opticalParticles?.distributedLightField?.()??null;},
+    isPyramidDistributedLightingActive(){return Boolean(state.active&&!deviceRetired&&pyramidDistributedLightingSupersedesLegacy());},
     wantsSceneEnvironmentTexture(){return Boolean(state.active&&!deviceRetired&&particleSettings.enabled&&particleSettings.distributedLightEnabled);},
     setSceneEnvironmentTexture(texture,generation=0){sceneEnvironmentTexture=texture??null;sceneEnvironmentGeneration=sceneEnvironmentTexture?(Number(generation)||0):0;},
     async sampleParticleDistributedLighting(){return opticalParticles?.sampleDistributedLighting?.()??{available:false};},

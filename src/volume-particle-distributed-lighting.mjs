@@ -14,7 +14,7 @@ export const DISTRIBUTED_PARTICLE_LIGHT_DEFAULTS = Object.freeze({
   phaseAsymmetry: 0,
   distributedMultiScatter: false,
   distributedSootMask: false,
-  distributedLightSurfaces: true,
+  distributedLightSurfaces: false,
   distributedLightGain: 1,
   distributedEnvGain: 1,
   distributedSkyRadiance: 0,
@@ -285,7 +285,7 @@ struct FinalizeParams {
   extent: vec4<f32>, // xyz: extent, w: invCellVolume
   kappaAlbedo: vec4<f32>, // xyz: kappaRgb, w: albedo
   scales: vec4<f32>, // x: effectiveQStorageScale, y: fireLightGain, z: 0, w: 0
-  flags: vec4<u32>, // x: hasSmokeGrid, y: multiScatter, z: directBufferInput, w: 0
+  flags: vec4<u32>, // x: hasSmokeGrid, y: multiScatter, z: directBufferInput, w: hasSolidPyramid
 }
 @group(0) @binding(0) var<storage, read> rawAdditions: array<u32>;
 @group(0) @binding(1) var<storage, read> smokeCells: array<vec4<f32>>;
@@ -293,6 +293,7 @@ struct FinalizeParams {
 @group(0) @binding(3) var linSampler: sampler;
 @group(0) @binding(4) var mip0Out: texture_storage_3d<rgba16float, write>;
 @group(0) @binding(5) var<uniform> fin: FinalizeParams;
+@group(0) @binding(6) var solidMip0Tex: texture_3d<f32>;
 
 fn clampRgbPreservingChromaticity(v: vec3<f32>, limit: f32) -> vec3<f32> {
   let pos = max(vec3<f32>(0.0), v);
@@ -323,6 +324,10 @@ fn finalizeMip0(@builtin(global_invocation_id) id: vec3<u32>) {
   let dims = fin.sourceDims.xyz;
   if (any(id >= dims)) { return; }
   let c = id;
+  if (fin.flags.w != 0u && textureLoad(solidMip0Tex, vec3<i32>(c), 0).g > 0.5) {
+    textureStore(mip0Out, vec3<i32>(c), vec4<f32>(0.0));
+    return;
+  }
   let i = c.x + dims.x * (c.y + dims.y * c.z);
   let at = 4u * i;
   var q = vec3<f32>(
@@ -429,6 +434,82 @@ fn downsampleMip(@builtin(global_invocation_id) id: vec3<u32>) {
 }
 `;
 
+const SOLID_PYRAMID_WGSL = /* wgsl */`
+struct SolidMip0Params {
+  mip0Dims: vec4<u32>,
+}
+@group(0) @binding(0) var srcSolidTex: texture_3d<u32>;
+@group(0) @binding(1) var dstSolidMip0: texture_storage_3d<rgba8unorm, write>;
+@group(0) @binding(2) var<uniform> sm0: SolidMip0Params;
+
+@compute @workgroup_size(4, 4, 4)
+fn buildSolidMip0(@builtin(global_invocation_id) id: vec3<u32>) {
+  let m0 = sm0.mip0Dims.xyz;
+  if (any(id >= m0)) { return; }
+  let sDims = textureDimensions(srcSolidTex);
+  if (!any(sDims > vec3<u32>(1u))) {
+    textureStore(dstSolidMip0, vec3<i32>(id), vec4<f32>(0.0));
+    return;
+  }
+  let lo = (id * sDims) / m0;
+  let hi = min(sDims, max(lo + vec3<u32>(1u), ((id + vec3<u32>(1u)) * sDims + m0 - vec3<u32>(1u)) / m0));
+  var occ = 0.0;
+  for (var z = lo.z; z < hi.z && occ < 0.5; z++) {
+    for (var y = lo.y; y < hi.y && occ < 0.5; y++) {
+      for (var x = lo.x; x < hi.x; x++) {
+        if (textureLoad(srcSolidTex, vec3<i32>(vec3<u32>(x, y, z)), 0).x != 0u) {
+          occ = 1.0;
+          break;
+        }
+      }
+    }
+  }
+  let cCenter = clamp(
+    vec3<i32>(((vec3<f32>(id) + 0.5) * vec3<f32>(sDims)) / vec3<f32>(m0)),
+    vec3<i32>(0),
+    vec3<i32>(sDims) - vec3<i32>(1)
+  );
+  let centerOcc = select(0.0, 1.0, textureLoad(srcSolidTex, cCenter, 0).x != 0u);
+  textureStore(dstSolidMip0, vec3<i32>(id), vec4<f32>(occ, centerOcc, 0.0, 0.0));
+}
+
+struct SolidDownsampleParams {
+  parentDims: vec4<u32>,
+  childDims: vec4<u32>,
+}
+@group(0) @binding(0) var parentSolidMip: texture_3d<f32>;
+@group(0) @binding(1) var childSolidMip: texture_storage_3d<rgba8unorm, write>;
+@group(0) @binding(2) var<uniform> smip: SolidDownsampleParams;
+
+@compute @workgroup_size(4, 4, 4)
+fn downsampleSolidMip(@builtin(global_invocation_id) id: vec3<u32>) {
+  if (any(id >= smip.childDims.xyz)) { return; }
+  let m = smip.parentDims.xyz;
+  let n = smip.childDims.xyz;
+  let exactEven = (m == 2u * n) & (m > vec3<u32>(2u));
+
+  let loX = max(0, select(i32((id.x * m.x) / n.x), 2 * i32(id.x) - 1, exactEven.x));
+  let hiX = min(i32(m.x) - 1, select(i32(((id.x + 1u) * m.x - 1u) / n.x), 2 * i32(id.x) + 2, exactEven.x));
+  let loY = max(0, select(i32((id.y * m.y) / n.y), 2 * i32(id.y) - 1, exactEven.y));
+  let hiY = min(i32(m.y) - 1, select(i32(((id.y + 1u) * m.y - 1u) / n.y), 2 * i32(id.y) + 2, exactEven.y));
+  let loZ = max(0, select(i32((id.z * m.z) / n.z), 2 * i32(id.z) - 1, exactEven.z));
+  let hiZ = min(i32(m.z) - 1, select(i32(((id.z + 1u) * m.z - 1u) / n.z), 2 * i32(id.z) + 2, exactEven.z));
+
+  var occ = 0.0;
+  for (var pz = loZ; pz <= hiZ && occ < 0.5; pz++) {
+    for (var py = loY; py <= hiY && occ < 0.5; py++) {
+      for (var px = loX; px <= hiX; px++) {
+        if (textureLoad(parentSolidMip, vec3<i32>(px, py, pz), 0).r > 0.0) {
+          occ = 1.0;
+          break;
+        }
+      }
+    }
+  }
+  textureStore(childSolidMip, vec3<i32>(id), vec4<f32>(occ, 0.0, 0.0, 0.0));
+}
+`;
+
 export const PARTICLE_DISTRIBUTED_GATHER_WGSL = /* wgsl */`
 ${PARTICLE_DISTRIBUTED_SCATTER_WGSL}
 
@@ -448,6 +529,8 @@ struct GatherParams {
 @group(0) @binding(5) var fluenceAtlasOut: texture_storage_2d<rgba16float, write>;
 @group(0) @binding(6) var fluxDirAtlasOut: texture_storage_2d<rgba16float, write>;
 @group(0) @binding(7) var<uniform> gat: GatherParams;
+@group(0) @binding(8) var solidTex: texture_3d<u32>;
+@group(0) @binding(9) var solidPyramid: texture_3d<f32>;
 
 const ICOSAHEDRON_DIRS = array<vec3<f32>, 12>(
   vec3<f32>(0.0, 0.52573111, 0.85065081),
@@ -532,13 +615,26 @@ fn gatherLightVolume(@builtin(global_invocation_id) id: vec3<u32>) {
 
   // Analytic center tap covering [0, r0]; sourcePyramid.rgb stores q * (basePitch / (4*pi * max(G, 1)))
   let r0 = 0.5 * basePitch;
-  let centerTap = textureSampleLevel(sourcePyramid, pyrSampler, uvw0, 0.0);
-  let qCenterStored = max(vec3<f32>(0.0), centerTap.rgb);
-  let sCenter = max(0.0, centerTap.a);
-
   let boxLo = vec3<f32>(-1.0);
   let boxHi = extent - vec3<f32>(1.0);
   let lumaWeights = vec3<f32>(0.2126, 0.7152, 0.0722);
+  let mip0Dims = vec3<i32>(textureDimensions(sourcePyramid, 0));
+  let solidDimsU = textureDimensions(solidTex);
+  let hasSolids = any(solidDimsU > vec3<u32>(1u));
+  let solidDims = vec3<i32>(solidDimsU);
+  let solidScale = vec3<f32>(solidDimsU) / extent;
+  let solidStep = select(1.0, max(0.25 * basePitch, 0.75 * extent.x / max(1.0, f32(solidDimsU.x))), hasSolids);
+  let startSolidCell = clamp(vec3<i32>((p0 + vec3<f32>(1.0)) * solidScale), vec3<i32>(0), max(vec3<i32>(0), solidDims - 1));
+  let startInSolid = hasSolids && textureLoad(solidTex, startSolidCell, 0).x != 0u;
+  let centerCell0 = clamp(vec3<i32>(uvw0 * vec3<f32>(mip0Dims)), vec3<i32>(0), mip0Dims - 1);
+  let centerTouchesSolid = hasSolids && textureSampleLevel(solidPyramid, pyrSampler, uvw0, 0.0).r > 0.0;
+  let centerTap = select(
+    textureSampleLevel(sourcePyramid, pyrSampler, uvw0, 0.0),
+    textureLoad(sourcePyramid, centerCell0, 0),
+    centerTouchesSolid
+  );
+  let qCenterStored = max(vec3<f32>(0.0), centerTap.rgb);
+  let sCenter = max(0.0, centerTap.a);
 
   var sumVolL = vec3<f32>(0.0);
   var sumVolLuma = 0.0;
@@ -559,25 +655,85 @@ fn gatherLightVolume(@builtin(global_invocation_id) id: vec3<u32>) {
     }
     tExit = max(0.0, tExit);
 
+    var exitedStartSolid = !startInSolid;
     let seg0 = min(r0, tExit);
+    var hitSolid0 = false;
+    if (hasSolids && seg0 > 1e-7) {
+      let sCell0 = clamp(vec3<i32>((p0 + dir * seg0 + vec3<f32>(1.0)) * solidScale), vec3<i32>(0), solidDims - 1);
+      let isSolid0 = textureLoad(solidTex, sCell0, 0).x != 0u;
+      if (!isSolid0) {
+        exitedStartSolid = true;
+      } else if (exitedStartSolid) {
+        hitSolid0 = true;
+      }
+    }
     let tau0 = kappa * sCenter * seg0;
     var Lpyr = qCenterStored * distributedAvgTransmittanceVec(tau0) * (seg0 * qTapToFourPiInv);
-    var T = exp(-tau0);
+    var T = select(exp(-tau0), vec3<f32>(0.0), hitSolid0);
 
     var cur = r0;
-    while (cur < tExit) {
+    while (!hitSolid0 && cur < tExit) {
       let next = min(tExit, cur * 1.41421356237);
       let dr = next - cur;
       if (dr <= 1e-7) { break; }
-      let tMid = 0.5 * (cur + next);
-      let uvw = clamp((p0 + dir * tMid + vec3<f32>(1.0)) / extent, vec3<f32>(0.0), vec3<f32>(1.0));
-      let lod = clamp(log2(max(1e-6, coneScale * tMid * invBasePitch)), 0.0, maxLod);
-      let tap = textureSampleLevel(sourcePyramid, pyrSampler, uvw, lod);
-      let qTapStored = max(vec3<f32>(0.0), tap.rgb);
-      let sTap = max(0.0, tap.a);
-      let dtau = kappa * sTap * dr;
-      Lpyr += T * qTapStored * distributedAvgTransmittanceVec(dtau) * (dr * qTapToFourPiInv);
-      T *= exp(-dtau);
+      var effectiveNext = next;
+      var hitSolid = false;
+      if (hasSolids) {
+        let nSub = clamp(u32(ceil(dr / solidStep)), 1u, 96u);
+        let subDt = dr / f32(nSub);
+        for (var sIdx = 0u; sIdx < nSub; sIdx++) {
+          let tProbe = cur + (f32(sIdx) + 0.5) * subDt;
+          let sCell = clamp(vec3<i32>((p0 + dir * tProbe + vec3<f32>(1.0)) * solidScale), vec3<i32>(0), solidDims - 1);
+          let isSolid = textureLoad(solidTex, sCell, 0).x != 0u;
+          if (!isSolid) {
+            exitedStartSolid = true;
+          } else if (exitedStartSolid) {
+            effectiveNext = cur + f32(sIdx) * subDt;
+            hitSolid = true;
+            break;
+          }
+        }
+      }
+      let drEff = effectiveNext - cur;
+      if (drEff > 1e-7) {
+        let tMid = 0.5 * (cur + effectiveNext);
+        let uvw = clamp((p0 + dir * tMid + vec3<f32>(1.0)) / extent, vec3<f32>(0.0), vec3<f32>(1.0));
+        var lod = clamp(log2(max(1e-6, coneScale * tMid * invBasePitch)), 0.0, maxLod);
+        var useNearestMip0 = false;
+        if (hasSolids) {
+          let hiLod = ceil(lod);
+          if (textureSampleLevel(solidPyramid, pyrSampler, uvw, hiLod).r > 0.0) {
+            var safeLod = -1;
+            for (var cand = i32(hiLod) - 1; cand >= 0; cand--) {
+              if (textureSampleLevel(solidPyramid, pyrSampler, uvw, f32(cand)).r == 0.0) {
+                safeLod = cand;
+                break;
+              }
+            }
+            if (safeLod >= 0) {
+              lod = f32(safeLod);
+            } else {
+              lod = 0.0;
+              useNearestMip0 = true;
+            }
+          }
+        }
+        let cell0 = clamp(vec3<i32>(uvw * vec3<f32>(mip0Dims)), vec3<i32>(0), mip0Dims - 1);
+        let tap = select(
+          textureSampleLevel(sourcePyramid, pyrSampler, uvw, lod),
+          textureLoad(sourcePyramid, cell0, 0),
+          useNearestMip0
+        );
+        let qTapStored = max(vec3<f32>(0.0), tap.rgb);
+        let sTap = max(0.0, tap.a);
+        let dtau = kappa * sTap * drEff;
+        Lpyr += T * qTapStored * distributedAvgTransmittanceVec(dtau) * (drEff * qTapToFourPiInv);
+        T *= exp(-dtau);
+      }
+      if (hitSolid) {
+        T = vec3<f32>(0.0);
+        break;
+      }
       cur = next;
     }
 
@@ -696,15 +852,32 @@ export function createParticleDistributedLighting(device, particleDeclarations =
     format: 'rgba16float',
     usage: GPUTextureUsage.TEXTURE_BINDING,
   });
+  const emptySolid = device.createTexture({
+    label: 'distributed lighting fallback empty solid mask',
+    size: [1, 1, 1],
+    dimension: '3d',
+    format: 'r8uint',
+    usage: GPUTextureUsage.TEXTURE_BINDING,
+  });
+  const emptySolidPyramid = device.createTexture({
+    label: 'distributed lighting fallback empty solid pyramid',
+    size: [1, 1, 1],
+    dimension: '3d',
+    format: 'rgba8unorm',
+    usage: GPUTextureUsage.TEXTURE_BINDING,
+  });
   const emptySmoke = device.createBuffer({ label: 'empty persistent smoke fallback', size: 16, usage: GPUBufferUsage.STORAGE });
   const emptyPeer = device.createBuffer({ label: 'empty peer support fallback', size: 16, usage: GPUBufferUsage.STORAGE });
   const emptyKeys = device.createBuffer({ label: 'empty display keys fallback', size: 16, usage: GPUBufferUsage.STORAGE });
   const depositUniform = device.createBuffer({ size: 80, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
   const finalizeUniform = device.createBuffer({ size: 96, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+  const solidMip0Uniform = device.createBuffer({ size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
   const gatherUniform = device.createBuffer({ size: 80, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
   const lookupUniform = device.createBuffer({ size: 32, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
 
   let depositPipeline = null;
+  let solidMip0Pipeline = null;
+  let solidDownsamplePipeline = null;
   const finalizeModule = device.createShaderModule({ label: 'distributed lighting mip builder', code: FINALIZE_AND_MIP_WGSL });
   const finalizePipeline = device.createComputePipeline({
     label: 'finalize distributed source pyramid mip 0',
@@ -730,6 +903,13 @@ export function createParticleDistributedLighting(device, particleDeclarations =
   let mipReadViews = [];
   let mipStorageViews = [];
   let mipParamBuffers = [];
+  let solidPyramid = null;
+  let solidMipReadViews = [];
+  let solidMipStorageViews = [];
+  let solidBuiltTexture = null;
+  let solidBuiltGeneration = -1;
+  let solidBuiltShapeKey = null;
+  let solidPyramidBytes = 0;
   let fluenceTexture = null;
   let fluxDirTexture = null;
   let fluenceAtlas = null;
@@ -738,6 +918,8 @@ export function createParticleDistributedLighting(device, particleDeclarations =
   let lastLightGain = 1;
   let lastEffectiveQStorageScale = 1;
   let lastHeldSignature = null;
+  let lastHeldEnvTexture = null;
+  let lastHeldSolidTexture = null;
   let heldBounceCount = 0;
   let generation = 0;
   let lastReceipt = null;
@@ -755,15 +937,23 @@ export function createParticleDistributedLighting(device, particleDeclarations =
   }
 
   function releaseDynamic() {
-    scheduleDestroy([additions, sourcePyramid, fluenceTexture, fluxDirTexture, fluenceAtlas, fluxDirAtlas, ...mipParamBuffers]);
-    additions = sourcePyramid = fluenceTexture = fluxDirTexture = fluenceAtlas = fluxDirAtlas = null;
+    scheduleDestroy([additions, sourcePyramid, solidPyramid, fluenceTexture, fluxDirTexture, fluenceAtlas, fluxDirAtlas, ...mipParamBuffers]);
+    additions = sourcePyramid = solidPyramid = fluenceTexture = fluxDirTexture = fluenceAtlas = fluxDirAtlas = null;
     mipReadViews = [];
     mipStorageViews = [];
     mipParamBuffers = [];
+    solidMipReadViews = [];
+    solidMipStorageViews = [];
+    solidBuiltTexture = null;
+    solidBuiltGeneration = -1;
+    solidBuiltShapeKey = null;
+    solidPyramidBytes = 0;
     shapeKey = null;
     plan = null;
     hasPreviousLight = false;
     lastHeldSignature = null;
+    lastHeldEnvTexture = null;
+    lastHeldSolidTexture = null;
     heldBounceCount = 0;
     lastReceipt = null;
     lastSurfaceField = null;
@@ -893,7 +1083,7 @@ export function createParticleDistributedLighting(device, particleDeclarations =
       sootMask: effectiveSootMask,
       lightSurfaces: Boolean(lightSurfaces),
       heldReused,
-      bytes: plan.bytes,
+      bytes: plan.bytes + solidPyramidBytes,
     };
     return {
       receipt: lastReceipt,
@@ -922,6 +1112,7 @@ export function createParticleDistributedLighting(device, particleDeclarations =
     skyRadiance,
     coneScale,
     constantFluence,
+    solidTexture = null,
     profileWrites = () => ({}),
   }) {
     const effectiveSootMask = Boolean(useSootMask && !lightSurfaces && constantFluence <= 0);
@@ -954,6 +1145,8 @@ export function createParticleDistributedLighting(device, particleDeclarations =
         { binding: 5, resource: fluenceAtlas.createView() },
         { binding: 6, resource: fluxDirAtlas.createView() },
         { binding: 7, resource: { buffer: gatherUniform } },
+        { binding: 8, resource: (solidTexture ?? emptySolid).createView() },
+        { binding: 9, resource: (solidTexture && solidPyramid ? solidPyramid : emptySolidPyramid).createView() },
       ],
     }));
     gatPass.dispatchWorkgroups(
@@ -963,6 +1156,73 @@ export function createParticleDistributedLighting(device, particleDeclarations =
     );
     gatPass.end();
     return effectiveSootMask;
+  }
+
+  function ensureSolidPyramid(encoder, solidTexture, solidGeneration = 0) {
+    if (!solidTexture) return false;
+    if (!solidMip0Pipeline) {
+      const mod = device.createShaderModule({ label: 'distributed lighting solid occupancy pyramid', code: SOLID_PYRAMID_WGSL });
+      solidMip0Pipeline = device.createComputePipeline({ label: 'build solid occupancy mip 0', layout: 'auto', compute: { module: mod, entryPoint: 'buildSolidMip0' } });
+      solidDownsamplePipeline = device.createComputePipeline({ label: 'downsample solid occupancy mip', layout: 'auto', compute: { module: mod, entryPoint: 'downsampleSolidMip' } });
+    }
+    if (!solidPyramid) {
+      solidPyramid = device.createTexture({
+        label: 'distributed lighting solid occupancy pyramid',
+        dimension: '3d',
+        size: plan.sourceDims,
+        mipLevelCount: plan.mipLevels,
+        format: 'rgba8unorm',
+        usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING,
+      });
+      solidMipReadViews = [];
+      solidMipStorageViews = [];
+      solidPyramidBytes = 0;
+      for (let m = 0; m < plan.mipLevels; m++) {
+        solidMipReadViews.push(solidPyramid.createView({ dimension: '3d', baseMipLevel: m, mipLevelCount: 1 }));
+        solidMipStorageViews.push(solidPyramid.createView({ dimension: '3d', baseMipLevel: m, mipLevelCount: 1 }));
+        const md = plan.mips[m];
+        solidPyramidBytes += md[0] * md[1] * md[2] * 4;
+      }
+      solidBuiltTexture = null;
+      solidBuiltGeneration = -1;
+      solidBuiltShapeKey = null;
+    }
+    if (solidBuiltTexture === solidTexture && solidBuiltGeneration === solidGeneration && solidBuiltShapeKey === shapeKey) {
+      return true;
+    }
+    device.queue.writeBuffer(solidMip0Uniform, 0, new Uint32Array([...plan.sourceDims, 0]));
+    const p0 = encoder.beginComputePass({ label: 'build distributed lighting solid mip 0' });
+    p0.setPipeline(solidMip0Pipeline);
+    p0.setBindGroup(0, device.createBindGroup({
+      layout: solidMip0Pipeline.getBindGroupLayout(0),
+      entries: [
+        { binding: 0, resource: solidTexture.createView() },
+        { binding: 1, resource: solidMipStorageViews[0] },
+        { binding: 2, resource: { buffer: solidMip0Uniform } },
+      ],
+    }));
+    p0.dispatchWorkgroups(Math.ceil(plan.sourceDims[0] / 4), Math.ceil(plan.sourceDims[1] / 4), Math.ceil(plan.sourceDims[2] / 4));
+    p0.end();
+
+    for (let m = 1; m < plan.mipLevels; m++) {
+      const dimsM = plan.mips[m];
+      const pm = encoder.beginComputePass({ label: `build distributed lighting solid mip ${m}` });
+      pm.setPipeline(solidDownsamplePipeline);
+      pm.setBindGroup(0, device.createBindGroup({
+        layout: solidDownsamplePipeline.getBindGroupLayout(0),
+        entries: [
+          { binding: 0, resource: solidMipReadViews[m - 1] },
+          { binding: 1, resource: solidMipStorageViews[m] },
+          { binding: 2, resource: { buffer: mipParamBuffers[m - 1] } },
+        ],
+      }));
+      pm.dispatchWorkgroups(Math.ceil(dimsM[0] / 4), Math.ceil(dimsM[1] / 4), Math.ceil(dimsM[2] / 4));
+      pm.end();
+    }
+    solidBuiltTexture = solidTexture;
+    solidBuiltGeneration = solidGeneration;
+    solidBuiltShapeKey = shapeKey;
+    return true;
   }
 
   function encodeMipsAndGather(encoder, {
@@ -981,10 +1241,13 @@ export function createParticleDistributedLighting(device, particleDeclarations =
     skyRadiance = 0,
     coneScale = 0.85,
     constantFluence = 0,
+    solidTexture = null,
+    solidGeneration = 0,
     worldBounds = null,
     frameCount = 0,
     profileWrites = () => ({}),
   }) {
+    const hasSolidPyramid = ensureSolidPyramid(encoder, solidTexture, solidGeneration);
     const clampedGain = Math.max(0, lightGain);
     const qUnscaleFactor = Math.max(1.0, clampedGain);
     const effectiveQStorageScale = plan.qStorageScale / qUnscaleFactor;
@@ -1002,7 +1265,7 @@ export function createParticleDistributedLighting(device, particleDeclarations =
       smokeBuffer ? 1 : 0,
       multiScatterActive ? 1 : 0,
       directBufferInput ? 1 : 0,
-      0,
+      hasSolidPyramid ? 1 : 0,
     ], 20);
     device.queue.writeBuffer(finalizeUniform, 0, finBuf);
 
@@ -1017,6 +1280,7 @@ export function createParticleDistributedLighting(device, particleDeclarations =
         { binding: 3, resource: sampler },
         { binding: 4, resource: mipStorageViews[0] },
         { binding: 5, resource: { buffer: finalizeUniform } },
+        { binding: 6, resource: hasSolidPyramid ? solidMipReadViews[0] : emptySolidPyramid.createView() },
       ],
     }));
     finPass.dispatchWorkgroups(
@@ -1073,6 +1337,7 @@ export function createParticleDistributedLighting(device, particleDeclarations =
       skyRadiance,
       coneScale,
       constantFluence,
+      solidTexture,
       profileWrites,
     });
     hasPreviousLight = true;
@@ -1106,6 +1371,8 @@ export function createParticleDistributedLighting(device, particleDeclarations =
       material = {},
       envTexture = null,
       envGeneration = 0,
+      solidTexture = null,
+      solidGeneration = 0,
       worldBounds = null,
       frameCount = 0,
       step = 0,
@@ -1118,12 +1385,16 @@ export function createParticleDistributedLighting(device, particleDeclarations =
       if (reset) {
         hasPreviousLight = false;
         lastHeldSignature = null;
+        lastHeldEnvTexture = null;
+        lastHeldSolidTexture = null;
         heldBounceCount = 0;
       }
       if (!s.distributedLightEnabled) {
         lastReceipt = { effective: 'off' };
         lastSurfaceField = null;
         lastHeldSignature = null;
+        lastHeldEnvTexture = null;
+        lastHeldSolidTexture = null;
         heldBounceCount = 0;
         return null;
       }
@@ -1203,12 +1474,14 @@ export function createParticleDistributedLighting(device, particleDeclarations =
         s.distributedConstantFluence,
         Boolean(envTexture),
         envTexture ? envGeneration : 0,
+        Boolean(solidTexture),
+        solidTexture ? solidGeneration : 0,
         Boolean(smokeState),
         smokeState?.shape ?? null,
       ]) : null;
 
       const targetBounces = s.distributedMultiScatter ? 2 : 1;
-      if (held && !reset && !hasProfileWrites && hasPreviousLight && heldSig === lastHeldSignature && heldBounceCount >= targetBounces) {
+      if (held && !reset && !hasProfileWrites && hasPreviousLight && heldSig === lastHeldSignature && envTexture === lastHeldEnvTexture && solidTexture === lastHeldSolidTexture && heldBounceCount >= targetBounces) {
         return writeLookupAndState({
           phaseAsymmetry: s.phaseAsymmetry,
           lightGain: s.distributedLightGain,
@@ -1267,15 +1540,19 @@ export function createParticleDistributedLighting(device, particleDeclarations =
         skyRadiance: s.distributedSkyRadiance,
         coneScale: s.distributedConeScale,
         constantFluence: s.distributedConstantFluence,
+        solidTexture,
+        solidGeneration,
         worldBounds,
         frameCount,
         profileWrites,
       });
       if (held) {
-        if (heldSig === lastHeldSignature) heldBounceCount++;
-        else { lastHeldSignature = heldSig; heldBounceCount = 1; }
+        if (heldSig === lastHeldSignature && envTexture === lastHeldEnvTexture && solidTexture === lastHeldSolidTexture) heldBounceCount++;
+        else { lastHeldSignature = heldSig; lastHeldEnvTexture = envTexture; lastHeldSolidTexture = solidTexture; heldBounceCount = 1; }
       } else {
         lastHeldSignature = null;
+        lastHeldEnvTexture = null;
+        lastHeldSolidTexture = null;
         heldBounceCount = 0;
       }
       return result;
@@ -1297,6 +1574,8 @@ export function createParticleDistributedLighting(device, particleDeclarations =
       skyRadiance = 0,
       coneScale = 0.85,
       constantFluence = 0,
+      solidTexture = null,
+      solidGeneration = 0,
       profileWrites = () => ({}),
     }) {
       if (disposed) throw Error('Distributed particle lighting is disposed');
@@ -1320,6 +1599,8 @@ export function createParticleDistributedLighting(device, particleDeclarations =
         skyRadiance,
         coneScale,
         constantFluence,
+        solidTexture,
+        solidGeneration,
         profileWrites,
       });
     },
@@ -1363,15 +1644,15 @@ export function createParticleDistributedLighting(device, particleDeclarations =
       return { available: true, level, dims: [...dims], values };
     },
 
-    get bytes() { return lastReceipt?.effective === 'pyramid-12-cone-gather' ? (plan?.bytes ?? 0) : 0; },
+    get bytes() { return lastReceipt?.effective === 'pyramid-12-cone-gather' ? ((plan?.bytes ?? 0) + solidPyramidBytes) : 0; },
     get receipt() { return lastReceipt; },
     surfaceField() { return lastSurfaceField; },
-    reset() { hasPreviousLight = false; lastHeldSignature = null; heldBounceCount = 0; lastSurfaceField = null; lastReceipt = null; },
+    reset() { hasPreviousLight = false; lastHeldSignature = null; lastHeldEnvTexture = null; lastHeldSolidTexture = null; heldBounceCount = 0; lastSurfaceField = null; lastReceipt = null; },
     dispose() {
       if (disposed) return;
       disposed = true;
       releaseDynamic();
-      scheduleDestroy([blackEnv, emptySmoke, emptyPeer, emptyKeys, depositUniform, finalizeUniform, gatherUniform, lookupUniform]);
+      scheduleDestroy([blackEnv, emptySolid, emptySolidPyramid, emptySmoke, emptyPeer, emptyKeys, depositUniform, finalizeUniform, solidMip0Uniform, gatherUniform, lookupUniform]);
     },
   };
 }
