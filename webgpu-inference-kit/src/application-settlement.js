@@ -217,7 +217,13 @@ export function createApplicationLifetime({ session, device = session.device, fo
       const jobId = `${jobPrefix}:${crypto.randomUUID()}`;
       releaseUpload = uploads?.retainUpload?.(jobId);
       const route = await session.registerRoute({ routeId, runtimeOptions });
-      detachUpload = detach(session, route);
+      const releaseRoute = detach(session, route);
+      detachUpload = () => {
+        // A resident model can outlive the idle session that drained and
+        // detached its route. Its own buffers and listeners still need cleanup.
+        if (resident && route.snapshot?.().status === 'detached' && session.snapshot?.().status === 'closed') return;
+        return releaseRoute();
+      };
       let job, failure;
       const cancel = () => job?.cancel('load cancelled');
       try {

@@ -76,9 +76,10 @@ export async function createU2NetApp({ device, session, foreground, gpu = global
     return { loaded: runner.loaded, destroyed, ...run, phase: run.phase ?? (runner.loading ? 'loading' : 'idle'),
     error: fatal?.message ?? null, routeId,
     ownership: { device: ownsDevice ? 'owned' : 'borrowed', session: ownsSession ? 'owned' : 'borrowed', foreground: ownsForeground ? 'owned' : 'borrowed' } }; }
-  function destroy() {
+  function destroy(reason) {
     if (!destroyed) {
-      destroyed = true; stop('U2Net app destroyed'); loadAbort.abort(new DOMException('U2Net app destroyed', 'AbortError'));
+      destroyed = true; stop('U2Net app destroyed');
+      loadAbort.abort(reason ?? new DOMException('U2Net app destroyed', 'AbortError'));
     }
     return runner.retire(null, [
       () => ownsForeground && foreground.dispose(),

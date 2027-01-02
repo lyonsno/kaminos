@@ -69,9 +69,12 @@ function photoFixture(t,{beforeImport,loadPackage,alpha=255}={}){
  return {photo,device,host,imports,prepared,operation:h.operation,replaceHost:next=>{current=next;}};
 }
 
-test('a replacement page device cannot reuse the cutout model from the previous host',async t=>{
+for(const closed of [false,true])test('a replacement page device retires the old cutout model; previous host closed '+closed,async t=>{
  const h=photoFixture(t),next=photoHost(recordingDevice());
- await h.photo();h.replaceHost(next);await h.photo();
+ await h.photo();
+ if(closed)await h.host.retire();
+ h.replaceHost(next);await h.photo();
+ assert.deepEqual(h.host.unsettledRuns(),[]);
  assert.ok(next.device.log.includes('model'));
  assert.ok(h.device.buffers.every(b=>b.destroyed===1));
  await h.operation.retire();await h.host.retire();await next.retire();
@@ -151,6 +154,21 @@ test('retirement awaiting an in-flight failed initialization completes without h
  await run;await retired;await h.host.retire();
 });
 
+test('a loader abort just before Stop during route removal is a separate failure',async t=>{
+ const stop=new AbortController(),bad=new DOMException('independent network failure','AbortError');
+ const h=photoFixture(t,{loadPackage:async()=>{throw bad;}});
+ const session=await h.host.session(),unregisterRoute=session.unregisterRoute;
+ h.host.session=async()=>({...session,unregisterRoute(id){
+  if(id.endsWith(':weights'))stop.abort();
+  return unregisterRoute(id);
+ }});
+ const error=await h.photo(stop.signal).catch(error=>error);
+ assert.equal(stop.signal.aborted,true);
+ assert.deepEqual(error.errors,[stop.signal.reason,bad]);
+ assert.deepEqual(h.host.unsettledRuns(),[]);
+ await h.operation.retire();await h.host.retire();
+});
+
 for(const bad of [Error('corrupt U2Net weights'),new DOMException('separate failure','AbortError')])
 test('a private cutout Stop retains a concurrent package error: '+bad.name,async t=>{
  const entered=Promise.withResolvers(),gate=Promise.withResolvers(),stop=new AbortController();
@@ -196,7 +214,7 @@ test('Stop during the private cutout download settles before TRELLIS can return 
  }});
  let settled=false;
  const run=h.photo(stop.signal).finally(()=>{settled=true;});
- const check=assert.rejects(run,{name:'AbortError'});
+ const check=assert.rejects(run,error=>error===stop.signal.reason);
  await started.promise;stop.abort();await new Promise(resolve=>setImmediate(resolve));
  const during=[download?.aborted,settled,h.host.unsettledRuns().length];
  gate.resolve();await check;

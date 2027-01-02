@@ -35,10 +35,10 @@ export function createTrellisAuthoringOperation({appGpuHost,request=globalThis.f
   }
   return background;
  }
- async function retire(){
+ async function retire(reason){
   const pending=background;if(!pending)return;
   const app=await pending.catch(()=>null);
-  try{await app?.destroy();}
+  try{await app?.destroy(reason);}
   catch(error){cutoutFailure??=error;throw error;}
   if(background===pending){background=null;cutoutFailure=null;}
  }
@@ -52,16 +52,17 @@ export function createTrellisAuthoringOperation({appGpuHost,request=globalThis.f
  async function loadCutout(app,signal){
   signal?.throwIfAborted();
   let closing;
-  const stop=()=>{closing=retire();closing.catch(()=>{});};
+  const stop=()=>{closing=retire(signal.reason);closing.catch(()=>{});};
   signal?.addEventListener('abort',stop,{once:true});
   let failure;
   try{await app.load();}
   catch(error){failure=error;}
   finally{signal?.removeEventListener('abort',stop);}
   if(closing){
+   // A different AbortError can already be unwinding when Stop arrives.
    const causes=[signal.reason];
-   if(failure instanceof AggregateError)causes.push(...failure.errors);
-   else if(failure&&failure.name!=='AbortError')causes.push(failure);
+   const errors=failure instanceof AggregateError?failure.errors:failure?[failure]:[];
+   for(const error of errors)if(error!==signal.reason)causes.push(error);
    try{await closing;}catch(cleanup){
     throw Object.assign(new AggregateError([...causes,cleanup],'U2Net cancellation cleanup failed'),{gpuRouteHeld:true});
    }

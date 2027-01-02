@@ -174,7 +174,7 @@ export async function createTrellisApp({appGpu,session:lentSession,foreground:le
       }catch(error){if(!work)finishing?.postprocessMesh?.dispose?.();throw modelFailure=schedule.signal.aborted&&!error?.gpuRouteHeld?abortError(schedule.signal):error;}
     },
     async settle(){
-      await queue.onSubmittedWorkDone();work?.dispose();work=null;
+      await runner.settleUploads();work?.dispose();work=null;
     },
   });
 

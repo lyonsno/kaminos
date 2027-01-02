@@ -98,10 +98,10 @@ test('Stop delivered by a foreground callback prevents the following model encod
   await app.destroy();const session=await f.appGpu.session();session.close();await f.appGpu.foreground.dispose();
 });
 
-test('a failed queue fence retains resident model resources and poisons reuse',async()=>{
+for(const missing of [false,true])test('a '+(missing?'missing':'rejected')+' queue fence retains resident model resources and poisons reuse',async()=>{
   const f=fixture(),produce=f.deps.createTrellisImageGenerationAdapter;let fail=false,bufferDestroyed=0;
   f.device.createBuffer=({size})=>({size,destroy(){bufferDestroyed++;}});
-  f.device.queue.onSubmittedWorkDone=async()=>{if(fail)throw Error('completion lost');};
+  f.device.queue.onSubmittedWorkDone=()=>!fail?Promise.resolve():missing?undefined:Promise.reject(Error('completion lost'));
   f.deps.createTrellisImageGenerationAdapter=options=>{const original=produce(options);
     options.route.runtime.createBuffer({size:4,usage:128,label:'resident-model-field'});return {...original,async run(invocation){
       const out=await original.run(invocation);fail=true;return out;
