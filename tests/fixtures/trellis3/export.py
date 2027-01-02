@@ -1,9 +1,13 @@
 """Regenerate the small CPU reference with an unmodified Microsoft TRELLIS.3 checkout."""
 import argparse
+import ast
+import base64
+import hashlib
 import json
 from pathlib import Path
 import subprocess
 import sys
+import zlib
 
 import numpy as np
 import torch
@@ -24,6 +28,38 @@ def values(name, shape, amplitude=1.0, center=0.0):
                              * amplitude + center).astype("<f4").reshape(shape))
 
 
+def reference_mesh(source, sample, normalization):
+    # Independent CPU expansion of the pinned CuMesh case table on this fixture.
+    # The two blocks are separated. All intersected edges are strict crossings.
+    from trellis3.pipelines._shape_sampling import _sphere_distance, _unnormalize
+
+    path = source / "extensions/CuMesh/cumesh/remeshing.py"
+    encoded, = [ast.literal_eval(n.value) for n in ast.parse(path.read_text()).body
+                if isinstance(n, ast.Assign) and getattr(n.targets[0], "id", None) == "_MC_CLASSIC_TABLE_B85"]
+    raw = zlib.decompress(base64.b85decode(encoded))
+    table = np.frombuffer(raw, dtype=np.int8).reshape(256, 16)
+    corners = np.array([[0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 0],
+                        [0, 0, 1], [1, 0, 1], [1, 1, 1], [0, 1, 1]])
+    edges = np.array([[0, 1], [1, 2], [2, 3], [3, 0], [4, 5], [5, 6],
+                      [6, 7], [7, 4], [0, 4], [1, 5], [2, 6], [3, 7]])
+    blocks = sample.coords[:, 1:].numpy()
+    assert len(blocks) == 2 and np.abs(blocks[0] - blocks[1]).max() > 1
+    points = (blocks[:, None] * 16 + np.indices((16, 16, 16)).reshape(3, -1).T).reshape(-1, 3)
+    base = np.flatnonzero((points % 16 < 15).all(axis=1))
+    cells = base[:, None] + corners @ np.array([256, 16, 1])
+    d = _sphere_distance(_unnormalize(sample.feats.reshape(-1, 4), normalization), 8.).numpy()
+    assert np.isfinite(d).all() and np.min(np.abs(d - 1)) > 1e-4
+    entries = table[(d[cells] < 1) @ (1 << np.arange(8))]
+    i, j = np.nonzero(entries >= 0)
+    pairs = np.sort(cells[i[:, None], edges[entries[i, j]]], axis=1)
+    a, b = pairs.T
+    t = (1 - d[a]) / (d[b] - d[a])
+    vertices = points[a] + t[:, None] * (points[b] - points[a])
+    positions = (vertices + .5) / 128 - .5
+    return (dict(table_sha256=hashlib.sha256(raw).hexdigest(), vertexCount=len(np.unique(pairs, axis=0)),
+                 faceCount=len(i) // 3), positions.astype("<f4"))
+
+
 @torch.no_grad()
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
@@ -34,7 +70,7 @@ def main():
     git = ["git", "-C", str(source)]
     if subprocess.check_output(git + ["rev-parse", "HEAD"], text=True).strip() != REVISION:
         raise ValueError(f"expected TRELLIS.3 {REVISION}")
-    if subprocess.check_output(git + ["status", "--porcelain", "--", "configs", "trellis3"]):
+    if subprocess.check_output(git + ["status", "--porcelain", "--", "configs", "trellis3", "extensions/CuMesh"]):
         raise ValueError("expected clean TRELLIS.3 code and config")
     sys.path.insert(0, str(source))
     from trellis3.models import VoxelFlowMMEncoderDecoderModel
@@ -111,7 +147,9 @@ def main():
     print("endpoints", len(surface), "refinement counts", len(refine(8.)), len(refine(2.)))
     out = cli.out
     out.mkdir(exist_ok=True, parents=True)
-    meta = dict(source=REVISION, torch=torch.__version__, numpy=np.__version__,
+    mesh, triangles = reference_mesh(source, sample, normalization)
+    triangles.tofile(out / "triangles.f32")
+    meta = dict(mesh=mesh, source=REVISION, torch=torch.__version__, numpy=np.__version__,
                 backend="cpu/sdpa", model=spec, parameters=params, xyz=xyz,
                 shifted=shifted, narrow=narrow, normalization=normalization,
                 refined=refine(8.), populated=refine(2.))

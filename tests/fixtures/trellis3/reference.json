@@ -1,4 +1,9 @@
 {
+ "mesh": {
+  "table_sha256": "19bf7699e214903d72c94c296546f2e31337d637a1e4b118c3108a0f428e809b",
+  "vertexCount": 500,
+  "faceCount": 598
+ },
  "source": "273c0efb1f091cd15f986520f7030cc096a6493e",
  "torch": "2.16.0",
  "numpy": "2.5.5",

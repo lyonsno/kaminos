@@ -1,13 +1,21 @@
 // Host reference for the next sparse stage. Ported from TRELLIS.3
 // trellis3/pipelines/_shape_sampling.py (see LICENSE).
+import { indexedMesh } from './indexed-mesh.js';
 import { checkedF32 } from './voxel-ops.js';
 
 const cells = 16 ** 3;
 
 function distance(sine, cosine, truncation) {
-  const a = Math.atanh(Math.min(Math.atan2(sine, cosine) / Math.PI, 0.999999));
+  // Keep the F32 boundaries of _sphere_distance, including the clamp just
+  // below one. A single ULP can change the case at an exact endpoint.
+  const f = Math.fround;
+  const theta = f(Math.atan2(f(sine), cosine));
+  const a = f(Math.atanh(Math.min(f(theta / f(Math.PI)), f(0.999999))));
   let d = Math.min(a, 3);
-  for (let j = 0; j < 8; ++j) d -= (d + 2 * d ** 3 - a) / (1 + 6 * d ** 2);
+  for (let j = 0; j < 8; ++j) {
+    const residual = f(f(d + 2 * f(d ** 3)) - a);
+    d = f(d - f(residual / f(1 + f(6 * f(d ** 2)))));
+  }
   return d * truncation;
 }
 
@@ -23,17 +31,12 @@ function nearSurface(dist, i, x, y, z) {
   return true;
 }
 
-export function refineVoxelCoords({ coords, field, from, to, band, normalization, truncVoxels }) {
-  const side = to / 16;
-  if (!Number.isSafeInteger(from) || from < 16 || from % 16 || !Number.isSafeInteger(to) ||
-      to <= from || to % from || !Number.isInteger(Math.log2(to / from)) || !Number.isSafeInteger(side ** 3)) {
-    throw new Error('expected increasing power-of-two resolution ratio');
-  }
+function fieldDecoder(coords, field, resolution, normalization, truncVoxels) {
   if (!(coords instanceof Int32Array) || !coords.length || coords.length % 3 ||
-      coords.some(v => v < 0 || v >= from / 16)) throw new Error('invalid XYZ coords');
+      coords.some(v => v < 0 || v >= resolution / 16)) throw new Error('invalid XYZ coords');
   checkedF32('field', field, coords.length / 3 * cells * 4);
-  if (!Number.isFinite(truncVoxels) || truncVoxels <= 0 || !Number.isSafeInteger(band) || band < 1) {
-    throw new Error('expected positive truncVoxels and sparse band width');
+  if (!Number.isFinite(truncVoxels) || truncVoxels <= 0) {
+    throw new Error('expected positive truncVoxels');
   }
   const { mean, std } = normalization ?? {};
   const vector = v => (Array.isArray(v) || ArrayBuffer.isView(v)) && v.length === 4 &&
@@ -42,6 +45,40 @@ export function refineVoxelCoords({ coords, field, from, to, band, normalization
     throw new Error('expected four-channel normalization');
   }
 
+  return (index, direction, offset) => {
+    const value = k => Math.fround(Math.fround(field[index * 4 + k] * std[k]) + mean[k]);
+    const x = value(0), y = value(1), z = value(2);
+    const norm = Math.hypot(x, y, z);
+    if (direction) {
+      const length = Math.max(norm, 1e-8);
+      direction[offset] = x / length;
+      direction[offset + 1] = y / length;
+      direction[offset + 2] = z / length;
+    }
+    const d = Math.fround(distance(norm, value(3), truncVoxels));
+    if (!Number.isFinite(d)) throw new Error('non-finite decoded distance');
+    return d;
+  };
+}
+
+// Host counterpart to geometry.extract_mesh(cleanup=False). The input is the
+// final field in its original block order. Raw face order follows that order.
+export function extractVoxelMesh({ coords, field, resolution, normalization, truncVoxels, level = 1 }) {
+  if (!Number.isSafeInteger(resolution) || resolution < 16 || resolution % 16 ||
+      !Number.isSafeInteger(4 * resolution ** 3 - 1)) throw new Error('invalid mesh resolution');
+  if (!Number.isFinite(level) || level < 0 || !Number.isFinite(Math.fround(level))) throw new Error('invalid mesh level');
+  const decode = fieldDecoder(coords, field, resolution, normalization, truncVoxels);
+  return indexedMesh(coords, resolution, Math.fround(level), decode);
+}
+
+export function refineVoxelCoords({ coords, field, from, to, band, normalization, truncVoxels }) {
+  const side = to / 16;
+  if (!Number.isSafeInteger(from) || from < 16 || from % 16 || !Number.isSafeInteger(to) ||
+      to <= from || to % from || !Number.isInteger(Math.log2(to / from)) || !Number.isSafeInteger(side ** 3)) {
+    throw new Error('expected increasing power-of-two resolution ratio');
+  }
+  if (!Number.isSafeInteger(band) || band < 1) throw new Error('expected positive sparse band width');
+  const decode = fieldDecoder(coords, field, from, normalization, truncVoxels);
   const selected = new Set();
   let closest, best = Infinity;
   const key = (x, y, z) => (x * side + y) * side + z;
@@ -70,11 +107,7 @@ export function refineVoxelCoords({ coords, field, from, to, band, normalization
   let found = false;
   for (let token = 0; token < coords.length; token += 3) {
     for (let i = 0; i < cells; ++i) {
-      const start = (token / 3 * cells + i) * 4;
-      const value = k => Math.fround(field[start + k] * std[k] + mean[k]);
-      const norm = Math.hypot(value(0), value(1), value(2));
-      dist[i] = distance(norm, value(3), truncVoxels);
-      for (let k = 0; k < 3; ++k) direction[3 * i + k] = value(k) / Math.max(norm, 1e-8);
+      dist[i] = decode(token / 3 * cells + i, direction, 3 * i);
     }
     for (let i = 0; i < cells; ++i) {
       const x = i >> 8, y = i >> 4 & 15, z = i & 15;

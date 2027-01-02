@@ -1,5 +1,6 @@
 // kaminos-test: node
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { withGpuErrorScopes, withKaminosGpu } from '../tools/shader-herder.mjs';
@@ -100,7 +101,23 @@ test('TRELLIS.3 Kit route matches Microsoft CPU SDPA heads and guided x0 steps',
         check('intermediate', heads.intermediate, 1);
         const sample = await run('sample', { sampler: { steps: 3, rescaleT: 2, sigmaMin: 1e-5 } });
         check('guided sample', sample, 2);
-        const { refineVoxelCoords } = await import('../models/trellis3/refinement.js');
+        const { refineVoxelCoords, extractVoxelMesh } = await import('../models/trellis3/refinement.js');
+        assert.equal(typeof extractVoxelMesh, 'function', 'the sampled field needs an indexed mesh consumer on Mac');
+        const { vertices, faces } = extractVoxelMesh({ coords, field: sample, resolution: 128,
+          normalization: ref.normalization, truncVoxels: 8 });
+        assert.ok(vertices instanceof Float32Array && faces instanceof Int32Array);
+        assert.equal(vertices.length, ref.mesh.vertexCount * 3);
+        assert.equal(faces.length, ref.mesh.faceCount * 3);
+        const triangles = new Float32Array(Uint8Array.from(fixture('triangles.f32')).buffer);
+        assert.equal(triangles.length, faces.length * 3);
+        let maxDelta = 0;
+        for (let i = 0; i < triangles.length; ++i) {
+          const v = vertices[faces[Math.floor(i / 3)] * 3 + i % 3];
+          maxDelta = Math.max(maxDelta, Math.abs(triangles[i] - v));
+        }
+        assert.ok(maxDelta < 1e-5, 'ordered triangle max absolute error ' + maxDelta);
+        console.log('ordered triangle max absolute error', maxDelta);
+        console.log('raw indexed mesh from the guided field', vertices.length / 3, 'vertices', faces.length / 3, 'faces');
         const refinement = { coords, field: sample, from: 128, to: 256, band: 2, normalization: ref.normalization };
         for (const [truncVoxels, xyz] of [[8, ref.refined], [2, ref.populated]]) {
           const selected = refineVoxelCoords({ ...refinement, truncVoxels });
@@ -231,4 +248,38 @@ test('published first stage checks device capacity before fetching any weights',
   assert.ok(plan.activationBytes < plan.unsharedActivationBytes);
   console.log('published 128³ semantic plan (2 + 3 context tokens)', plan.weightBytes, 'weight bytes,',
     plan.activationBytes, 'activation bytes vs', plan.unsharedActivationBytes, 'without reuse');
+});
+
+test('sparse mesh welds across XYZ blocks, skips incomplete cells and merges exact endpoints', async () => {
+  const { extractVoxelMesh } = await import('../models/trellis3/refinement.js');
+  assert.equal(typeof extractVoxelMesh, 'function', 'mesh extraction must accept a field without CuMesh or CUDA');
+  const { triangles } = await import('../models/trellis3/triangle-table.js');
+  assert.equal(createHash('sha256').update(triangles).digest('hex'), ref.mesh.table_sha256);
+  const normalization = { mean: [0, 0, 0, 0], std: [1, 1, 1, 1] };
+  const coords = Int32Array.of(0, 0, 0, 1, 0, 0, 0, 1, 0, 1, 1, 0);
+  const field = new Float32Array(4 * 16384);
+  for (let i = 0; i < 4 * 4096; ++i) field[4 * i + (Math.floor(i / 4096) % 2 ? 0 : 3)] = 1;
+  const plane = { coords, field, resolution: 32, normalization, truncVoxels: 8 };
+  const { vertices, faces } = extractVoxelMesh(plane);
+  assert.equal(vertices.length, 32 * 16 * 3);
+  assert.equal(faces.length, 31 * 15 * 6);
+  assert.equal(new Set(faces).size, vertices.length / 3);
+  for (let i = 0; i < vertices.length; i += 3) assert.ok(Math.abs(vertices[i] + 0.006114455) < 1e-6);
+  for (let i = 0; i < faces.length; i += 3) {
+    const a = faces[i] * 3, b = faces[i + 1] * 3, c = faces[i + 2] * 3;
+    assert.equal((vertices[b+1]-vertices[a+1]) * (vertices[c+2]-vertices[a+2]) -
+      (vertices[b+2]-vertices[a+2]) * (vertices[c+1]-vertices[a+1]), -1 / (32 * 32));
+  }
+  const single = { ...plane, coords: coords.slice(0, 3), field: field.slice(0, 16384) };
+  assert.throws(() => extractVoxelMesh(single), /no surface/);
+  assert.throws(() => extractVoxelMesh({ ...plane, coords: new Int32Array(12) }), /duplicate/);
+  assert.throws(() => extractVoxelMesh({ ...plane, level: -1 }), /level/);
+  assert.throws(() => extractVoxelMesh({ ...plane, resolution: 16 }), /coords/);
+  assert.throws(() => extractVoxelMesh({ ...plane, field: field.subarray(4) }), /field/);
+  // At the level itself an isolated voxel belongs to the outside. CuMesh
+  // emits eight degenerate faces whose distinct edges share the endpoint.
+  single.field.set([1, 0, 0, 0], 4 * (256 + 16 + 1));
+  const endpoint = extractVoxelMesh({ ...single, level: 3.2858264446258545 });
+  assert.deepEqual(endpoint.vertices, Float32Array.of(-0.453125, -0.453125, -0.453125));
+  assert.deepEqual(endpoint.faces, new Int32Array(24));
 });
