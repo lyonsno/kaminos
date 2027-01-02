@@ -99,6 +99,25 @@ test('lighting folds above spent smoke without interrupting edits or resetting p
  }finally{await x.dispose();}
 });
 
+test('grid transfer curve edits persist and undo without losing the threshold settings',async()=>{
+ const edits=createSceneEdits({read:()=>null,write:()=>{}});
+ const x=await mounted({edits,inputs:{particles:{acquisitionMode:2,capacity:16,depthMode:1,smokeHandoff:1,smokeHandoffAge:40}}});
+ try{
+  const gridTransfer={enabled:true,points:[[0,1],[.25,.75],[1,0]]};
+  x.owner.operations.setCoverage({...x.accepted().coverage,gridTransfer});
+  assert.deepEqual(x.owner.snapshotInputs().particles.coverage.gridTransfer,gridTransfer);
+  const group=x.field('smokeGridWidth').parentNode.parentNode;
+  assert.ok(group.children.some(n=>n.tagName==='BUTTON'&&n.textContent==='Edit grid transfer curve'),'open the curve directly from the thresholds');
+  for(const key of ['Age','Steps','Heat','Fuel','Glow','Support'])assert.equal(x.field('smokeHandoff'+key).disabled,true);
+  assert.equal(x.field('smokeHandoff').disabled,false);
+  assert.equal(x.field('smokeGridWidth').disabled,false);
+  edits.undo();assert.equal(x.accepted().coverage.gridTransfer,undefined);
+  assert.equal(x.field('smokeHandoffAge').disabled,false);assert.equal(x.accepted().smokeHandoffAge,40);
+  edits.redo();assert.deepEqual(x.writes.at(-1).particles.coverage.gridTransfer,gridTransfer);
+  assert.equal(x.trace.reset.length,0);
+ }finally{await x.dispose();}
+});
+
 test('persistent smoke controls preserve the transfer thresholds and expose a stop-new-transfers switch',async()=>{
  const x=await mounted({inputs:{particles:{acquisitionMode:2,capacity:16,depthMode:1,smokeGridWidth:12,smokeHandoffAge:40}}});
  try{

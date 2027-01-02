@@ -2238,8 +2238,8 @@ fn reactantCoolingSurvival(dt: f32) -> f32 {
 fn reactantSootSurvival(dt: f32) -> f32 {
   return exp(-dt / max(u.reactant_combustion_b.w, 1e-3));
 }
-`});function Zne(r={}){let{basis:e="lifetime",heatMax:t=1,footprint:i=XF,opacity:n=XF,thickness:o=XF,scale:s=XF,smoke:a={}}=r;if(!a||typeof a!="object"||Array.isArray(a))throw Error("Invalid smoke footprint controls");for(let u of Object.keys(a))if(!Object.hasOwn(Jne,u))throw Error("Unknown smoke footprint control "+u);let l=Object.fromEntries(Object.entries({...Jne,...a}).map(([u,d])=>{if(!Number.isFinite(d)||!Number.isFinite(Math.fround(d))||d<0||u==="radius"&&d<1)throw Error("Invalid smoke footprint "+u);return[u,Math.fround(d)]}));if(!Number.isFinite(t)||!(Math.fround(t)>0)||!Number.isFinite(Math.fround(t)))throw Error("Coverage heat maximum must be positive and representable");if(!["lifetime","mixing","heat"].includes(e))throw Error("Unknown particle coverage basis");let c=u=>{if(!Array.isArray(u)||u.length<2)throw Error("Coverage needs both endpoints");let d=u.map(f=>{if(!Array.isArray(f)||f.length!==2||!f.every(Number.isFinite)||f[1]<0||!Number.isFinite(Math.fround(f[1])))throw Error("Coverage knots need finite coordinates and a nonnegative multiplier");return f.map(Math.fround)});if(d[0][0]!==0||d.at(-1)[0]!==1||d.some(([f],p)=>p&&f<=d[p-1][0]))throw Error("Coverage knots must be strictly ordered from zero to one");return d};return{basis:e,heatMax:Math.fround(t),footprint:c(i),opacity:c(n),thickness:c(o),scale:c(s),smoke:l}}function eoe({basis:r,heatMax:e,footprint:t,opacity:i,thickness:n,scale:o,smoke:s}){let a=[t,i,n,o].map(f=>f.every(([,p])=>p===1)?[]:f),l=a.reduce((f,p)=>f+p.length,0),c=new ArrayBuffer(64+8*Math.max(2,l));new Uint32Array(c,0,4).set(a.map(f=>f.length)),new Float32Array(c,16,8).set([s.radius,s.minExtinction,s.maxEmission,s.maxFootprint,s.ageStart,s.ageRamp,0,0]),new Uint32Array(c,48,1)[0]=r==="heat"?2:+(r==="mixing"),new Float32Array(c,52,1)[0]=e;let u=new Float32Array(c,64),d=0;for(let f of a)for(let[p,m]of f)u[d++]=p,u[d++]=m;return c}var XF,Jne,A_,toe=Ce(()=>{XF=Object.freeze([Object.freeze([0,1]),Object.freeze([1,1])]),Jne=Object.freeze({radius:1,minExtinction:.35,maxEmission:160,ageStart:5,ageRamp:5,maxFootprint:18});A_=`
-struct CoverageCurves { counts:vec4<u32>, smokeOptics:vec4<f32>, smokeAge:vec4<f32>, basis:u32, heatMax:f32, spare:vec2<u32>, points:array<vec2<f32>> }
+`});function Zne(r={}){let{basis:e="lifetime",heatMax:t=1,footprint:i=XF,opacity:n=XF,thickness:o=XF,scale:s=XF,smoke:a={}}=r;if(!a||typeof a!="object"||Array.isArray(a))throw Error("Invalid smoke footprint controls");for(let f of Object.keys(a))if(!Object.hasOwn(Jne,f))throw Error("Unknown smoke footprint control "+f);let l=Object.fromEntries(Object.entries({...Jne,...a}).map(([f,p])=>{if(!Number.isFinite(p)||!Number.isFinite(Math.fround(p))||p<0||f==="radius"&&p<1)throw Error("Invalid smoke footprint "+f);return[f,Math.fround(p)]}));if(!Number.isFinite(t)||!(Math.fround(t)>0)||!Number.isFinite(Math.fround(t)))throw Error("Coverage heat maximum must be positive and representable");if(!["lifetime","mixing","heat"].includes(e))throw Error("Unknown particle coverage basis");let c=f=>{if(!Array.isArray(f)||f.length<2)throw Error("Coverage needs both endpoints");let p=f.map(m=>{if(!Array.isArray(m)||m.length!==2||!m.every(Number.isFinite)||m[1]<0||!Number.isFinite(Math.fround(m[1])))throw Error("Coverage knots need finite coordinates and a nonnegative multiplier");return m.map(Math.fround)});if(p[0][0]!==0||p.at(-1)[0]!==1||p.some(([m],h)=>h&&m<=p[h-1][0]))throw Error("Coverage knots must be strictly ordered from zero to one");return p},u={basis:e,heatMax:Math.fround(t),footprint:c(i),opacity:c(n),thickness:c(o),scale:c(s),smoke:l},{gridTransfer:d}=r;if(d!==void 0){if(typeof d?.enabled!="boolean")throw Error("Grid transfer needs an explicit enabled flag");let f=c(d.points);if(d.points.some(([,p])=>p>1))throw Error("Grid transfer share cannot exceed one");u.gridTransfer={enabled:d.enabled,points:f}}return u}function eoe({basis:r,heatMax:e,footprint:t,opacity:i,thickness:n,scale:o,smoke:s,gridTransfer:a}){let l=[t,i,n,o].map(m=>m.every(([,h])=>h===1)?[]:m),c=a?.enabled?a.points:[],u=l.reduce((m,h)=>m+h.length,c.length),d=new ArrayBuffer(64+8*Math.max(2,u));new Uint32Array(d,0,4).set(l.map(m=>m.length)),new Float32Array(d,16,8).set([s.radius,s.minExtinction,s.maxEmission,s.maxFootprint,s.ageStart,s.ageRamp,0,0]),new Uint32Array(d,48,1)[0]=r==="heat"?2:+(r==="mixing"),new Float32Array(d,52,1)[0]=e,new Uint32Array(d,56,1)[0]=c.length;let f=new Float32Array(d,64),p=0;for(let m of[...l,c])for(let[h,g]of m)f[p++]=h,f[p++]=g;return d}var XF,Jne,A_,toe=Ce(()=>{XF=Object.freeze([Object.freeze([0,1]),Object.freeze([1,1])]),Jne=Object.freeze({radius:1,minExtinction:.35,maxEmission:160,ageStart:5,ageRamp:5,maxFootprint:18});A_=`
+struct CoverageCurves { counts:vec4<u32>, smokeOptics:vec4<f32>, smokeAge:vec4<f32>, basis:u32, heatMax:f32, gridCount:u32, spare:u32, points:array<vec2<f32>> }
 @group(0) @binding(10) var<storage,read> coverage:CoverageCurves;
 // Local material coefficients, independent of parcel weight, camera and draw gain.
 fn smokeFootprintWeight(p:Particle,u:Options)->f32{
@@ -2690,7 +2690,7 @@ struct SmokeParams {dims:vec4<u32>,extent:vec4<f32>,time:vec2<f32>,airStart:u32,
 @group(0) @binding(5) var<storage,read_write> additions:array<atomic<u32>>;
 @group(0) @binding(6) var<uniform> smoke:SmokeParams;
 @group(0) @binding(7) var<storage,read> generations:array<u32>;
-struct TransferProgress {generation:u32,interval:f32,elapsed:f32,pad:f32}
+struct TransferProgress {generation:u32,interval:f32,elapsed:f32,previousHeat:f32}
 @group(0) @binding(8) var<storage,read_write> progress:array<TransferProgress>;
 @group(0) @binding(9) var<uniform> previousSmoke:SmokeParams;
 // Average the old densities over each new cell. Integer intersections in
@@ -2747,19 +2747,48 @@ fn addSmoke(at:u32,value:f32){
  if(generations[i]==0u||generations[i]==0xffffffffu){return;}
  // Waiting air has never carried fuel. The smoke grid cannot accept its oxygen.
  if(i>=smoke.airStart&&!airHasMixed(p)){return;}
- let fuel=p.state.x/max(p.emission.w,1e-20);
- if(p.anchor.w-1.0+smoke.time.x<smoke.threshold.x||p.state.y>smoke.threshold.y||fuel>smoke.threshold.z||max(p.emission.x,max(p.emission.y,p.emission.z))>smoke.threshold.w){return;}
  if(any(p.anchor.xyz<vec3<f32>(-1))||any(p.anchor.xyz>=smoke.extent.xyz-vec3<f32>(1))){return;}
+ var transfer=progress[i];
+ let first=transfer.generation!=generations[i];
+ if(first){transfer=TransferProgress(generations[i],p.shape.w,0,0);}
+ // Heat is nonnegative. A negative sample means this birth has already
+ // burned or passed the warming check, even if its curve was still at 0%.
+ let eligible=-1.0;
+ if(p.motion.x>0.0&&transfer.previousHeat!=eligible){transfer.previousHeat=eligible;progress[i]=transfer;}
+ var remaining=0.0;
+ if(coverage.gridCount>0u){
+  // Exchange precedes reaction. Protect first contact and warming
+  // reactants. Soot from a neighbor can cool without ever burning here.
+  if(transfer.previousHeat!=eligible&&(p.state.x>0.0||(i>=smoke.airStart&&p.state.w>0.0))){
+   if(p.state.z<=0.0){return;}
+   if(first||p.state.y>transfer.previousHeat){
+    transfer.previousHeat=p.state.y;progress[i]=transfer;return;
+   }
+   transfer.previousHeat=eligible;progress[i]=transfer;
+  }
+  // Target a fraction of the original interval. A plateau, reheating or
+  // editing the curve down cannot redeposit or reclaim passive smoke.
+  let n=coverage.counts;
+  let heat=clamp(p.state.y/coverage.heatMax,0.0,1.0);
+  let share=coverageAt(heat,n.x+n.y+n.z+n.w,coverage.gridCount);
+  remaining=transfer.interval*(1.0-clamp(share,0.0,1.0));
+  if(remaining>=p.shape.w){return;}
+ }else{
+  let fuel=p.state.x/max(p.emission.w,1e-20);
+  if(p.anchor.w-1.0+smoke.time.x<smoke.threshold.x||p.state.y>smoke.threshold.y||fuel>smoke.threshold.z||max(p.emission.x,max(p.emission.y,p.emission.z))>smoke.threshold.w){return;}
+ }
  let style=coverageStyle(p,u);let radius=particleLightBaseRadius(p,u)*style.x;
- let pitch=smoke.extent.xyz/vec3<f32>(smoke.dims.xyz);
- let spread=mix(1.0,coverage.smokeOptics.x,smokeFootprintWeight(p,u));
- if(any(radius*spread<pitch*smoke.glow.w)){return;}
- var transfer=progress[i];if(transfer.generation!=generations[i]){transfer=TransferProgress(generations[i],p.shape.w,0,0);}
- transfer.elapsed+=smoke.time.x;
- let life=particleLifeAdvance(p.state,p.emission.w,p.motion.w,smoke.time.x,u.lives,u.chemistry.zw,u.lifeControl.z,u.lifeControl.x,u.lifeControl.y);
- let expiring=life.w>0.0||(u.gain.z>0.0&&p.anchor.w-1.0+smoke.time.x>=u.gain.z);
- var interval=p.shape.w;
- if(smoke.glow.z>0.0&&transfer.elapsed<smoke.glow.z&&!expiring){interval=min(interval,transfer.interval*smoke.time.x/smoke.glow.z);}
+ var interval=p.shape.w-remaining;
+ if(coverage.gridCount==0u){
+  let pitch=smoke.extent.xyz/vec3<f32>(smoke.dims.xyz);
+  let spread=mix(1.0,coverage.smokeOptics.x,smokeFootprintWeight(p,u));
+  if(any(radius*spread<pitch*smoke.glow.w)){return;}
+  transfer.elapsed+=smoke.time.x;
+  let life=particleLifeAdvance(p.state,p.emission.w,p.motion.w,smoke.time.x,u.lives,u.chemistry.zw,u.lifeControl.z,u.lifeControl.x,u.lifeControl.y);
+  let expiring=life.w>0.0||(u.gain.z>0.0&&p.anchor.w-1.0+smoke.time.x>=u.gain.z);
+  if(smoke.glow.z>0.0&&transfer.elapsed<smoke.glow.z&&!expiring){interval=min(interval,transfer.interval*smoke.time.x/smoke.glow.z);}
+  remaining=max(0.0,p.shape.w-interval);
+ }
  let fade=select(1.0,particleLifeFade(p.motion.w,u.lifeControl.y),u.lifeControl.x>0);
  // Same reference XY optical-area measure as the fixed extinction grid.
  // This is represented optical volume, not validated physical gas mass.
@@ -2773,7 +2802,7 @@ fn addSmoke(at:u32,value:f32){
   addSmoke(at,value.x*weight);addSmoke(at+1u,value.y*weight);
  }}}
  // The grid owns this contribution now. Reuse cannot deposit it twice.
- carriers[i].shape.w=max(0.0,p.shape.w-interval);progress[i]=transfer;
+ carriers[i].shape.w=remaining;progress[i]=transfer;
  if(carriers[i].shape.w==0.0){carriers[i].anchor.w=0.0;}
 }
 @compute @workgroup_size(64) fn mergeSmoke(@builtin(global_invocation_id) id:vec3<u32>){
