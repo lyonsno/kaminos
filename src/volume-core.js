@@ -8312,9 +8312,10 @@ export function createKaminosVolumePrototype({
       // Carriers have a supply measure for one burner. Several, or one whose
       // collection this step did not encode, are refused by name: they are
       // feeding the fluid and must not be reported as burning surfaces alone.
-      if(admitted.length>1){particleEmitterRefusal='several-admitted-immersed-emitters';return;}
+      const refuse=reason=>{particleEmitterRefusal={reason,allocation:state.thermalFluidAllocationId,sourceStep:state.simStepCount};};
+      if(admitted.length>1){refuse('several-admitted-immersed-emitters');return;}
       if(admitted.length===1){
-        if(immersedCollectionGPU?.encodedStep!==state.simStepCount){particleEmitterRefusal='immersed-emitter-collection-not-current';return;}
+        if(immersedCollectionGPU?.encodedStep!==state.simStepCount){refuse('immersed-emitter-collection-not-current');return;}
         config=admitted[0].config;sourceId=admitted[0].id??sourceId;
       }
     }
@@ -8328,13 +8329,22 @@ export function createKaminosVolumePrototype({
       aperture:inflowCoverageTexture,noise:inflowPerturbationTexture,solid:sceneSolidTexture,collection:immersedCollectionTexture};
   }
   // The emitter the last step captured, if it still describes what is bound.
-  // A burning object removed between that step and this draw takes its gas
-  // texture with it; the burner, if there is one, keeps giving birth.
+  // Scene solids and the burner collection are replaced when an object or a
+  // burner is added or removed; an emitter holding the old ones is withdrawn
+  // until the next step. A burning object removed between that step and this
+  // draw takes its gas texture with it; the burner, if there is one, keeps
+  // giving birth.
   function currentParticleEmitter(){
     const emitter=lastParticleEmitter;
     if(!emitter||emitter.allocation!==state.thermalFluidAllocationId||emitter.sourceStep!==state.simStepCount-1)return null;
+    if(emitter.solid!==sceneSolidTexture||emitter.collection!==immersedCollectionTexture)return null;
     if(!emitter.resident||emitter.resident===gpuThermalConsumer?.gasSource?.texture)return emitter;
     return emitter.span.every(n=>n>0)?{...emitter,resident:null}:null;
+  }
+  // Why the last step offered no emitter, while that step is still the one being drawn.
+  function currentParticleEmitterRefusal(){
+    const refusal=particleEmitterRefusal;
+    return refusal&&refusal.allocation===state.thermalFluidAllocationId&&refusal.sourceStep===state.simStepCount-1?refusal.reason:null;
   }
   let integralReconstruction=null, reconstructionSample=0;
   let integralGuideDisplay=integralGuideDisplaySettings();
@@ -13912,7 +13922,7 @@ export function createKaminosVolumePrototype({
         backtrace:resolveTimeStepConfig(controlsSnapshot).effective.backtraceScale,fineScale:2/gridSize,
         staggered:resolveVelocityStaggeringConfig(controlsSnapshot).effective.mode==='staggered',sourcesOnly:particleCaptureRequested,capture:!particleCaptureRequested||captureFresh});
       splitGroup=prepared.group;state.splitIntegral=emitterParticles&&particleCaptureRequested?{...prepared.state,effective:'carrier-transport-bindings',freshEvaluations:0,recordAllocation:'no-camera-source-batch'}:prepared.state;particleSourceFrame=prepared.sourceFrame;
-      if(particleSourceFrame){Object.assign(particleSourceFrame,{...(emitterParticles?{pixels:0,emitterUnavailable:particleEmitterRefusal??'requires-one-current-admitted-immersed-emitter-or-burning-surface-gas'}:{}),samples:captureFresh?batch.samples:0,configuredSamples:batch.samples,outputWidth:state.width,outputHeight:state.height,displayWidth:state.displayWidth,displayHeight:state.displayHeight,reactionStepScale:resolveTimeStepConfig(controlsSnapshot).effective.dtScale});
+      if(particleSourceFrame){Object.assign(particleSourceFrame,{...(emitterParticles?{pixels:0,emitterUnavailable:currentParticleEmitterRefusal()??'requires-one-current-admitted-immersed-emitter-or-burning-surface-gas'}:{}),samples:captureFresh?batch.samples:0,configuredSamples:batch.samples,outputWidth:state.width,outputHeight:state.height,displayWidth:state.displayWidth,displayHeight:state.displayHeight,reactionStepScale:resolveTimeStepConfig(controlsSnapshot).effective.dtScale});
         if(focusedAcquisition&&captureFresh)opticalParticles?.prepareAcquisition(encoder,{source:particleSourceFrame,fine:fluidBuffers[currentFluid],dims:[gridSize,gridHeight,gridSize],settings:{...particleSettings,...particleReactionFromSimulation(state.reactantCombustion)},model:state.reactantCombustion.effective.model,staggered:resolveVelocityStaggeringConfig(controlsSnapshot).effective.mode==='staggered',profileWrites:activeParticleProfileWrites??(()=>({})),identity:JSON.stringify([worldSmokeKey,intermediateKey,productTransform,state.particleSourceGeneration])});
       }
     }else if(!options.particleReference){state.splitIntegral=splitIntegral.disable(effectiveSplitSettings.mode==='off'?'off':device.limits.maxStorageBuffersPerShaderStage<10?'requires-10-fragment-storage-buffers':'requires-Fixed-evaluations-ordinary-joined-emissive-beauty');state.splitIntegral.requested=effectiveSplitSettings.mode;}

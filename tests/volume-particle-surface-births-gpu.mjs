@@ -175,7 +175,9 @@ function volumeEmitter(source,{burner=false,burners=null,encodedStep=7,gas='admi
   gpuThermalConsumer:gas==='none'?null:{gasSource:{texture}},
   immersedSourceIntegerBounds:()=>({lo:[1,2,3],span:[2,2,2]}),immersedSourceUniformValues:()=>new Array(24).fill(1)});
  context.drawn=vm.runInContext(source.slice(start,end)+';captureParticleEmitterStep();'+then,context);
- return {emitter:context.lastParticleEmitter,refusal:context.particleEmitterRefusal,drawn:context.drawn,texture};
+ // What the draw after this step is told when it has no emitter.
+ const refusal=vm.runInContext('state.simStepCount=8;currentParticleEmitterRefusal()',context);
+ return {emitter:context.lastParticleEmitter,refusal,drawn:context.drawn,texture,context};
 }
 test('the volume offers released gas to carrier births, with or without a burner',()=>{
  const source=readFileSync(new URL('../src/volume-core.js',import.meta.url),'utf8');
@@ -211,6 +213,9 @@ test('an authored scene offers its one current burner, or says why it cannot',()
  const stale=volumeEmitter(source,{burners:[true],encodedStep:6});
  assert.equal(stale.emitter,null);
  assert.equal(stale.refusal,'immersed-emitter-collection-not-current');
+ // A refusal describes the step it was made in, in the fluid it was made for.
+ assert.equal(vm.runInContext('state.simStepCount=9;currentParticleEmitterRefusal()',several.context),null,'a later step that made no refusal reports none');
+ assert.equal(vm.runInContext('state.simStepCount=8;state.thermalFluidAllocationId=4;currentParticleEmitterRefusal()',several.context),null,'a rebuilt fluid does not inherit the refusal');
 });
 
 test('gas that was detached after the step is not offered at the draw',()=>{
@@ -227,6 +232,11 @@ test('gas that was detached after the step is not offered at the draw',()=>{
  assert.deepEqual(JSON.parse(JSON.stringify(burner.drawn.span)),[2,2,2]);
  const replaced=volumeEmitter(source,{burner:true,then:draw('gpuThermalConsumer={gasSource:{texture:{label:"a later gas texture"}}}')});
  assert.equal(replaced.drawn.resident,null,'a texture the consumer no longer owns is not bound');
+ // Removing a colliding object, or changing the burners, replaces the other
+ // textures the step captured. None of them may reach the draw, burner or not.
+ assert.equal(volumeEmitter(source,{burner:true,then:draw('sceneSolidTexture={label:"solids after the object left"}')}).drawn,null,'replaced scene solids withdraw the emitter');
+ assert.equal(volumeEmitter(source,{burner:true,then:draw('immersedCollectionTexture={label:"a rebuilt burner collection"}')}).drawn,null,'a replaced burner collection withdraws the emitter');
+ assert.equal(volumeEmitter(source,{then:draw('sceneSolidTexture={label:"solids after the object left"}')}).drawn,null);
  assert.equal(volumeEmitter(source,{then:draw('state.thermalFluidAllocationId=4')}).drawn,null,'a rebuilt fluid has no emitter until its next step');
  assert.equal(volumeEmitter(source,{then:'currentParticleEmitter()'}).drawn,null,'the emitter belongs to the step just taken');
 });
