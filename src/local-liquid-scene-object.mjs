@@ -35,7 +35,8 @@ export function createLocalLiquidEmitterSceneRecord({
   const checked = normalizeLocalLiquidEmitter(settings, pose);
   // Newly authored sources carry a physical flow; saved legacy scenes resolve
   // their former particles/s against the saved whole-scene sampling below.
-  const emitter = {...checked,volumeRate:checked.volumeRate??checked.rate*authoredMlsParticleVolume()};
+  // EXPERIMENT: hold the default water volume at its three-samples-per-5cm-cell value.
+  const emitter = {...checked,volumeRate:checked.volumeRate??checked.rate*(.05**3/3)};
   return {
     id,
     source: LOCAL_LIQUID_EMITTER_SOURCE,

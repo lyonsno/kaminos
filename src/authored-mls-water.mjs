@@ -1,14 +1,14 @@
 import {Euler,Vector3} from '../lib/three.core.js';
 import {normalizeLocalLiquidEmitter,normalizeLocalLiquidEmitterPose,LOCAL_LIQUID_EMITTER_TYPE} from './local-liquid-setup.mjs';
 import {describeAuthoredWaterDrop,inspectAuthoredWaterCompatibility,resolveAuthoredWaterSampling} from './authored-water-drop.mjs';
-import {mlsConfig,MLS_ROUTE,validateMlsPacket} from './mls-juice-contract.mjs';
+import {mlsConfig,MLS_ROUTE,validateMlsPacket,waterDensityExperiment} from './mls-juice-contract.mjs';
 
 // Source objects retain their authored units. The old PBF adapter's radius and
 // speed divisors are deliberately absent from this engine's world-unit packet.
 export function authoredMlsCellSize(records,options={}){
- return records.some(r=>r.localLiquidEmitter?.mode==='finite_drop')?resolveAuthoredWaterSampling(records,options).spacing*Math.cbrt(3):.05;
+ return records.some(r=>r.localLiquidEmitter?.mode==='finite_drop')?resolveAuthoredWaterSampling(records,options).spacing*Math.cbrt(3):(waterDensityExperiment().cell??.05);
 }
-export function authoredMlsParticleVolume(cellSize=.05){return cellSize**3/3;}
+export function authoredMlsParticleVolume(cellSize=.05){return cellSize**3/waterDensityExperiment().samplesPerCell;}
 export function canonicalAuthoredWaterFlowRecords(records,setup={}){
  const particleVolume=authoredMlsParticleVolume(authoredMlsCellSize(records,setup));
  return records.map(r=>r.type===LOCAL_LIQUID_EMITTER_TYPE?{...r,localLiquidEmitter:{...r.localLiquidEmitter,volumeRate:r.localLiquidEmitter.volumeRate??(r.localLiquidEmitter.rate??1200)*particleVolume}}:r);
@@ -35,14 +35,15 @@ export function authoredMlsSetup(records,options={}){
  const drops=finite.map(r=>({record:r,...describeAuthoredWaterDrop(r.localLiquidEmitter.drop,r.transform,sampling)}));
  const initialCount=drops.reduce((n,d)=>n+d.particleCount,0);
  const hasFlow=records.some(r=>r.localLiquidEmitter.mode!=='finite_drop');
- const capacity=initialCount+(hasFlow?(options.particleCount??12000):0);
+ const experiment=waterDensityExperiment(),cellScale=.05/(experiment.cell??.05);
+ const capacity=initialCount+(hasFlow?Math.round((options.particleCount??12000)*experiment.samplesPerCell/3*cellScale**3):0);
  // One unit of mass per sample, at the producer's rest density of three samples
 // per grid cell. Deriving cell width from authored spacing preserves that law.
  const cell=authoredMlsCellSize(records,options);
  const bounds=structuredClone(sampling.container??sampling.worldBounds);
  const gridSize=bounds.max.map((v,i)=>Math.ceil((v-bounds.min[i])/cell)+5);
  const originWorld=bounds.min.map(v=>v-2*cell);
- const solver={particleCount:capacity||options.particleCount||12000,cellSize:cell,gridSize,originWorld,
+ const solver={particleCount:capacity||options.particleCount||12000,cellSize:cell,gridSize,originWorld,samplesPerCell:experiment.samplesPerCell,
   maxSubstepsPerBatch:options.maxSubstepsPerBatch??12,maxBacklogSeconds:options.maxBacklogSeconds??(24/240),
   boundaryWalls:sampling.container!==null,obstacle:null,trackPopulation:true};
  const config=mlsConfig(solver),initialParticles=new Float32Array(initialCount*20);let slot=0;

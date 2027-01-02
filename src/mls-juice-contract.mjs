@@ -20,8 +20,18 @@ export function analyzeMlsParticles(words,{capacity,grid=64,cell=.05,modelSecond
   return {capacity,active:speeds.length,nonfinite:0,outside:0,minActive,
     worldSpeed:{p50:percentile(.5),p95:percentile(.95),p99:percentile(.99),max:speeds.at(-1)??null},authority:'complete_native_gpu_snapshot'};
 }
+// EXPERIMENT (water body density, not for landing): ?water_ppc=N&water_cell=M
+// changes how many samples represent a cell of water and the continuous cell width.
+export function waterDensityExperiment(){
+  const query=new URLSearchParams(globalThis.location?.search??'');
+  const ppc=Number(query.get('water_ppc')??3),cell=query.get('water_cell')===null?null:Number(query.get('water_cell'));
+  if(!Number.isFinite(ppc)||ppc<1||ppc>64)throw Error('Invalid water_ppc');
+  if(cell!==null&&(!Number.isFinite(cell)||cell<=0))throw Error('Invalid water_cell');
+  return {samplesPerCell:ppc,cell};
+}
 export function mlsConfig(setup={}) {
-  const capacity=setup.particleCount??12000,grid=setup.gridSize??64,cell=setup.cellSize??.05,viscosity=setup.viscosity??.1;
+  const samplesPerCell=setup.samplesPerCell??3,densityScale=samplesPerCell/3;
+  const capacity=setup.particleCount??12000,grid=setup.gridSize??64,cell=setup.cellSize??.05,viscosity=(setup.viscosity??.1)*densityScale;
   if(!Number.isSafeInteger(capacity)||capacity<1)throw Error('Invalid MLS particle capacity');
   const dimensions=gridDimensions(grid),gridCells=dimensions.reduce((n,v)=>n*v,1);
   if(!Number.isFinite(cell)||cell<=0)throw Error('Invalid MLS cell size');
@@ -37,8 +47,8 @@ export function mlsConfig(setup={}) {
   return {capacity,grid,dimensions,gridCells,cell,min,
     bounds:{min:min.map(v=>v+2*cell),max:min.map((v,i)=>v+(dimensions[i]-3)*cell)},dt,
     maxSubstepsPerBatch,maxBacklogSeconds,
-    modelSecondsPerSecond:Math.sqrt(9.81/(.4*cell)),restDensity:3,stiffness:50,viscosity,
-    particleRadius:cell*.65,obstacle,boundaryWalls:setup.boundaryWalls!==false};
+    modelSecondsPerSecond:Math.sqrt(9.81/(.4*cell)),restDensity:samplesPerCell,stiffness:50*densityScale,viscosity,samplesPerCell,
+    particleRadius:cell*.65*Math.cbrt(3/samplesPerCell),obstacle,boundaryWalls:setup.boundaryWalls!==false};
 }
 
 // Backlog is retained across brief frame-time jitter; when configured with
