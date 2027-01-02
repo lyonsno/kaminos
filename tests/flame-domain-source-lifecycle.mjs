@@ -83,10 +83,10 @@ test('shared ash settings are kept for a volume that does not exist yet',()=>{
  c.volumePrototype={setSharedAshAtmosphere:value=>shared.push(value)};c.keepSharedAshAtmosphere({density:2});assert.deepEqual(shared,[{density:2}]);
 });
 
-test('applySceneDocument rolls back reset, GI/setup, relocation, and post-clear load failures without manufacturing an enabled source', async () => {
+test('applySceneDocument rolls back reset, GI/setup, relocation, lifecycle retirement, and compensation failures without corrupting outgoing sources', async () => {
   const { createWorkingScene } = await import('../src/working-scene.mjs');
+  const { createSceneLifecycle } = await import('../src/scene-lifecycle.mjs');
   const { createSceneDocumentSession } = await import('../src/scene-document-session.mjs');
-  const { createSceneLoadRequests } = await import('../src/scene-load-generation.mjs');
   const { buildSceneDocument, planSceneRestore } = await import('../src/scene-persistence-core.js');
   const { FineCoverageController } = await import('../src/volume-fine-coverage.mjs');
   const { applyVolumeEmitterFamilyRuntime, resolveVolumeCoreEmitterSource } = await import('../src/volume-emitter-runtime.mjs');
@@ -100,17 +100,29 @@ test('applySceneDocument rolls back reset, GI/setup, relocation, and post-clear 
   const applyDocCode = html.slice(applyDocStart, applyDocEnd);
   const cockpitStart = html.indexOf('  function applyVolumeEmitterFamilyRuntimeToCockpit(');
   const cockpitCode = html.slice(cockpitStart, html.indexOf('  applyFlameEmitterPose =', cockpitStart));
+  const lifecycleStart = html.indexOf('function createPageSceneLifecycle(');
+  const lifecycleEnd = html.indexOf('function loadTexture(', lifecycleStart);
+  const lifecycleCode = html.slice(lifecycleStart, lifecycleEnd);
+  const loadObjectsStart = html.indexOf('async function loadSceneObjects(');
+  const loadObjectsCode = html.slice(loadObjectsStart, html.indexOf('\n}', loadObjectsStart) + 2);
 
   function buildHarness() {
     const workingScene = createWorkingScene();
     page = { workingScene };
     const scene = new THREE.Scene();
-    const loadRequests = createSceneLoadRequests();
+    const loadRequests = workingScene.loads;
     let failRelocationAtX = null;
     let failNextImmersedPublication = false;
+    let failImmersedWhenEmpty = false;
+    let failNextSetControls = false;
+    let armSetControlsFailureOnClear = false;
     let failGiSetup = false;
-    let failLoadSceneObjectsAfterClear = false;
+    let failPrepareAssets = false;
+    let onLifecycleRetire = null;
+    let retireCallCount = 0;
     let lastPublishedInputs = [];
+    let volumePrimitiveState = { schema: 'kaminos.volume-primitives.v0', primitives: [{ id: 'outgoing-prim' }] };
+    const statusMessages = [];
     const controlsMap = new Map([['emitter-assay-family', { value: 'ring' }]]);
     for (const suffix of ['centre-x', 'centre-y', 'centre-z', 'yaw', 'pitch']) {
       controlsMap.set(`volume-immersed-${suffix}`, { id: `volume-immersed-${suffix}`, value: '0', step: 'any' });
@@ -122,18 +134,27 @@ test('applySceneDocument rolls back reset, GI/setup, relocation, and post-clear 
 
     const prototype = {
       debugState: () => ({ frameCount: 1, active: true }),
-      setControls() {},
+      setSceneCompositionPresentation() {},
+      setControls() {
+        if (failNextSetControls) {
+          failNextSetControls = false;
+          throw new Error('compensating controls refused');
+        }
+      },
       setAnalyticEmitterDescriptor: () => ({ mode: 'off', count: 0 }),
       setCoreEmitterSourceMode: mode => resolveVolumeCoreEmitterSource({ mode, controlFlowRate: 1 }),
       relocateOrdinaryDomain(translation) {
         if (failRelocationAtX !== null && translation[0] === failRelocationAtX) {
-          throw new Error('plan relocation refused');
+          throw new Error(translation[0] === 0 ? 'compensation relocation refused' : 'plan relocation refused');
         }
       },
       setImmersedSources(inputs) {
         if (failNextImmersedPublication) {
           failNextImmersedPublication = false;
           throw new Error('reset publication refused');
+        }
+        if (failImmersedWhenEmpty && inputs.length === 0) {
+          throw new Error('compensating collection refused');
         }
         lastPublishedInputs = structuredClone(inputs);
       },
@@ -146,6 +167,7 @@ test('applySceneDocument rolls back reset, GI/setup, relocation, and post-clear 
       Event,
       performance: { now: () => 1 },
       structuredClone,
+      createSceneLifecycle,
       FineCoverageController,
       fineCoverageController: new FineCoverageController(),
       fineCoverageStatus: { status: 'off' },
@@ -164,6 +186,8 @@ test('applySceneDocument rolls back reset, GI/setup, relocation, and post-clear 
       authoredFlamePresent: false,
       activeSceneComposition: null,
       setActiveSceneComposition(val) { ctx.activeSceneComposition = val; },
+      VOLUME_PRIMITIVE_SCHEMA: 'kaminos.volume-primitives.v0',
+      ASH_OBJECT_TYPE: 'ash',
       FLAME_EMITTER_ID,
       FLAME_EMITTER_TYPE,
       FLAME_EMITTER_SOURCE,
@@ -188,11 +212,67 @@ test('applySceneDocument rolls back reset, GI/setup, relocation, and post-clear 
       setAnnularBurner() {},
       setInfo() {},
       sceneLightingPreparation: null,
-      sceneMaterials: { prepare: async () => {} },
-      retireSceneFlame: async () => {},
+      sceneMaterials: { clear() {}, write() {}, sync() {}, prepare: async () => {} },
+      sceneCameras: null,
+      scenePlacementTools: null,
+      sceneControlHistory: null,
+      authoringControlSessions: [],
+      ashEditTargets: new Set(),
+      meshDataTargets: new Set(),
+      flameSourceDataTargets: new Set(),
+      colliderEditTargets: new Set(),
+      sceneColliderCollection: { clear() {}, prepare: async () => {} },
+      giProxyEditTargets: new Set(),
+      burnableEditTargets: new Set(),
+      promptEditTargets: new Set(),
+      groupEditTargets: new Set(),
+      groupProxies: new Map(),
+      proceduralMeshes: new Map(),
+      waterDomainProxy: null,
+      localLiquidDomainGuide: null,
+      worldSmokeGuide: null,
+      waterFeature: { setup: null, failure: null, clear() {} },
+      flameFeature: { present: false, clear: async () => {}, restore: async () => true },
+      syncSceneRadianceRoute: async () => {
+        retireCallCount += 1;
+        if (retireCallCount >= 2 && onLifecycleRetire) await onLifecycleRetire();
+      },
+      authoredFireUnits: new Map(),
+      authoredAsh: new Map(),
+      sceneSpotLights: new Map(),
+      disposeSceneSpotLight() {},
+      sceneGiProxies: { clear() {} },
+      greenroomPreviewState: null,
+      currentMesh: null,
+      glbSourceScene: null,
+      transformControls: null,
+      restoredOpticalParticleSetup: null,
+      sceneArrivalState: { coarsePresented: false, coarseObjects: 0 },
+      sceneMembershipBatch: { clearHistoryTargets() {} },
+      sceneMembership: { clearHistoryTargets() {} },
+      sceneDocument: { sceneCleared() {} },
+      setSceneObjectMounted() {},
+      prepareSavedSceneAssets: async () => {
+        if (armSetControlsFailureOnClear) {
+          armSetControlsFailureOnClear = false;
+          failNextSetControls = true;
+        }
+        if (failPrepareAssets) throw new Error('asset preparation refused');
+        return { take: () => null, dispose() {} };
+      },
+      addSceneObjectFromSource: async record => {
+        const obj = new THREE.Group();
+        ctx.applySceneObjectTransformState(obj, record.transform);
+        ctx.registerSceneObject(obj, record);
+        return obj;
+      },
+      restoreLoadedSceneRecord() {},
+      setSceneGroupsFromRecords: groups => workingScene.setGroups(groups ?? []),
+      setSceneSelection: (ids, activeId) => workingScene.select(ids, activeId, ['flame-field']),
+      setActiveSceneGroup: id => { if (id) workingScene.select(['@group:' + id]); },
       restoreSceneFlame: async () => true,
-      getVolumePrimitiveState: () => ({ schema: 'kaminos.volume-primitives.v0', primitives: [] }),
-      setVolumePrimitivesState() {},
+      getVolumePrimitiveState: () => structuredClone(volumePrimitiveState),
+      setVolumePrimitivesState(next) { volumePrimitiveState = structuredClone(next); },
       viewportDisplay: { domains: true, domainOpacity: 0.82, emitters: true, emitterWidth: 1, emitterOpacity: 0.82, hiddenIds: [] },
       selectionCaptureSuspended: false,
       viewportHelpersVisible: true,
@@ -210,10 +290,11 @@ test('applySceneDocument rolls back reset, GI/setup, relocation, and post-clear 
       renderVolumeEmitterReceipt() {},
       refreshFlameDomainPreview() {},
       renderSceneObjectList() {},
+      updateTransformInspector() {},
       pruneSceneGroups: () => workingScene.pruneGroups(),
       pruneSceneSelection: () => workingScene.pruneSelection({ fields: ['flame-field'] }),
       clearActiveSceneObjectSelection: () => workingScene.clearSelection(),
-      setActiveSceneObject: id => workingScene.select([id]),
+      setActiveSceneObject: id => { if (id) workingScene.select([id]); else workingScene.clearSelection(); },
       disposeObjectTree() {},
       applySceneObjectTransformState(obj, pose) {
         obj.position.fromArray(pose.position);
@@ -240,17 +321,10 @@ test('applySceneDocument rolls back reset, GI/setup, relocation, and post-clear 
         if (failGiSetup) throw new Error('GI setup refused');
       },
       sceneGeometryPreview: null,
-      loadSceneObjects: async () => {
-        if (failLoadSceneObjectsAfterClear) {
-          workingScene.clearMembership();
-          throw new Error('asset preparation refused');
-        }
-        return true;
-      },
       location: { href: 'http://127.0.0.1:8090/?kaminos_volume_smoke=1#volume_light_field=1', origin: 'http://127.0.0.1:8090', search: '?kaminos_volume_smoke=1', hash: '#volume_light_field=1' },
-      history: { state: null, replaceState() {} },
+      history: { state: null, replaceState(_s, _t, url) { ctx.location.href = String(url); } },
       document: {
-        getElementById: id => controlsMap.get(id) ?? { value: '0', checked: false, style: {}, dispatchEvent() {} },
+        getElementById: id => controlsMap.get(id) ?? { value: '0', checked: false, style: {}, classList: { remove() {} }, dispatchEvent() {} },
       },
       window: {
         kaminosViewportSettings: { set() {} },
@@ -258,7 +332,7 @@ test('applySceneDocument rolls back reset, GI/setup, relocation, and post-clear 
     };
     vm.createContext(ctx);
     vm.runInContext(
-      `${connectCode}\n${grab('ensureAuthoredFlameEmitter')}\n${grab('authoredFlameSourceRecords')}\n${grab('requirePluralFlameSourceRuntime')}\n${grab('worldSourceSupplyEnabled')}\n${grab('syncAuthoredFlameSources')}\n${cockpitCode}\n${applyDocCode}`,
+      `${connectCode}\n${grab('ensureAuthoredFlameEmitter')}\n${grab('authoredFlameSourceRecords')}\n${grab('requirePluralFlameSourceRuntime')}\n${grab('worldSourceSupplyEnabled')}\n${grab('syncAuthoredFlameSources')}\n${cockpitCode}\n${lifecycleCode}\n${loadObjectsCode}\n${applyDocCode}`,
       ctx,
     );
     ctx.applyFlameEmitterPose = (pose, options) => ctx.applyVolumeEmitterFamilyRuntimeToCockpit(ctx.readVolumeControls(), pose, options);
@@ -271,19 +345,27 @@ test('applySceneDocument rolls back reset, GI/setup, relocation, and post-clear 
       planRestore: doc => planSceneRestore(doc),
       readAddress: () => ({ href: ctx.location.href }),
       requiresNavigation: () => false,
+      status: text => statusMessages.push(text),
       apply: (data, plan, info) => ctx.applySceneDocument(data, plan, info),
     });
+    ctx.sceneDocument = session;
 
     return {
       ctx,
       session,
       workingScene,
       placement,
+      statusMessages,
       lastPublishedInputs: () => lastPublishedInputs,
+      volumePrimitives: () => volumePrimitiveState,
+      resetRetireCount() { retireCallCount = 0; },
       setFailRelocationAtX(v) { failRelocationAtX = v; },
       setFailNextImmersedPublication(v) { failNextImmersedPublication = v; },
+      setFailImmersedWhenEmpty(v) { failImmersedWhenEmpty = v; },
+      setArmSetControlsFailureOnClear(v) { armSetControlsFailureOnClear = v; },
       setFailGiSetup(v) { failGiSetup = v; },
-      setFailLoadSceneObjectsAfterClear(v) { failLoadSceneObjectsAfterClear = v; },
+      setFailPrepareAssets(v) { failPrepareAssets = v; },
+      setOnLifecycleRetire(fn) { onLifecycleRetire = fn; },
     };
   }
 
@@ -303,156 +385,211 @@ test('applySceneDocument rolls back reset, GI/setup, relocation, and post-clear 
     rendererControls: {},
     presentationControls: {},
   };
+  const incomingWithSource = buildSceneDocument({
+    objects: [{
+      id: 'incoming',
+      type: 'flame-emitter',
+      source: 'kaminos:analytic-flame',
+      label: 'Incoming source',
+      transform: { position: [4, -0.5, 0], rotation: [0, 0, 0], scale: [1, 1, 1] },
+    }],
+    materialLibrary: { recipes: [], bindings: [] },
+    fireSettings,
+    composition,
+    flameDomainTranslation: [4, 0, 0],
+    flameDomainScale: 2,
+    flameDomainFollowSource: false,
+  });
+  const sourceFreeAtX4 = buildSceneDocument({
+    objects: [],
+    materialLibrary: { recipes: [], bindings: [] },
+    fireSettings,
+    composition,
+    flameDomainTranslation: [4, 0, 0],
+    flameDomainScale: 1,
+    flameDomainFollowSource: false,
+  });
 
-  // Case 1 (F2a): Empty outgoing scene + source-bearing incoming doc + relocation refusal before loadSceneObjects:
+  // Case 1 (F2a empty outgoing): Modern v12 and legacy v5 incoming docs refused at relocation:
   {
     const h = buildHarness();
-    assert.deepEqual(h.workingScene.objects.map(o => o.id), []);
-    assert.deepEqual(h.lastPublishedInputs(), []);
-    const incomingWithSource = buildSceneDocument({
-      objects: [{
-        id: 'incoming',
-        type: 'flame-emitter',
-        source: 'kaminos:analytic-flame',
-        label: 'Incoming source',
-        transform: { position: [4, -0.5, 0], rotation: [0, 0, 0], scale: [1, 1, 1] },
-      }],
-      fireSettings,
-      composition,
-      flameDomainTranslation: [4, 0, 0],
-      flameDomainScale: 2,
-      flameDomainFollowSource: false,
-    });
     h.setFailRelocationAtX(4);
-    const res = await h.session.restore({ text: async () => JSON.stringify(incomingWithSource) }, { filename: 'incoming.json' });
+    const res = await h.session.restore({ text: async () => JSON.stringify(incomingWithSource) }, { mounted: true });
     assert.equal(res.ok, false);
     assert.match(res.error, /plan relocation refused/);
-    assert.deepEqual(h.workingScene.objects.map(o => o.id), [], 'refused relocation must not register a default flame-emitter');
-    assert.deepEqual(h.lastPublishedInputs(), [], 'refused relocation must not publish an enabled source collection');
-    assert.equal(h.ctx.authoredFlamePresent, false, 'source-presence authority restored to outgoing empty membership');
+    assert.deepEqual(h.workingScene.objects.map(o => o.id), []);
+    assert.deepEqual(h.lastPublishedInputs(), []);
+    assert.equal(h.ctx.authoredFlamePresent, false);
     assert.deepEqual(h.placement.domainTranslation(), [0, 0, 0]);
-    assert.equal(h.placement.domainScale(), 1);
     assert.deepEqual(h.placement.emitterPose().position, [0.25, 0.5, 0]);
     assert.deepEqual(h.ctx.window.__kaminosVolumeEmitterReceipt.effective.worldEmitterPose.position, [0.25, 0.5, 0]);
 
-    // Case 1b: Legacy v5 composition (objects: [], flameSourcePresent: true) failing pre-clear on empty outgoing scene:
     const hLegacy = buildHarness();
     const legacyV5Doc = { ...structuredClone(incomingWithSource), version: 5, objects: [], flameDomainTranslation: [4, 0, 0] };
     hLegacy.setFailRelocationAtX(4);
-    const legacyRes = await hLegacy.session.restore({ text: async () => JSON.stringify(legacyV5Doc) }, { filename: 'legacy-v5.json' });
+    const legacyRes = await hLegacy.session.restore({ text: async () => JSON.stringify(legacyV5Doc) }, { mounted: true });
     assert.equal(legacyRes.ok, false);
-    assert.match(legacyRes.error, /plan relocation refused/);
-    assert.deepEqual(hLegacy.workingScene.objects.map(o => o.id), [], 'temporary pre-clear default emitter removed on rollback');
+    assert.deepEqual(hLegacy.workingScene.objects.map(o => o.id), []);
     assert.deepEqual(hLegacy.lastPublishedInputs(), []);
     assert.equal(hLegacy.ctx.authoredFlamePresent, false);
   }
 
-  // Case 2 (F2b reset failure): Source-free incoming composition + publication refusal during resetDefaultEmitter:
+  // Case 2 & 3 (F2b early reset and GI failures):
   {
     const h = buildHarness();
-    const sourceFreeDoc = buildSceneDocument({
-      objects: [],
-      fireSettings,
-      composition,
-      flameDomainTranslation: [2, 0, 0],
-      flameDomainScale: 1,
-      flameDomainFollowSource: false,
-    });
     h.setFailNextImmersedPublication(true);
-    const res = await h.session.restore({ text: async () => JSON.stringify(sourceFreeDoc) }, { filename: 'source-free.json' });
+    const res = await h.session.restore({ text: async () => JSON.stringify(sourceFreeAtX4) }, { mounted: true });
     assert.equal(res.ok, false);
     assert.match(res.error, /reset publication refused/);
-    assert.equal(h.session.state().blocked, true);
-    assert.deepEqual(h.placement.emitterPose().position, [0.25, 0.5, 0], 'failed resetDefaultEmitter rolls controller pose back');
-    assert.deepEqual(h.ctx.window.__kaminosVolumeEmitterReceipt.effective.worldEmitterPose.position, [0.25, 0.5, 0], 'failed resetDefaultEmitter reconciles receipt pose back');
-  }
-
-  // Case 3 (F2b GI failure between resetDefaultEmitter and applyPlan):
-  {
-    const h = buildHarness();
-    const sourceFreeDoc = buildSceneDocument({
-      objects: [],
-      fireSettings,
-      composition,
-      flameDomainTranslation: [2, 0, 0],
-      flameDomainScale: 1,
-      flameDomainFollowSource: false,
-    });
-    h.setFailGiSetup(true);
-    const res = await h.session.restore({ text: async () => JSON.stringify(sourceFreeDoc) }, { filename: 'gi-fail.json' });
-    assert.equal(res.ok, false);
-    assert.match(res.error, /GI setup refused/);
-    assert.deepEqual(h.placement.emitterPose().position, [0.25, 0.5, 0], 'mid-setup failure rolls back default-emitter reset');
-    assert.deepEqual(h.ctx.window.__kaminosVolumeEmitterReceipt.effective.worldEmitterPose.position, [0.25, 0.5, 0], 'mid-setup failure reconciles runtime receipt');
-  }
-
-  // Case 4 (F2b positive control): Post-clear object-load failure reconciles domain, pose, and empty membership:
-  {
-    const h = buildHarness();
-    const incomingWithSource = buildSceneDocument({
-      objects: [{
-        id: 'incoming',
-        type: 'flame-emitter',
-        source: 'kaminos:analytic-flame',
-        label: 'Incoming source',
-        transform: { position: [2, -0.5, 0], rotation: [0, 0, 0], scale: [1, 1, 1] },
-      }],
-      fireSettings,
-      composition,
-      flameDomainTranslation: [2, 0, 0],
-      flameDomainScale: 2,
-      flameDomainFollowSource: false,
-    });
-    h.setFailLoadSceneObjectsAfterClear(true);
-    const res = await h.session.restore({ text: async () => JSON.stringify(incomingWithSource) }, { filename: 'asset-fail.json' });
-    assert.equal(res.ok, false);
-    assert.match(res.error, /asset preparation refused/);
-    assert.deepEqual(h.workingScene.objects.map(o => o.id), []);
-    assert.deepEqual(h.lastPublishedInputs(), []);
-    assert.deepEqual(h.placement.domainTranslation(), [0, 0, 0]);
-    assert.equal(h.placement.domainScale(), 1);
     assert.deepEqual(h.placement.emitterPose().position, [0.25, 0.5, 0]);
     assert.deepEqual(h.ctx.window.__kaminosVolumeEmitterReceipt.effective.worldEmitterPose.position, [0.25, 0.5, 0]);
+
+    const hGi = buildHarness();
+    hGi.setFailGiSetup(true);
+    const giRes = await hGi.session.restore({ text: async () => JSON.stringify(sourceFreeAtX4) }, { mounted: true });
+    assert.equal(giRes.ok, false);
+    assert.match(giRes.error, /GI setup refused/);
+    assert.deepEqual(hGi.placement.emitterPose().position, [0.25, 0.5, 0]);
+    assert.deepEqual(hGi.ctx.window.__kaminosVolumeEmitterReceipt.effective.worldEmitterPose.position, [0.25, 0.5, 0]);
   }
 
-  // Case 5: Source-bearing outgoing scene preserves live source on pre-clear failure and disables cleanly on post-clear failure:
-  {
+  // Case 4 (F2a source-bearing outgoing: disabled default ID, disabled non-default ID, and plural grouped sources):
+  for (const variant of ['disabled-default', 'disabled-custom-id', 'plural-grouped']) {
     const h = buildHarness();
     h.ctx.authoredFlamePresent = true;
+    h.ctx.activeSceneComposition = composition;
+    const kilnObj = new THREE.Group();
+    h.ctx.registerSceneObject(kilnObj, { id: 'kiln', type: 'pbr', source: 'demos/cube.glb', label: 'Kiln', transform: { position: [0, 0, 0], rotation: [0, 0, 0], scale: [1, 1, 1] } });
+    if (variant === 'disabled-default') {
+      h.ctx.ensureAuthoredFlameEmitter({ id: FLAME_EMITTER_ID, label: 'Hero Burner', emissionEnabled: false, transform: { position: [0.25, 0.5, 0], rotation: [0, 0, 0], scale: [1, 1, 1] } });
+      h.workingScene.setGroups([{ id: 'g1', label: 'Rig', type: 'group', objectIds: [FLAME_EMITTER_ID, 'kiln'] }]);
+      h.workingScene.select([FLAME_EMITTER_ID], FLAME_EMITTER_ID);
+    } else if (variant === 'disabled-custom-id') {
+      const leftObj = createFlameEmitterHandle(THREE);
+      h.ctx.applySceneObjectTransformState(leftObj, { position: [0.25, 0.5, 0], rotation: [0, 0, 0], scale: [1, 1, 1] });
+      h.ctx.registerSceneObject(leftObj, { id: 'burner-left', type: FLAME_EMITTER_TYPE, source: FLAME_EMITTER_SOURCE, label: 'Left Burner', emissionEnabled: false, transform: { position: [0.25, 0.5, 0], rotation: [0, 0, 0], scale: [1, 1, 1] } });
+      h.workingScene.setGroups([{ id: 'g1', label: 'Rig', type: 'group', objectIds: ['burner-left', 'kiln'] }]);
+      h.workingScene.select(['burner-left'], 'burner-left');
+    } else {
+      h.ctx.ensureAuthoredFlameEmitter({ id: FLAME_EMITTER_ID, label: 'Primary Burner', emissionEnabled: false, transform: { position: [0.25, 0.5, 0], rotation: [0, 0, 0], scale: [1, 1, 1] } });
+      const rightObj = createFlameEmitterHandle(THREE);
+      h.ctx.applySceneObjectTransformState(rightObj, { position: [-0.5, 0.5, 0], rotation: [0, 0, 0], scale: [1, 1, 1] });
+      h.ctx.registerSceneObject(rightObj, { id: 'burner-right', type: FLAME_EMITTER_TYPE, source: FLAME_EMITTER_SOURCE, label: 'Right Burner', emissionEnabled: true, transform: { position: [-0.5, 0.5, 0], rotation: [0, 0, 0], scale: [1, 1, 1] } });
+      h.workingScene.setGroups([{ id: 'g1', label: 'Dual Burner', type: 'group', objectIds: [FLAME_EMITTER_ID, 'burner-right'] }]);
+      h.workingScene.select(['@group:g1'], '@group:g1');
+    }
+    h.ctx.syncAuthoredFlameSources();
+    const expectedIds = h.workingScene.objects.map(o => o.id);
+    const expectedGroups = structuredClone(h.workingScene.groups);
+    const expectedSelection = structuredClone(h.workingScene.selection);
+    const expectedInputs = structuredClone(h.lastPublishedInputs());
+
+    h.setFailRelocationAtX(4);
+    const res = await h.session.restore({ text: async () => JSON.stringify(sourceFreeAtX4) }, { mounted: true });
+    assert.equal(res.ok, false);
+    assert.match(res.error, /plan relocation refused/);
+    assert.deepEqual(h.workingScene.objects.map(o => o.id), expectedIds, `${variant}: outgoing object IDs preserved`);
+    assert.deepEqual(h.workingScene.groups, expectedGroups, `${variant}: outgoing group topology preserved`);
+    assert.deepEqual(h.workingScene.selection, expectedSelection, `${variant}: outgoing selection preserved`);
+    assert.deepEqual(h.lastPublishedInputs(), expectedInputs, `${variant}: published source collection and enabled flags preserved`);
+    assert.equal(h.ctx.authoredFlamePresent, true);
+    assert.deepEqual(h.ctx.window.__kaminosVolumeEmitterReceipt.effective.worldEmitterPose.position, [0.25, 0.5, 0]);
+    if (variant === 'disabled-default') {
+      assert.equal(h.workingScene.find(FLAME_EMITTER_ID).label, 'Hero Burner');
+      assert.equal(h.workingScene.find(FLAME_EMITTER_ID).emissionEnabled, false);
+    } else if (variant === 'disabled-custom-id') {
+      assert.equal(h.workingScene.find('burner-left').label, 'Left Burner');
+      assert.equal(h.workingScene.find('burner-left').emissionEnabled, false);
+    }
+  }
+
+  // Case 5 (F2b real sceneLifecycle retirement failure, generation invalidation, stale-request control, and post-clear control):
+  {
+    // 5a: Second radiance retirement refuses before beforeClear:
+    const hRetire = buildHarness();
+    hRetire.ctx.authoredFlamePresent = true;
+    hRetire.ctx.activeSceneComposition = composition;
+    hRetire.ctx.ensureAuthoredFlameEmitter();
+    hRetire.ctx.applyFlameEmitterPose({ position: [0.25, 0.5, 0], rotation: [0, 0, 0], scale: [1, 1, 1] }, { sourceEnabled: true });
+    hRetire.resetRetireCount();
+    hRetire.setOnLifecycleRetire(async () => { throw new Error('retirement refused'); });
+    const retireRes = await hRetire.session.restore({ text: async () => JSON.stringify(sourceFreeAtX4) }, { mounted: true });
+    assert.equal(retireRes.ok, false);
+    assert.match(retireRes.error, /retirement refused/);
+    assert.deepEqual(hRetire.workingScene.objects.map(o => o.id), [FLAME_EMITTER_ID], 'outgoing emitter preserved when retire fails before clear');
+    assert.deepEqual(hRetire.placement.domainTranslation(), [0, 0, 0]);
+    assert.equal(hRetire.lastPublishedInputs().length, 1);
+    assert.equal(hRetire.lastPublishedInputs()[0].controls.immersedSourceEnabled, true);
+
+    // 5b: workingScene.invalidateArrivals() advances generation during retire while loadRequestId remains current:
+    const hGen = buildHarness();
+    hGen.ctx.authoredFlamePresent = true;
+    hGen.ctx.activeSceneComposition = composition;
+    hGen.ctx.ensureAuthoredFlameEmitter();
+    hGen.ctx.applyFlameEmitterPose({ position: [0.25, 0.5, 0], rotation: [0, 0, 0], scale: [1, 1, 1] }, { sourceEnabled: true });
+    hGen.resetRetireCount();
+    hGen.setOnLifecycleRetire(async () => { hGen.workingScene.invalidateArrivals(); });
+    const genRes = await hGen.session.restore({ text: async () => JSON.stringify(sourceFreeAtX4) }, { mounted: true });
+    assert.equal(genRes.ok, false);
+    assert.match(genRes.error, /Scene restoration did not complete/);
+    assert.deepEqual(hGen.placement.domainTranslation(), [0, 0, 0], 'domain rolled back on generation-invalidated false return');
+    assert.deepEqual(hGen.placement.emitterPose().position, [0.25, 0.5, 0], 'emitter pose rolled back on generation-invalidated false return');
+    assert.deepEqual(hGen.ctx.window.__kaminosVolumeEmitterReceipt.effective.worldEmitterPose.position, [0.25, 0.5, 0]);
+    assert.deepEqual(hGen.workingScene.objects.map(o => o.id), [FLAME_EMITTER_ID], 'outgoing emitter preserved when clear aborts on generation mismatch');
+    assert.equal(hGen.lastPublishedInputs().length, 1);
+    assert.equal(hGen.lastPublishedInputs()[0].controls.immersedSourceEnabled, true);
+    assert.deepEqual(hGen.volumePrimitives().primitives, [{ id: 'outgoing-prim' }]);
+
+    // 5c: Superseded load request ID leaves newer request untouched:
+    const hStale = buildHarness();
+    hStale.resetRetireCount();
+    hStale.setOnLifecycleRetire(async () => { hStale.workingScene.loads.begin(); });
+    const staleRes = await hStale.session.restore({ text: async () => JSON.stringify(sourceFreeAtX4) }, { mounted: true });
+    assert.deepEqual(staleRes, { ok: false, stale: true });
+  }
+
+  // Case 6 (F8 post-clear positive control + double-failure compensation cases):
+  for (const mode of ['clean-post-clear', 'relocate-compensation-refused', 'collection-compensation-refused', 'controls-compensation-refused']) {
+    const h = buildHarness();
+    h.ctx.authoredFlamePresent = true;
+    h.ctx.activeSceneComposition = composition;
     h.ctx.ensureAuthoredFlameEmitter();
     h.ctx.applyFlameEmitterPose({ position: [0.25, 0.5, 0], rotation: [0, 0, 0], scale: [1, 1, 1] }, { sourceEnabled: true });
-    assert.deepEqual(h.workingScene.objects.map(o => o.id), [FLAME_EMITTER_ID]);
     assert.equal(h.lastPublishedInputs().length, 1);
+    h.setFailPrepareAssets(true);
+    if (mode === 'relocate-compensation-refused') {
+      h.resetRetireCount();
+      h.setOnLifecycleRetire(async () => { h.setFailRelocationAtX(0); });
+    } else if (mode === 'collection-compensation-refused') {
+      h.setFailImmersedWhenEmpty(true);
+    } else if (mode === 'controls-compensation-refused') {
+      h.setArmSetControlsFailureOnClear(true);
+    }
 
-    const sourceFreeDoc = buildSceneDocument({
-      objects: [],
-      fireSettings,
-      composition,
-      flameDomainTranslation: [4, 0, 0],
-      flameDomainScale: 1,
-      flameDomainFollowSource: false,
-    });
-    h.setFailRelocationAtX(4);
-    const preClear = await h.session.restore({ text: async () => JSON.stringify(sourceFreeDoc) }, { filename: 'pre-clear-fail.json' });
-    assert.equal(preClear.ok, false);
-    assert.equal(h.ctx.authoredFlamePresent, true, 'pre-clear rollback restores outgoing authoredFlamePresent when live source remains');
-    assert.deepEqual(h.workingScene.objects.map(o => o.id), [FLAME_EMITTER_ID]);
-    assert.deepEqual(h.workingScene.objects[0].object.position.toArray(), [0.25, 0.5, 0]);
-    assert.equal(h.lastPublishedInputs().length, 1);
-    assert.equal(h.lastPublishedInputs()[0].controls.immersedSourceEnabled, true);
-    assert.deepEqual(h.ctx.window.__kaminosVolumeEmitterReceipt.effective.worldEmitterPose.position, [0.25, 0.5, 0]);
-
-    const h2 = buildHarness();
-    h2.ctx.authoredFlamePresent = true;
-    h2.ctx.ensureAuthoredFlameEmitter();
-    h2.ctx.applyFlameEmitterPose({ position: [0.25, 0.5, 0], rotation: [0, 0, 0], scale: [1, 1, 1] }, { sourceEnabled: true });
-    h2.setFailLoadSceneObjectsAfterClear(true);
-    const postClear = await h2.session.restore({ text: async () => JSON.stringify(sourceFreeDoc) }, { filename: 'post-clear-fail.json' });
-    assert.equal(postClear.ok, false);
-    assert.equal(h2.ctx.authoredFlamePresent, false, 'post-clear rollback reconciles authoredFlamePresent to cleared membership');
-    assert.deepEqual(h2.workingScene.objects.map(o => o.id), [], 'post-clear rollback does not resurrect a source object after membership cleared');
-    assert.deepEqual(h2.lastPublishedInputs(), [], 'post-clear rollback publishes zero active sources');
-    assert.deepEqual(h2.placement.emitterPose().position, [0.25, 0.5, 0]);
-    assert.deepEqual(h2.ctx.window.__kaminosVolumeEmitterReceipt.effective.worldEmitterPose.position, [0.25, 0.5, 0]);
+    const res = await h.session.restore({ text: async () => JSON.stringify(incomingWithSource) }, { mounted: true });
+    assert.equal(res.ok, false);
+    assert.match(res.error, /asset preparation refused/, `${mode}: primary error preserved`);
+    assert.deepEqual(h.workingScene.objects.map(o => o.id), [], `${mode}: cleared membership remains empty`);
+    assert.deepEqual(h.volumePrimitives().primitives, [{ id: 'outgoing-prim' }], `${mode}: volume primitives restored`);
+    if (mode === 'clean-post-clear') {
+      assert.doesNotMatch(res.error, /rollback reconciliation failed/);
+      assert.deepEqual(h.placement.domainTranslation(), [0, 0, 0]);
+      assert.deepEqual(h.lastPublishedInputs(), []);
+    } else if (mode === 'relocate-compensation-refused') {
+      assert.match(res.error, /rollback reconciliation failed: compensation relocation refused/);
+      assert.match(h.statusMessages.at(-1), /asset preparation refused.*compensation relocation refused/);
+      assert.deepEqual(h.placement.domainTranslation(), [4, 0, 0], 'controller reflects un-relocated runtime X=4');
+      assert.deepEqual(h.lastPublishedInputs(), [], 'independent source cleanup still clears enabled outgoing collection');
+    } else if (mode === 'collection-compensation-refused') {
+      assert.match(res.error, /rollback reconciliation failed: compensating collection refused/);
+      assert.match(h.statusMessages.at(-1), /asset preparation refused.*compensating collection refused/);
+      assert.deepEqual(h.placement.domainTranslation(), [0, 0, 0]);
+      assert.equal(h.lastPublishedInputs().length, 1, 'runtime port retains last accepted collection when empty-collection write refused');
+    } else if (mode === 'controls-compensation-refused') {
+      assert.match(res.error, /rollback reconciliation failed: compensating controls refused/);
+      assert.match(h.statusMessages.at(-1), /asset preparation refused.*compensating controls refused/);
+      assert.deepEqual(h.placement.domainTranslation(), [0, 0, 0]);
+      assert.deepEqual(h.lastPublishedInputs(), [], 'independent source sync clears enabled outgoing collection even when setControls fails');
+    }
   }
 });

@@ -601,3 +601,131 @@ test('F6 regression: neither domain nor page placement exposes unchecked draft o
     /aligned with world axes|uniform/i,
   );
 });
+
+test('F7 regression: one-shot redraw failure during domain Undo restores the prior domain and source coordinate frame and succeeds on retry', async () => {
+  const { flameSourceInputs } = await import('../src/scene-fire-domain.mjs');
+  const { flamePoseToDomain } = await import('../src/scene-flame-emitter.mjs');
+  let runtimeDomainTranslation = [0, 0, 0];
+  let runtimeDomainScale = 1;
+  let lastPublishedInputs = [];
+  let receipt = null;
+  let failNextRefresh = false;
+
+  const sourceRecord = {
+    id: 'flame-emitter',
+    type: 'flame-emitter',
+    source: 'kaminos:analytic-flame',
+    label: 'Flame source',
+    emissionEnabled: true,
+    transform: { position: [0.25, -0.5, 0], rotation: [0, 0, 0], scale: [1, 1, 1] },
+  };
+  const controls = { emitterSourceLaw: 'immersed-source', immersedRadius: 0.2, flowRate: 1, resolution: 64, gridHeightRatio: 2 };
+
+  const prototype = {
+    debugState: () => ({ frameCount: 1, active: true }),
+    setControls() {},
+    setAnalyticEmitterDescriptor: () => ({ mode: 'off', count: 0 }),
+    setCoreEmitterSourceMode: mode => resolveVolumeCoreEmitterSource({ mode, controlFlowRate: 1 }),
+    relocateOrdinaryDomain(translation, _primitives, scale = 1) {
+      runtimeDomainTranslation = [...translation];
+      runtimeDomainScale = scale;
+    },
+    setImmersedSources(inputs) {
+      lastPublishedInputs = structuredClone(inputs);
+    },
+  };
+
+  const placement = createPageFlamePlacement({
+    initialEmitterPose: structuredClone(sourceRecord.transform),
+    hasRuntimeDomainRelocator: () => true,
+    relocateRuntimeDomain: (t, s) => prototype.relocateOrdinaryDomain(t, [], s),
+    hasRuntimeEmitterWriter: () => true,
+    applyRuntimeEmitterPose(pose, { sourceEnabled = true } = {}) {
+      receipt = applyVolumeEmitterFamilyRuntime({
+        prototype,
+        family: 'ring',
+        controls,
+        timestampMs: 1,
+        frameId: 'f7-test',
+        externalRequest: null,
+        emitterPose: flamePoseToDomain(pose, placement.domainTranslation(), placement.domainScale()),
+        sourceEnabled,
+      });
+      placement.recordCockpitEmitterApplication(receipt, {
+        pose,
+        sourceLaw: 'immersed-source',
+        sourceEnabled,
+        authoredPresent: true,
+      });
+      if (receipt.effective.worldEmitterPose) placement.adoptSourcePose(receipt.effective.worldEmitterPose);
+      prototype.setImmersedSources(
+        flameSourceInputs([sourceRecord], {
+          controls,
+          translation: placement.domainTranslation(),
+          scale: placement.domainScale(),
+        }),
+      );
+      return receipt;
+    },
+    readEmitterReceipt: () => receipt,
+    readDomainShape: () => controls,
+    isAuthoredFlamePresent: () => true,
+    countFlameSources: () => 1,
+    primarySource: () => sourceRecord,
+    isSourceEntry: entry => entry === sourceRecord,
+    readSourcePose: () => structuredClone(sourceRecord.transform),
+    writeSourcePose: (_entry, pose) => { sourceRecord.transform = structuredClone(pose); },
+    syncSources() {
+      prototype.setImmersedSources(
+        flameSourceInputs([sourceRecord], {
+          controls,
+          translation: placement.domainTranslation(),
+          scale: placement.domainScale(),
+        }),
+      );
+    },
+    refreshPreview() {
+      if (failNextRefresh) {
+        failNextRefresh = false;
+        throw new Error('redraw dirty hook failed');
+      }
+    },
+  });
+
+  // Seed initial placement at domain X=0 with source at world X=0.25 (local X=+0.25):
+  placement.writeEmitterPose(sourceRecord.transform);
+  assert.equal(lastPublishedInputs[0].controls.immersedCentreX, 0.25);
+
+  const edits = createSceneEdits({ read: () => null, write: () => {} });
+  edits.register('@flame-domain', {
+    read: () => placement.currentDomainPose(),
+    write: value => placement.previewDomain(value),
+    check: checkedFlameDomainPose,
+  });
+  edits.subscribe(state => { if (!state.active) placement.clearDraft(); });
+
+  // Commit domain move from X=0 to X=0.5 (source world X=0.25 -> local X=-0.25):
+  edits.apply('@flame-domain', { position: [0.5, 1, 0], rotation: [0, 0, 0], scale: [1, 1, 1] }, 'Move domain');
+  assert.equal(placement.domainTranslation()[0], 0.5);
+  assert.equal(runtimeDomainTranslation[0], 0.5);
+  assert.equal(receipt.effective.domainTranslation[0], 0.5);
+  assert.equal(lastPublishedInputs[0].controls.immersedCentreX, -0.25);
+  assert.deepEqual([edits.state().undoCount, edits.state().redoCount], [1, 0]);
+
+  // Inject one-shot redraw failure during Undo back to X=0:
+  failNextRefresh = true;
+  await assert.rejects(async () => edits.undo(), /redraw dirty hook failed/);
+  assert.equal(placement.domainTranslation()[0], 0.5, 'controller domain X rolled back to 0.5');
+  assert.equal(runtimeDomainTranslation[0], 0.5, 'runtime domain X rolled back to 0.5');
+  assert.equal(receipt.effective.domainTranslation[0], 0.5, 'cockpit receipt domain X rolled back to 0.5');
+  assert.equal(lastPublishedInputs[0].controls.immersedCentreX, -0.25, 'published source local X rolled back to -0.25');
+  assert.deepEqual([edits.state().undoCount, edits.state().redoCount], [1, 0], 'history preserved for retry');
+
+  // Retry Undo: must re-relocate domain to X=0 and publish source in X=0 frame (local X=+0.25):
+  await edits.undo();
+  assert.equal(placement.domainTranslation()[0], 0);
+  assert.equal(runtimeDomainTranslation[0], 0);
+  assert.equal(receipt.effective.domainTranslation[0], 0);
+  assert.equal(lastPublishedInputs[0].controls.immersedCentreX, 0.25, 'retry publishes source local X=+0.25 in restored X=0 domain');
+  assert.deepEqual([edits.state().undoCount, edits.state().redoCount], [0, 1]);
+});

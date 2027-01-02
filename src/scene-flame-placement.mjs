@@ -91,7 +91,7 @@ export function createFlameDomainPlacement(initialAdapters = {}) {
     }
   }
 
-  function relocate(nextTranslation, nextScale = scale) {
+  function relocateCore(nextTranslation, nextScale = scale) {
     const checkedTranslation = normalizeFlameDomainTranslation(nextTranslation);
     const checkedScale = normalizeFlameDomainScale(nextScale);
     if (checkedScale === scale && checkedTranslation.every((value, index) => value === translation[index])) {
@@ -108,12 +108,34 @@ export function createFlameDomainPlacement(initialAdapters = {}) {
       translation = previousTranslation;
       scale = previousScale;
       notify();
-      adapters.relocateRuntime?.(previousTranslation, previousScale);
+      try {
+        adapters.relocateRuntime?.(previousTranslation, previousScale);
+      } catch {
+        // Preserve the primary relocation refusal if best-effort runtime re-assertion also fails.
+      }
       throw error;
     }
-    draft = null;
-    notify();
-    adapters.refreshPreview?.();
+    return true;
+  }
+
+  function relocate(nextTranslation, nextScale = scale) {
+    const previousTranslation = [...translation];
+    const previousScale = scale;
+    const previousDraft = draft;
+    if (!relocateCore(nextTranslation, nextScale)) {
+      return false;
+    }
+    try {
+      draft = null;
+      notify();
+      adapters.refreshPreview?.();
+    } catch (error) {
+      relocateCore(previousTranslation, previousScale);
+      draft = previousDraft;
+      notify();
+      try { adapters.refreshPreview?.(); } catch {}
+      throw error;
+    }
     return true;
   }
 
@@ -126,26 +148,26 @@ export function createFlameDomainPlacement(initialAdapters = {}) {
     const previousDraft = draft;
     const prepared = adapters.validateFrame?.(next.translation, next.scale);
     const changed = next.scale !== scale || next.translation.some((component, index) => component !== translation[index]);
-    if (changed) {
-      let relocated = false;
-      try {
-        relocate(next.translation, next.scale);
-        relocated = true;
+    let runtimeMoved = false;
+    try {
+      if (changed) {
+        runtimeMoved = relocateCore(next.translation, next.scale);
         adapters.syncFrameSources?.(next.translation, next.scale, prepared);
-      } catch (error) {
-        if (relocated) {
-          relocate(previousTranslation, previousScale);
-          const restoredPrepared = adapters.validateFrame?.(previousTranslation, previousScale);
-          adapters.syncFrameSources?.(previousTranslation, previousScale, restoredPrepared);
-        }
-        draft = previousDraft;
-        notify();
-        throw error;
       }
+      draft = pose;
+      notify();
+      adapters.refreshPreview?.();
+    } catch (error) {
+      if (runtimeMoved) {
+        relocateCore(previousTranslation, previousScale);
+        const restoredPrepared = adapters.validateFrame?.(previousTranslation, previousScale);
+        adapters.syncFrameSources?.(previousTranslation, previousScale, restoredPrepared);
+      }
+      draft = previousDraft;
+      notify();
+      try { adapters.refreshPreview?.(); } catch {}
+      throw error;
     }
-    draft = pose;
-    notify();
-    adapters.refreshPreview?.();
     return structuredClone(pose);
   }
 
@@ -169,12 +191,36 @@ export function createFlameDomainPlacement(initialAdapters = {}) {
     if (value?.followSource !== undefined && typeof value.followSource !== 'boolean') {
       throw new Error('Flame domain follow-source must be Boolean');
     }
+    const previousTranslation = [...translation];
+    const previousScale = scale;
+    const previousFollow = followSource;
+    const previousDraft = draft;
     const nextFollow = value?.followSource === undefined ? followSource : value.followSource;
-    preview(pose);
-    followSource = nextFollow;
-    draft = null;
-    notify();
-    adapters.refreshPreview?.();
+    const next = domainTransformForPose(pose);
+    const prepared = adapters.validateFrame?.(next.translation, next.scale);
+    const changed = next.scale !== scale || next.translation.some((component, index) => component !== translation[index]);
+    let runtimeMoved = false;
+    try {
+      if (changed) {
+        runtimeMoved = relocateCore(next.translation, next.scale);
+        adapters.syncFrameSources?.(next.translation, next.scale, prepared);
+      }
+      followSource = nextFollow;
+      draft = null;
+      notify();
+      adapters.refreshPreview?.();
+    } catch (error) {
+      if (runtimeMoved) {
+        relocateCore(previousTranslation, previousScale);
+        const restoredPrepared = adapters.validateFrame?.(previousTranslation, previousScale);
+        adapters.syncFrameSources?.(previousTranslation, previousScale, restoredPrepared);
+      }
+      followSource = previousFollow;
+      draft = previousDraft;
+      notify();
+      try { adapters.refreshPreview?.(); } catch {}
+      throw error;
+    }
     return read();
   }
 

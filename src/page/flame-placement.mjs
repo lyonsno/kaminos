@@ -408,16 +408,20 @@ export function createPageFlamePlacement(initialAdapters = {}) {
     }
   }
 
-  function resetDefaultEmitter({ applyRuntime = false } = {}) {
+  function resetDefaultEmitter({ applyRuntime = false, sourceEnabled = false } = {}) {
     emitterPose = defaultFlameEmitterPose();
     injectionSuspended = false;
     notify();
     if (applyRuntime && hasRuntimeEmitterWriter()) {
-      adapters.applyRuntimeEmitterPose(emitterPose);
+      adapters.applyRuntimeEmitterPose(emitterPose, {
+        sourceEnabled,
+        authoredPresent: sourceEnabled,
+        syncSceneMembership: false,
+      });
     }
   }
 
-  function beginDocumentRestore() {
+  function beginDocumentRestore({ onRollbackAlways = null, onPreClearRollback = null } = {}) {
     const authoredPresent = Boolean(adapters.isAuthoredFlamePresent?.() ?? false);
     const saved = {
       emitterPose: structuredClone(emitterPose),
@@ -430,9 +434,6 @@ export function createPageFlamePlacement(initialAdapters = {}) {
       sourceCount: typeof adapters.countFlameSources === 'function'
         ? adapters.countFlameSources()
         : (authoredPresent ? 1 : 0),
-      primarySourceRecord: typeof adapters.readPrimarySourceRecord === 'function'
-        ? structuredClone(adapters.readPrimarySourceRecord())
-        : null,
     };
     let runtimeEmitterTouched = false;
     let rolledBack = false;
@@ -440,61 +441,110 @@ export function createPageFlamePlacement(initialAdapters = {}) {
     function rollback({ outgoingSceneRetired = false, cause = null } = {}) {
       if (rolledBack) return;
       rolledBack = true;
+      const errors = [];
       const liveSourceCount = typeof adapters.countFlameSources === 'function'
         ? adapters.countFlameSources()
         : (outgoingSceneRetired ? 0 : saved.sourceCount);
       const effectiveAuthoredPresent = outgoingSceneRetired
         ? (saved.authoredPresent && liveSourceCount > 0)
         : (saved.authoredPresent && saved.sourceCount > 0);
-      adapters.setAuthoredFlamePresent?.(effectiveAuthoredPresent);
-      domain.restoreSnapshot({
-        translation: saved.domainTranslation,
-        scale: saved.domainScale,
-        followSource: saved.followSource,
-        draft: saved.domainDraft,
-        relocate: true,
-      });
+      try {
+        adapters.setAuthoredFlamePresent?.(effectiveAuthoredPresent);
+      } catch (err) {
+        errors.push(err);
+      }
+      try {
+        domain.restoreSnapshot({
+          translation: saved.domainTranslation,
+          scale: saved.domainScale,
+          followSource: saved.followSource,
+          draft: saved.domainDraft,
+          relocate: true,
+        });
+      } catch (err) {
+        errors.push(err);
+      }
       emitterPose = structuredClone(saved.emitterPose);
       injectionSuspended = effectiveAuthoredPresent ? saved.injectionSuspended : false;
       notify();
-      if (effectiveAuthoredPresent && saved.primarySourceRecord && (typeof adapters.countFlameSources !== 'function' || adapters.countFlameSources() === 0)) {
-        try {
-          adapters.ensureEmitter?.(structuredClone(saved.primarySourceRecord));
-        } catch (restoreSourceError) {
-          if (cause && typeof cause === 'object') {
-            cause.reconciliationError = restoreSourceError;
-          } else {
-            throw restoreSourceError;
-          }
-        }
-      }
       const receipt = adapters.readEmitterReceipt?.() ?? null;
-      if (hasRuntimeEmitterWriter() && (runtimeEmitterTouched || outgoingSceneRetired || receipt !== null) && receipt?.effective?.family !== 'cluster') {
-        const sourceEnabled = effectiveAuthoredPresent && !saved.injectionSuspended;
+      const shouldReconcileRuntime = hasRuntimeEmitterWriter()
+        && (runtimeEmitterTouched || outgoingSceneRetired || receipt !== null)
+        && receipt?.effective?.family !== 'cluster';
+      if (shouldReconcileRuntime) {
+        const primaryAllowed = !effectiveAuthoredPresent
+          ? false
+          : (typeof adapters.isPrimarySourceEnabled === 'function' ? Boolean(adapters.isPrimarySourceEnabled()) : true);
+        const sourceEnabled = effectiveAuthoredPresent && primaryAllowed && !saved.injectionSuspended;
         try {
-          adapters.applyRuntimeEmitterPose(structuredClone(saved.emitterPose), { sourceEnabled });
-        } catch (reconcileError) {
-          if (cause && typeof cause === 'object') {
-            cause.reconciliationError = cause.reconciliationError ?? reconcileError;
-          } else {
-            throw reconcileError;
-          }
+          adapters.applyRuntimeEmitterPose(structuredClone(saved.emitterPose), {
+            sourceEnabled,
+            authoredPresent: effectiveAuthoredPresent,
+            syncSceneMembership: false,
+            skipImmersedSync: true,
+          });
+        } catch (err) {
+          errors.push(err);
         }
         emitterPose = structuredClone(saved.emitterPose);
         injectionSuspended = effectiveAuthoredPresent ? saved.injectionSuspended : false;
         notify();
       }
+      if (shouldReconcileRuntime || saved.authoredPresent || outgoingSceneRetired || runtimeEmitterTouched) {
+        try {
+          adapters.syncSources?.({ force: saved.authoredPresent || outgoingSceneRetired || runtimeEmitterTouched });
+        } catch (err) {
+          errors.push(err);
+        }
+      }
+      try {
+        onRollbackAlways?.();
+      } catch (err) {
+        errors.push(err);
+      }
+      if (!outgoingSceneRetired) {
+        try {
+          onPreClearRollback?.();
+        } catch (err) {
+          errors.push(err);
+        }
+      }
+      if (errors.length > 0) {
+        const uniqueMessages = [...new Set(errors.map(err => err?.message || String(err)))];
+        const combined = errors.length === 1 || uniqueMessages.length === 1
+          ? errors[0]
+          : new Error(uniqueMessages.join('; '));
+        const detail = combined?.message || String(combined);
+        if (cause && typeof cause === 'object') {
+          const existing = cause.reconciliationError;
+          if (!existing) {
+            cause.reconciliationError = combined;
+          } else {
+            const msgA = existing.message || String(existing);
+            if (msgA !== detail) cause.reconciliationError = new Error(`${msgA}; ${detail}`);
+          }
+          if (typeof cause.message === 'string' && !cause.message.includes(detail)) {
+            cause.message = `${cause.message} (rollback reconciliation failed: ${detail})`;
+          }
+        } else {
+          throw combined;
+        }
+      }
     }
 
     return {
-      resetDefaultEmitter({ applyRuntime = false } = {}) {
+      resetDefaultEmitter({ applyRuntime = false, sourceEnabled = false } = {}) {
         emitterPose = defaultFlameEmitterPose();
         injectionSuspended = false;
         notify();
         if (applyRuntime && hasRuntimeEmitterWriter()) {
           runtimeEmitterTouched = true;
           try {
-            adapters.applyRuntimeEmitterPose(emitterPose);
+            adapters.applyRuntimeEmitterPose(emitterPose, {
+              sourceEnabled,
+              authoredPresent: sourceEnabled,
+              syncSceneMembership: false,
+            });
           } catch (error) {
             rollback({ cause: error });
             throw error;
@@ -515,6 +565,12 @@ export function createPageFlamePlacement(initialAdapters = {}) {
         });
       },
       rollback,
+      abortIncomplete({ outgoingSceneRetired = false } = {}) {
+        const incompleteError = new Error('Scene restoration did not complete');
+        rollback({ outgoingSceneRetired, cause: incompleteError });
+        if (incompleteError.reconciliationError) throw incompleteError;
+        return false;
+      },
     };
   }
 
