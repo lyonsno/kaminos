@@ -346,7 +346,7 @@ export function createPageFlamePlacement(initialAdapters = {}) {
 
   function enforcePluralSourceFollow(sourceCount = adapters.countFlameSources?.() ?? 0) {
     if (sourceCount > 1 && domain.followSource()) {
-      domain.setFollowSource(false);
+      domain.restoreSnapshot({ ...domain.state(), followSource: false });
     }
     return domain.followSource();
   }
@@ -362,7 +362,7 @@ export function createPageFlamePlacement(initialAdapters = {}) {
 
   function restoreFollowSourceFromHistory(before) {
     if (before && before.followSource !== undefined) {
-      return domain.setFollowSource(before.followSource);
+      domain.restoreSnapshot({ ...domain.state(), followSource: before.followSource });
     }
     return domain.followSource();
   }
@@ -383,8 +383,13 @@ export function createPageFlamePlacement(initialAdapters = {}) {
       emitterPose = normalizeFlameEmitterPose(primaryPose);
       notify();
     }
-    domain.relocate(checkedDomain, checkedScale);
-    domain.setFollowSource(domainFollowSource);
+    domain.restoreSnapshot({
+      translation: checkedDomain,
+      scale: checkedScale,
+      followSource: domainFollowSource,
+      draft: null,
+      relocate: true,
+    });
     const authoredPresent = Boolean(adapters.isAuthoredFlamePresent?.());
     if (authoredPresent) {
       const receipt = adapters.readEmitterReceipt?.() ?? null;
@@ -396,7 +401,9 @@ export function createPageFlamePlacement(initialAdapters = {}) {
     } else if (analyticOnly) {
       adapters.syncSources?.();
     } else {
-      adapters.applyRuntimeEmitterPose?.(emitterPose, { sourceEnabled: false });
+      if (hasRuntimeEmitterWriter()) {
+        adapters.applyRuntimeEmitterPose(emitterPose, { sourceEnabled: false });
+      }
       adapters.syncSources?.();
     }
   }
@@ -411,6 +418,7 @@ export function createPageFlamePlacement(initialAdapters = {}) {
   }
 
   function beginDocumentRestore() {
+    const authoredPresent = Boolean(adapters.isAuthoredFlamePresent?.() ?? false);
     const saved = {
       emitterPose: structuredClone(emitterPose),
       domainTranslation: domain.translation(),
@@ -418,9 +426,66 @@ export function createPageFlamePlacement(initialAdapters = {}) {
       followSource: domain.followSource(),
       domainDraft: domain.draft(),
       injectionSuspended,
-      authoredPresent: Boolean(adapters.isAuthoredFlamePresent?.() ?? true),
+      authoredPresent,
+      sourceCount: typeof adapters.countFlameSources === 'function'
+        ? adapters.countFlameSources()
+        : (authoredPresent ? 1 : 0),
+      primarySourceRecord: typeof adapters.readPrimarySourceRecord === 'function'
+        ? structuredClone(adapters.readPrimarySourceRecord())
+        : null,
     };
     let runtimeEmitterTouched = false;
+    let rolledBack = false;
+
+    function rollback({ outgoingSceneRetired = false, cause = null } = {}) {
+      if (rolledBack) return;
+      rolledBack = true;
+      const liveSourceCount = typeof adapters.countFlameSources === 'function'
+        ? adapters.countFlameSources()
+        : (outgoingSceneRetired ? 0 : saved.sourceCount);
+      const effectiveAuthoredPresent = outgoingSceneRetired
+        ? (saved.authoredPresent && liveSourceCount > 0)
+        : (saved.authoredPresent && saved.sourceCount > 0);
+      adapters.setAuthoredFlamePresent?.(effectiveAuthoredPresent);
+      domain.restoreSnapshot({
+        translation: saved.domainTranslation,
+        scale: saved.domainScale,
+        followSource: saved.followSource,
+        draft: saved.domainDraft,
+        relocate: true,
+      });
+      emitterPose = structuredClone(saved.emitterPose);
+      injectionSuspended = effectiveAuthoredPresent ? saved.injectionSuspended : false;
+      notify();
+      if (effectiveAuthoredPresent && saved.primarySourceRecord && (typeof adapters.countFlameSources !== 'function' || adapters.countFlameSources() === 0)) {
+        try {
+          adapters.ensureEmitter?.(structuredClone(saved.primarySourceRecord));
+        } catch (restoreSourceError) {
+          if (cause && typeof cause === 'object') {
+            cause.reconciliationError = restoreSourceError;
+          } else {
+            throw restoreSourceError;
+          }
+        }
+      }
+      const receipt = adapters.readEmitterReceipt?.() ?? null;
+      if (hasRuntimeEmitterWriter() && (runtimeEmitterTouched || outgoingSceneRetired || receipt !== null) && receipt?.effective?.family !== 'cluster') {
+        const sourceEnabled = effectiveAuthoredPresent && !saved.injectionSuspended;
+        try {
+          adapters.applyRuntimeEmitterPose(structuredClone(saved.emitterPose), { sourceEnabled });
+        } catch (reconcileError) {
+          if (cause && typeof cause === 'object') {
+            cause.reconciliationError = cause.reconciliationError ?? reconcileError;
+          } else {
+            throw reconcileError;
+          }
+        }
+        emitterPose = structuredClone(saved.emitterPose);
+        injectionSuspended = effectiveAuthoredPresent ? saved.injectionSuspended : false;
+        notify();
+      }
+    }
+
     return {
       resetDefaultEmitter({ applyRuntime = false } = {}) {
         emitterPose = defaultFlameEmitterPose();
@@ -428,7 +493,12 @@ export function createPageFlamePlacement(initialAdapters = {}) {
         notify();
         if (applyRuntime && hasRuntimeEmitterWriter()) {
           runtimeEmitterTouched = true;
-          adapters.applyRuntimeEmitterPose(emitterPose);
+          try {
+            adapters.applyRuntimeEmitterPose(emitterPose);
+          } catch (error) {
+            rollback({ cause: error });
+            throw error;
+          }
         }
       },
       applyPlan(restorePlan) {
@@ -436,29 +506,15 @@ export function createPageFlamePlacement(initialAdapters = {}) {
         if (typeof nextFollow !== 'boolean') {
           throw new Error('Flame domain follow-source must be Boolean');
         }
-        domain.relocate(restorePlan.flameDomainTranslation || [0, 0, 0], restorePlan.flameDomainScale ?? 1);
-        domain.setFollowSource(nextFollow);
+        domain.restoreSnapshot({
+          translation: restorePlan.flameDomainTranslation || [0, 0, 0],
+          scale: restorePlan.flameDomainScale ?? 1,
+          followSource: nextFollow,
+          draft: null,
+          relocate: true,
+        });
       },
-      rollback({ outgoingSceneRetired = false } = {}) {
-        domain.relocate(saved.domainTranslation, saved.domainScale);
-        domain.setFollowSource(saved.followSource);
-        domain.setDraftSnapshot(saved.domainDraft);
-        emitterPose = structuredClone(saved.emitterPose);
-        injectionSuspended = outgoingSceneRetired ? false : saved.injectionSuspended;
-        notify();
-        const receipt = adapters.readEmitterReceipt?.() ?? null;
-        if (hasRuntimeEmitterWriter() && (runtimeEmitterTouched || outgoingSceneRetired) && receipt?.effective?.family !== 'cluster') {
-          const sourceEnabled = outgoingSceneRetired ? false : (saved.authoredPresent && !saved.injectionSuspended);
-          try {
-            adapters.applyRuntimeEmitterPose(structuredClone(saved.emitterPose), { sourceEnabled });
-          } catch {
-            // Preserve caller's load failure while reconciling runtime pose/receipt.
-          }
-          emitterPose = structuredClone(saved.emitterPose);
-          injectionSuspended = outgoingSceneRetired ? false : saved.injectionSuspended;
-          notify();
-        }
-      },
+      rollback,
     };
   }
 
@@ -475,7 +531,6 @@ export function createPageFlamePlacement(initialAdapters = {}) {
 
   const api = {
     connect,
-    domain,
     state: snapshot,
     emitterPose: () => structuredClone(emitterPose),
     domainTranslation: () => domain.translation(),
@@ -503,7 +558,6 @@ export function createPageFlamePlacement(initialAdapters = {}) {
     recordCockpitEmitterApplication,
     enforcePluralSourceFollow,
     syncWorldSourceSuspension,
-    restoreFollowSource: nextFollow => domain.setFollowSource(nextFollow),
     restoreFollowSourceFromHistory,
     restoreDomainContext,
     resetDefaultEmitter,

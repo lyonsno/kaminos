@@ -583,3 +583,21 @@ test('automatic fine coverage relocation and scene document restore roll back at
   assert.equal(controller.followSource(), false);
   assert.deepEqual(controller.emitterPose().position, [0.25, 0.5, -0.1]);
 });
+
+test('F6 regression: neither domain nor page placement exposes unchecked draft or single-field follow setters', () => {
+  const domainInstance = createFlameDomainPlacement();
+  const pageInstance = createPageFlamePlacement();
+  for (const forbidden of ['setDraftSnapshot', 'setFollowSource', 'restoreFollowSource', 'domain']) {
+    assert.equal(forbidden in domainInstance, false, `domain controller must not expose ${forbidden}`);
+    assert.equal(forbidden in pageInstance, false, `page controller must not expose ${forbidden}`);
+  }
+  assert.throws(
+    () => domainInstance.restoreSnapshot({
+      translation: [0, 0, 0],
+      scale: 1,
+      followSource: true,
+      draft: { position: [0, 1, 0], rotation: [0, 0.3, 0], scale: [1, 2, 1] },
+    }),
+    /aligned with world axes|uniform/i,
+  );
+});

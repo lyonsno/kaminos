@@ -51,3 +51,118 @@ test('cluster rejects analytic assembly creation before acquiring history',()=>{
  assert.throws(()=>h.context.add('burner-assembly'),/analytic/i);
  assert.equal(h.edits.state().active,null);assert.equal(h.edits.state().undoCount,0);assert.equal(h.read().objects.length,0);
 });
+
+test('production page adapter removes, undoes, and redoes an annular bed when applyFlameEmitterPose is null', async () => {
+  const THREE = await import('../lib/three.core.js');
+  const { createWorkingScene } = await import('../src/working-scene.mjs');
+  const { createPageFlamePlacement } = await import('../src/page/flame-placement.mjs');
+  const connectStart = html.indexOf('flamePlacement.connect({');
+  const connectCode = html.slice(connectStart, html.indexOf('});', connectStart) + 3);
+  const grabFn = name => {
+    const start = html.indexOf(`function ${name}(`);
+    assert.ok(start >= 0, `missing ${name}`);
+    return html.slice(start, html.indexOf('\n}', start) + 2);
+  };
+
+  const workingScene = createWorkingScene();
+  harnessScene = workingScene;
+  const scene = new THREE.Scene();
+  const bedObject = new THREE.Group();
+  bedObject.userData.kaminosSceneObject = { label: 'Annular mesh' };
+  const bedRecord = newBedRecord(BURNER_DEFAULTS, { position: [0, -0.8, 0], rotation: [0, 0, 0], scale: [1, 1, 1] });
+  bedRecord.id = 'bed';
+  workingScene.put({ ...bedRecord, object: bedObject });
+  scene.add(bedObject);
+
+  const placement = createPageFlamePlacement();
+  const ctx = {
+    THREE,
+    structuredClone,
+    workingScene,
+    scene,
+    flamePlacement: placement,
+    get flameEmitterPose() { return placement.emitterPose(); },
+    get flameDomainTranslation() { return placement.domainTranslation(); },
+    get flameDomainScale() { return placement.domainScale(); },
+    get flameDomainFollowSource() { return placement.followSource(); },
+    volumePrototype: null,
+    applyFlameEmitterPose: null,
+    authoredFlamePresent: false,
+    PROCEDURAL_MESH_TYPE,
+    FLAME_EMITTER_TYPE,
+    FLAME_EMITTER_ID,
+    GROUP_TYPE,
+    proceduralMeshes: new Map([['bed', { dispose() {} }]]),
+    groupProxies: new Map(),
+    sceneMaterials: { releaseObject() {} },
+    disposeObjectTree() {},
+    mountProceduralMesh(record) {
+      const obj = new THREE.Group();
+      obj.userData.kaminosSceneObject = { label: record.label };
+      workingScene.put({ ...structuredClone(record), object: obj });
+      scene.add(obj);
+    },
+    applySceneObjectTransformState(obj, p) {
+      obj.position.fromArray(p.position);
+      obj.rotation.set(...p.rotation);
+      obj.scale.fromArray(p.scale);
+    },
+    sceneObjectTransformState(obj) {
+      return { position: obj.position.toArray(), rotation: [obj.rotation.x, obj.rotation.y, obj.rotation.z], scale: obj.scale.toArray() };
+    },
+    serializeSceneObject: ({ object, ...rest }) => structuredClone(rest),
+    serializeSceneGroups: () => structuredClone(workingScene.groups),
+    ensureAuthoredFlameEmitter() {},
+    primaryAuthoredFlameSource: () => workingScene.objects.find(r => r.type === FLAME_EMITTER_TYPE) ?? null,
+    projectAuthoredFlameSourceControls() {},
+    syncAuthoredFlameSources() {},
+    pruneSceneGroups: () => workingScene.pruneGroups(),
+    ensureGroupTarget() {},
+    setActiveSceneGroup: id => workingScene.select(['@group:' + id]),
+    setActiveSceneObject: id => workingScene.select([id]),
+    clearActiveSceneObjectSelection: () => workingScene.clearSelection(),
+    volumePrimitivesInFlameDomain: () => [],
+    effectiveFlameDomainControls: c => c,
+    readVolumeControls: () => ({}),
+    worldSourceSupplyEnabled: () => false,
+    flameSourceInsideWorld: () => false,
+    refreshFlameDomainPreview() {},
+    setInfo() {},
+    renderSceneObjectList() {},
+    updateTransformInspector() {},
+    window: {},
+  };
+  vm.createContext(ctx);
+  vm.runInContext(`${connectCode}\n${grabFn('readBurnerGraph')}\n${grabFn('writeBurnerGraphUnchecked')}`, ctx);
+
+  let otherPose = { position: [1, 0, 0], rotation: [0, 0, 0], scale: [1, 1, 1] };
+  const edits = createSceneEdits({
+    read: id => (id === 'other' ? structuredClone(otherPose) : null),
+    write: (id, val) => { if (id === 'other') otherPose = structuredClone(val); },
+  });
+  edits.register('@burner-graph', {
+    read: () => ctx.readBurnerGraph(),
+    write: next => ctx.writeBurnerGraphUnchecked(next),
+    check: checkBurnerGraph,
+  });
+
+  const nextGraph = ctx.readBurnerGraph();
+  nextGraph.objects = nextGraph.objects.filter(r => r.id !== 'bed');
+  edits.apply('@burner-graph', nextGraph, 'Remove annular bed');
+  assert.deepEqual(workingScene.objects.map(r => r.id), []);
+  assert.equal(edits.state().active, null);
+  assert.deepEqual([edits.state().undoCount, edits.state().redoCount], [1, 0]);
+
+  await edits.undo();
+  assert.deepEqual(workingScene.objects.map(r => r.id), ['bed']);
+  assert.equal(edits.state().active, null);
+  assert.deepEqual([edits.state().undoCount, edits.state().redoCount], [0, 1]);
+
+  await edits.redo();
+  assert.deepEqual(workingScene.objects.map(r => r.id), []);
+  assert.equal(edits.state().active, null);
+
+  edits.apply('other', { position: [2, 0, 0], rotation: [0, 0, 0], scale: [1, 1, 1] }, 'Subsequent independent edit');
+  assert.deepEqual(otherPose.position, [2, 0, 0]);
+  assert.equal(edits.state().active, null);
+});

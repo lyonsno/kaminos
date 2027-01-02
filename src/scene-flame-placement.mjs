@@ -127,13 +127,17 @@ export function createFlameDomainPlacement(initialAdapters = {}) {
     const prepared = adapters.validateFrame?.(next.translation, next.scale);
     const changed = next.scale !== scale || next.translation.some((component, index) => component !== translation[index]);
     if (changed) {
+      let relocated = false;
       try {
         relocate(next.translation, next.scale);
+        relocated = true;
         adapters.syncFrameSources?.(next.translation, next.scale, prepared);
       } catch (error) {
-        relocate(previousTranslation, previousScale);
-        const restoredPrepared = adapters.validateFrame?.(previousTranslation, previousScale);
-        adapters.syncFrameSources?.(previousTranslation, previousScale, restoredPrepared);
+        if (relocated) {
+          relocate(previousTranslation, previousScale);
+          const restoredPrepared = adapters.validateFrame?.(previousTranslation, previousScale);
+          adapters.syncFrameSources?.(previousTranslation, previousScale, restoredPrepared);
+        }
         draft = previousDraft;
         notify();
         throw error;
@@ -203,20 +207,29 @@ export function createFlameDomainPlacement(initialAdapters = {}) {
     }
   }
 
-  function setFollowSource(nextFollow) {
+  function restoreSnapshot({
+    translation: nextTranslation = translation,
+    scale: nextScale = scale,
+    followSource: nextFollow = followSource,
+    draft: nextDraft = null,
+    relocate: shouldRelocate = false,
+  } = {}) {
+    const checkedTranslation = normalizeFlameDomainTranslation(nextTranslation);
+    const checkedScale = normalizeFlameDomainScale(nextScale);
     if (typeof nextFollow !== 'boolean') {
       throw new Error('Flame domain follow-source must be Boolean');
     }
-    if (followSource !== nextFollow) {
-      followSource = nextFollow;
-      notify();
+    const checkedDraft = nextDraft === null ? null : checkedFlameDomainPose(nextDraft);
+    if (shouldRelocate) {
+      relocate(checkedTranslation, checkedScale);
+    } else {
+      translation = checkedTranslation;
+      scale = checkedScale;
     }
-    return followSource;
-  }
-
-  function setDraftSnapshot(nextDraft) {
-    draft = cloneDraft(nextDraft);
+    followSource = nextFollow;
+    draft = checkedDraft;
     notify();
+    return snapshot();
   }
 
   function connect(nextAdapters = {}) {
@@ -248,8 +261,7 @@ export function createFlameDomainPlacement(initialAdapters = {}) {
     clearDraft,
     settleEdit,
     followRuntimeTranslation,
-    setFollowSource,
-    setDraftSnapshot,
+    restoreSnapshot,
   };
   return Object.freeze(api);
 }

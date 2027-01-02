@@ -2999,14 +2999,19 @@ flamePlacement.connect({
   hasRuntimeDomainRelocator: () => typeof volumePrototype?.relocateOrdinaryDomain === 'function',
   relocateRuntimeDomain: (translation, scale) => volumePrototype?.relocateOrdinaryDomain?.(translation, volumePrimitivesInFlameDomain(), scale),
   hasRuntimeEmitterWriter: () => typeof applyFlameEmitterPose === 'function',
-  applyRuntimeEmitterPose: (pose, options) => applyFlameEmitterPose(pose, options),
+  applyRuntimeEmitterPose: (pose, options) => applyFlameEmitterPose?.(pose, options),
   readEmitterReceipt: () => window.__kaminosVolumeEmitterReceipt ?? null,
   readDomainShape: () => effectiveFlameDomainControls(readVolumeControls(), volumePrototype),
   isAuthoredFlamePresent: () => authoredFlamePresent,
+  setAuthoredFlamePresent: value => { authoredFlamePresent = Boolean(value); },
   isWorldSourceSupplyEnabled: () => worldSourceSupplyEnabled(),
   isSourceInsideWorld: pose => flameSourceInsideWorld(pose),
   countFlameSources: () => workingScene.objects.filter(record => record.type === FLAME_EMITTER_TYPE).length,
   primarySource: () => primaryAuthoredFlameSource(),
+  readPrimarySourceRecord: () => {
+    const entry = primaryAuthoredFlameSource();
+    return entry ? serializeSceneObject(entry) : null;
+  },
   findSource: id => workingScene.objects.find(record => record.id === id) ?? null,
   isSourceEntry: entry => entry?.type === FLAME_EMITTER_TYPE,
   readSourcePose: entry => sceneObjectTransformState(entry.object),
@@ -16314,6 +16319,10 @@ async function applySceneDocument(data, restorePlan, {requestId:loadRequestId, s
   const hasVolumePrimitiveScene = restorePlan.hasVolumePrimitiveScene;
   const previousVolumePrimitiveState = getVolumePrimitiveState();
   const restoreDomainTransaction = flamePlacement.beginDocumentRestore();
+  let outgoingSceneCleared = false;
+  let domainPlacementSettled = false;
+  let sceneTelemetryOp = null;
+  try {
   window.kaminosViewportSettings.set({...viewportDisplay,hiddenIds:[],...restorePlan.editorDisplay});
   setActiveSceneComposition(restorePlan.composition);
   if (activeSceneComposition) {
@@ -16337,10 +16346,9 @@ async function applySceneDocument(data, restorePlan, {requestId:loadRequestId, s
 
   setInfo('Loading scene...');
   const sceneTelemetryLabel = data.label || sceneFile || 'Scene';
-  const sceneTelemetryOp = typeof loadingTelemetry !== 'undefined' && objectRecords.length > 0
+  sceneTelemetryOp = typeof loadingTelemetry !== 'undefined' && objectRecords.length > 0
     ? loadingTelemetry.start('scene', { label: `${sceneTelemetryLabel} (${objectRecords.length} objects)`, phase: 'downloading' })
     : null;
-  try {
   if (data.camera && typeof applySceneCameraView === 'function') {
     applySceneCameraView(data.camera);
   }
@@ -16384,17 +16392,12 @@ async function applySceneDocument(data, restorePlan, {requestId:loadRequestId, s
   }
   sceneGeometryPreview?.begin(loadRequestId);
   const restoredFlame=objectRecords.find(record=>record.id===FLAME_EMITTER_ID)??objectRecords.find(record=>record.type===FLAME_EMITTER_TYPE);
-  try {
-    restoreDomainTransaction.applyPlan(restorePlan);
-    fineCoverageController=new FineCoverageController();fineCoverageStatus={status:'awaiting-scene'};
-    const loadStage = await sceneLoadRequests.awaitStage(loadRequestId, loadSceneObjects(objectRecords, restorePlan.activeObjectId, restorePlan.groups, restorePlan.activeGroupId, restorePlan.localLiquid, loadRequestId,data.lodPreparation,restorePlan.materialLibrary));
-    if (!loadStage.current || !loadStage.value || !sceneLoadRequests.isCurrent(loadRequestId)) return false;
-  } catch (e) {
-    if (!sceneLoadRequests.isCurrent(loadRequestId)) return false;
-    restoreDomainTransaction.rollback({ outgoingSceneRetired: true });
-    setVolumePrimitivesState(previousVolumePrimitiveState);
-    throw e;
-  }
+  restoreDomainTransaction.applyPlan(restorePlan);
+  fineCoverageController=new FineCoverageController();fineCoverageStatus={status:'awaiting-scene'};
+  outgoingSceneCleared = true;
+  const loadStage = await sceneLoadRequests.awaitStage(loadRequestId, loadSceneObjects(objectRecords, restorePlan.activeObjectId, restorePlan.groups, restorePlan.activeGroupId, restorePlan.localLiquid, loadRequestId,data.lodPreparation,restorePlan.materialLibrary));
+  if (!loadStage.current || !loadStage.value || !sceneLoadRequests.isCurrent(loadRequestId)) return false;
+  domainPlacementSettled = true;
   if (activeSceneComposition && window.__kaminosVolumeEmitterReceipt?.effective?.family !== 'cluster') {
     ensureAuthoredFlameEmitter();
   }
@@ -16545,6 +16548,13 @@ async function applySceneDocument(data, restorePlan, {requestId:loadRequestId, s
   restoredOpticalParticleSetup=restorePlan.opticalParticleSetup??null;
   if (sceneTelemetryOp && typeof loadingTelemetry !== 'undefined') loadingTelemetry.complete('scene');
   return true;
+  } catch (e) {
+    if (!domainPlacementSettled) {
+      if (!sceneLoadRequests.isCurrent(loadRequestId)) return false;
+      restoreDomainTransaction.rollback({ outgoingSceneRetired: outgoingSceneCleared, cause: e });
+      setVolumePrimitivesState(previousVolumePrimitiveState);
+    }
+    throw e;
   } finally {
     if (typeof clearSceneLowLodStandIns === 'function') clearSceneLowLodStandIns(loadRequestId);
     if (sceneTelemetryOp && typeof loadingTelemetry !== 'undefined' && loadingTelemetry.read().operations.some(op => op.id === 'scene')) {

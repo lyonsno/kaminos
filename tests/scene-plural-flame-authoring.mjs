@@ -114,7 +114,7 @@ for(const follow of [true,false])for(const toolbar of [false,true])test('ordinar
   flameDomainFollowSource:follow,flameDomainTranslation:[0,0,0],flameDomainScale:1,
   readVolumeControls:()=>({emitterSourceLaw:'immersed-source'}),volumePrototype:{setImmersedSources:rows=>{supply=rows.map(row=>row.id);}},
  });
- h.flamePlacement.restoreFollowSource(follow);
+ delete h.flamePlacement;sceneContext(h);
  h.window.kaminosBurnerAuthoring={remove:()=>assert.fail('rollback submitted a new burner edit')};
  vm.runInContext(block('createPageSceneMembershipOperations','shouldIgnoreSceneObjectDeleteShortcut')
   +html.slice(html.indexOf('function canDuplicateObject('),html.indexOf('const sceneMembershipBatch=createPageSceneMembershipBatch()'))
