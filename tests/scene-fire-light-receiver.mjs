@@ -92,7 +92,15 @@ test('particle distributed fluence and flux-direction atlas adopts P1 surface ir
  assert.equal(s.fluxVolumeIdentity,'particle-distributed-fluence-flux-v1');
  assert.equal(s.lightField.fluxDirAtlas,undefined);
  const nodes=graphNodes(f.result.outputNode);
- assert.ok(nodes.find(node=>node.value?.sourceTexture===fluxAtlas),'output graph samples flux-direction atlas');
+ const fluxNode=nodes.find(node=>node.value?.sourceTexture===fluxAtlas);
+ assert.ok(fluxNode,'output graph samples flux-direction atlas');
+ const v1=fluxNode.value.version;
+ const fluxAtlas2={id:'flux-dir-atlas-resized'};
+ f.setField({...distField,generation:2,atlasWidth:32,atlasHeight:16,fluxDirAtlas:fluxAtlas2});
+ assert.equal(f.result.update(),true);
+ assert.ok(fluxNode.value.version>v1,'resized flux-direction atlas increments ExternalTexture.version to rebuild Three bind group');
+ const v2=fluxNode.value.version;
  f.setField(f.effective());assert.equal(f.result.update(),true);
+ assert.ok(fluxNode.value.version>v2,'fallback placeholder increments ExternalTexture.version so retired flux atlas is unbound');
  assert.equal(f.result.debugState().fluxVolumeIdentity,null);
 });

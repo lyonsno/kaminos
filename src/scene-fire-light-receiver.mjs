@@ -283,7 +283,9 @@ export function createSceneFireLightReceiver({THREE,sharedGpu,renderer,scene,cam
   };
 
   // Adoption swaps a fresh THREE.ExternalTexture into the texture node's
-  // public value slot; no renderer-internal cache surgery.
+  // public value slot; increment .version so Three Bindings._update always
+  // rebuilds the GPU bind group instead of retaining a retired texture at version 0.
+  let nextAdoptedVersion = 1;
   const makeAdoptedAtlasTexture = (sourceTexture, width, height) => {
     const adopted = new THREE.ExternalTexture(sourceTexture);
     adopted.image = { width, height, depth: 1 };
@@ -293,12 +295,16 @@ export function createSceneFireLightReceiver({THREE,sharedGpu,renderer,scene,cam
     adopted.minFilter = THREE.LinearFilter;
     adopted.magFilter = THREE.LinearFilter;
     adopted.generateMipmaps = false;
+    adopted.version = ++nextAdoptedVersion;
     return adopted;
   };
 
   let adoptedAtlas=null,adoptedFluxDir=null,adoptedMeta=null,adoptedMetaShape=null;
   const bindBlackAtlas = (reason) => {
     if (passState.adoptionKey !== 'black') {
+      atlasExternalTexture.version = ++nextAdoptedVersion;
+      fluxDirExternalTexture.version = ++nextAdoptedVersion;
+      metaExternalTexture.version = ++nextAdoptedVersion;
       atlasTextureNode.value = atlasExternalTexture;
       fluxDirTextureNode.value = fluxDirExternalTexture;
       metaTextureNode.value = metaExternalTexture;
@@ -404,15 +410,19 @@ export function createSceneFireLightReceiver({THREE,sharedGpu,renderer,scene,cam
       const metaShape=meta?`${lightField.metaWidth}x${lightField.metaHeight}`:null;
       if (passState.adoptionKey !== adoptionKey||adoptedAtlas!==lightField.atlasTexture||adoptedFluxDir!==fluxDir||adoptedMeta!==meta||adoptedMetaShape!==metaShape) {
         atlasTextureNode.value = makeAdoptedAtlasTexture(lightField.atlasTexture, lightField.atlasWidth, lightField.atlasHeight);
-        fluxDirTextureNode.value = fluxDir
-          ? makeAdoptedAtlasTexture(fluxDir, lightField.atlasWidth, lightField.atlasHeight)
-          : fluxDirExternalTexture;
-        if (lightField.metaTexture && lightField.metaWidth === 4 && lightField.visualExtentIdentity === 'undiffused-emission-moments-v1') {
-          const adoptedMeta = makeAdoptedAtlasTexture(lightField.metaTexture, lightField.metaWidth, lightField.metaHeight);
-          adoptedMeta.minFilter = THREE.NearestFilter;
-          adoptedMeta.magFilter = THREE.NearestFilter;
-          metaTextureNode.value = adoptedMeta;
+        if (fluxDir) {
+          fluxDirTextureNode.value = makeAdoptedAtlasTexture(fluxDir, lightField.atlasWidth, lightField.atlasHeight);
         } else {
+          fluxDirExternalTexture.version = ++nextAdoptedVersion;
+          fluxDirTextureNode.value = fluxDirExternalTexture;
+        }
+        if (lightField.metaTexture && lightField.metaWidth === 4 && lightField.visualExtentIdentity === 'undiffused-emission-moments-v1') {
+          const adoptedMetaTex = makeAdoptedAtlasTexture(lightField.metaTexture, lightField.metaWidth, lightField.metaHeight);
+          adoptedMetaTex.minFilter = THREE.NearestFilter;
+          adoptedMetaTex.magFilter = THREE.NearestFilter;
+          metaTextureNode.value = adoptedMetaTex;
+        } else {
+          metaExternalTexture.version = ++nextAdoptedVersion;
           metaTextureNode.value = metaExternalTexture;
         }
         adoptedAtlas=lightField.atlasTexture;adoptedFluxDir=fluxDir;adoptedMeta=meta;adoptedMetaShape=metaShape;

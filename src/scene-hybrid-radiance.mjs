@@ -51,7 +51,8 @@ export function mountDistributedSceneRadiance({renderer,scene,prototype,device,d
   const translation=uniform(new THREE.Vector3()),scale=uniform(1),surfaceGain=uniform(1);
   const surfaceOn=uniform(surfaceEnabled,'bool');
   const distBlackTexture=device.createTexture({label:'hybrid particle distributed black atlas',size:[1,1],format:'rgba16float',usage:GPUTextureUsage.TEXTURE_BINDING|GPUTextureUsage.COPY_DST});
-  const makeDistExternal=(tex,w,h)=>{const ext=new THREE.ExternalTexture(tex);ext.image={width:w,height:h,depth:1};ext.format=THREE.RGBAFormat;ext.type=THREE.HalfFloatType;ext.colorSpace=THREE.NoColorSpace;ext.minFilter=ext.magFilter=THREE.LinearFilter;ext.generateMipmaps=false;return ext;};
+  let nextDistVersion=1;
+  const makeDistExternal=(tex,w,h)=>{const ext=new THREE.ExternalTexture(tex);ext.image={width:w,height:h,depth:1};ext.format=THREE.RGBAFormat;ext.type=THREE.HalfFloatType;ext.colorSpace=THREE.NoColorSpace;ext.minFilter=ext.magFilter=THREE.LinearFilter;ext.generateMipmaps=false;ext.version=++nextDistVersion;return ext;};
   const distFluenceDefault=makeDistExternal(distBlackTexture,1,1),distFluxDirDefault=makeDistExternal(distBlackTexture,1,1);
   const distFluenceNode=texture(distFluenceDefault),distFluxDirNode=texture(distFluxDirDefault);
   const useParticleDistVolume=uniform(false,'bool');
@@ -411,6 +412,8 @@ export function mountDistributedSceneRadiance({renderer,scene,prototype,device,d
     const active=Boolean(df?.status==='effective'&&df.fluenceAtlas&&df.fluxDirAtlas&&df.device===device);
     if(!active){
       if(adoptedDistKey!==null){
+        distFluenceDefault.version=++nextDistVersion;
+        distFluxDirDefault.version=++nextDistVersion;
         distFluenceNode.value=distFluenceDefault;
         distFluxDirNode.value=distFluxDirDefault;
         adoptedDistKey=null;adoptedDistFluence=null;adoptedDistFluxDir=null;
