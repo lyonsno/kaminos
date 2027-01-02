@@ -10,6 +10,7 @@ const repoRoot = process.env.KAMINOS_ROOT ?? path.resolve(import.meta.dirname, "
 const roots = [];
 after(() => { for (const root of roots) fs.rmSync(root, { recursive: true, force: true }); });
 
+const { TRELLIS_PAGE, TRELLIS_PAGE_SOURCE } = await import(path.join(repoRoot, "scripts", "assemble-pages-site.mjs"));
 async function assembled() {
   const { assembleTrellisSpace } = await import(path.join(repoRoot, "scripts", "assemble-trellis-space.mjs"));
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "kaminos-space-"));
@@ -38,7 +39,8 @@ test("the Space card opens the page and names the models it runs", async () => {
 
 test("the Space page is the published page, byte for byte", async () => {
   const space = await assembled(), { field } = card(space);
-  assert.ok(fs.readFileSync(path.join(space, field("app_file"))).equals(fs.readFileSync(path.join(repoRoot, "models/trellis2/index.html"))));
+  assert.equal(field("app_file"), TRELLIS_PAGE);
+  assert.ok(fs.readFileSync(path.join(space, TRELLIS_PAGE)).equals(fs.readFileSync(path.join(repoRoot, TRELLIS_PAGE_SOURCE))));
 });
 
 test("everything the Space page loads is in the Space, and nothing else", async () => {
@@ -60,7 +62,7 @@ test("everything the Space page loads is in the Space, and nothing else", async 
   assert.ok(files.some(file => file.endsWith(".wasm")), "the UV and simplification WASM files");
   assert.ok(files.includes("models/trellis2/assets/example.jpg"));
   assert.ok(!files.some(file => /\.(?:bin|npz|safetensors|py)$/.test(file)), "no weights or tooling");
-  for (const file of files) assert.match(file, /^(README\.md|inference-kit\/trellis2\/index\.html|models\/(?:trellis2|u2net)\/|src\/trellis-surfels\.mjs|lib\/|webgpu-inference-kit\/src\/)/, `${file} does not belong to the TRELLIS.2 page`);
+  for (const file of files) assert.ok(file === TRELLIS_PAGE || /^(README\.md|models\/(?:trellis2|u2net)\/|src\/trellis-surfels\.mjs|lib\/|webgpu-inference-kit\/src\/)/.test(file), `${file} does not belong to the TRELLIS.2 page`);
 });
 
 test("links that leave the page open a new tab: Hugging Face shows the Space in a frame those sites refuse", async () => {

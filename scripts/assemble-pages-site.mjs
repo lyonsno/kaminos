@@ -32,10 +32,11 @@ export function browserFiles(entry){
 // TRELLIS.2: the page, and every module, worker and wasm file its app can load.
 // The page names three.js through an import map, so that graph is not copied here.
 export const TRELLIS_PAGE="inference-kit/trellis2/index.html";
+export const TRELLIS_PAGE_SOURCE="models/trellis2/index.html";
 export function copyTrellisPage(out){
   const trellis=path.join(out,path.dirname(TRELLIS_PAGE));
   fs.mkdirSync(trellis,{recursive:true});
-  fs.copyFileSync(path.join(repoRoot,"models","trellis2","index.html"),path.join(out,TRELLIS_PAGE));
+  fs.copyFileSync(path.join(repoRoot,TRELLIS_PAGE_SOURCE),path.join(out,TRELLIS_PAGE));
   for(const file of browserFiles("models/trellis2/trellis-demo.js"))copyToSite(out,file);
   for(const file of fs.readdirSync(path.join(repoRoot,"models","trellis2","assets")))if(/[.](?:jpg|webp)$/.test(file))copyToSite(out,`models/trellis2/assets/${file}`);
   for(const dir of fs.readdirSync(path.join(repoRoot,"models","trellis2","vendor")))
