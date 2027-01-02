@@ -48,9 +48,22 @@ async function weightHost(t, { fetchWeight, now } = {}) {
   return { dev, host, session, options, resources, writes, check };
 }
 
-await test('destroy during real weight fetch returns the application cancellation', async t => {
+for (const chunked of [false, true]) await test(`destroy during ${chunked ? 'the second weight chunk' : 'real weight fetch'} returns the application cancellation`, async t => {
   const started = deferred(), gate = deferred();
-  const { options, host } = await weightHost(t, { fetchWeight() { started.resolve(); return gate.promise; } });
+  const { options, host, resources, check } = await weightHost(t, { fetchWeight(path) {
+    if (chunked && path === '/head') return new Response(new Uint8Array(4));
+    if (chunked) assert.equal(path, '/tail');
+    started.resolve(); return gate.promise;
+  } });
+  if (chunked) {
+    resources.pop();
+    const [row] = resources, digest = row.manifest.bundle.sha256;
+    row.manifest.bundle = { byteLength: 8, sha256: createHash('sha256').update(new Uint8Array(8)).digest('hex') };
+    row.manifest.allocations[0].byteLength = 8;
+    Object.assign(row.manifest.allocations[0].tensors[0], { byteLength: 8, shape: [2] });
+    row.chunks = { files: { head: 'head', tail: 'tail' }, allocations: [{ allocationId: 'weights',
+      chunks: ['head', 'tail'].map((chunkId, i) => ({ chunkId, byteOffset: i * 4, byteLength: 4, sha256: digest })) }] };
+  }
   const app = await createSuperMatApp(options);
   const loading = app.load().catch(e => e);
   await started.promise;
@@ -58,6 +71,7 @@ await test('destroy during real weight fetch returns the application cancellatio
   gate.resolve(new Response(new Uint8Array(4)));
   const error = await loading;
   await retirement;
+  check(0, 0);
   await host.retire();
   assert.equal(error.name, 'AbortError');
   assert.equal(error.message, 'SuperMat app destroyed');
@@ -167,7 +181,8 @@ for (const weightLoading of ['bundle', 'chunks']) {
       assert.equal(error.cause.failedReleaseCount, 1);
       return true;
     });
-    check(1, 0);
+    check(1, 1);
+    await assert.rejects(host.retire(), { gpuRouteHeld: true });
     await app.destroy();
     check(0, 0);
     const replacement = await open();

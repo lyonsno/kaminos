@@ -32,6 +32,19 @@ function canonicalJson(value) {
   return JSON.stringify(value);
 }
 
+// A report-bearing flight can serve several applications. Keep the shared
+// error intact for chunk reports; only its own callers can recognize it as Stop.
+const cancelledFlights = new WeakMap();
+export function isResourceStop(error, signal) {
+  const seen = new Set();
+  while (error?.name === 'AbortError' && !seen.has(error)) {
+    if (error === signal.reason || cancelledFlights.get(error)?.has(signal)) return true;
+    seen.add(error);
+    error = error.cause;
+  }
+  return false;
+}
+
 function abortError(reason) {
   if (reason?.name === 'AbortError') return reason;
   const message = reason == null ? 'resource request aborted' : `resource request aborted: ${String(reason)}`;
@@ -148,7 +161,9 @@ export function createWebGpuResourceFactory(input = {}) {
           reject(abortError(waiter.abortReason));
         }
         if (activeWaiterCount(flight) === 0 && flight.status === 'active') {
-          flight.controller.abort('all-resource-waiters-cancelled');
+          const stop = new DOMException('all-resource-waiters-cancelled', 'AbortError');
+          cancelledFlights.set(stop, new WeakSet(Array.from(flight.waiters.values(), w => w.request.signal)));
+          flight.controller.abort(stop);
           if (!flight.creatorStarted && flight.cancellationMode === WEBGPU_RESOURCE_CANCELLATION_MODES.callerImmediate) {
             flight.status = 'cancelled';
             flight.settledAtMs = now();

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import * as kit from '../src/index.js';
+import { isResourceStop } from '../src/resource-factory.js';
 
 assert.equal(typeof kit.createWebGpuResourceFactory, 'function');
 
@@ -200,6 +201,21 @@ assert.equal(creatorSettlementResults[1].reason.creatorFailureIdentity, 'chunk-1
 assert.equal(factory.snapshot().retention, 'uncapped-until-explicit-forget-flight');
 assert.equal(factory.snapshot().flights.length, 8);
 assert.equal(factory.forgetFlight(factory.snapshot().flights[0].flightId), true);
+
+// The creator observed exactly the factory's Stop, not an independent error.
+const callers = [new AbortController(), new AbortController()];
+const stopped = callers.map(({ signal }, index) => factory.acquireOrCreate({
+  resourceId: 'shared-stop', routeId: 'stop-' + index, declaredBytes: 4, signal,
+  cancellationMode: WEBGPU_RESOURCE_CANCELLATION_MODES.creatorSettlement,
+  async create({ signal }) { signal.throwIfAborted(); assert.fail('expected a cancelled flight'); },
+  dispose() {},
+}));
+for (const [index, caller] of callers.entries()) caller.abort(new DOMException('Stop ' + index, 'AbortError'));
+for (const [index, result] of (await Promise.allSettled(stopped)).entries()) {
+  assert.ok(isResourceStop(result.reason, callers[index].signal));
+  assert.equal(isResourceStop(result.reason, AbortSignal.abort()), false);
+  assert.equal(isResourceStop(creatorSettlementResults[0].reason, creatorSettlementAbort.signal), false);
+}
 
 const lost = deferred();
 const session = await kit.createWebGpuInferenceSession({

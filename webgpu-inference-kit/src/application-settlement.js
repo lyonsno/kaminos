@@ -2,6 +2,7 @@ import { observeForegroundRun, quarantineForegroundRun } from './foreground-oppo
 import { assertRelease, bindAllocationScope, createWebGpuAllocationScope } from './buffer-group.js';
 import { captureQueuePrefix } from './queue-prefix.js';
 import { createWebGpuInferenceControl } from './inference-control.js';
+import { isResourceStop } from './resource-factory.js';
 
 // A retry resumes at the first unfinished action, including async model callbacks.
 function cleanup(steps) {
@@ -259,6 +260,7 @@ export function createApplicationLifetime({ session, device = session.device, fo
         const result = await job.completion;
         if (failure) {
           if (failure === loadFailure || !signal.aborted || failure === signal.reason) throw failure;
+          if (isResourceStop(failure, signal)) throw signal.reason;
           throw new AggregateError(loadingCauses(signal, failure), 'load stopped with an upload failure');
         }
         if (signal.aborted && releaseWeights && !releaseAll) {
@@ -320,6 +322,9 @@ export function createApplicationLifetime({ session, device = session.device, fo
 
   function retire(pending, release) {
     if (retirement) return retirement;
+    // The host can retire in the same turn as destroy(). An upload already
+    // pins it; a quarantined run transfers its reservation in recover().
+    if (!held?.quarantined) releaseUpload ??= uploads?.retainUpload?.('retirement:' + crypto.randomUUID());
     releaseAll ??= cleanup([
       () => Promise.allSettled([pending, flight, loading, preparing]),
       recover,
