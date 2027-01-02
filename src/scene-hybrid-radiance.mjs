@@ -63,7 +63,7 @@ export function mountDistributedSceneRadiance({renderer,scene,prototype,device,d
   let comparison=validateShadowComparison(shadowComparison);
   const worldCellSize=uniform(comparison.worldCellSize);
   const casterScene=createFireShadowCasters({scene,giProxies,enabled:surfaceEnabled});
-  let points,external,lights,irradiance,prepareSurfaceSampling,smokeShadow;
+  let points,external,lights,irradiance,prepareSurfaceSampling,smokeShadow,particleGraphMode=false;
   let sourceDomain=sceneSourceDomain(),builtDomain=null,sourceRadius=Math.sqrt(11);
   function buildPoints(count){
   const sharedPreparation=comparison.implementation==='shared';
@@ -87,16 +87,15 @@ export function mountDistributedSceneRadiance({renderer,scene,prototype,device,d
     return {shadow,irradiance:energy.div(distance2.add(region.w)).mul(normalWorld.dot(direction).max(0)).mul(shadow.visibility).mul(medium)};
   });
   const currentLights=lights;
-  prepareSurfaceSampling=()=>{
-    grain?.bits.toStack();
-    // Derivatives must be evaluated in uniform flow, before source selection.
-    for(const light of currentLights)light.shadow.prepareSampling?.();
-  };
-  irradiance=Fn(()=>{
-    prepareSurfaceSampling();
-    const sum=vec3(0).toVar();
-    If(surfaceOn,()=>{
-      If(useParticleDistVolume,()=>{
+  if(particleGraphMode){
+    // Compile only the 2 pyramid surface atlases when pyramid surface lighting is active:
+    // multi-map PBR materials (such as TRELLIS2 learned PBR on the 4K kiln) already consume
+    // 11+ fragment samplers before fire lighting, so co-binding 4 legacy shadow maps + 2 atlases
+    // would exceed WebGPU's 16-sampler per-stage limit.
+    prepareSurfaceSampling=()=>{};
+    irradiance=Fn(()=>{
+      const sum=vec3(0).toVar();
+      If(surfaceOn.and(useParticleDistVolume),()=>{
         const uvw=receiverPosition.sub(distWorldMin).div(distWorldMax.sub(distWorldMin)).clamp(vec3(0.0),vec3(1.0));
         const sliceCoord=uvw.z.mul(distGrid.z).sub(0.5);
         const s0=sliceCoord.floor().clamp(0.0,distGrid.z.sub(1.0));
@@ -112,7 +111,19 @@ export function mountDistributedSceneRadiance({renderer,scene,prototype,device,d
         const falloff=THREE.TSL.float(1.0).div(exteriorNorm.mul(exteriorNorm).mul(3.0).add(exteriorNorm.mul(1.5)).add(1.0));
         const p1=THREE.TSL.float(0.25).sub(d.dot(normalWorld).mul(0.5)).max(0.0);
         sum.assign(phi.mul(p1).mul(falloff));
-      }).Else(()=>{
+      });
+      return sum.mul(surfaceGain);
+    })();
+  }else{
+    prepareSurfaceSampling=()=>{
+      grain?.bits.toStack();
+      // Derivatives must be evaluated in uniform flow, before source selection.
+      for(const light of currentLights)light.shadow.prepareSampling?.();
+    };
+    irradiance=Fn(()=>{
+      prepareSurfaceSampling();
+      const sum=vec3(0).toVar();
+      If(surfaceOn,()=>{
         // Three expands an expression separately in each branch that uses it.
         // Select sources first so each shadow and smoke calculation has one site.
         const pixel=screenCoordinate.x.floor().add(screenCoordinate.y.floor());
@@ -127,9 +138,9 @@ export function mountDistributedSceneRadiance({renderer,scene,prototype,device,d
           If(selected,()=>sum.addAssign(currentLights[i].irradiance.mul(weight)));
         }
       });
-    });
-    return sum.mul(surfaceGain);
-  })();
+      return sum.mul(surfaceGain);
+    })();
+  }
   }
   function releasePoints(){for(const light of lights)light.shadow.dispose();smokeShadow?.dispose(renderer);delete renderer.backend.get(external).texture;external.dispose();points.destroy();}
   buildPoints(pointCount);
@@ -203,9 +214,9 @@ export function mountDistributedSceneRadiance({renderer,scene,prototype,device,d
     rejectSource(error,domain){lightingError=String(error.message);rejectedPlan=domain;},
     retain(domain){
       syncParticleDistributedSurfaces();
-      if(!lightingRequested)return;
-      if(!valid||domain!==frameDomain){lightingApplied=null;surfaceOn.value=useParticleDistVolume.value&&surfacesInstalled&&wantsSurfaces();prototype.setSceneDistributedLightFrame(null);}
-      else surfaceOn.value=((lightingRequested.lightSurfaces&&frameSurface)||useParticleDistVolume.value)&&surfacesInstalled&&wantsSurfaces();
+      if(!lightingRequested||rebuilding)return;
+      if(!valid||domain!==frameDomain){lightingApplied=null;surfaceOn.value=useParticleDistVolume.value&&particleGraphMode&&surfacesInstalled&&wantsSurfaces();prototype.setSceneDistributedLightFrame(null);}
+      else surfaceOn.value=((lightingRequested.lightSurfaces&&frameSurface&&!particleGraphMode)||(useParticleDistVolume.value&&particleGraphMode))&&surfacesInstalled&&wantsSurfaces();
     },
   };
   let sourceTransform=validateSceneSourceTransform();
@@ -428,10 +439,15 @@ export function mountDistributedSceneRadiance({renderer,scene,prototype,device,d
         adoptedDistKey=null;adoptedDistFluence=null;adoptedDistFluxDir=null;
       }
       useParticleDistVolume.value=false;
-      surfaceOn.value=Boolean(surfacesInstalled&&hybridWantsSurfaces()&&frameSurface);
+      if(particleGraphMode&&hybridWantsSurfaces()){
+        particleGraphMode=false;
+        if(surfacesInstalled){surfaceOn.value=false;requestRebuild();}
+        else{releasePoints();buildPoints(pointCount);}
+      }else{
+        surfaceOn.value=Boolean(surfacesInstalled&&hybridWantsSurfaces()&&frameSurface&&!particleGraphMode&&!rebuilding);
+      }
       return false;
     }
-    if(!surfacesInstalled&&!receiverError)prepareSurfaceMaterials();
     const key=`${df.generation}:${df.atlasWidth}x${df.atlasHeight}`;
     if(adoptedDistKey!==key||adoptedDistFluence!==df.fluenceAtlas||adoptedDistFluxDir!==df.fluxDirAtlas){
       distFluenceNode.value=makeDistExternal(df.fluenceAtlas,df.atlasWidth,df.atlasHeight);
@@ -444,7 +460,17 @@ export function mountDistributedSceneRadiance({renderer,scene,prototype,device,d
     distTilesX.value=df.tilesX;
     distAtlasInvSize.value.set(1/df.atlasWidth,1/df.atlasHeight);
     useParticleDistVolume.value=true;
-    surfaceOn.value=Boolean(surfacesInstalled);
+    if(!particleGraphMode){
+      particleGraphMode=true;
+      if(surfacesInstalled){
+        surfaceOn.value=false;
+        requestRebuild();
+        return true;
+      }
+      releasePoints();buildPoints(pointCount);
+    }
+    if(!surfacesInstalled&&!receiverError)prepareSurfaceMaterials();
+    surfaceOn.value=Boolean(surfacesInstalled&&!rebuilding);
     return true;
   }
   function prepareVisibleReceivers(){
@@ -603,6 +629,11 @@ export function mountDistributedSceneRadiance({renderer,scene,prototype,device,d
     const previous={valid,frame,gather,geometryRevision,builtDomain,frameDomain,frameSurface,frameSettings};
     let candidate=null,installed=false,replacing=false,surfacesTouched=false;
     valid=false;
+    if(particleGraphMode&&!particleSurfacesActive()){
+      particleGraphMode=false;
+      if(surfacesInstalled){surfaceOn.value=false;requestRebuild();}
+      else{releasePoints();buildPoints(pointCount);}
+    }
     if(rebuilding||status.status==='lighting-compile-failed')throw Error(status.error??'lighting compilation pending');
     try {
       sourceTransform=validateSceneSourceTransform(field.source.worldTransform);

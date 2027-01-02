@@ -237,12 +237,19 @@ test('hybrid surface route activates standalone pyramid surface irradiance when 
       for (const child of st.nodes) {
         child.traverse?.((n) => graphNodes.push(n));
         if (typeof child.ifNode?.jsFunc === 'function') runJsFunc(child.ifNode.jsFunc);
+        if (typeof child.elseNode?.jsFunc === 'function') runJsFunc(child.elseNode.jsFunc);
       }
     };
     runJsFunc(mesh.material.sceneRadianceNode.node.shaderNode.jsFunc);
     const fluenceTexNode = graphNodes.find((n) => n.value?.sourceTexture === fluenceAtlas);
     const fluxDirTexNode = graphNodes.find((n) => n.value?.sourceTexture === fluxDirAtlas);
     assert.ok(fluenceTexNode && fluxDirTexNode, 'sceneRadianceNode samples fluence and fluxDir ExternalTextures');
+    const uniqueSampledTextures = new Set(graphNodes.filter((n) => n.isTextureNode && n.value).map((n) => n.value));
+    assert.equal(
+      uniqueSampledTextures.size,
+      2,
+      'pyramid surface graph must bind only the 2 pyramid atlases (excluding legacy shadow/point textures) so TRELLIS2 PBR materials stay within WebGPU maxSamplersPerShaderStage=16'
+    );
     const seenWrappers = new Map([
       [fluenceTexNode.value, fluenceTexNode.value.version],
       [fluxDirTexNode.value, fluxDirTexNode.value.version],
