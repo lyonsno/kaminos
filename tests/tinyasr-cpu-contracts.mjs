@@ -54,6 +54,7 @@ test('the greedy TDT search reproduces the reference tokens, durations and first
     assert.ok(worst(trace.decoderOut, floats(c.stages['decode.first.decoder_out'].data)) < 1e-5, `${label}: first decoder output`);
     assert.ok(worst(trace.logits, floats(c.stages['decode.first.logits'].data)) < 1e-4, `${label}: first token logits`);
     assert.ok(worst(trace.durationLogits, floats(c.stages['decode.first.duration_logits'].data)) < 1e-4, `${label}: first duration logits`);
+    assert.ok(worst(trace.lastDecoderOut, floats(c.stages['decode.last.decoder_out'].data)) < 1e-4, `${label}: decoder output after the last token`);
   }
 });
 

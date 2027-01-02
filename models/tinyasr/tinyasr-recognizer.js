@@ -1,41 +1,52 @@
 // A finished-utterance recognizer for TinyASR's Zipformer+TDT packs: fbank on
-// the CPU, the encoder on WebGPU in one submit, greedy TDT search on the CPU.
-// One call transcribes one recording with full context, up to the capacity the
-// recognizer was built for.
+// the CPU, then the encoder and the greedy TDT search on WebGPU in one submit,
+// so only the token list is read back. One call transcribes one recording with
+// full context, up to the capacity the recognizer was built for. search: 'cpu'
+// runs the JavaScript reference search on the projected frames instead.
 import { createFbank } from './fbank.js';
-import { createZipformerEncoder, uploadZipformerTensors } from './zipformer-encoder.js';
+import { createZipformerEncoder, readTdtResult, uploadZipformerTensors } from './zipformer-encoder.js';
 import { createTdtDecoder, languageTokens, tokensToText } from './tdt-decoder.js';
 
 // weights: { name: { shape, data: Float32Array } } from the float32 checkpoint.
 // config: the pack's config.json. pieces: its tokens.json (token id -> piece).
-export function createTinyAsrRecognizer({ device, weights, config, pieces, maxSeconds = 30, language = 0, label = 'tinyasr' }) {
+export function createTinyAsrRecognizer({ device, weights, config, pieces, maxSeconds = 30, language = 0, label = 'tinyasr', search = 'gpu' }) {
   const runtime = config.runtime_config ?? config, fbank = createFbank();
   const maxFrames = fbank.frameCount(Math.round(maxSeconds * 16000));
   const uploaded = uploadZipformerTensors(device, weights, { label });
-  const encoder = createZipformerEncoder({ device, tensors: uploaded.tensors, config: runtime, maxFeatureFrames: maxFrames,
-    languageEmbedding: weights['lang_embed.weight'].data, language, label });
-  const decoder = createTdtDecoder({ weights });
-  const languages = Object.keys(config.text_config ?? {}).filter(k => /^lang\.\d+$/.test(k)).sort((a, b) => a.length - b.length || a.localeCompare(b))
-    .map(k => config.text_config[k]);
   const shared = runtime.shared ?? 32, langSize = runtime.lang_size ?? 1024;
   let current = language, allowed = languageTokens({ shared, langSize, language });
+  const encoder = createZipformerEncoder({ device, tensors: uploaded.tensors, config: runtime, maxFeatureFrames: maxFrames,
+    languageEmbedding: weights['lang_embed.weight'].data, language, label, search: search === 'gpu' ? { weights, allowed } : null });
+  const decoder = search === 'gpu' ? null : createTdtDecoder({ weights });
+  const languages = Object.keys(config.text_config ?? {}).filter(k => /^lang\.\d+$/.test(k)).sort((a, b) => a.length - b.length || a.localeCompare(b))
+    .map(k => config.text_config[k]);
 
   function setLanguage(index) {
     encoder.setLanguage(index);
     current = index;
     allowed = languageTokens({ shared, langSize, language: index });
+    if (encoder.setAllowedTokens) encoder.setAllowedTokens(allowed);
   }
 
   // wave: Float32Array, 16 kHz mono, samples in [-1, 1].
   async function transcribe(wave) {
     const started = performance.now();
     const features = fbank.compute(wave), afterFeatures = performance.now();
-    const { outputs, dims } = await encoder.run(features.data, features.frames), afterEncoder = performance.now();
-    const projected = outputs['joiner.encoder_proj'];
-    const { tokens, steps } = decoder.decode(projected.data, projected.shape[0], { allowed }), finished = performance.now();
+    const { outputs, dims } = await encoder.run(features.data, features.frames, { read: [decoder ? 'joiner.encoder_proj' : 'tdt.result'] });
+    const afterEncoder = performance.now();
+    let tokens, steps;
+    if (decoder) {
+      const projected = outputs['joiner.encoder_proj'];
+      ({ tokens, steps } = decoder.decode(projected.data, projected.shape[0], { allowed }));
+    } else {
+      const found = readTdtResult(outputs['tdt.result'].data);
+      if (found.overflow) throw new Error('the search ran out of step capacity');
+      ({ tokens, steps } = found);
+    }
+    const finished = performance.now();
     return { text: tokensToText(tokens, pieces), tokens, language: current, featureFrames: features.frames, encoderFrames: dims.Tout,
       decodeSteps: steps.length,
-      timing: { featuresMs: afterFeatures - started, encoderMs: afterEncoder - afterFeatures, decodeMs: finished - afterEncoder, totalMs: finished - started } };
+      timing: { featuresMs: afterFeatures - started, gpuMs: afterEncoder - afterFeatures, decodeMs: finished - afterEncoder, totalMs: finished - started } };
   }
 
   return Object.freeze({ transcribe, setLanguage, languages, maxSeconds, maxFeatureFrames: maxFrames, dispatches: encoder.steps.length,

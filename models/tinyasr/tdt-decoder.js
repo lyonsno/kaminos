@@ -113,6 +113,7 @@ export function createTdtDecoder({ weights, durations = [0, 1, 2, 3, 4], blank =
       steps.push([t, token, advance]);
       t += advance;
     }
+    if (trace) trace.lastDecoderOut = decoderOut.slice();
     return { tokens, steps };
   }
 

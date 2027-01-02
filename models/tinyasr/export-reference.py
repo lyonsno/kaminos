@@ -131,6 +131,9 @@ def forward(parts, cfg, feats, lang, chunk, left_chunks, save, allowed=None):
                 d, run = 1, 0
         steps.append([t, y, d])
         t += d
+    # The prediction network's output after the last emitted token pins the LSTM path numerically.
+    ctx = ([-1] * (ctx_size - 1) + [0] + hyp)[-ctx_size:]
+    save("decode.last.decoder_out", decoder(torch.tensor([ctx]), need_pad=False, hist=[hist])[0, 0])
     return hyp, steps
 
 

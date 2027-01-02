@@ -7,8 +7,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { withKaminosGpu } from '../tools/shader-herder.mjs';
-import { createZipformerEncoder, uploadZipformerTensors } from '../models/tinyasr/zipformer-encoder.js';
-import { SHADERS } from '../models/tinyasr/zipformer-kernels.js';
+import { createZipformerEncoder, readTdtResult, uploadZipformerTensors } from '../models/tinyasr/zipformer-encoder.js';
+import { KERNEL_PARAMS, SHADERS } from '../models/tinyasr/zipformer-kernels.js';
 
 const fixture = JSON.parse(readFileSync(new URL('./fixtures/tinyasr-zipformer-tiny.json', import.meta.url)));
 const floats = b64 => {
@@ -41,6 +41,10 @@ function build(device, options = {}) {
     languageEmbedding: weights['lang_embed.weight'].data, language: fixture.lang, ...options });
   return { encoder, dispose() { encoder.dispose(); uploaded.destroy(); } };
 }
+const decoderOut = (encoder, outputs) => {
+  const { offset, count } = encoder.stage('tdt.work').decoderOut;
+  return outputs['tdt.work'].data.subarray(offset, offset + count);
+};
 const runCase = (encoder, label, read) => {
   const c = fixture.cases[label], features = floats(c.stages.features.data);
   return encoder.run(features, c.stages.features.shape[0], { chunk: Math.max(c.chunk, 0), leftContextChunks: c.left_context_chunks, read });
@@ -99,6 +103,55 @@ test('one compiled graph serves full-context and chunk-masked runs below its cap
   }, { wgslSources });
 });
 
+test('the single-workgroup greedy search emits the reference tokens and steps', async () => {
+  const search = { weights, durations: fixture.config.durations };
+  const faults = [
+    ['never forces a run of zero-duration tokens to advance', 'if(run>=p.max_run){advance=1u;run=0u;}', 'if(run>=p.max_run+1000u){advance=1u;run=0u;}'],
+    ['lets a blank stay on its frame', 'if(token==p.blank){first=1u;}', 'if(token==p.blank){first=0u;}'],
+    ['drops the ReLU after the decoder conv', 'acc=max(acc,0.0);', 'acc=acc+0.0;'],
+    ['feeds the LSTM the blank embedding', 'let eb=p.emb+tk*p.d;', 'let eb=p.emb+p.blank*p.d;'],
+  ];
+  await withKaminosGpu(async ({ device }) => {
+    const sound = build(device, { search });
+    try {
+      for (const label of ['full', 'chunk8']) {
+        const { outputs } = await runCase(sound.encoder, label, ['tdt.result', 'tdt.work']);
+        const got = readTdtResult(outputs['tdt.result'].data), c = fixture.cases[label];
+        assert.equal(got.overflow, false);
+        assert.deepEqual(got.steps, c.steps, `${label}: (frame, token, advance) per step`);
+        assert.deepEqual(got.tokens, c.tokens, `${label}: emitted tokens`);
+        close(decoderOut(sound.encoder, outputs), floats(c.stages['decode.last.decoder_out'].data), `${label}: decoder output after the last token`);
+      }
+      // Restricting the token head changes what can be emitted, through the same compiled search.
+      const c = fixture.cases.full, allowed = [0, ...new Set(c.tokens.filter(t => t !== c.tokens[0]))];
+      sound.encoder.setAllowedTokens(allowed);
+      const limited = readTdtResult((await runCase(sound.encoder, 'full', ['tdt.result'])).outputs['tdt.result'].data);
+      assert.ok(limited.tokens.length > 0 && limited.tokens.every(t => allowed.includes(t)), 'only allowed tokens are emitted');
+    } finally { sound.dispose(); }
+    for (const [what, from, to] of faults) {
+      let replaced = 0;
+      const faulty = new Proxy(device, { get(target, key) {
+        if (key === 'createShaderModule') {
+          return descriptor => {
+            if (descriptor.code.includes(from)) replaced++;
+            return target.createShaderModule({ ...descriptor, code: descriptor.code.replaceAll(from, to) });
+          };
+        }
+        const v = Reflect.get(target, key, target);
+        return typeof v === 'function' ? v.bind(target) : v;
+      } });
+      const { encoder, dispose } = build(faulty, { search });
+      try {
+        assert.equal(replaced, 1, `${what}: the fault is applied to exactly one production shader`);
+        const { outputs } = await runCase(encoder, 'full', ['tdt.result', 'tdt.work']);
+        const sameSteps = JSON.stringify(readTdtResult(outputs['tdt.result'].data).steps) === JSON.stringify(fixture.cases.full.steps);
+        const drift = worst(decoderOut(encoder, outputs), floats(fixture.cases.full.stages['decode.last.decoder_out'].data)).error;
+        assert.ok(!sameSteps || drift > 10 * TOLERANCE, `${what}: the reference must reject it (same steps ${sameSteps}, decoder drift ${drift})`);
+      } finally { dispose(); }
+    }
+  }, { wgslSources });
+});
+
 test('the reference rejects valid-WGSL faults in the convolution and attention kernels', async () => {
   const faults = [
     ['drops the right chunk-edge scale', 'acc=acc*(1.0+left+right);', 'acc=acc*(1.0+left);'],
@@ -131,6 +184,39 @@ test('the reference rejects valid-WGSL faults in the convolution and attention k
         const { error } = worst(outputs['encoder_out'].data, stagesOf('chunk8').encoder_out);
         assert.ok(error > 10 * TOLERANCE, `${what}: the reference must reject it (max error ${error})`);
       } finally { dispose(); }
+    }
+  }, { wgslSources });
+});
+
+test('gating stays finite for large pre-activations', async () => {
+  // Metal's tanh returns NaN for large arguments; an LSTM cell or a gate can reach them.
+  await withKaminosGpu(async ({ device }) => {
+    const gates = Float32Array.from([-200, -40, -1, 0, 1, 40, 200, 3.0e30]), count = gates.length;
+    const make = (data, usage) => {
+      const b = device.createBuffer({ size: data.byteLength, usage });
+      device.queue.writeBuffer(b, 0, data);
+      return b;
+    };
+    const STORAGE = 0x80, COPY_SRC = 0x4, COPY_DST = 0x8, UNIFORM = 0x40, MAP_READ = 0x1;
+    const a = make(new Float32Array(count).fill(2), STORAGE | COPY_DST), g = make(gates, STORAGE | COPY_DST);
+    const pipeline = device.createComputePipeline({ layout: 'auto', compute: { module: device.createShaderModule({ code: SHADERS.gateMul }), entryPoint: 'main' } });
+    for (const [mode, f] of [[1, Math.tanh], [2, x => 1 / (1 + Math.exp(-x))]]) {
+      const values = { t: 1, c: count, a_w: count, g_w: count, mode };
+      const uniform = make(Uint32Array.from(KERNEL_PARAMS.gateMul.map(field => values[field] ?? 0)), UNIFORM | COPY_DST);
+      const y = device.createBuffer({ size: count * 4, usage: STORAGE | COPY_SRC }), staging = device.createBuffer({ size: count * 4, usage: MAP_READ | COPY_DST });
+      const bindGroup = device.createBindGroup({ layout: pipeline.getBindGroupLayout(0),
+        entries: [uniform, a, g, y].map((buffer, binding) => ({ binding, resource: { buffer } })) });
+      const encoder = device.createCommandEncoder(), pass = encoder.beginComputePass();
+      pass.setPipeline(pipeline);
+      pass.setBindGroup(0, bindGroup);
+      pass.dispatchWorkgroups(1);
+      pass.end();
+      encoder.copyBufferToBuffer(y, 0, staging, 0, count * 4);
+      device.queue.submit([encoder.finish()]);
+      await staging.mapAsync(1);
+      const got = new Float32Array(staging.getMappedRange().slice(0));
+      staging.unmap();
+      gates.forEach((x, i) => assert.ok(Math.abs(got[i] - 2 * f(x)) < 1e-5, `mode ${mode}: gate ${x} gave ${got[i]}, expected ${2 * f(x)}`));
     }
   }, { wgslSources });
 });

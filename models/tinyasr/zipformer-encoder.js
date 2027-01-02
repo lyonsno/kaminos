@@ -7,7 +7,7 @@
 // a maximum utterance length and one run writes the shape words, then replays
 // the recorded dispatches in a single compute pass and a single submit.
 import { createWebGpuTiledGemmShader } from '../../webgpu-inference-kit/src/tiled-gemm-kernel.js';
-import { KERNEL_PARAMS, SHADERS, SWOOSH_L } from './zipformer-kernels.js';
+import { KERNEL_PARAMS, SHADERS, SWOOSH_L, TDT_RESULT_HEADER } from './zipformer-kernels.js';
 
 const U = globalThis.GPUBufferUsage ?? { MAP_READ: 0x1, COPY_SRC: 0x4, COPY_DST: 0x8, UNIFORM: 0x40, STORAGE: 0x80 };
 const SLOT_WORDS = 64;
@@ -72,8 +72,10 @@ export function uploadZipformerTensors(device, weights, { label = 'tinyasr' } = 
 // tensors: lease tensors by name ({ buffer, bufferOffset, byteLength, shape }).
 // languageEmbedding: the [languages, encoder_dim[0]] table as a Float32Array.
 // retainStages keeps every layer's intermediates in their own buffers so they can be read back.
+// search: { weights, allowed, durations, maxZeroRun, blank } adds the greedy TDT search as the last dispatch,
+// where weights holds the checkpoint's decoder.* and joiner.* tensors as { shape, data: Float32Array }.
 export function createZipformerEncoder({ device, tensors, config: rawConfig, maxFeatureFrames, languageEmbedding, language = 0,
-  label = 'tinyasr', retainStages = false }) {
+  label = 'tinyasr', retainStages = false, search = null }) {
   if (!device?.createBuffer) throw new TypeError('GPUDevice required');
   const config = normalizeZipformerConfig(rawConfig);
   const cap = zipformerDims(config, maxFeatureFrames);
@@ -299,6 +301,67 @@ export function createZipformerEncoder({ device, tensors, config: rawConfig, max
   const projected = linear(encoderOut, 'joiner.encoder_proj', d => d.Tout, cap.Tout);
   name('joiner.encoder_proj', projected, d => [d.Tout, projected.width]);
 
+  // Greedy TDT search over the projected frames, in the same pass: only its result needs reading back.
+  let setAllowedTokens = null;
+  const maxSteps = d => 6 * d.Tout;
+  if (search) {
+    const cpu = key => {
+      const t = search.weights[key];
+      if (!t) throw new Error(`missing TinyASR tensor ${key}`);
+      return t;
+    };
+    const durations = search.durations ?? [0, 1, 2, 3, 4];
+    if (durations.some((v, i) => v !== i)) throw new Error('the GPU search needs durations 0, 1, 2, ...');
+    const embedding = cpu('decoder.embedding.weight'), [vocab, dim] = embedding.shape;
+    const conv = cpu('decoder.conv.weight'), [, group, ctx] = conv.shape;
+    const hiddenSize = cpu('decoder.lstm.weight_hh_l0').shape[1], J = projected.width, gate = cpu('decoder.lstm_gate_m.g').data[0];
+    if (dim / (dim / group) !== group || conv.shape[0] !== dim) throw new Error('unexpected decoder conv grouping');
+    const layout = {};
+    let size = 0;
+    for (const [key, count] of [['emb', vocab * dim], ['conv', conv.data.length], ['wih', 4 * hiddenSize * dim], ['whh', 4 * hiddenSize * hiddenSize],
+      ['lb', 4 * hiddenSize], ['lp', dim * hiddenSize], ['wq', J * dim], ['bq', J], ['wd', durations.length * J], ['bd', durations.length],
+      ['wo', vocab * J], ['bo', vocab]]) { layout[key] = size; size += count; }
+    const packed = new Float32Array(layout.wo);
+    packed.set(embedding.data, layout.emb);
+    packed.set(conv.data, layout.conv);
+    packed.set(cpu('decoder.lstm.weight_ih_l0').data, layout.wih);
+    packed.set(cpu('decoder.lstm.weight_hh_l0').data, layout.whh);
+    const bih = cpu('decoder.lstm.bias_ih_l0').data, bhh = cpu('decoder.lstm.bias_hh_l0').data;
+    for (let r = 0; r < 4 * hiddenSize; r++) packed[layout.lb + r] = bih[r] + bhh[r];
+    const lstmProj = cpu('decoder.lstm_proj.weight').data;
+    for (let n = 0; n < lstmProj.length; n++) packed[layout.lp + n] = gate * lstmProj[n];
+    packed.set(cpu('joiner.decoder_proj.weight').data, layout.wq);
+    packed.set(cpu('joiner.decoder_proj.bias').data, layout.bq);
+    packed.set(cpu('joiner.duration_linear.weight').data, layout.wd);
+    packed.set(cpu('joiner.duration_linear.bias').data, layout.bd);
+    const searchWeights = buffer(size * 4, U.STORAGE | U.COPY_DST, 'search.weights');
+    device.queue.writeBuffer(searchWeights, 0, packed);
+    const ids = buffer(vocab * 4, U.STORAGE | U.COPY_DST, 'search.ids');
+    const outW = cpu('joiner.output_linear.weight').data, outB = cpu('joiner.output_linear.bias').data;
+    let allowedCount = 0;
+    // The token head is stored restricted to the rows that may be emitted, in the order given.
+    setAllowedTokens = allowed => {
+      const list = allowed ?? Array.from({ length: vocab }, (_, i) => i);
+      if (!list.length || list.length > vocab) throw new RangeError('allowed tokens must name between 1 and vocab ids');
+      const w = new Float32Array(list.length * J), b = new Float32Array(list.length);
+      list.forEach((id, n) => { w.set(outW.subarray(id * J, (id + 1) * J), n * J); b[n] = outB[id]; });
+      device.queue.writeBuffer(searchWeights, layout.wo * 4, w);
+      device.queue.writeBuffer(searchWeights, layout.bo * 4, b);
+      device.queue.writeBuffer(ids, 0, Uint32Array.from(list));
+      allowedCount = list.length;
+    };
+    setAllowedTokens(search.allowed ?? null);
+    const work = alloc(2 * J + 2 * hiddenSize + dim + 4 * hiddenSize + 256, 'search.work');
+    const result = { buffer: buffer((TDT_RESULT_HEADER + 4 * maxSteps(cap)) * 4, U.STORAGE | U.COPY_SRC | U.COPY_DST, 'search.result') };
+    kernel('tdtSearch', [whole(projected), { buffer: searchWeights }, { buffer: ids }, whole(work), whole(result)],
+      { t: d => d.Tout, j: J, d: dim, h: hiddenSize, allowed: () => allowedCount, ctx, group, ndur: durations.length,
+        max_run: search.maxZeroRun ?? 5, blank: search.blank ?? 0, ...layout, max_steps: maxSteps }, () => 256, 'tdt.search');
+    named.set('tdt.result', { view: result, shape: d => [TDT_RESULT_HEADER + 4 * maxSteps(d)], type: 'u32' });
+    // The search's scratch, for tests: the prediction network's output is `decoderOut.count` floats at `decoderOut.offset`.
+    named.set('tdt.work', { view: work, shape: () => [2 * J + 2 * hiddenSize + dim + 4 * hiddenSize + 256],
+      decoderOut: { offset: 2 * J + 2 * hiddenSize, count: dim } });
+  }
+
   // Every step reads its sizes from its own slot of one uniform buffer.
   const slotBytes = Math.max(SLOT_WORDS * 4, device.limits?.minUniformBufferOffsetAlignment ?? 256);
   const uniforms = buffer(pending.length * slotBytes, U.UNIFORM | U.COPY_DST, 'params');
@@ -378,13 +441,23 @@ export function createZipformerEncoder({ device, tensors, config: rawConfig, max
     const result = {};
     for (const [key, staging, shape] of staged) {
       await staging.mapAsync(1);
-      result[key] = { shape, data: new Float32Array(staging.getMappedRange().slice(0)) };
+      const copy = staging.getMappedRange().slice(0);
+      result[key] = { shape, data: named.get(key).type === 'u32' ? new Uint32Array(copy) : new Float32Array(copy) };
       staging.unmap();
       staging.destroy();
     }
     return { dims: d, outputs: result };
   }
 
-  return Object.freeze({ config, capacity: cap, steps, stageNames: () => [...named.keys()], run, profile, setLanguage,
+  return Object.freeze({ config, capacity: cap, steps, stageNames: () => [...named.keys()], stage: key => named.get(key), run, profile, setLanguage,
+    setAllowedTokens,
     dispose() { for (const b of owned) b.destroy(); } });
+}
+
+// Decodes the search's result words: { tokens, steps: [[frame, token, advance], ...], overflow }.
+export function readTdtResult(words) {
+  const capacity = (words.length - TDT_RESULT_HEADER) / 4, tokens = Array.from(words.subarray(TDT_RESULT_HEADER, TDT_RESULT_HEADER + words[0]));
+  const base = TDT_RESULT_HEADER + capacity, steps = [];
+  for (let s = 0; s < words[1]; s++) steps.push([words[base + 3 * s], words[base + 3 * s + 1], words[base + 3 * s + 2]]);
+  return { tokens, steps, overflow: words[5] === 1 };
 }
