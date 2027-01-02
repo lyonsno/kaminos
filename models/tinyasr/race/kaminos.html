@@ -1,0 +1,52 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>TinyASR race: WebGPU recognizer</title>
+<pre id="log">loading</pre>
+<script type="module">
+// Race arm: this port. Loads the float32 checkpoint, builds the recognizer on a WebGPU device and times
+// whole transcriptions of a clip. The timer covers features, the GPU pass and the token readback; it
+// excludes fetching and decoding the WAV, and loading the model.
+import { createTinyAsrRecognizer, readPcm16Wav } from '/kaminos/models/tinyasr/tinyasr-recognizer.js';
+import { readSafetensors } from '/kaminos/models/tinyasr/safetensors.js';
+
+const log = text => { document.getElementById('log').textContent = text; };
+const state = window.__race = { status: 'loading', error: null };
+try {
+  const search = new URLSearchParams(location.search).get('search') ?? 'gpu';
+  if (!navigator.gpu) throw new Error('WebGPU is not available in this browser');
+  const adapter = await navigator.gpu.requestAdapter();
+  if (!adapter) throw new Error('no WebGPU adapter');
+  const device = await adapter.requestDevice();
+  device.addEventListener('uncapturederror', event => { state.error = `uncaptured GPU error: ${event.error.message}`; });
+  const info = adapter.info ?? {};
+  state.route = { backend: 'webgpu', search, vendor: info.vendor, architecture: info.architecture, device: info.device, description: info.description,
+    fallbackAdapter: Boolean(info.isFallbackAdapter ?? adapter.isFallbackAdapter), crossOriginIsolated: self.crossOriginIsolated,
+    hardwareConcurrency: navigator.hardwareConcurrency, userAgent: navigator.userAgent };
+  const started = performance.now();
+  const [bytes, config, pieces] = await Promise.all([
+    fetch('/weights/model.safetensors').then(r => { if (!r.ok) throw new Error(`weights ${r.status}`); return r.arrayBuffer(); }),
+    fetch('/weights/config.json').then(r => r.json()), fetch('/weights/tokens.json').then(r => r.json())]);
+  const fetched = performance.now();
+  const recognizer = createTinyAsrRecognizer({ device, weights: readSafetensors(bytes), config, pieces, maxSeconds: 30, search });
+  await device.queue.onSubmittedWorkDone();
+  state.load = { fetchMs: fetched - started, buildMs: performance.now() - fetched, weightBytes: bytes.byteLength, dispatches: recognizer.dispatches };
+  state.run = async (clipUrl, repeats) => {
+    const wav = readPcm16Wav(await (await fetch(clipUrl)).arrayBuffer());
+    if (wav.sampleRate !== 16000) throw new Error(`expected 16 kHz audio, got ${wav.sampleRate}`);
+    const runs = [];
+    for (let i = 0; i < repeats; i++) {
+      const out = await recognizer.transcribe(wav.samples);
+      runs.push({ totalMs: out.timing.totalMs, featuresMs: out.timing.featuresMs, gpuMs: out.timing.gpuMs, decodeMs: out.timing.decodeMs,
+        text: out.text, tokens: out.tokens.length, steps: out.decodeSteps });
+    }
+    if (state.error) throw new Error(state.error);
+    return { seconds: wav.samples.length / 16000, runs };
+  };
+  state.status = 'ready';
+  log('ready');
+} catch (error) {
+  state.error = String(error?.stack ?? error);
+  state.status = 'failed';
+  log(state.error);
+}
+</script>

@@ -1,0 +1,104 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>TinyASR race: their WebAssembly build</title>
+<pre id="log">loading</pre>
+<script type="module">
+// Race arm: TinyASR's own WebAssembly build, driven through the worker script their demo page ships
+// (its threads-src, worker-src and helper-src blocks, taken from their index.html at run time). An uploaded
+// file goes through tinyasr_file_*: VAD segmentation, full-context passes and their search. The time
+// reported is their worker's own: from before tinyasr_file_new to after tinyasr_file_free, with audio
+// pushed 80,000 samples at a time. It excludes fetching and decoding the WAV, and loading the model.
+//   ?threads=4  their threaded build with that many threads (needs cross-origin isolation); 1 is the plain build
+//   ?beam=1     greedy search, by changing their worker's BEAM constant; 0 is their default (beam 4, greedy fallback)
+const log = text => { document.getElementById('log').textContent = text; };
+const state = window.__race = { status: 'loading', error: null };
+const query = new URLSearchParams(location.search);
+const fetchOk = async url => { const r = await fetch(url); if (!r.ok) throw new Error(`${url}: ${r.status}`); return r; };
+const gunzip = async response => new Response(response.body.pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
+
+function pcm16(bytes) {
+  const data = new Uint8Array(bytes), view = new DataView(bytes);
+  const tag = at => String.fromCharCode(data[at], data[at + 1], data[at + 2], data[at + 3]);
+  let at = 12, channels = 1, rate = 0;
+  while (at + 8 <= data.length) {
+    const id = tag(at), size = view.getUint32(at + 4, true), body = at + 8;
+    if (id === 'fmt ') { channels = view.getUint16(body + 2, true); rate = view.getUint32(body + 4, true); }
+    if (id === 'data') {
+      const count = Math.floor(Math.min(size, data.length - body) / (2 * channels)), samples = new Float32Array(count);
+      for (let i = 0; i < count; i++) samples[i] = view.getInt16(body + i * 2 * channels, true) / 32768;
+      return { rate, samples };
+    }
+    at = body + size + (size & 1);
+  }
+  throw new Error('WAV file has no data chunk');
+}
+
+try {
+  const pack = query.get('pack') ?? 'en-ru-uk', language = query.get('lang') ?? 'en';
+  const threads = Number(query.get('threads') ?? 1), beam = Number(query.get('beam') ?? 0);
+  const page = new DOMParser().parseFromString(await (await fetchOk('/theirs/web/index.html')).text(), 'text/html');
+  const block = id => { const el = page.getElementById(id); if (!el) throw new Error(`their page has no ${id} block`); return el.textContent; };
+  let workerSource = block('worker-src');
+  if (beam !== 0) {
+    if (!workerSource.includes('const BEAM = 0;')) throw new Error('their worker no longer declares BEAM = 0');
+    workerSource = workerSource.replace('const BEAM = 0;', `const BEAM = ${beam};`);
+  }
+  // As their page does: the relaxed-SIMD build where the browser validates it, else the plain one.
+  const pick = async name => {
+    const relaxed = await fetch(`/theirs/web/${name}-relaxed.wasm`).then(r => (r.ok ? r.arrayBuffer() : null));
+    if (relaxed && WebAssembly.validate(relaxed)) return { bytes: relaxed, variant: `${name}-relaxed.wasm` };
+    return { bytes: await (await fetchOk(`/theirs/web/${name}.wasm`)).arrayBuffer(), variant: `${name}.wasm` };
+  };
+  const started = performance.now();
+  const [wasm, mt, asr, vad] = await Promise.all([pick('tinyasr'), threads > 1 ? pick('tinyasr-mt') : null,
+    gunzip(await fetchOk(`/theirs/models/${pack}.tzf.gz`)), gunzip(await fetchOk('/theirs/models/silero_vad.onnx.gz'))]);
+  const worker = new Worker(URL.createObjectURL(new Blob([block('threads-src'), workerSource], { type: 'text/javascript' })));
+  const waiting = [];
+  let words = [];
+  worker.onerror = event => { state.error = `worker error: ${event.message}`; };
+  worker.onmessage = event => {
+    const m = event.data;
+    if (m.type === 'events') { for (const e of m.ev) if (e.type === 'commit') words.push(...e.words); return; }
+    if (m.type === 'progress') return;
+    const next = waiting.shift();
+    if (!next) return;
+    if (m.type === 'error') next.reject(new Error(m.text));
+    else if (m.type !== next.type) next.reject(new Error(`expected ${next.type}, got ${m.type}`));
+    else next.resolve(m);
+  };
+  const expect = type => new Promise((resolve, reject) => waiting.push({ type, resolve, reject }));
+  let reply = expect('ready');
+  worker.postMessage({ type: 'init', wasm: wasm.bytes, vad, para: null, mt: mt ? mt.bytes : null, threads, helper: block('helper-src') });
+  const effectiveThreads = (await reply).threads;
+  if (effectiveThreads !== threads) throw new Error(`requested ${threads} threads, their worker started ${effectiveThreads}`);
+  const file = `${pack}.tzf`;
+  reply = expect('loaded');
+  worker.postMessage({ type: 'model', file, buf: asr });
+  const loaded = await reply;
+  state.route = { backend: 'wasm', variant: threads > 1 ? mt.variant : wasm.variant, threads: effectiveThreads, beam, pack, language,
+    crossOriginIsolated: self.crossOriginIsolated, hardwareConcurrency: navigator.hardwareConcurrency, userAgent: navigator.userAgent };
+  state.load = { loadMs: performance.now() - started, modelLoadMs: loaded.ms, packBytes: asr.byteLength };
+
+  state.run = async (clipUrl, repeats) => {
+    const wav = pcm16(await (await fetchOk(clipUrl)).arrayBuffer());
+    if (wav.rate !== 16000) throw new Error(`expected 16 kHz audio, got ${wav.rate}`);
+    const seconds = wav.samples.length / 16000, runs = [];
+    for (let i = 0; i < repeats; i++) {
+      words = [];
+      const outer = performance.now(), done = expect('filedone');
+      worker.postMessage({ type: 'file', file, x: wav.samples, lang: language });
+      const result = await done;
+      runs.push({ totalMs: result.rtf * seconds * 1000, outerMs: performance.now() - outer,
+        text: words.map((w, k) => (k && !w.join ? ' ' : '') + w.text).join(''), words: words.length });
+      if (state.error) throw new Error(state.error);
+    }
+    return { seconds, runs };
+  };
+  state.status = 'ready';
+  log('ready');
+} catch (error) {
+  state.error = String(error?.stack ?? error);
+  state.status = 'failed';
+  log(state.error);
+}
+</script>
