@@ -14389,7 +14389,7 @@ export function createKaminosVolumePrototype({
           passiveParticleSample=particleTimings.begin({enabled:true,every:particleSettings.timingEvery,frame:state.frameCount,step:state.simStepCount,route:state.effectiveRoute??state.backend,cohort:{
             view:opticalParticles?.liveCohortState().view??'off',acquisition:opticalParticles?.liveCohortState().acquisition??null,radiusCells:particleSettings.cohortRadiusCells,
             footprint:particleSettings.cohortFootprintScale,held:Boolean(simulationPaused||normalizeLookFreeze(controlsSnapshot.lookFreeze)),
-          },passNames:['acquisition',...plan.groupingProfilePasses,...plan.fieldProfilePasses,'airRetire','air','follow','update','births','lightRefresh','depthBounds','depthDeposit','depthPrefix','gridExtinction','raster','shutterHistory','shutterRaster','drawCull','smokeAdvect','smokeTransfer','smokeMerge','smokeBounds','smokeMarch','smokeDepth','smokeRaster','resolve','present','referenceMarch',...liveCohortProfilePasses,...(residentParticleVolume.mode==='off'?[]:residentVolumeProfilePasses)]});
+          },passNames:['acquisition',...plan.groupingProfilePasses,...plan.fieldProfilePasses,'airRetire','air','follow','update','births','nozzleBirths','lightRefresh','lampSnapshot','lampProject','lampTransport','lampGather','lampFinalize','depthBounds','depthDeposit','depthPrefix','gridExtinction','raster','shutterHistory','shutterRaster','drawCull','smokeAdvect','smokeTransfer','smokeMerge','smokeBounds','smokeMarch','smokeDepth','smokeRaster','resolve','present','referenceMarch',...liveCohortProfilePasses,...(residentParticleVolume.mode==='off'?[]:residentVolumeProfilePasses)]});
         }
         encodeDraw(encoder, currentTexture.createView(), 'kaminos volume canvas pass',pipeline,{particleProfileWrites:passiveParticleSample?.writes});
         passiveParticleSample?.finish(encoder);
@@ -18450,7 +18450,7 @@ export function createKaminosVolumePrototype({
       const pausedBefore=capturePaused,simulationPausedBefore=simulationPaused;
       this.setCapturePaused(true);if(settleInputs)simulationPaused=true;await foregroundDrain;
       const plan=particleExchangePlanFor(particleSettings,particleBudget().slots);
-      const passNames=['acquisition',...plan.groupingProfilePasses,...plan.fieldProfilePasses,'airRetire','air','follow','update','births','lightRefresh','depthBounds','depthDeposit','depthPrefix','gridExtinction','raster','shutterHistory','shutterRaster','drawCull','smokeAdvect','smokeTransfer','smokeMerge','smokeBounds','smokeMarch','smokeDepth','smokeRaster','resolve','present','referenceMarch',...liveCohortProfilePasses,...(residentParticleVolume.mode==='off'?[]:residentVolumeProfilePasses)];
+      const passNames=['acquisition',...plan.groupingProfilePasses,...plan.fieldProfilePasses,'airRetire','air','follow','update','births','nozzleBirths','lightRefresh','lampSnapshot','lampProject','lampTransport','lampGather','lampFinalize','depthBounds','depthDeposit','depthPrefix','gridExtinction','raster','shutterHistory','shutterRaster','drawCull','smokeAdvect','smokeTransfer','smokeMerge','smokeBounds','smokeMarch','smokeDepth','smokeRaster','resolve','present','referenceMarch',...liveCohortProfilePasses,...(residentParticleVolume.mode==='off'?[]:residentVolumeProfilePasses)];
       const labels=[],query=device.createQuerySet({type:'timestamp',count:passNames.length*2});
       const resolved=device.createBuffer({size:passNames.length*16,usage:GPUBufferUsage.QUERY_RESOLVE|GPUBufferUsage.COPY_SRC});
       const readback=device.createBuffer({size:passNames.length*16,usage:GPUBufferUsage.COPY_DST|GPUBufferUsage.MAP_READ});
@@ -18523,6 +18523,17 @@ export function createKaminosVolumePrototype({
     },
     async sampleOpticalParticles(){return opticalParticles?.sample()??{available:false};},
     async sampleParticleSmoke(){return opticalParticles?.smokeSnapshot()??{active:false,soot:0,heat:0};},
+    async sampleLampIllumination(){return opticalParticles?.sampleLampIllumination()??{available:false,reason:'No optical particle owner'};},
+    setOpticalParticleNozzles(records){
+      opticalParticles??=device?createOpticalParticles(device,{transparent:transparentCanvas}):null;
+      if(!opticalParticles)throw Error('Wait for the WebGPU volume device before configuring particle nozzles');
+      return opticalParticles.setNozzles(records);
+    },
+    opticalParticleNozzles(){return opticalParticles?.readNozzles()??null;},
+    quenchOpticalParticleStream(streamId){
+      if(!opticalParticles)return;
+      opticalParticles.quenchStream(streamId);
+    },
     async sampleOpticalParticleStatistics(){return opticalParticles?.statistics()??{available:false,reason:"No current particle population"};},
     setSplitIntegral(next){assertIntegralSourceEditable('Split optical transport');const value=splitIntegralSettings({...splitSettings,...next});if(value.mode!==splitSettings.mode)splitIntegral?.reset();splitSettings=value;return {...splitSettings};},
     splitIntegralSettings(){return {...splitSettings};},

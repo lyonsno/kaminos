@@ -70,7 +70,7 @@ test('lighting folds above spent smoke without interrupting edits or resetting p
   assert.equal(light.children[0].textContent,'Lighting');
   assert.equal(!!light.open,false);
   const groups=parent=>parent.children.filter(el=>el.tagName==='FIELDSET').map(el=>el.children[0].textContent);
-  assert.deepEqual(groups(light),['Captured light','Moving light slice','Whole-volume light history','Packet illumination']);
+  assert.deepEqual(groups(light),['Captured light','Moving light slice','Whole-volume light history','Packet illumination','The LAMP (world-space optical integrator)']);
   assert.deepEqual(groups(root).slice(0,3),['Persistent spent smoke','Overdraw and support bounds','Material-dependent representation survival']);
   for(const key of ['lightRefreshEvery','scatteredGain','scatteredLife'])assert.equal(x.field(key).parentNode.parentNode.parentNode,light,key);
   assert.equal(x.field('smokeLife').parentNode.parentNode.parentNode,root);
@@ -81,6 +81,18 @@ test('lighting folds above spent smoke without interrupting edits or resetting p
   assert.equal(x.accepted().scatteredGain,2);
   assert.equal(x.owner.snapshotInputs().particles.scatteredGain,2);
   assert.equal(x.trace.reset.length,0);
+  // LAMP world-lighting controls gate when lampEnabled is false and gate lampBlocksPerLevel on straight-sweep control
+  assert.equal(x.field('lampEnabled').checked,false);
+  assert.equal(x.field('lampGridWidth').disabled,true);
+  assert.equal(x.field('lampTransport').disabled,true);
+  x.owner.operations.setOptions({lampEnabled:true,lampTransport:0,lampGridWidth:64,lampOrders:2});
+  assert.equal(x.field('lampEnabled').checked,true);
+  assert.equal(x.field('lampGridWidth').disabled,false);
+  assert.equal(x.field('lampBlocksPerLevel').disabled,true,'straight-sweep control disables blocks-before-widening');
+  x.owner.operations.setOptions({lampTransport:1});
+  assert.equal(x.field('lampBlocksPerLevel').disabled,false);
+  assert.equal(x.owner.snapshotInputs().particles.lampGridWidth,64);
+  assert.equal(x.owner.snapshotInputs().particles.lampOrders,2);
  }finally{await x.dispose();}
 });
 

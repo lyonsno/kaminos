@@ -1,4 +1,5 @@
 import {AIR_DEFAULTS} from '../src/volume-particle-air.mjs';
+import {LAMP_DEFAULTS} from '../src/volume-lamp.mjs';
 import {airControls,airKeys,airInactive} from './particle-air-controls.mjs';
 import {velocityControls,velocityKeys,velocityInactive} from './particle-velocity-controls.mjs';
 import {reactingFadeControls,reactingFadeKeys,reactingFadeStatus,reactingFadeStatusHelp} from './particle-reacting-fade-controls.mjs';
@@ -9,6 +10,7 @@ import {particleCoverage} from '../src/volume-particle-coverage.mjs';
 
 const refinement=settings=>({
  ...Object.fromEntries(airKeys.map(key=>[key,settings[key]??AIR_DEFAULTS[key]])),
+ ...Object.fromEntries(Object.keys(LAMP_DEFAULTS).map(key=>[key,settings[key]??LAMP_DEFAULTS[key]])),
  exchangeWholeSheet:settings.exchangeWholeSheet??false,
  exchangeSpacing:settings.exchangeSpacing??0,
  exchangeRefineEmitter:settings.exchangeRefineEmitter??false,
@@ -21,7 +23,7 @@ const support=({coverage,pixelFloor,maxFootprint})=>({coverage,pixelFloor,maxFoo
 export async function createWorkerParticleExperiment({host,inputs={},updateInputs}){
  const flame=host.flame;
  if(Object.keys(inputs).some(key=>!['particles','sharedLighting'].includes(key))||
-   Object.keys(inputs.particles??{}).some(key=>!['enabled','coverage','pixelFloor','maxFootprint','exchangeRefineEmitter','exchangeWholeSheet','exchangeSpacing','exchangeEmitterPadding','exchangeEmitterSubdivisions',...velocityKeys,...reactingFadeKeys,...airKeys].includes(key)))throw Error('Unsupported worker particle controls');
+   Object.keys(inputs.particles??{}).some(key=>!['enabled','coverage','pixelFloor','maxFootprint','exchangeRefineEmitter','exchangeWholeSheet','exchangeSpacing','exchangeEmitterPadding','exchangeEmitterSubdivisions',...velocityKeys,...reactingFadeKeys,...airKeys,...Object.keys(LAMP_DEFAULTS)].includes(key)))throw Error('Unsupported worker particle controls');
  let before=await flame.readOpticalParticles(),priorLight=await flame.readLighting();
  let lighting=priorLight,settings=before.settings;
  try{
@@ -48,7 +50,7 @@ export async function createWorkerParticleExperiment({host,inputs={},updateInput
   settings=await flame.setOpticalParticles({exchangeRefineEmitter:value},generation);persist();return settings.exchangeRefineEmitter;
  });
  const setEmitterNeighborhood=patch=>ordered(async()=>{
-  if(!patch||!Object.keys(patch).length||Object.keys(patch).some(k=>!['exchangeWholeSheet','exchangeSpacing','exchangeEmitterPadding','exchangeEmitterSubdivisions',...velocityKeys,...reactingFadeKeys,...airKeys].includes(k)))throw Error('Expected emitter neighborhood, air, velocity or reacting fade settings');
+  if(!patch||!Object.keys(patch).length||Object.keys(patch).some(k=>!['exchangeWholeSheet','exchangeSpacing','exchangeEmitterPadding','exchangeEmitterSubdivisions',...velocityKeys,...reactingFadeKeys,...airKeys,...Object.keys(LAMP_DEFAULTS)].includes(k)))throw Error('Expected emitter neighborhood, air, velocity, reacting fade or LAMP settings');
   settings=await flame.setOpticalParticles(patch,generation);persist();return refinement(settings);
  });
  const send=(phase,token,extra={})=>flame.coverageGesture({phase,token,generation,...extra});

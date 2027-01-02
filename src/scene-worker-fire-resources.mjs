@@ -1,4 +1,5 @@
 import {AIR_DEFAULTS} from './volume-particle-air.mjs';
+import {LAMP_DEFAULTS} from './volume-lamp.mjs';
 import {createSceneColliderCollection} from './scene-collider.mjs';
 import {opticalParticleSettings} from './volume-optical-particles.mjs';
 import {prepareFirstFlame,newWaterSource,checkWaterInsertion} from './scene-worker-sources.mjs';
@@ -646,7 +647,7 @@ export function createSceneWorkerFireResources(input,{definitions,fetch:request=
    'fire.setOpticalParticles'(settings,ctx){
     check(ctx);if(!volume?.isActive())throw Error('An active flame is required');
     settings=scenePatch(settings);
-    if(!settings||!Object.keys(settings).length||Object.keys(settings).some(key=>!['enabled','coverage','pixelFloor','maxFootprint','apertureBirth','carryVelocity','nozzleLength','nozzleRoughness','nozzleBlend','velocityDecay','velocityMemory','velocityExchange','exchangeWholeSheet','exchangeSpacing','exchangeRefineEmitter','exchangeEmitterPadding','exchangeEmitterSubdivisions','reactingFadeStart','reactingFadeFull','reactingFadeStrength','reactingFadeWeakBurn','reactingFadePeerBurn','reactingFadeAfterglow',...Object.keys(AIR_DEFAULTS)].includes(key))||('enabled' in settings&&typeof settings.enabled!=='boolean'))throw Error('Expected a particle toggle or coverage edit');
+    if(!settings||!Object.keys(settings).length||Object.keys(settings).some(key=>!['enabled','coverage','pixelFloor','maxFootprint','apertureBirth','carryVelocity','nozzleLength','nozzleRoughness','nozzleBlend','velocityDecay','velocityMemory','velocityExchange','exchangeWholeSheet','exchangeSpacing','exchangeRefineEmitter','exchangeEmitterPadding','exchangeEmitterSubdivisions','reactingFadeStart','reactingFadeFull','reactingFadeStrength','reactingFadeWeakBurn','reactingFadePeerBurn','reactingFadeAfterglow','scatteredGain',...Object.keys(AIR_DEFAULTS),...Object.keys(LAMP_DEFAULTS)].includes(key))||('enabled' in settings&&typeof settings.enabled!=='boolean'))throw Error('Expected a particle toggle or coverage edit');
     return volume.setOpticalParticles(settings);
    },
    'fire.pause'({paused}={},ctx){
