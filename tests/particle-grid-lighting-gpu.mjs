@@ -6,7 +6,10 @@ import {withKaminosGpu,withGpuErrorScopes} from '../tools/shader-herder.mjs';
 import {createPacketNetwork,packetNetworkSettings,PACKET_NETWORK_WGSL} from '../src/volume-packet-network.mjs';
 import {createParticlePacketLighting} from '../src/particle-packet-lighting.mjs';
 import {createPacketIncidentGather} from '../src/volume-particle-packet-incident.mjs';
-import {PARTICLE_LIGHT_MATERIAL_WGSL,createOpticalParticles} from '../src/volume-optical-particles.mjs';
+import {PARTICLE_LIGHT_MATERIAL_WGSL,createOpticalParticles,particleLightMaterialStamp,opticalParticleSettings} from '../src/volume-optical-particles.mjs';
+import {THERMAL_LUT} from '../src/volume-physical-color.mjs';
+import {createDistributedGridLighting,PARTICLE_DISTRIBUTED_GRID_WGSL} from '../src/particle-distributed-grid-lighting.mjs';
+import {coverageBufferData,particleCoverage} from '../src/volume-particle-coverage.mjs';
 import definition from '../experiments/optical-particles.experiment.mjs';
 
 function makeMaterialBuffers(device,records,generations,{dims=[8,8,8],pitch=.25,smoke=null}={}){
@@ -348,31 +351,32 @@ test('optical particles and persistent spent smoke both render nonzero scattered
   };
 
   try{
-   // Bootstrap step 1 so particle & persistent smoke buffers exist, then deposit persistent smoke directly into smokeHandoff via a cold soot carrier that surrenders on step 1!
+   // Bootstrap step 0, then seed BOTH a surrendering cold soot carrier (slot 0) AND a surviving active soot carrier (slot 1)!
    drawFrame(0);
-   // Step 0 -> seed one cold soot carrier directly into op via step 1 surrender:
-   // Or check: drawFrame(1) after writing 1 cold soot carrier into the active material handoff buffer!
    let particleBuf=null,genBuf=null;
    op.submitMaterialQuery(0,(_e,frame)=>{particleBuf=frame.particles;genBuf=frame.birthGenerations;});
    assert.ok(particleBuf&&genBuf);
    const records=new Float32Array(4*24);
-   // Carrier 0: cold soot right in front of camera at [0,0,0], surrenders immediately on step 1 into persistent spent smoke!
-   setParticle(records,0,{pos:[0,0,0],age:5,emission:[0,0,0],pitch:.25,interval:.6,soot:3});
+   // Carrier 0 at [-0.35, 0, 0]: age=5 >= smokeHandoffAge, surrenders on step 1 into persistent spent smoke!
+   setParticle(records,0,{pos:[-.35,0,0],age:5,emission:[0,0,0],pitch:.22,interval:.6,soot:3});
+   // Carrier 1 at [+0.35, 0, 0]: high heat (state.y=200 > smokeHandoffHeat=100), so it stays an active optical particle without surrendering!
+   setParticle(records,1,{pos:[.35,0,0],age:1,emission:[0,0,0],pitch:.22,interval:.6,soot:3});
+   records[1*24+21]=200;
    d.queue.writeBuffer(particleBuf,0,records);
-   d.queue.writeBuffer(genBuf,0,new Uint32Array([1,0,0,0]));
+   d.queue.writeBuffer(genBuf,0,new Uint32Array([1,1,0,0]));
 
-   // Advance to step 1: carrier 0 transfers its soot into persistent spent smoke (`smokeCells`) and retires!
+   // Advance to step 1: carrier 0 surrenders to persistent smoke (`smokeCells`) while carrier 1 remains an active soot particle!
    drawFrame(1);
    const smokeSnap=await op.smokeSnapshot();
-   assert.ok(smokeSnap.active&&smokeSnap.soot>0,`carrier surrendered soot to persistent smoke grid (${smokeSnap.soot})`);
+   assert.ok(smokeSnap.active&&smokeSnap.soot>0,`carrier 0 surrendered soot to persistent smoke grid (${smokeSnap.soot})`);
 
-   // Run particle distributed grid lighting on step 1 (PointLight illuminates the surrendered persistent smoke!):
+   // Run particle distributed grid lighting on step 1 (PointLight illuminates both surrendered persistent smoke on left and active particle on right!):
    packet.tick();
    while(packet.read().phase==='preparing')await new Promise(r=>setTimeout(r,5));
    packet.tick();
    assert.equal(packet.read().receipt?.available,true);
 
-   // Redraw held step 1 and read back rendered pixels: persistent spent smoke MUST be visibly lit even though sharedIncidentEnabled=false!
+   // Redraw held step 1 and read back rendered pixels: BOTH left half (persistent spent smoke) and right half (active optical particle) must render positive scattered light!
    afterSubmit=null;
    const e=d.createCommandEncoder();
    const state=op.encode(e,{
@@ -395,10 +399,14 @@ test('optical particles and persistent spent smoke both render nonzero scattered
 
    await readback.mapAsync(GPUMapMode.READ);
    const bytes=new Uint8Array(readback.getMappedRange());
-   let centerSum=0;
-   for(let y=6;y<10;y++)for(let x=6;x<10;x++)centerSum+=bytes[y*rowBytes+x*4]+bytes[y*rowBytes+x*4+1]+bytes[y*rowBytes+x*4+2];
+   let leftSmokeSum=0,rightParticleSum=0;
+   for(let y=6;y<10;y++){
+    for(let x=3;x<7;x++)leftSmokeSum+=bytes[y*rowBytes+x*4]+bytes[y*rowBytes+x*4+1]+bytes[y*rowBytes+x*4+2];
+    for(let x=9;x<13;x++)rightParticleSum+=bytes[y*rowBytes+x*4]+bytes[y*rowBytes+x*4+1]+bytes[y*rowBytes+x*4+2];
+   }
    readback.unmap();
-   assert.ok(centerSum>0,`persistent spent smoke must render positive scattered light from particle distributed grid, got sum=${centerSum}`);
+   assert.ok(leftSmokeSum>0,`persistent spent smoke must render positive scattered light, got sum=${leftSmokeSum}`);
+   assert.ok(rightParticleSum>0,`active optical particle must simultaneously render positive scattered light, got sum=${rightParticleSum}`);
   }finally{
    packet.dispose();
    op.dispose();
@@ -456,4 +464,202 @@ test('Workbench packet illumination defaults fresh and inactive saves to distrib
   assert.equal(snap.environmentGain,.75);
   assert.equal(snap.sceneLightGain,1.25);
  }finally{await owner.dispose();}
+
+ // Active legacy save omitting `mode` must preserve `fine-reference` rather than silently migrating an active look (F6.3)
+ const activeLegacyOwner=await definition.create({
+  host:{controls:{document,installNumberDrag:()=>({dispose(){}})},scene:{open:async()=>({attach:async()=>{},onFrame:()=>()=>{},redraw(){},dispose(){}})}},
+  inputs:{packetLighting:{enabled:true,receivers:10,sources:3}},record(){},updateInputs(){},
+ });
+ try{
+  assert.equal(activeLegacyOwner.read().packetLighting.settings.mode,'fine-reference');
+  assert.equal(activeLegacyOwner.read().packetLighting.settings.receivers,10);
+  assert.equal(activeLegacyOwner.read().packetLighting.settings.sources,3);
+ }finally{await activeLegacyOwner.dispose();}
+});
+
+test('distributed-grid survives live sources/extinctionGrid resizing without destroyed receiverTexture, rejects 800 K floor cold soot carriers with cross-stratum fallback, and preserves volumetric escaping-slab self-absorption',async()=>{
+ await withKaminosGpu(async({device:d})=>{
+  const records=new Float32Array(4*24);
+  const floorRgb=[THERMAL_LUT[0]*THERMAL_LUT[3],THERMAL_LUT[1]*THERMAL_LUT[3],THERMAL_LUT[2]*THERMAL_LUT[3]];
+  setParticle(records,0,{pos:[-.75,-.7,0],emission:[14,7,2],pitch:.05,interval:.2,soot:.4});
+  records[0*24+12]=.02; records[0*24+21]=.9;
+  setParticle(records,1,{pos:[-.7,-.68,0],emission:[11,5,1],pitch:.05,interval:.2,soot:.4});
+  records[1*24+12]=.02; records[1*24+21]=.85;
+  setParticle(records,2,{pos:[.75,-.7,0],emission:[12,6,2],pitch:.05,interval:.2,soot:.4});
+  records[2*24+12]=.02; records[2*24+21]=.9;
+  setParticle(records,3,{pos:[-.55,-.65,0],emission:[10,5,1],pitch:.05,interval:.2,soot:.4});
+  records[3*24+12]=.02; records[3*24+21]=.85;
+
+  const {owned,material}=makeMaterialBuffers(d,records,[1,1,1,1],{dims:[8,8,8],pitch:.25});
+  const opt=new Float32Array(148);
+  opt.set([1,1],44);opt.set([1,1],56);opt.set([1,0,1,0],72);opt.set([1,2,.35,1],88);
+  opt.set([1600,1,.08,.01],92);
+  opt.set([1,0,1,0],104);opt.set([1,0,1,0],108);
+  d.queue.writeBuffer(material.options,0,opt);
+
+  const grid=createDistributedGridLighting(d);
+  await grid.prepare();
+  const baseSettings=packetNetworkSettings({mode:'distributed-grid',receiverGrid:8,extinctionGrid:8,sources:2,width:2,directions:8,smokeRefinement:1});
+  try{
+   await withGpuErrorScopes(d,'frame 1 sources=2 ext=8',async()=>{
+    const e=d.createCommandEncoder();
+    grid.encode(e,{material,settings:baseSettings});
+    d.queue.submit([e.finish()]);
+   });
+   const resizedSettings=packetNetworkSettings({...baseSettings,sources:3,extinctionGrid:12});
+   material.identity={...material.identity,step:11,frame:13};
+   await withGpuErrorScopes(d,'frame 2 sources=3 ext=12',async()=>{
+    const e=d.createCommandEncoder();
+    grid.encode(e,{material,settings:resizedSettings});
+    d.queue.submit([e.finish()]);
+   });
+   await d.queue.onSubmittedWorkDone();
+   await new Promise(r=>setTimeout(r,10));
+   material.identity={...material.identity,step:12,frame:14};
+   await withGpuErrorScopes(d,'frame 3 after retired buffers destroy',async()=>{
+    const e=d.createCommandEncoder();
+    grid.encode(e,{material,settings:resizedSettings});
+    d.queue.submit([e.finish()]);
+   });
+
+   for(const s of [0,1]){
+    const absorbing=8*1*2*(1-.35);
+    setParticle(records,s,{pos:[s?.1:-.1,.85,0],emission:floorRgb.map(v=>v*absorbing),pitch:.06,interval:.25,soot:8});
+    records[s*24+12]=-1;
+    records[s*24+21]=0;
+   }
+   d.queue.writeBuffer(material.particles,0,records);
+   material.identity={...material.identity,step:13,frame:15};
+   await withGpuErrorScopes(d,'reactive 800 K cooled-seed rejection + stratum fallback',async()=>{
+    const e=d.createCommandEncoder();
+    grid.encode(e,{material,settings:baseSettings});
+    d.queue.submit([e.finish()]);
+   });
+   const inspected=await grid.inspect();
+   assert.equal(inspected.activePackets,2,'both spawned emitter groups must stay active via cross-stratum fallback onto hot slots 2 and 3');
+   for(const grp of inspected.emitterGroups){
+    assert.ok(grp.center[1]<-.5,`emitter group ${grp.group} must anchor on lower flame burners, not cold 800K-floor smoke at y=+0.85 (got y=${grp.center[1]})`);
+    assert.ok(grp.halfExtent[1]<.3,`emitter group ${grp.group} halfExtent must remain compact around flame, not inflated across cold smoke plume (got ${grp.halfExtent})`);
+   }
+
+   const probeRecords=new Float32Array(4*24);
+   setParticle(probeRecords,0,{pos:[-.5,0,0],emission:[50,25,10],pitch:.12,interval:.3,soot:0});
+   probeRecords[0*24+12]=.05;probeRecords[0*24+21]=1.2;
+   setParticle(probeRecords,1,{pos:[.25,0,0],emission:[0,0,0],pitch:.05,interval:.2,soot:0});
+   probeRecords[1*24+12]=-1;probeRecords[1*24+21]=0;
+   const oneSource=packetNetworkSettings({...baseSettings,sources:1,extinctionGrid:16});
+   const sampleProbe=async sootInsideFlame=>{
+    probeRecords[0*24+22]=sootInsideFlame;
+    d.queue.writeBuffer(material.particles,0,probeRecords);
+    material.identity={...material.identity,step:material.identity.step+1,frame:material.identity.frame+1};
+    const gather=createPacketIncidentGather(d,PARTICLE_LIGHT_MATERIAL_WGSL,items=>owned.push(...items));
+    const staging=d.createBuffer({size:4*16,usage:GPUBufferUsage.COPY_DST|GPUBufferUsage.MAP_READ});
+    owned.push(staging);
+    const e=d.createCommandEncoder();
+    const out=grid.encode(e,{material,settings:oneSource});
+    gather.set(out,material.identity);
+    const rec=gather.encode(e,{identity:material.identity.epoch,step:material.identity.step,materialStamp:material.identity.materialStamp,particles:material.particles,slots:4});
+    e.copyBufferToBuffer(rec.buffer,0,staging,0,4*16);
+    d.queue.submit([e.finish()]);
+    await staging.mapAsync(GPUMapMode.READ);
+    const val=new Float32Array(staging.getMappedRange())[4];
+    staging.unmap();
+    gather.dispose();
+    return val;
+   };
+   const thinFlameLight=await sampleProbe(0);
+   const thickSootyFlameLight=await sampleProbe(50);
+   const escapeRatio=thickSootyFlameLight/Math.max(thinFlameLight,1e-12);
+   assert.ok(escapeRatio>.04&&escapeRatio<.75,`thick sooty flame must escape via volumetric 1/tau slab skin rather than exponential blackout or unattenuated sum (ratio=${escapeRatio}, thin=${thinFlameLight}, thick=${thickSootyFlameLight})`);
+  }finally{
+   grid.dispose();
+   owned.forEach(b=>b.destroy());
+  }
+ },{wgslSources:[{label:'distributed grid lighting',code:PARTICLE_DISTRIBUTED_GRID_WGSL,entryPoint:'sourceSeeds'}]});
+});
+
+test('particleLightMaterialStamp tracks opacity and optical coverage curves, depositParticleExtinction honors coverageStyle, and null envFrame does not throw on incomplete scene.environment',async()=>{
+ const baseStamp=particleLightMaterialStamp(opticalParticleSettings({opacity:1}));
+ assert.notEqual(particleLightMaterialStamp(opticalParticleSettings({opacity:2})),baseStamp,'opacity must update particleLightMaterialStamp on held frames');
+ assert.notEqual(
+  particleLightMaterialStamp(opticalParticleSettings({coverage:{opacity:[[0,.25],[1,.25]]}})),
+  baseStamp,
+  'coverage opacity curve must update particleLightMaterialStamp on held frames',
+ );
+
+ const fakeScene=new THREE.Scene();
+ fakeScene.environment={uuid:'loading-hdr-without-image-width',version:1};
+ const fakeRuntime={
+  submitOpticalParticleMaterial(fn){
+   fn({},{identity:{epoch:1,step:1,frame:1,materialStamp:'s'},domain:{dims:[4,4,4],pitch:.5,origin:[-1,-1,-1],worldFromFine:{scale:1,translate:[0,0,0]}}},
+    {limits:{maxTextureDimension3D:256,maxBufferSize:1e8,maxStorageBufferBindingSize:1e8,maxComputeWorkgroupsPerDimension:65535}});
+   return {available:true,identity:{epoch:1,step:1,frame:1}};
+  },
+  setOpticalParticleIncident(){},
+ };
+ const fakeController=createParticlePacketLighting({
+  runtime:()=>fakeRuntime,
+  scene:()=>fakeScene,
+  environment:()=>null,
+  createGridNetwork:()=>({
+   preparationKey:()=>'grid',
+   prepare:()=>Promise.resolve(),
+   encode:()=>({identity:{epoch:1,step:1,frame:1},smokeReconstruction:{texture:{},masks:{},planes:{}},receiverCount:64,maxAgeSteps:1,receipt:{gridShape:[4,4,4],extinctionShape:[4,4,4],sources:2}}),
+   dispose(){},
+  }),
+ });
+ fakeController.configure({enabled:true,mode:'distributed-grid',environmentGain:1});
+ fakeController.tick();
+ await new Promise(r=>setTimeout(r,5));
+ fakeController.tick();
+ assert.equal(fakeController.read().error,null,'null envFrame must not call sceneSmokeEnvironmentRecipe on incomplete scene.environment');
+ assert.equal(fakeController.read().phase,'fresh-distributed-grid');
+ fakeController.dispose();
+
+ await withKaminosGpu(async({device:d})=>{
+  const records=new Float32Array(2*24);
+  setParticle(records,0,{pos:[-.6,0,0],emission:[30,15,5],pitch:.08,interval:.25,soot:0});
+  setParticle(records,1,{pos:[-.1,0,0],emission:[0,0,0],pitch:.18,interval:.5,soot:10});
+  const {owned,material}=makeMaterialBuffers(d,records,[1,1],{dims:[8,8,8],pitch:.25});
+  const grid=createDistributedGridLighting(d);
+  await grid.prepare();
+  const s=packetNetworkSettings({mode:'distributed-grid',receiverGrid:8,extinctionGrid:12,sources:1,width:1,directions:8,smokeRefinement:1,gain:1,environmentGain:0,sceneLightGain:0});
+  const measureBehindBlocker=async opacityMult=>{
+   const covData=coverageBufferData(particleCoverage({opacity:[[0,opacityMult],[1,opacityMult]]}));
+   const covBuf=d.createBuffer({size:covData.byteLength,usage:GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST});
+   owned.push(covBuf);
+   d.queue.writeBuffer(covBuf,0,covData);
+   material.coverageCurves=covBuf;
+   material.identity={...material.identity,step:material.identity.step+1,frame:material.identity.frame+1};
+   const probeRecords=new Float32Array(3*24);
+   probeRecords.set(records);
+   setParticle(probeRecords,2,{pos:[.45,0,0],emission:[0,0,0],pitch:.05,interval:.2,soot:0});
+   const pBuf=d.createBuffer({size:3*96,usage:GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST});
+   const gBuf=d.createBuffer({size:3*4,usage:GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST});
+   owned.push(pBuf,gBuf);
+   d.queue.writeBuffer(pBuf,0,probeRecords);d.queue.writeBuffer(gBuf,0,new Uint32Array([1,1,1]));
+   const m={...material,particles:pBuf,birthGenerations:gBuf,slots:3};
+   const gather=createPacketIncidentGather(d,PARTICLE_LIGHT_MATERIAL_WGSL,items=>owned.push(...items));
+   const staging=d.createBuffer({size:3*16,usage:GPUBufferUsage.COPY_DST|GPUBufferUsage.MAP_READ});
+   owned.push(staging);
+   const e=d.createCommandEncoder();
+   const out=grid.encode(e,{material:m,settings:s});
+   gather.set(out,m.identity);
+   const rec=gather.encode(e,{identity:m.identity.epoch,step:m.identity.step,materialStamp:m.identity.materialStamp,particles:pBuf,slots:3});
+   e.copyBufferToBuffer(rec.buffer,0,staging,0,3*16);
+   d.queue.submit([e.finish()]);
+   await staging.mapAsync(GPUMapMode.READ);
+   const v=new Float32Array(staging.getMappedRange())[8];
+   staging.unmap();gather.dispose();
+   return v;
+  };
+  try{
+   const fullOpacityShadowed=await measureBehindBlocker(1.0);
+   const lowOpacityShadowed=await measureBehindBlocker(0.1);
+   assert.ok(lowOpacityShadowed>fullOpacityShadowed*1.35,`coverage opacity curve 0.1 must reduce particle extinction shadowing consistently with smoke handoff (${lowOpacityShadowed} vs ${fullOpacityShadowed})`);
+  }finally{
+   grid.dispose();
+   owned.forEach(b=>b.destroy());
+  }
+ });
 });

@@ -239,12 +239,16 @@ export const PARTICLE_LIGHT_MATERIAL_WGSL=OPTIONS+PARTICLE_LIGHT_TERMS_WGSL+PART
 // Parameters used by the current world-facing optical query. Keep image-space
 // sampling and display controls out of this identity (camera orbit is free).
 export function particleLightMaterialStamp(s,material={}){
+ const cov=s.coverage?[s.coverage.basis,Math.fround(s.coverage.heatMax),s.coverage.footprint,s.coverage.opacity,s.coverage.thickness]:null;
  return JSON.stringify([
-  material.density??1,material.extinction??2,material.albedo??.35,material.smokeVisible??1,
-  s.radius,s.stretch,s.thicknessRadius,s.supportFloor,s.expansion,s.flowAlignment,s.gain,
-  s.profileMode?s.emissionFalloff:1,s.emissionEdgeSoftness,
-  s.profileMode?s.extinctionFalloff:1,s.extinctionEdgeSoftness,s.profileMode,s.stateLife,s.lifeFade,
- ].map(Math.fround));
+  ...[
+   material.density??1,material.extinction??2,material.albedo??.35,material.smokeVisible??1,
+   s.radius,s.stretch,s.thicknessRadius,s.supportFloor,s.expansion,s.flowAlignment,s.gain,s.opacity??1,
+   s.profileMode?s.emissionFalloff:1,s.emissionEdgeSoftness,
+   s.profileMode?s.extinctionFalloff:1,s.extinctionEdgeSoftness,s.profileMode,s.stateLife,s.lifeFade,
+  ].map(Math.fround),
+  cov,
+ ]);
 }
 let nextMaterialEpoch=0;
 let nextCohortAcquisition=0;
@@ -258,7 +262,7 @@ export function createParticleMaterialHandoff(device){
   current(){return sourceIsCurrent?.()===false?null:active?.identity??null;},
   invalidate(){active=null;return ++revision;},
   reset(){active=null;epoch=undefined;return ++revision;},
-  publish({step,frame,slots,dims,transform,particles,birthGenerations,options,fine,sourceOptions,smoke=null,acquisitionMode,materialStamp,isCurrent},encodedRevision=revision){
+  publish({step,frame,slots,dims,transform,particles,birthGenerations,options,fine,sourceOptions,smoke=null,coverageCurves=null,acquisitionMode,materialStamp,isCurrent},encodedRevision=revision){
    if(encodedRevision!==revision)return;
    if(!transform){active=null;return;}
    sourceIsCurrent=isCurrent??null;
@@ -267,6 +271,7 @@ export function createParticleMaterialHandoff(device){
    // generation in [1, 0xfffffffe], and this epoch. Copy selected keys to retain them.
    active=Object.freeze({particles,birthGenerations,options,fine,sourceOptions,slots,
     smoke:smoke?Object.freeze({buffer:smoke.buffer,params:smoke.params,shape:Object.freeze([...smoke.shape]),count:smoke.count,cellVolume:smoke.cellVolume}):null,
+    coverageCurves:coverageCurves??null,
     identity:Object.freeze({epoch,step,frame,materialStamp}),
     domain:Object.freeze({origin:Object.freeze([-1,-1,-1]),pitch:2/dims[0],dims:Object.freeze([...dims]),
      worldFromFine:Object.freeze({scale:transform.scale,translate:Object.freeze([...transform.translate])})}),
@@ -1061,7 +1066,7 @@ export function createOpticalParticles(device,{transparent=false,indexedQuads=tr
    presentation:s.carrierView===2?(smokeState?'smoke-arrivals':'no-smoke-grid'):s.carrierView?'carried-heat':directTransfer?'direct-optical-transfer':'resolved-image',resolvePass:!directTransfer,geometry:indexedQuads?'indexed-quad':'expanded-quad',geometryBytes:quadIndices?.size??0,uniqueVertexReferences:indexedQuads?4:6,outputSize:[outputWidth,outputHeight],freshSamples:source.samples??pixels,work:{updateSlots:advancing?slots:0,updatePassSlots:updatePass?slots:0,reactionEnabled:advancing&&s.reactionEnabled,transportEnabled:advancing&&s.transportEnabled,birthCapacityPerFrame:birthsThisDraw?Math.min(source.samples??pixels,slots):0,drawInstances:s.showParticles?(compactActive?null:slots+(trailDrawActive?2*shutterSlots:0)):0,sourceInstances:s.showParticles?(compactActive?null:slots):0,depthInstances:s.showParticles&&s.depthMode?(compactActive?null:slots):0,trailInstances:trailDrawActive?2*shutterSlots:0,historyUpdateSlots:shutterActive&&advancing?slots:0,drawSubmission:compactActive?'gpu-indirect-live-slots':'capacity-wide',particlePixels:s.showParticles?targetWidth*targetHeight:0,exchange:exchangeState?.work,maxFootprint:s.maxFootprint,profileMode:s.profileMode,opticalCutoff:s.opticalCutoff},follow:followState,collection:s.acquisitionMode?'rotating world-space pool':'camera-stratified slots',screenSupportUnits:s.acquisitionMode?'display pixels':'source pixels',drawn:s.showParticles,raymarchVisible:s.showRaymarch,recordFloats:24,shapeEncoding:'shape.x birth pitch, shape.yz octahedral flow or packed direction and unwrapped roll in radians when shape.y > 1, shape.w optical interval',footprintTransfer:emitterMode?'emitter optical weight retained at footprint ceiling':'ray observation footprint',
    clipDepth:depthZeroToOne?'zero-to-one':'minus-one-to-one',source:'native optical observation plus actual interpolated Fine fuel/heat/soot/oxidizer',flow:velocities?'sampled flow plus carried slip and thermal rise':'current sampled Fine velocity plus authored heat-driven residual',reaction:'carried reactants; stoichiometric burn, thermal release, cooling and soot retirement',exchange:exchangeState?{bytes:exchangeState.bytes,cellDims:exchangeState.cellDims,cellCount:exchangeState.cellCount,planned:exchangeState.planned,residentGrouping:exchangeState.residentGrouping,fraction:exchangeState.effectiveFraction,fractions:exchangeState.fractions,grouping:exchangeState.grouping,mixing:exchangeState.mixing,field:exchangeState.field?{wholeSheet:exchangeState.field.wholeSheet,patch:exchangeState.field.patch,valid:exchangeState.field.valid,step:exchangeState.lastFieldStep,nodeDims:exchangeState.field.nodeDims,nodeCount:exchangeState.field.nodeCount,spacing:exchangeState.field.spacing,bytes:exchangeState.field.bytes}:null,work:exchangeState.work,counts:'pending explicit readback'}:null,lifetime:'state-weighted representation clock; independent advanced maximum age',view:s.debugView===9?'fine-flow-stretch':s.debugView?'carried-material-diagnostic':'optical' ,gridAssist:{requested:gridRequested,effective:gridActive?'current-single-grid-extinction':gridUnavailable?'unavailable':'off',reason:gridUnavailable,strength:requested.fillExtinction,effectiveStrength:s.fillExtinction,slack:s.extinctionSlack,view:requested.extinctionView,frame:gridActive?gridExtinction.frame:null,generation:gridActive?gridExtinction.generation:null,dimensions:gridActive?gridExtinction.dimensions:null,coefficientSampling:gridActive?'prepared cell coefficients, exact cell traversal':'none'},depthField:depthPlan?{...depthPlan,precomputed,mode:s.depthMode===1?'uniform-slice-mixture':'fractional-source-depth',range:'GPU retained positive camera-depth min/max',support:'one billboard center slice; piecewise-constant XY',cost:'bounds + one deposition + prefix + source raster'}:null,composition:s.depthMode?'depth-sliced particle extinction; ordered slices':'additive optical moments; approximate mixed-depth attenuation',generatedSmoke:'actual carried soot, updated by reaction and exchange; total visibility controlled by extinction gain',reset:resetNeeded});
   if(afterMaterialSubmit&&materialTransform){
-   const snapshot={step,frame,slots,dims:[...dims],transform:{scale:materialTransform.scale,translate:[...materialTransform.translate]},particles,birthGenerations,options,fine,sourceOptions:source.uniform,smoke:smokeState,acquisitionMode:s.acquisitionMode,materialStamp,isCurrent:materialSourceIsCurrent};
+   const snapshot={step,frame,slots,dims:[...dims],transform:{scale:materialTransform.scale,translate:[...materialTransform.translate]},particles,birthGenerations,options,fine,sourceOptions:source.uniform,smoke:smokeState,coverageCurves:coverageBuffer,acquisitionMode:s.acquisitionMode,materialStamp,isCurrent:materialSourceIsCurrent};
    afterMaterialSubmit(()=>materialHandoff.publish(snapshot,materialRevision));
   }
   if(!s.showParticles){if(!s.showRaymarch){const clear=encoder.beginRenderPass({label:'hidden particle display clear',...profileWrites('present'),colorAttachments:[{view,loadOp:'clear',storeOp:'store',clearValue:{r:0,g:0,b:0,a:0}}]});clear.end();}if(retired.length){const old=retired.splice(0);queueMicrotask(()=>device.queue.onSubmittedWorkDone().catch(()=>{}).then(()=>old.forEach(x=>x.destroy())));}info=readState();return info;}

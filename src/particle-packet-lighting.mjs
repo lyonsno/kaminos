@@ -3,7 +3,6 @@ import {createMaterialPacketNetwork} from './volume-material-packet-transport.mj
 import {createDistributedGridLighting} from './particle-distributed-grid-lighting.mjs';
 import {collectStaticSceneGeometry,staticSceneGeometryRevision} from './scene-light-geometry.mjs';
 import {collectSceneSmokeLights} from './scene-smoke-lights.mjs';
-import {sceneSmokeEnvironmentRecipe} from './scene-smoke-environment.mjs';
 
 export function createParticlePacketLighting({
  runtime,
@@ -55,8 +54,8 @@ export function createParticlePacketLighting({
     const isGrid=settings.mode==='distributed-grid';
     const sceneLights=isGrid&&currentScene?.traverseVisible?collectSceneSmokeLights(currentScene,transform):{lights:[],worldScale:transform.scale,unsupported:[]};
     const envFrame=isGrid&&settings.environmentGain>0?environment(settings.environmentBlur,device,currentScene):null;
-    const envIdentity=isGrid&&settings.environmentGain>0?(envFrame?.metadata??(currentScene?.environment?sceneSmokeEnvironmentRecipe(currentScene,settings.environmentBlur):null)):null;
-    const identity=JSON.stringify([frame.identity.epoch,frame.identity.step,frame.identity.materialStamp??frame.identity.frame,solveSettings,geomRev,transform,...(isGrid?[sceneLights.lights,envIdentity]:[])]);
+    const envIdentity=isGrid&&settings.environmentGain>0?(envFrame?.metadata??null):null;
+    const identity=JSON.stringify([frame.identity.epoch,frame.identity.step,frame.identity.materialStamp??frame.identity.frame,solveSettings,geomRev,transform,...(isGrid?[sceneLights.lights,envIdentity,frame.smoke?.shape??null]:[])]);
     if(identity===last){receipt=heldReceipt;return;}
     solids(frame);
     result=isGrid

@@ -14,6 +14,7 @@ import {mountParticleLivePopups} from './particle-live-popups.mjs';
 import {Group} from '../lib/three.core.js';
 import {createParticlePacketLighting} from '../src/particle-packet-lighting.mjs';
 import {createPacketSupportView,summarizePacketInspection} from '../src/particle-packet-support-view.mjs';
+import {createSceneSmokeEnvironment} from '../src/scene-smoke-environment.mjs';
 import {RESIDENT_VOLUME_ROUTE} from '../src/particle-resident-volume.mjs';
 import {packetNetworkSettings} from '../src/volume-packet-network.mjs';
 const SOURCE_FIELDS={renderScale:'volume-render-scale',raySteps:'volume-steps'};
@@ -128,8 +129,10 @@ export default {
   // recipe for the shared field. Preserve them for a round trip to that branch.
   const {particles:_particles,simulationReaction:_reaction,source:_source,ambientBoundary,sharedLighting,lighting,integralView:_integralView,packetLighting:_packetLighting,lightSlice:_lightSlice,...forwarded}=inputs;
   const savedPacket=inputs.packetLighting;
+  const preserveActiveLegacy=!!(savedPacket?.enabled&&savedPacket.mode===undefined);
   const upgradeLegacyInactivePacket=!savedPacket||(!savedPacket.enabled&&savedPacket.mode==='fine-reference'&&savedPacket.receiverGrid===undefined);
-  let packetSettings={enabled:false,...packetNetworkSettings({mode:'distributed-grid',sources:6,width:2}),...savedPacket,...(upgradeLegacyInactivePacket?{mode:'distributed-grid',sources:savedPacket?.sources&&savedPacket.sources>2?savedPacket.sources:6,width:savedPacket?.receiverGrid!==undefined?savedPacket.width:2}:{})},packetOwner=null,packetHelper=null,packetStatus=null,packetInspection=null,packetSupportView=null,packetInspecting=null;const packetFields=[];
+  const basePacketDefaults=preserveActiveLegacy?packetNetworkSettings():packetNetworkSettings({mode:'distributed-grid',sources:6,width:2});
+  let packetSettings={enabled:false,...basePacketDefaults,...savedPacket,...(upgradeLegacyInactivePacket?{mode:'distributed-grid',sources:savedPacket?.sources&&savedPacket.sources>2?savedPacket.sources:6,width:savedPacket?.receiverGrid!==undefined?savedPacket.width:2}:{})},packetOwner=null,packetHelper=null,packetStatus=null,packetInspection=null,packetSupportView=null,packetInspecting=null,standaloneSmokeEnv=null,standaloneEnvScene=null,standaloneEnvDevice=null;const packetFields=[];
   const legacyShared=lighting&&['intervalMs','environmentBlur','lightSurfaces','volumeGrid','sourceGrid'].some(key=>Object.hasOwn(lighting,key))
    &&!['width','transportWidth','filterLength','padding','supportSigmas','albedo','mode'].some(key=>Object.hasOwn(lighting,key));
   if(lighting&&!legacyShared)forwarded.lighting=lighting;
@@ -278,10 +281,28 @@ export default {
     ...(Object.keys(boundary).length?{ambientBoundary:boundary}:{}),...(lightingSettings?{sharedLighting:lightingSettings}:{})});
   }
   const persist=()=>updateInputs({...forwarded,lightSlice:{...lightSliceSettings,view:['held','advected'].includes(lightSliceSettings.view)?'fine':lightSliceSettings.view},packetLighting:packetSettings,integralView:directionView,particles:settings,simulationReaction:reactionOverrides,source:sourceSettings,...(Object.keys(boundaryOverrides).length?{ambientBoundary:boundaryOverrides}:{}),...(lightingSettings?{sharedLighting:lightingSettings}:{})});
+  function projectPacketEnvironment(blur,device,currentScene){
+   const shared=win.__kaminosSceneRadiance?.projectSmokeEnvironment;
+   if(typeof shared==='function')return shared(blur);
+   const renderer=host.scene.renderer?.();
+   if(!renderer||!currentScene?.environment||renderer.backend?.device!==device)return null;
+   try{
+    if(!standaloneSmokeEnv||standaloneEnvScene!==currentScene||standaloneEnvDevice!==device){
+     standaloneSmokeEnv?.dispose();
+     standaloneSmokeEnv=createSceneSmokeEnvironment({renderer,scene:currentScene,device,blur});
+     standaloneEnvScene=currentScene;standaloneEnvDevice=device;
+    }else{
+     standaloneSmokeEnv.setBlur(blur);
+    }
+    return standaloneSmokeEnv.frame();
+   }catch{
+    return null;
+   }
+  }
   async function setPacketLighting(patch){
    const {enabled=packetSettings.enabled,...quality}={...packetSettings,...patch};if(typeof enabled!=='boolean')throw Error('Packet lighting enabled must be boolean');
    const next={enabled,...packetNetworkSettings(quality)};
-   if(!packetOwner&&enabled){packetHelper=new Group();packetHelper.name='Packet lighting scene connection';packetHelper.userData.kaminosDocumentTransient=true;await session.attach(packetHelper,{owned:true,presentation:true,metadata:{source:'optical-particles:packet-lighting'}});packetOwner=createParticlePacketLighting({runtime:source,scene:()=>packetHelper.parent,environment:blur=>win.__kaminosSceneRadiance?.projectSmokeEnvironment?.(blur)??null,onChange:()=>{session.redraw();sync();}});packetSupportView=createPacketSupportView(packetHelper);}
+   if(!packetOwner&&enabled){packetHelper=new Group();packetHelper.name='Packet lighting scene connection';packetHelper.userData.kaminosDocumentTransient=true;await session.attach(packetHelper,{owned:true,presentation:true,metadata:{source:'optical-particles:packet-lighting'}});packetOwner=createParticlePacketLighting({runtime:source,scene:()=>packetHelper.parent,environment:projectPacketEnvironment,onChange:()=>{session.redraw();sync();}});packetSupportView=createPacketSupportView(packetHelper);}
    if(Object.keys(patch).some(k=>k!=='view')){packetInspection=null;packetSupportView?.set(null,'off');}packetSettings=next;if(next.view==='off')packetSupportView?.set(null,'off');packetOwner?.configure(next);persist();record({kind:'particle.packet-lighting',settings:next});session.redraw();sync(true);return read();
   }
   function inspectPackets(){
@@ -687,6 +708,6 @@ export default {
    control('Reaction support expansion','expansion','Fractional growth of both radii as a carrier consumes its initial fuel. 0 holds size; 1 permits doubling after that fuel is spent. It changes the footprint without pushing the grid.');
    const note=document.createElement('p');note.textContent='Carried reaction, exchange, transport and survival use simulation reference time and hold while paused. Radius, normalized profile and visibility edits can be compared on that held material. Camera movement preserves particles. Source-focused collection also preserves them through output and batch resizing; capacity and acquisition-mode changes clear the pool. Tracking and sampling edits affect subsequent updates. Soot follows its carried composition; captured illumination retains its birth lighting and fades separately. Internal depth ordering remains approximate.';root.append(note);sync();
    removeSearch=win.kaminosCommandSearch?.register?.(particleSearch(root,fields,popups));
-  },async dispose(){disposed=true;removeSearch?.();stop();try{cohortCockpit.dispose();releaseResidentVolume();lightSlice.dispose();packetSupportView?.dispose();packetOwner?.dispose();popups?.dispose();if(edits){await edits.waitForReplay();if(edits.hasHistoryEntry(coverageTarget))edits.discard(entry=>entry.id===coverageTarget,{preserveUnrelatedActive:true});edits.unregister(coverageTarget);}}finally{if(lightingOwner===win.__kaminosSceneRadiance)lightingOwner?.configureLiveLighting(null);hud?.remove();drags.forEach(x=>x?.dispose?.());try{if(current){current.setOpticalParticles(previous.particles);current.setSplitIntegral(previous.split);current.setOpticalParticleView?.(previous.integralView??null);}}finally{await session.dispose();}}}};
+  },async dispose(){disposed=true;removeSearch?.();stop();try{cohortCockpit.dispose();releaseResidentVolume();lightSlice.dispose();packetSupportView?.dispose();packetOwner?.dispose();standaloneSmokeEnv?.dispose();standaloneSmokeEnv=null;popups?.dispose();if(edits){await edits.waitForReplay();if(edits.hasHistoryEntry(coverageTarget))edits.discard(entry=>entry.id===coverageTarget,{preserveUnrelatedActive:true});edits.unregister(coverageTarget);}}finally{if(lightingOwner===win.__kaminosSceneRadiance)lightingOwner?.configureLiveLighting(null);hud?.remove();drags.forEach(x=>x?.dispose?.());try{if(current){current.setOpticalParticles(previous.particles);current.setSplitIntegral(previous.split);current.setOpticalParticleView?.(previous.integralView??null);}}finally{await session.dispose();}}}};
  }
 };

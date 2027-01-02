@@ -41,8 +41,13 @@ var<workgroup> wgFlag:u32;
 fn packetKeyLive(key:vec2<u32>)->bool{
  return key.x<net.counts.x&&key.y>0u&&key.y<0xffffffffu&&birthGenerations[key.x]==key.y&&particles[key.x].anchor.w>0;
 }
+fn packetEmitterActive(p:Particle)->bool{
+ if(p.anchor.w<=0.0||p.shape.w<=0.0){return false;}
+ if(optical.appearance.x>0.0&&p.motion.x<=0.0&&300.0+p.state.y*optical.appearance.x<=820.0){return false;}
+ return dot(particleLightIntrinsic(p),vec3<f32>(.2126,.7152,.0722))>optical.work.w;
+}
 fn packetPower(p:Particle)->f32{
- if(p.anchor.w<=0){return 0.0;}let radius=particleLightBaseRadius(p,optical);
+ if(!packetEmitterActive(p)){return 0.0;}let radius=particleLightBaseRadius(p,optical);
  let fade=select(1.0,particleLifeFade(p.motion.w,optical.lifeControl.y),optical.lifeControl.x>0);
  // Importance only. This area/interval proxy is not exported emitted power.
  return max(0.0,dot(particleLightIntrinsic(p),vec3<f32>(.2126,.7152,.0722)))*p.shape.w*radius.x*radius.y*fade;
@@ -56,7 +61,7 @@ fn packetPower(p:Particle)->f32{
    else{sourceKeys[group]=vec2<u32>(0);seeds[group]=vec4<f32>(0);}
   }
  }
- workgroupBarrier();
+ storageBarrier();workgroupBarrier();
  for(var group=0u;group<groupCount;group++){
   if(tid==0u){wgFlag=select(0u,1u,seeds[group].w>0);}
   workgroupBarrier();
@@ -90,7 +95,7 @@ fn packetPower(p:Particle)->f32{
   workgroupBarrier();
   for(var stride=32u;stride>0u;stride/=2u){if(runFallback&&tid<stride&&sums[tid+stride].w>sums[tid].w){sums[tid]=sums[tid+stride];selected[tid]=selected[tid+stride];}workgroupBarrier();}
   if(tid==0u&&!skipGroup){var key=vec2<u32>(0);if(sums[0].w>0){key=vec2<u32>(selected[0],birthGenerations[selected[0]]);}sourceKeys[group]=key;seeds[group]=vec4<f32>(sums[0].xyz,select(0.0,1.0,key.y>0u));}
-  workgroupBarrier();
+  storageBarrier();workgroupBarrier();
  }
 }
 @compute @workgroup_size(64) fn assignSources(@builtin(global_invocation_id) id:vec3<u32>){

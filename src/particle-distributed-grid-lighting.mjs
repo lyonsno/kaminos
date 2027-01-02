@@ -1,5 +1,6 @@
 import {PARTICLE_LIGHT_MATERIAL_WGSL} from './volume-optical-particles.mjs';
 import {PARTICLE_STATE_WGSL} from './volume-particle-state.mjs';
+import {PARTICLE_COVERAGE_WGSL} from './volume-particle-coverage.mjs';
 import {buildTriangleVisibility} from './scene-light-visibility.mjs';
 import {createPreparedSmoke,preparedSmokePlan} from './scene-prepared-smoke.mjs';
 import {lightingDirections,receiverDispatch} from './scene-volume-gather.mjs';
@@ -46,7 +47,7 @@ export function distributedGridPlan(limits,{dims,slots,receiverGrid=12,extinctio
  return {gridShape,extShape,receiverCount,extCount,coarsePitch:2/receiverGrid,prepared,bufferSizes,totalBytes};
 }
 
-export const PARTICLE_DISTRIBUTED_GRID_WGSL=/* wgsl */`${PARTICLE_LIGHT_MATERIAL_WGSL}${PARTICLE_STATE_WGSL}
+export const PARTICLE_DISTRIBUTED_GRID_WGSL=/* wgsl */`${PARTICLE_LIGHT_MATERIAL_WGSL}${PARTICLE_STATE_WGSL}${PARTICLE_COVERAGE_WGSL}
 struct SpawnedEmitterGroup {
  center:vec4<f32>,
  spread:vec4<f32>,
@@ -79,7 +80,6 @@ struct SceneLight {positionType:vec4<f32>,colorDecay:vec4<f32>,directionCutoff:v
 @group(0) @binding(7) var<storage,read_write> groups:array<SpawnedEmitterGroup>;
 @group(0) @binding(8) var<storage,read_write> extBits:array<atomic<u32>>;
 @group(0) @binding(9) var<storage,read> extDensity:array<f32>;
-@group(0) @binding(10) var<storage,read> smokeCells:array<vec4<f32>>;
 @group(0) @binding(11) var<uniform> smokeParams:SmokeGridParams;
 @group(0) @binding(12) var<storage,read> nodes:array<BvhNode>;
 @group(0) @binding(13) var<storage,read> triangles:array<BvhTriangle>;
@@ -91,21 +91,29 @@ struct SceneLight {positionType:vec4<f32>,colorDecay:vec4<f32>,directionCutoff:v
 @group(0) @binding(19) var<storage,read_write> sceneLightHitsRw:array<f32>;
 @group(0) @binding(20) var<storage,read> sceneLightHits:array<f32>;
 @group(0) @binding(21) var receiverOut:texture_storage_3d<rgba32float,write>;
+@group(0) @binding(22) var<storage,read> smokeCells:array<vec4<f32>>;
 
 var<workgroup> wgCenter:array<vec4<f32>,64>;
 var<workgroup> wgFlux:array<vec4<f32>,64>;
 var<workgroup> wgArea:array<vec4<f32>,64>;
-var<workgroup> wgLo:array<vec3<f32>,64>;
-var<workgroup> wgHi:array<vec3<f32>,64>;
+var<workgroup> wgPos2:array<vec3<f32>,64>;
+var<workgroup> wgRad2:array<vec3<f32>,64>;
 var<workgroup> wgSlot:array<u32,64>;
 var<workgroup> wgFlag:u32;
 
 fn gridPacketKeyLive(key:vec2<u32>)->bool{
  return key.x<solve.counts.x&&key.y>0u&&key.y<0xffffffffu&&birthGenerations[key.x]==key.y&&particles[key.x].anchor.w>0.0;
 }
+fn gridEmitterActive(p:Particle)->bool{
+ if(p.anchor.w<=0.0||p.shape.w<=0.0){return false;}
+ if(optical.appearance.x>0.0&&p.motion.x<=0.0&&300.0+p.state.y*optical.appearance.x<=820.0){return false;}
+ return dot(particleLightIntrinsic(p),vec3<f32>(.2126,.7152,.0722))>optical.work.w;
+}
 fn gridPacketPower(p:Particle)->f32{
- if(p.anchor.w<=0.0||p.shape.w<=0.0){return 0.0;}
- let r=particleLightBaseRadius(p,optical);
+ if(!gridEmitterActive(p)){return 0.0;}
+ let style=coverageStyle(p,optical);
+ if(style.x<=0.0){return 0.0;}
+ let r=particleLightBaseRadius(p,optical)*style.x;
  let fade=select(1.0,particleLifeFade(p.motion.w,optical.lifeControl.y),optical.lifeControl.x>0.0);
  return max(0.0,dot(particleLightIntrinsic(p),vec3<f32>(.2126,.7152,.0722)))*p.shape.w*r.x*r.y*fade;
 }
@@ -120,7 +128,7 @@ fn gridPacketPower(p:Particle)->f32{
    else{sourceKeys[group]=vec2<u32>(0u);seeds[group]=vec4<f32>(0.0);}
   }
  }
- workgroupBarrier();
+ storageBarrier();workgroupBarrier();
  for(var group=0u;group<groupCount;group++){
   if(tid==0u){wgFlag=select(0u,1u,seeds[group].w>0.0);}
   workgroupBarrier();
@@ -175,7 +183,7 @@ fn gridPacketPower(p:Particle)->f32{
    sourceKeys[group]=key;
    seeds[group]=vec4<f32>(wgCenter[0].xyz,select(0.0,1.0,key.y>0u));
   }
-  workgroupBarrier();
+  storageBarrier();workgroupBarrier();
  }
 }
 
@@ -197,13 +205,15 @@ fn gridPacketPower(p:Particle)->f32{
  var sumCenter=vec4<f32>(0.0);
  var sumFlux=vec4<f32>(0.0);
  var sumArea=vec4<f32>(0.0);
- var lo=vec3<f32>(3.402823e38);var hi=-lo;
+ var sumPos2=vec3<f32>(0.0);
+ var sumRad2=vec3<f32>(0.0);
  for(var i=tid;i<solve.counts.x;i+=64u){
   if(membership[i]!=group){continue;}
   let p=particles[i];let w=gridPacketPower(p);
   if(w<=0.0){continue;}
+  let style=coverageStyle(p,optical);
   let fade=select(1.0,particleLifeFade(p.motion.w,optical.lifeControl.y),optical.lifeControl.x>0.0);
-  let r=particleLightBaseRadius(p,optical);
+  let r=particleLightBaseRadius(p,optical)*style.x*vec3<f32>(1.0,1.0,style.z);
   let baseArea=max(r.x*r.y,1e-12);
   let vol=6.1281*baseArea*p.shape.w;
   let emitRgb=particleLightIntrinsic(p)*optical.gain.x*fade*vol;
@@ -213,17 +223,17 @@ fn gridPacketPower(p:Particle)->f32{
   sumCenter+=vec4<f32>(p.anchor.xyz*w,w);
   sumFlux+=vec4<f32>(emitRgb,1.0);
   sumArea+=vec4<f32>(diag*w,r.x+r.y+r.z);
-  let reach=max(vec3<f32>(solve.domainBox.w*0.5),1.5*r);
-  lo=min(lo,p.anchor.xyz-reach);hi=max(hi,p.anchor.xyz+reach);
+  sumPos2+=p.anchor.xyz*p.anchor.xyz*w;
+  sumRad2+=r*r*w;
  }
- wgCenter[tid]=sumCenter;wgFlux[tid]=sumFlux;wgArea[tid]=sumArea;wgLo[tid]=lo;wgHi[tid]=hi;workgroupBarrier();
+ wgCenter[tid]=sumCenter;wgFlux[tid]=sumFlux;wgArea[tid]=sumArea;wgPos2[tid]=sumPos2;wgRad2[tid]=sumRad2;workgroupBarrier();
  for(var stride=32u;stride>0u;stride/=2u){
   if(tid<stride){
    wgCenter[tid]+=wgCenter[tid+stride];
    wgFlux[tid]+=wgFlux[tid+stride];
    wgArea[tid]+=wgArea[tid+stride];
-   wgLo[tid]=min(wgLo[tid],wgLo[tid+stride]);
-   wgHi[tid]=max(wgHi[tid],wgHi[tid+stride]);
+   wgPos2[tid]+=wgPos2[tid+stride];
+   wgRad2[tid]+=wgRad2[tid+stride];
   }
   workgroupBarrier();
  }
@@ -232,12 +242,13 @@ fn gridPacketPower(p:Particle)->f32{
   if(wgCenter[0].w>0.0){
    let invW=1.0/wgCenter[0].w;
    let c=wgCenter[0].xyz*invW;
-   let halfSpan=max(vec3<f32>(solve.domainBox.w*0.5),(wgHi[0]-wgLo[0])*0.5);
+   let var3=max(vec3<f32>(0.0),wgPos2[0]*invW-c*c)+wgRad2[0]*invW;
+   let halfSpan=max(vec3<f32>(solve.domainBox.w*0.5),sqrt(3.0*var3));
    g.center=vec4<f32>(c,wgCenter[0].w);
    g.spread=vec4<f32>(halfSpan,wgFlux[0].w);
    g.flux=vec4<f32>(wgFlux[0].xyz,1.0);
    g.areaDiag=vec4<f32>(max(vec3<f32>(1e-4),wgArea[0].xyz*invW),0.0);
-   g.lo=vec4<f32>(wgLo[0],1.0);
+   g.lo=vec4<f32>(c-halfSpan,1.0);
   }
   groups[group]=g;
  }
@@ -262,9 +273,11 @@ fn atomicAddExt(cell:u32,delta:f32){
  if(sigma<=0.0){return;}
  let q=(p.anchor.xyz-solve.domainBox.xyz)/solve.extCell.xyz-vec3<f32>(0.5);
  if(any(q < -vec3<f32>(1.0))||any(q>vec3<f32>(solve.extDims.xyz))){return;}
- let r=particleLightBaseRadius(p,optical);
+ let style=coverageStyle(p,optical);
+ if(style.x<=0.0||style.y<=0.0){return;}
+ let r=particleLightBaseRadius(p,optical)*style.x;
  let fade=select(1.0,particleLifeFade(p.motion.w,optical.lifeControl.y),optical.lifeControl.x>0.0);
- let amount=sigma*fade*p.shape.w*r.x*r.y*solve.extCell.w;
+ let amount=sigma*fade*style.y*p.shape.w*r.x*r.y*solve.extCell.w;
  if(amount<=0.0){return;}
  let base=vec3<i32>(floor(q));let f=fract(q);
  let hi=vec3<i32>(solve.extDims.xyz)-vec3<i32>(1);
@@ -357,6 +370,40 @@ fn mediumTransmission(p:vec3<f32>,d:vec3<f32>,limit:f32)->f32{
  return exp(-min(tau,80.0));
 }
 
+fn emitterSlab(tau:f32)->f32{
+ if(tau<1e-4){return 1.0-tau*0.5+tau*tau*0.16666667;}
+ return (1.0-exp(-tau))/tau;
+}
+fn emitterMediumTransfer(p:vec3<f32>,d:vec3<f32>,tEnter:f32,tExit:f32)->f32{
+ let span=boxInterval(p,d,solve.domainBox.xyz,solve.scales.yzw,tExit);
+ if(span.y<=span.x){return 1.0;}
+ let o=(p-solve.domainBox.xyz)/solve.extCell.xyz;
+ let v=d/solve.extCell.xyz;
+ let dims=vec3<i32>(solve.extDims.xyz);
+ var t=span.x;let end=span.y;
+ let pos=o+t*v;
+ let step=vec3<i32>(sign(v));
+ var c=clamp(vec3<i32>(select(floor(pos),ceil(pos)-vec3<f32>(1.0),v<vec3<f32>(0.0))),vec3<i32>(0),dims-vec3<i32>(1));
+ var tauExt=0.0;var tauInt=0.0;
+ let maxSteps=solve.extDims.x+solve.extDims.y+solve.extDims.z+4u;
+ for(var iter=0u;iter<maxSteps;iter++){
+  var next=vec3<f32>(3.402823e38);
+  for(var a=0u;a<3u;a++){if(step[a]!=0){next[a]=(f32(c[a]+select(0,1,step[a]>0))-o[a])/v[a];}}
+  let edge=min(min(next.x,next.y),next.z);
+  let segEnd=min(edge,end);
+  let sigma=max(0.0,extDensity[extCellId(c)]);
+  if(sigma>0.0&&segEnd>t){
+   tauExt+=sigma*max(0.0,min(segEnd,tEnter)-t);
+   tauInt+=sigma*max(0.0,segEnd-max(t,tEnter));
+  }
+  if(edge>=end){break;}
+  c+=select(vec3<i32>(0),step,next<=vec3<f32>(edge));
+  t=max(t,edge);
+  if(any(c<vec3<i32>(0))||any(c>=dims)){break;}
+ }
+ return exp(-min(tauExt,80.0))*emitterSlab(min(tauInt,80.0));
+}
+
 fn sceneLightRay(light:SceneLight,p:vec3<f32>)->vec4<f32>{
  if(light.positionType.w>2.5){return vec4<f32>(-light.directionCutoff.xyz,1e20);}
  let delta=light.positionType.xyz-p;let distance=length(delta);
@@ -412,11 +459,22 @@ fn environmentAt(d:vec3<f32>)->vec3<f32>{
    let subFlux=grp.flux.xyz*(aniso*invSamples);
    for(var uy=0u;uy<wCount;uy++){for(var ux=0u;ux<wCount;ux++){
     let uv=(vec2<f32>(f32(ux),f32(uy))+vec2<f32>(0.5))/f32(wCount)*2.0-vec2<f32>(1.0);
-    let samplePoint=grp.center.xyz+right*(uv.x*(hx-subHx))+up*(uv.y*(hy-subHy));
+    let samplePoint=grp.center.xyz+right*(uv.x*hx)+up*(uv.y*hy);
     let rayVec=samplePoint-p;let rayLen=length(rayVec);
     let rayDir=select(forward,rayVec/max(rayLen,1e-6),rayLen>1e-6);
-    if(solve.extDims.w>0u&&rayLen>0.00001&&firstSolid(p,rayDir)<rayLen-0.00001){continue;}
-    let trans=mediumTransmission(p,rayDir,rayLen);
+    let hz=max(minHalf,dot(grp.spread.xyz,abs(rayDir)));
+    let tEnter=max(0.0,rayLen-hz);
+    var tExit=rayLen+hz;
+    var visibleShare=1.0;
+    if(solve.extDims.w>0u){
+     let solidHit=firstSolid(p,rayDir);
+     if(solidHit<=max(0.00001,tEnter)){continue;}
+     if(solidHit<tExit){
+      visibleShare=clamp((solidHit-tEnter)/max(tExit-tEnter,1e-6),0.0,1.0);
+      tExit=solidHit;
+     }
+    }
+    let trans=visibleShare*emitterMediumTransfer(p,rayDir,tEnter,tExit);
     let denom=max(rayLen,1e-6)*sqrt(rayLen*rayLen+subHx*subHx+subHy*subHy);
     let geom=select(1.0/(8.0*subHx*subHy),atan2(subHx*subHy,denom)/(12.566370614359172*subHx*subHy),rayLen>1e-6);
     fireSum+=subFlux*(geom*trans);
@@ -468,10 +526,11 @@ export function createDistributedGridLighting(device){
  const module=device.createShaderModule({label:'particle distributed receiver grid lighting',code:PARTICLE_DISTRIBUTED_GRID_WGSL});
  const pipelines={};
  const darkEnvironment=device.createTexture({label:'disabled distributed-grid smoke environment',size:[1,1],format:'rgba16float',usage:GPUTextureUsage.TEXTURE_BINDING});
+ const emptyCoverage=device.createBuffer({label:'flat particle coverage curves',size:80,usage:GPUBufferUsage.STORAGE});
  const emptySmokeCells=device.createBuffer({label:'inactive persistent smoke cells',size:16,usage:GPUBufferUsage.STORAGE});
  const emptySmokeParams=device.createBuffer({label:'inactive persistent smoke params',size:80,usage:GPUBufferUsage.UNIFORM});
  const params=device.createBuffer({label:'particle distributed grid parameters',size:128,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST});
- let resources=null,resourceKey=null,epoch=null;
+ let resources=null,resourceKey=null,receiverTexture=null,receiverTextureKey=null,epoch=null;
  let bvhKey=null,bvhNodes=null,bvhTriangles=null,bvhNodeCount=0,bvhTriangleCount=0;
  let preparedSmoke=null,preparedKey=null;
  let envKey=null,envDirections=null,envHits=null,envCacheKey=null;
@@ -540,28 +599,33 @@ export function createDistributedGridLighting(device){
    });
    const geometryChanged=updateBvh(geometry,geometryRevision,material.domain.worldFromFine);
    const storage=GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST|GPUBufferUsage.COPY_SRC;
-   const nextResourceKey=JSON.stringify([material.slots,s.sources,plan.gridShape,plan.extShape]);
+   const nextReceiverTextureKey=JSON.stringify(plan.gridShape);
+   if(!receiverTexture||nextReceiverTextureKey!==receiverTextureKey){
+    retire([receiverTexture]);
+    receiverTexture=device.createTexture({label:'distributed receiver grid incident radiance',dimension:'3d',size:plan.gridShape,format:'rgba32float',usage:GPUTextureUsage.STORAGE_BINDING|GPUTextureUsage.TEXTURE_BINDING|GPUTextureUsage.COPY_SRC});
+    receiverTextureKey=nextReceiverTextureKey;
+    envCacheKey=null;
+    lightCacheKey=null;
+   }
+   const nextResourceKey=JSON.stringify([material.slots,s.sources,plan.extShape]);
    if(nextResourceKey!==resourceKey){
-    if(resources)retire([resources.seeds,resources.sourceKeys,resources.membership,resources.groups,resources.extinction,resources.receiverTexture]);
+    if(resources)retire([resources.seeds,resources.sourceKeys,resources.membership,resources.groups,resources.extinction]);
     resources={
      seeds:device.createBuffer({label:'spawned emitter seeds',size:plan.bufferSizes.seeds,usage:storage}),
      sourceKeys:device.createBuffer({label:'spawned emitter birth keys',size:plan.bufferSizes.sourceKeys,usage:storage}),
      membership:device.createBuffer({label:'spawned emitter carrier membership',size:plan.bufferSizes.membership,usage:storage}),
      groups:device.createBuffer({label:'spawned emitter groups',size:plan.bufferSizes.groups,usage:storage}),
      extinction:device.createBuffer({label:'particle + smoke 3D extinction grid',size:plan.bufferSizes.extinction,usage:storage}),
-     receiverTexture:device.createTexture({label:'distributed receiver grid incident radiance',dimension:'3d',size:plan.gridShape,format:'rgba32float',usage:GPUTextureUsage.STORAGE_BINDING|GPUTextureUsage.TEXTURE_BINDING|GPUTextureUsage.COPY_SRC}),
     };
     resourceKey=nextResourceKey;
     epoch=null;
-    envCacheKey=null;
-    lightCacheKey=null;
    }
    if(epoch!==material.identity.epoch){
     encoder.clearBuffer(resources.sourceKeys);
     epoch=material.identity.epoch;
    }
 
-   const nextPreparedKey=JSON.stringify([bvhKey,plan.gridShape,s.smokeRefinement]);
+   const nextPreparedKey=JSON.stringify([bvhKey,nextReceiverTextureKey,s.smokeRefinement]);
    if(!preparedSmoke||nextPreparedKey!==preparedKey){
     if(preparedSmoke){
      const oldPrepared=preparedSmoke;
@@ -569,7 +633,7 @@ export function createDistributedGridLighting(device){
     }
     preparedSmoke=createPreparedSmoke(device,{
      nodes:bvhNodes,triangles:bvhTriangles,nodeCount:bvhNodeCount,
-     source:resources.receiverTexture,coarseDimensions:plan.gridShape,
+     source:receiverTexture,coarseDimensions:plan.gridShape,
      factor:s.smokeRefinement,localMin:material.domain.origin,pitch:plan.coarsePitch,
     });
     preparedKey=nextPreparedKey;
@@ -626,16 +690,17 @@ export function createDistributedGridLighting(device){
     pass.setPipeline(p);pass.setBindGroup(0,bind(p,entries));pass.dispatchWorkgroups(...receiverDispatch(count,dispatchLimit));pass.end();
    };
 
+   const covBuf=material.coverageCurves??emptyCoverage;
    // 1. Spawned emitters (partition active emitter-born burning particles & refit moving source groups)
-   run1D('sourceSeeds',[[0,material.particles],[1,material.options],[2,params],[3,material.birthGenerations],[4,r.sourceKeys],[5,r.seeds]],1);
-   run1D('assignSources',[[0,material.particles],[1,material.options],[2,params],[5,r.seeds],[6,r.membership]],Math.ceil(material.slots/64));
-   run1D('refitSources',[[0,material.particles],[1,material.options],[2,params],[6,r.membership],[7,r.groups]],s.sources);
+   run1D('sourceSeeds',[[0,material.particles],[1,material.options],[2,params],[3,material.birthGenerations],[4,r.sourceKeys],[5,r.seeds],[10,covBuf]],1);
+   run1D('assignSources',[[0,material.particles],[1,material.options],[2,params],[5,r.seeds],[6,r.membership],[10,covBuf]],Math.ceil(material.slots/64));
+   run1D('refitSources',[[0,material.particles],[1,material.options],[2,params],[6,r.membership],[7,r.groups],[10,covBuf]],s.sources);
 
    // 2. Particle + persistent-smoke 3D extinction grid
    encoder.clearBuffer(r.extinction);
-   run1D('depositParticleExtinction',[[0,material.particles],[1,material.options],[2,params],[8,r.extinction]],Math.ceil(material.slots/64),'gridExtinctionDeposit');
+   run1D('depositParticleExtinction',[[0,material.particles],[1,material.options],[2,params],[8,r.extinction],[10,covBuf]],Math.ceil(material.slots/64),'gridExtinctionDeposit');
    if(smokeActive){
-    run1D('mergePersistentSmokeExtinction',[[1,material.options],[2,params],[8,r.extinction],[10,smokeField.buffer],[11,smokeField.params]],Math.ceil(plan.extCount/64));
+    run1D('mergePersistentSmokeExtinction',[[1,material.options],[2,params],[8,r.extinction],[11,smokeField.params],[22,smokeField.buffer]],Math.ceil(plan.extCount/64));
    }
 
    // 3. Cached solid BVH visibility for environment sky & punctual Three.js scene lights
@@ -654,7 +719,7 @@ export function createDistributedGridLighting(device){
    const envTexture=envActive?environment.texture:darkEnvironment;
    run2D('gatherGridReceivers',[
     [2,params],[7,r.groups],[9,r.extinction],[12,bvhNodes],[13,bvhTriangles],
-    [14,envDirections],[16,envHits],[17,envTexture],[18,lightBuffer],[20,lightHits],[21,r.receiverTexture],
+    [14,envDirections],[16,envHits],[17,envTexture],[18,lightBuffer],[20,lightHits],[21,receiverTexture],
    ],plan.receiverCount,'gridGather');
 
    // 5. Reconstruct geometry-aware planar-safe 3D smoke incident field
@@ -738,15 +803,16 @@ export function createDistributedGridLighting(device){
    }finally{staging.unmap();staging.destroy();}
   },
   read:()=>latest,
-  get buffers(){return {...resources,params,envDirections,envHits,lightBuffer,lightHits,bvhNodes,bvhTriangles};},
+  get buffers(){return {...resources,receiverTexture,params,envDirections,envHits,lightBuffer,lightHits,bvhNodes,bvhTriangles};},
   dispose(){
-   if(resources)retire([resources.seeds,resources.sourceKeys,resources.membership,resources.groups,resources.extinction,resources.receiverTexture]);
+   if(resources)retire([resources.seeds,resources.sourceKeys,resources.membership,resources.groups,resources.extinction]);
+   retire([receiverTexture]);
    if(preparedSmoke){
     const oldPrepared=preparedSmoke;preparedSmoke=null;
     queueMicrotask(()=>device.queue.onSubmittedWorkDone().catch(()=>{}).then(()=>oldPrepared.destroy()));
    }
-   retire([params,darkEnvironment,emptySmokeCells,emptySmokeParams,bvhNodes,bvhTriangles,envDirections,envHits,lightBuffer,lightHits]);
-   resources=null;resourceKey=null;bvhNodes=bvhTriangles=envDirections=envHits=lightBuffer=lightHits=null;
+   retire([params,darkEnvironment,emptyCoverage,emptySmokeCells,emptySmokeParams,bvhNodes,bvhTriangles,envDirections,envHits,lightBuffer,lightHits]);
+   resources=null;resourceKey=null;receiverTexture=null;receiverTextureKey=null;bvhNodes=bvhTriangles=envDirections=envHits=lightBuffer=lightHits=null;
    latest=lastGroups=null;
   },
  };
