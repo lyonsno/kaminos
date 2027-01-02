@@ -187,7 +187,10 @@ export function createSceneWorkerAuthoring({THREE,ordinary,fields=()=>[],domainG
    if(!['position','rotation','scale'].includes(group)||index===undefined||!Number.isFinite(value))throw Error('Transform component requires a valid field and finite value');
    if(typeof targetId==='string'&&targetId.startsWith('@group:')){
     const grp=findGroup(targetId.slice(7)),pose=structuredClone(grp.transform);pose[group][index]=value;
-    edits.apply(targetId,checkedGroupPose(pose),'Edit '+field);return reply();
+    const checked=checkedGroupPose(pose),wasActive=Boolean(edits.state().active);
+    try{edits.apply(targetId,checked,'Edit '+field);}
+    catch(error){if(!wasActive&&edits.state().active)edits.cancel();throw error;}
+    return reply();
    }
    const pose=sceneObjectTransformState(entry(targetId).object);pose[group][index]=value;
    edits.apply(targetId,validate(targetId,pose),'Edit '+field);return reply();
@@ -196,7 +199,7 @@ export function createSceneWorkerAuthoring({THREE,ordinary,fields=()=>[],domainG
   'scene.redo':(_input,ctx)=>replay('redo',ctx),
  };
  if(workflow){delete commands['scene.undo'];delete commands['scene.redo'];}
- return Object.freeze({projection,editState:()=>edits.state(),clear(){settlePlacement(false);groupEditTargets.clear();edits.clear();workflow?.clear();if(workflow)ordinary.authored.membership.clearHistoryTargets();},
+ return Object.freeze({projection,editState:()=>edits.state(),clear(){settlePlacement(false);edits.clear();for(const id of groupEditTargets)edits.unregister(id);groupEditTargets.clear();workflow?.clear();if(workflow)ordinary.authored.membership.clearHistoryTargets();},
   cancelInterrupted(ctx){ctx.assertCurrent();settlePlacement(false);if(workflow)workflow.cancelInterrupted(ctx);else edits.cancel();},
   assertSettled(){if(edits.state().active||edits.state().replaying)throw Error('Finish the active scene edit before saving');},
   prepare:run=>workflow.prepare(run),commit:run=>workflow.commit(run),constructionContext:()=>workflow.constructionContext(),

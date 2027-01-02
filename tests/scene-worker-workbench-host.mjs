@@ -31,9 +31,13 @@ import {
   finalizeWitnessCleanup,
   parseCoverageStatusLine,
   qualifyPageAdapterProbe,
+  requireParsedCoverageStatusLine,
+  requireWorkerCoverageBaseline,
+  shapeRuntimeIdentityInputs,
   verifyCoverageProgress,
   verifyEffectiveRuntimeIdentity,
-} from './helpers/worker-workbench-witness-predicates.mjs';
+  verifyPostReplacementResidentReadback,
+} from '../tools/worker-workbench-host-witness-contract.mjs';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const hostModuleUrl = new URL('../src/scene-worker-workbench-host.mjs', import.meta.url);
@@ -190,10 +194,10 @@ test('worker Workbench host composes canonical and additive declarations with ho
     },
   };
 
-  // Include canonical declarations PLUS a synthetic additive *.host.mjs member from another lane (e.g. scene.spotLight)
+  // Include canonical declarations PLUS a collision-free synthetic additive *.host.mjs member
   const additiveDeclarations = {
     ...canonical.members,
-    'scene.spotLight': { ...live('attaches a live spot-light rig on the page'), source: 'src/workbench-host/scene-spot-light.host.mjs' },
+    'scene.__syntheticSpotLight': { ...live('attaches a synthetic live spot-light rig on the page'), source: 'src/workbench-host/__synthetic-spot-light.host.mjs' },
   };
   const host = hostApi.createSceneWorkerWorkbenchHost({
     owner: dummyOwner,
@@ -209,8 +213,8 @@ test('worker Workbench host composes canonical and additive declarations with ho
   const availability = hostApi.workerWorkbenchHostAvailability(host);
   assert.equal(availability['controls.transformSettings'].fidelity, 'fixed-default');
   assert.equal(availability['fire.read'].fidelity, 'live');
-  assert.equal(availability['scene.spotLight'].available, false);
-  await assert.rejects(async () => host.scene.spotLight(), /unavailable in the worker editor/i);
+  assert.equal(availability['scene.__syntheticSpotLight'].available, false);
+  await assert.rejects(async () => host.scene.__syntheticSpotLight(), /unavailable in the worker editor/i);
 
   assert.ok(hostApi.WORKER_IMPLEMENTED_MEMBERS instanceof Set, 'worker host must export WORKER_IMPLEMENTED_MEMBERS Set');
   const expectedShellLocal = new Set(['controls.installNumberDrag', 'scene.enterWorkbench', 'scene.materials.subscribe']);
@@ -480,7 +484,15 @@ test('real MessageChannel handoff + runtime + worker page round-trips ordered & 
 
   const { port1, port2 } = new MessageChannel();
   port1.terminate = () => {};
-  const workerHost = installSceneWorkerHost({
+  let workerHost = null;
+  let page = null;
+  t.after(() => {
+    page?.disconnect();
+    workerHost?.disconnect();
+    port1.close();
+    port2.close();
+  });
+  workerHost = installSceneWorkerHost({
     port: port2,
     createRuntime: input => makeRuntime({
       ...input,
@@ -507,7 +519,7 @@ test('real MessageChannel handoff + runtime + worker page round-trips ordered & 
   let mirroredUi = null;
   let scheduledFrame = null;
 
-  const page = createSceneWorkerPage({
+  page = createSceneWorkerPage({
     entryUrl: '/worker',
     createWorker: () => port1,
     sceneCanvas,
@@ -534,13 +546,6 @@ test('real MessageChannel handoff + runtime + worker page round-trips ordered & 
     // Hold RAF idle so ZERO frames run automatically during command round-trips!
     requestAnimationFrame: fn => { scheduledFrame = fn; return 1; },
     cancelAnimationFrame: () => { scheduledFrame = null; },
-  });
-
-  t.after(() => {
-    page.disconnect();
-    workerHost.disconnect();
-    port1.close();
-    port2.close();
   });
 
   await page.start();
@@ -1106,7 +1111,15 @@ async function createRealPortWorkerHostFixture(t, { worldSmoke = 'on' } = {}) {
 
   const { port1, port2 } = new MessageChannel();
   port1.terminate = () => {};
-  const workerHost = installSceneWorkerHost({
+  let workerHost = null;
+  let page = null;
+  t.after(() => {
+    page?.disconnect();
+    workerHost?.disconnect();
+    port1.close();
+    port2.close();
+  });
+  workerHost = installSceneWorkerHost({
     port: port2,
     createRuntime: input => makeRuntime({
       ...input,
@@ -1131,7 +1144,7 @@ async function createRealPortWorkerHostFixture(t, { worldSmoke = 'on' } = {}) {
   pageCamera.position.set(0, 1, 3);
   const pageTarget = new THREE.Vector3(0, 0, 0);
 
-  const page = createSceneWorkerPage({
+  page = createSceneWorkerPage({
     entryUrl: '/worker',
     createWorker: () => port1,
     sceneCanvas,
@@ -1159,13 +1172,6 @@ async function createRealPortWorkerHostFixture(t, { worldSmoke = 'on' } = {}) {
     },
     requestAnimationFrame: fn => { scheduledFrame = fn; return 1; },
     cancelAnimationFrame: () => { scheduledFrame = null; },
-  });
-
-  t.after(() => {
-    page.disconnect();
-    workerHost.disconnect();
-    port1.close();
-    port2.close();
   });
 
   await page.start();
@@ -1498,34 +1504,80 @@ test('shared pure Workbench host declarations module feeds baseline page capabil
   const workerSource = fs.readFileSync(path.join(repoRoot, 'src/scene-worker-workbench-host.mjs'), 'utf8');
   assert.equal(workerSource.includes("const CANONICAL_DECLARATIONS ="), false, 'worker host must import shared declarations rather than carrying a duplicate table');
 
-  // Verify additive capability modules (including unimplemented crossesToWorker operations like scene.clearSelection from f92cbcf90 and inline controls-edits from 7a2fc9e61) compose cleanly and fail closed in worker host
-  const additiveSpotLightModule = {
+  // Verify collision-free synthetic additive capability modules AND actual sibling capability shapes
+  // (`f92cbcf90:src/workbench-host/scene-spot-light.host.mjs` and `7a2fc9e61:src/workbench-host/controls-edits.host.mjs`)
+  // compose cleanly whether absent or already present in `canonical.contributions`, without weakening composer checks.
+  const syntheticFutureModule = {
     group: 'scene',
     needs: [],
     members: {
-      clearSelection: operation('clears current scene selection', { handles: 'none', revision: 'recorded in selection history', disposal: 'none' }),
-      placeSpotLight: live('attaches a live spot-light rig on the page'),
+      __syntheticFutureClear: operation('clears synthetic future selection', { handles: 'none', revision: 'none', disposal: 'none' }),
+      __syntheticFutureRig: live('attaches a synthetic live rig on the page'),
+    },
+    install: () => ({ __syntheticFutureClear() {}, __syntheticFutureRig() {} }),
+  };
+  const spotLightSiblingModule = {
+    group: 'scene',
+    needs: [],
+    members: {
+      clearSelection: operation('clears the scene object selection and may post a status line', { handles: 'none', revision: 'none', disposal: 'none' }),
+      placeSpotLight: operation('places a temporary spot light in the scene', {
+        handles: 'the new light’s id, out',
+        revision: 'recorded as a scene insertion when recordHistory is set',
+        disposal: 'call dispose() on the result; it removes the light and retires its edits',
+        pageOnly: 'the result carries active(), lit(), remove() and dispose() as callbacks',
+      }),
     },
     install: () => ({ clearSelection() {}, placeSpotLight() {} }),
   };
-  const additiveControlsEditsModule = {
+  const controlsEditsSiblingModule = {
     group: 'controls',
     needs: [],
     members: {
-      'edits.subscribe': live('subscribes to page edit session callbacks'),
+      edits: live('the page’s scene edit recorder, whose methods take and return callbacks'),
     },
     install: () => ({ edits: { subscribe: () => () => {} } }),
   };
+  const hasSpotLight = canonical.contributions.some(c => c.source === 'src/workbench-host/scene-spot-light.host.mjs');
+  const hasControlsEdits = canonical.contributions.some(c => c.source === 'src/workbench-host/controls-edits.host.mjs');
+  const noopBind = () => ({ get value() { return () => {}; }, set value(_v) {} });
+
+  // 1. Discovered checkout contributions compose unmodified
+  const composedCanonical = composeWorkbenchHost({ contributions: canonical.contributions, bind: noopBind });
+  assert.equal(Object.keys(workbenchHostMembers(composedCanonical)).length, Object.keys(canonical.members).length);
+
+  // 2. Each sibling contribution individually + combined + collision-free synthetic module
+  const composedSpotOnly = composeWorkbenchHost({
+    contributions: [
+      ...canonical.contributions,
+      ...(hasSpotLight ? [] : [{ source: 'src/workbench-host/scene-spot-light.host.mjs', module: spotLightSiblingModule }]),
+    ],
+    bind: noopBind,
+  });
+  assert.equal(crossesToWorker(workbenchHostMembers(composedSpotOnly)['scene.clearSelection']), true);
+  assert.equal(crossesToWorker(workbenchHostMembers(composedSpotOnly)['scene.placeSpotLight']), false);
+
+  const composedControlsOnly = composeWorkbenchHost({
+    contributions: [
+      ...canonical.contributions,
+      ...(hasControlsEdits ? [] : [{ source: 'src/workbench-host/controls-edits.host.mjs', module: controlsEditsSiblingModule }]),
+    ],
+    bind: noopBind,
+  });
+  assert.equal(crossesToWorker(workbenchHostMembers(composedControlsOnly)['controls.edits']), false);
+
   const composedWithAdditives = composeWorkbenchHost({
     contributions: [
       ...canonical.contributions,
-      { source: 'src/workbench-host/scene-spot-light.host.mjs', module: additiveSpotLightModule },
-      { source: 'src/workbench-host/controls-edits.host.mjs', module: additiveControlsEditsModule },
+      ...(hasSpotLight ? [] : [{ source: 'src/workbench-host/scene-spot-light.host.mjs', module: spotLightSiblingModule }]),
+      ...(hasControlsEdits ? [] : [{ source: 'src/workbench-host/controls-edits.host.mjs', module: controlsEditsSiblingModule }]),
+      { source: 'src/workbench-host/__synthetic-future-lane.host.mjs', module: syntheticFutureModule },
     ],
-    bind: () => ({ get value() { return () => {}; }, set value(_v) {} }),
+    bind: noopBind,
   });
   const mergedMembers = workbenchHostMembers(composedWithAdditives);
   assert.equal(crossesToWorker(mergedMembers['scene.clearSelection']), true);
+  assert.equal(crossesToWorker(mergedMembers['scene.__syntheticFutureClear']), true);
 
   const dummyOwner = {
     read: () => ({ ui: null }),
@@ -1542,7 +1594,9 @@ test('shared pure Workbench host declarations module feeds baseline page capabil
   assert.equal(availability['scene.clearSelection']?.available, false, 'unimplemented additive crossesToWorker member must report available:false');
   assert.match(availability['scene.clearSelection']?.reason ?? '', /not yet wired/i);
   await assert.rejects(async () => workerHost.scene.clearSelection(), /unavailable in the worker editor/i);
-  await assert.rejects(async () => workerHost.controls.edits.subscribe(), /unavailable in the worker editor/i);
+  await assert.rejects(async () => workerHost.scene.placeSpotLight(), /unavailable in the worker editor/i);
+  await assert.rejects(async () => workerHost.controls.edits(), /unavailable in the worker editor/i);
+  await assert.rejects(async () => workerHost.scene.__syntheticFutureClear(), /unavailable in the worker editor/i);
 });
 
 test('WWH-07 r4: production mountSceneWorkerEditor replacement race rejects outgoing fire.add, rendering.gi, rendering.reflections, and rendering.muteFireLighting without mutating incoming document or undo history', async t => {
@@ -1859,6 +1913,8 @@ test('WWH-11 & cleanup r4: native witness predicates reject stale runtime, 10-ch
     expectedRepoRoot: repoRoot,
     observedHeadCommit: validSha,
     observedDirty: false,
+    runtimeDirty: false,
+    apiRepoRoot: repoRoot,
     observedServerCwd: repoRoot,
     servedDigests: { ...digests },
     checkoutDigests: { ...digests },
@@ -1871,6 +1927,8 @@ test('WWH-11 & cleanup r4: native witness predicates reject stale runtime, 10-ch
     expectedRepoRoot: repoRoot,
     observedHeadCommit: 'b'.repeat(40),
     observedDirty: false,
+    runtimeDirty: false,
+    apiRepoRoot: repoRoot,
     observedServerCwd: repoRoot,
     servedDigests: digests,
     checkoutDigests: digests,
@@ -1881,6 +1939,8 @@ test('WWH-11 & cleanup r4: native witness predicates reject stale runtime, 10-ch
     expectedRepoRoot: repoRoot,
     observedHeadCommit: validSha,
     observedDirty: false,
+    runtimeDirty: false,
+    apiRepoRoot: repoRoot,
     observedServerCwd: path.dirname(repoRoot),
     servedDigests: digests,
     checkoutDigests: digests,
@@ -1891,6 +1951,8 @@ test('WWH-11 & cleanup r4: native witness predicates reject stale runtime, 10-ch
     expectedRepoRoot: repoRoot,
     observedHeadCommit: validSha,
     observedDirty: false,
+    runtimeDirty: false,
+    apiRepoRoot: repoRoot,
     observedServerCwd: repoRoot,
     servedDigests: { ...digests, 'src/scene-worker-page-entry.mjs': 'stale-entry' },
     checkoutDigests: digests,
@@ -2000,4 +2062,428 @@ test('WWH-11 & cleanup r4: native witness predicates reject stale runtime, 10-ch
   assert.equal(repHealthy.cleanup.leaseReleased, true);
   assert.equal(repHealthy.cleanup.leaseRetained, false);
   assert.equal(repHealthy.ok, true);
+});
+
+test('WWH-12 r5: refused group component transform preserves unrelated active edits, cancels its own edit on shear refusal, leaves poses/history unchanged, and unblocks save/undo/transform', async t => {
+  const fx = await createRealPortWorkerHostFixture(t);
+  const boxA = (await fx.send('scene.addObject', { kind: 'box', camera: fx.captureCamera() })).output.objectId;
+  const boxB = (await fx.send('scene.addObject', { kind: 'box', camera: fx.captureCamera() })).output.objectId;
+  await fx.host.scene.setTransform(boxA, { position: [-1, 0, 0], rotation: [0, 0, Math.PI / 4], scale: [1, 1, 1] });
+  await fx.host.scene.setTransform(boxB, { position: [1, 0, 0], rotation: [0, 0, 0], scale: [1, 1, 1] });
+
+  const groupId = (await fx.send('scene.group', { ids: [boxA, boxB] })).output.groupId;
+
+  // 1. Preserve an unrelated pre-existing active edit if a group component transform is attempted while placement is active
+  await fx.host.scene.select(boxA);
+  const boxABeforePlacement = structuredClone(fx.owner.read().ui.objects.find(o => o.id === boxA).transform);
+  const placementBegin = (await fx.send('scene.placement', {
+    id: boxA,
+    phase: 'begin',
+    sceneGeneration: fx.owner.read().ui.sceneGeneration,
+    before: boxABeforePlacement,
+  })).output.value;
+  assert.equal(fx.owner.read().ui.history.active?.id, boxA);
+  await assert.rejects(
+    fx.send('scene.transformComponent', { id: `@group:${groupId}`, field: 'position.x', value: 5 }),
+    /Finish the active scene edit first|holding placement/i,
+  );
+  assert.equal(fx.owner.read().ui.history.active?.id, boxA, 'WWH-12 r5: unrelated pre-existing active edit must remain active');
+  await fx.send('scene.placement', { id: boxA, phase: 'cancel', token: placementBegin.token });
+  assert.equal(fx.owner.read().ui.history.active, null);
+
+  // 2. Select group, apply accepted group translation, and trigger shear failure via scene.transformComponent (scale.x = 2 on rotated child)
+  await fx.host.scene.select(`@group:${groupId}`);
+  await fx.host.scene.setTransform(`@group:${groupId}`, {
+    position: [1, 2, 3],
+    rotation: [0, 0, 0],
+    scale: [1, 1, 1],
+  });
+  const beforeUi = structuredClone(fx.owner.read().ui);
+  const beforeGroup = beforeUi.groups.find(g => g.id === groupId);
+  const beforeBoxA = beforeUi.objects.find(o => o.id === boxA);
+  const beforeBoxB = beforeUi.objects.find(o => o.id === boxB);
+  const beforeHistory = beforeUi.history;
+
+  await assert.rejects(
+    fx.send('scene.transformComponent', {
+      id: `@group:${groupId}`,
+      field: 'scale.x',
+      value: 2,
+      sceneGeneration: beforeUi.sceneGeneration,
+    }),
+    /This group scale introduces shear/i,
+  );
+
+  const authoritativeState = (await fx.send('scene.editorState')).output.ui;
+  assert.equal(authoritativeState.history.active, null, 'WWH-12 r5: worker authoritative history.active must be null after shear refusal');
+  const afterRefusalUi = fx.owner.read().ui;
+  assert.equal(afterRefusalUi.history.active, null, 'WWH-12 r5: shear refusal must cancel the edit begun by scene.transformComponent');
+  assert.equal(afterRefusalUi.history.undoCount, beforeHistory.undoCount, 'WWH-12 r5: shear refusal must not record history');
+  assert.equal(afterRefusalUi.history.redoCount, beforeHistory.redoCount);
+  assert.deepEqual(afterRefusalUi.groups.find(g => g.id === groupId).transform, beforeGroup.transform);
+  assert.deepEqual(afterRefusalUi.objects.find(o => o.id === boxA).transform, beforeBoxA.transform);
+  assert.deepEqual(afterRefusalUi.objects.find(o => o.id === boxB).transform, beforeBoxB.transform);
+
+  // 3. Subsequent save, undo, redo, and valid individual transform must all succeed on the same worker session
+  const savePrepared = (await fx.send('scene.beginSave')).output;
+  assert.ok(savePrepared?.saveIntent, 'WWH-12 r5: scene.beginSave must succeed immediately after refused group component transform');
+  await fx.send('scene.undo');
+  assert.deepEqual(fx.owner.read().ui.groups.find(g => g.id === groupId).transform.position, [0, 0, 0]);
+  await fx.send('scene.redo');
+  assert.deepEqual(fx.owner.read().ui.groups.find(g => g.id === groupId).transform.position, [1, 2, 3]);
+
+  const updatedBoxB = await fx.host.scene.setTransform(boxB, { position: [3, 2, 3], rotation: [0, 0, 0], scale: [1, 1, 1] });
+  assert.deepEqual(updatedBoxB.transform.position, [3, 2, 3]);
+  await fx.page.retire();
+});
+
+test('WWH-13 r5: reopening a previously transformed group across scene.applyDocument and scene.loadFile remains editable via both @group: and @assembly:, round-trips undo/redo, and drops omitted groups', async t => {
+  const fx = await createRealPortWorkerHostFixture(t);
+  const boxA = (await fx.send('scene.addObject', { kind: 'box', camera: fx.captureCamera() })).output.objectId;
+  const boxB = (await fx.send('scene.addObject', { kind: 'box', camera: fx.captureCamera() })).output.objectId;
+  await fx.host.scene.setTransform(boxA, { position: [-1, 0, 0], rotation: [0, 0, 0], scale: [1, 1, 1] });
+  await fx.host.scene.setTransform(boxB, { position: [1, 0, 0], rotation: [0, 0, 0], scale: [1, 1, 1] });
+
+  const groupId = (await fx.send('scene.group', { ids: [boxA, boxB] })).output.groupId;
+  await fx.host.scene.setTransform(`@group:${groupId}`, {
+    position: [1, 2, 3],
+    rotation: [0, 0, 0],
+    scale: [1, 1, 1],
+  });
+
+  const capturedDoc = (await fx.send('scene.captureDocument', { camera: fx.captureCamera() })).output.document;
+
+  // Replacement 1: reload via scene.applyDocument -> transform via @group: and @assembly:, then undo & redo
+  await fx.send('scene.applyDocument', { document: capturedDoc, emptySettings: true });
+  assert.equal(fx.owner.read().ui.sceneGeneration, 1);
+  assert.equal(fx.owner.read().ui.history.undoCount, 0);
+
+  const afterApplyGroup = await fx.host.scene.setTransform(`@group:${groupId}`, {
+    position: [2, 4, 6],
+    rotation: [0, 0, 0],
+    scale: [1, 1, 1],
+  });
+  assert.deepEqual(afterApplyGroup?.transform?.position, [2, 4, 6]);
+  assert.deepEqual(fx.owner.read().ui.objects.find(o => o.id === boxA).transform.position, [1, 4, 6]);
+  assert.deepEqual(fx.owner.read().ui.objects.find(o => o.id === boxB).transform.position, [3, 4, 6]);
+
+  const afterApplyAssembly = await fx.host.scene.setTransform(`@assembly:${groupId}`, {
+    position: [3, 4, 6],
+    rotation: [0, 0, 0],
+    scale: [2, 2, 2],
+  });
+  assert.deepEqual(afterApplyAssembly?.transform?.position, [3, 4, 6]);
+  assert.deepEqual(fx.owner.read().ui.objects.find(o => o.id === boxB).transform.position, [5, 4, 6]);
+
+  await fx.send('scene.undo');
+  assert.deepEqual(fx.owner.read().ui.groups.find(g => g.id === groupId).transform.position, [2, 4, 6]);
+  await fx.send('scene.redo');
+  assert.deepEqual(fx.owner.read().ui.groups.find(g => g.id === groupId).transform.position, [3, 4, 6]);
+
+  // Replacement 2: reload via scene.loadFile -> transform via both aliases again, undo & redo
+  await fx.send('scene.loadFile', {
+    file: new Blob([JSON.stringify(capturedDoc)], { type: 'application/json' }),
+    sceneFile: 'reopen-group.kaminos.json',
+  });
+  assert.equal(fx.owner.read().ui.sceneGeneration, 2);
+  assert.equal(fx.owner.read().ui.history.undoCount, 0);
+
+  const afterLoadGroup = await fx.host.scene.setTransform(`@group:${groupId}`, {
+    position: [-2, 0, 1],
+    rotation: [0, 0, 0],
+    scale: [1, 1, 1],
+  });
+  assert.deepEqual(afterLoadGroup?.transform?.position, [-2, 0, 1]);
+  const afterLoadAssembly = await fx.host.scene.setTransform(`@assembly:${groupId}`, {
+    position: [-1, 0, 1],
+    rotation: [0, 0, 0],
+    scale: [1, 1, 1],
+  });
+  assert.deepEqual(afterLoadAssembly?.transform?.position, [-1, 0, 1]);
+  await fx.send('scene.undo');
+  assert.deepEqual(fx.owner.read().ui.groups.find(g => g.id === groupId).transform.position, [-2, 0, 1]);
+  await fx.send('scene.redo');
+  assert.deepEqual(fx.owner.read().ui.groups.find(g => g.id === groupId).transform.position, [-1, 0, 1]);
+
+  // Replacement 3: reload a document that OMITS the old group -> retained targets must not revive old membership
+  const ungroupedDoc = structuredClone(capturedDoc);
+  ungroupedDoc.groups = [];
+  for (const obj of ungroupedDoc.objects) delete obj.groupId;
+  await fx.send('scene.applyDocument', { document: ungroupedDoc, emptySettings: true });
+  assert.equal(fx.owner.read().ui.sceneGeneration, 3);
+  assert.deepEqual(fx.owner.read().ui.groups, []);
+  await assert.rejects(
+    fx.host.scene.setTransform(`@group:${groupId}`, { position: [0, 0, 0], rotation: [0, 0, 0], scale: [1, 1, 1] }),
+    /Scene group is absent/i,
+  );
+  await assert.rejects(
+    fx.host.scene.setTransform(`@assembly:${groupId}`, { position: [0, 0, 0], rotation: [0, 0, 0], scale: [1, 1, 1] }),
+    /Scene group is absent/i,
+  );
+  await fx.page.retire();
+});
+
+test('WWH-14 r5: untouched page *.host.mjs files remain clean against base main while real sibling host contributions compose individually and together without weakening duplicate or leaf-namespace checks', async () => {
+  const untouchedHostFiles = [
+    'src/workbench-host/atmosphere.host.mjs',
+    'src/workbench-host/controls.host.mjs',
+    'src/workbench-host/flame.host.mjs',
+    'src/workbench-host/fluid.host.mjs',
+    'src/workbench-host/rendering.host.mjs',
+    'src/workbench-host/scene.host.mjs',
+    'src/workbench-host/volume.host.mjs',
+  ];
+  let mergeBase = null;
+  try {
+    mergeBase = execFileSync('git', ['-C', repoRoot, 'merge-base', 'HEAD', 'c37c9482eaa8810a0f8a0bac5a5385851994faae'], { encoding: 'utf8' }).trim();
+  } catch {}
+  if (mergeBase === 'c37c9482eaa8810a0f8a0bac5a5385851994faae') {
+    const touched = execFileSync('git', ['-C', repoRoot, 'diff', '--name-only', 'c37c9482eaa8810a0f8a0bac5a5385851994faae', '--', ...untouchedHostFiles], { encoding: 'utf8' })
+      .split('\n')
+      .map(s => s.trim())
+      .filter(Boolean);
+    assert.deepEqual(touched, [], 'WWH-14 r5: untouched *.host.mjs files must remain unmodified relative to c37c9482e to prevent sibling merge conflicts');
+  }
+
+  // Verify composer still strictly enforces duplicate member and leaf-vs-namespace protections!
+  const canonical = await composeFromCheckout(repoRoot);
+  const noopBind = () => ({ get value() { return () => {}; }, set value(_v) {} });
+  assert.throws(() => composeWorkbenchHost({
+    contributions: [
+      ...canonical.contributions,
+      {
+        source: 'src/workbench-host/__duplicate-check.host.mjs',
+        module: { group: 'fire', needs: [], members: { read: live('duplicate fire.read') }, install: () => ({ read() {} }) },
+      },
+    ],
+    bind: noopBind,
+  }), /fire\.read is provided by both/i);
+
+  assert.throws(() => composeWorkbenchHost({
+    contributions: [
+      ...canonical.contributions,
+      {
+        source: 'src/workbench-host/__leaf-mod.host.mjs',
+        module: { group: 'controls', needs: [], members: { __leaf: live('leaf') }, install: () => ({ __leaf() {} }) },
+      },
+      {
+        source: 'src/workbench-host/__ns-mod.host.mjs',
+        module: { group: 'controls', needs: [], members: { '__leaf.sub': live('sub') }, install: () => ({ __leaf: { sub() {} } }) },
+      },
+    ],
+    bind: noopBind,
+  }), /controls\.__leaf/i);
+
+  // If the actual sibling commits (`f92cbcf90` and `7a2fc9e61`) exist in the local Git object store,
+  // parse their exact real declarations directly from Git and verify individual + combined composition!
+  const contractFns = await import('../src/workbench-host/contract.mjs');
+  const tryLoadGitHostDecl = (rev, relPath) => {
+    let raw = null;
+    try {
+      raw = execFileSync('git', ['-C', repoRoot, 'show', `${rev}:${relPath}`], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+    } catch {
+      return null;
+    }
+    const groupMatch = raw.match(/export\s+const\s+group\s*=\s*(['"][^'"]+['"])/);
+    const membersStart = raw.indexOf('export const members');
+    const installStart = raw.indexOf('export function install');
+    if (!groupMatch || membersStart < 0 || installStart < 0) return null;
+    const membersExpr = raw.slice(raw.indexOf('=', membersStart) + 1, installStart).trim().replace(/;$/, '');
+    const parsedGroup = new Function(`return ${groupMatch[1]};`)();
+    const parsedMembers = new Function('live', 'mount', 'operation', 'snapshot', `return (${membersExpr});`)(
+      contractFns.live,
+      contractFns.mount,
+      contractFns.operation,
+      contractFns.snapshot,
+    );
+    const stubInstall = () => Object.fromEntries(Object.keys(parsedMembers).map(k => [k, () => {}]));
+    return { source: relPath, module: { group: parsedGroup, needs: [], members: parsedMembers, install: stubInstall } };
+  };
+  const realSpotBlob = tryLoadGitHostDecl('f92cbcf90', 'src/workbench-host/scene-spot-light.host.mjs');
+  const realControlsBlob = tryLoadGitHostDecl('7a2fc9e61', 'src/workbench-host/controls-edits.host.mjs');
+  if (realSpotBlob && !canonical.contributions.some(c => c.source === realSpotBlob.source)) {
+    const cSpot = composeWorkbenchHost({ contributions: [...canonical.contributions, realSpotBlob], bind: noopBind });
+    assert.ok(workbenchHostMembers(cSpot)['scene.clearSelection']);
+    assert.ok(workbenchHostMembers(cSpot)['scene.placeSpotLight']);
+  }
+  if (realControlsBlob && !canonical.contributions.some(c => c.source === realControlsBlob.source)) {
+    const cCtrl = composeWorkbenchHost({ contributions: [...canonical.contributions, realControlsBlob], bind: noopBind });
+    assert.ok(workbenchHostMembers(cCtrl)['controls.edits']);
+  }
+  if (realSpotBlob && realControlsBlob) {
+    const extras = [realSpotBlob, realControlsBlob].filter(b => !canonical.contributions.some(c => c.source === b.source));
+    const cBoth = composeWorkbenchHost({ contributions: [...canonical.contributions, ...extras], bind: noopBind });
+    const hostBoth = hostApi.createSceneWorkerWorkbenchHost({
+      owner: {
+        read: () => ({ ui: null }),
+        canvases: { scene: { style: {} }, volume: { style: { opacity: '1' } } },
+        flame: { read: () => ({ active: false, paused: null }), subscribe: () => () => {}, setPaused: async () => ({}) },
+        editor: { particleQualityHost: null },
+        page: { request: () => ({ completion: Promise.resolve({ output: {} }) }) },
+      },
+      discoveredDeclarations: workbenchHostMembers(cBoth),
+    });
+    await assert.rejects(async () => hostBoth.scene.clearSelection(), /unavailable in the worker editor/i);
+    await assert.rejects(async () => hostBoth.controls.edits(), /unavailable in the worker editor/i);
+  }
+});
+
+test('WWH-15 r5: promoted tools/worker-workbench-host-witness-contract.mjs refuses missing/null/dirty runtime cleanliness, missing/mismatched lsof cwd, absent coverage baselines, and non-resident or wrong-mode post-replacement readback', async () => {
+  const promotedContractPath = path.join(repoRoot, 'tools/worker-workbench-host-witness-contract.mjs');
+  const legacyHelperPath = path.join(repoRoot, 'tests/helpers/worker-workbench-witness-predicates.mjs');
+  const contractMod = {
+    verifyEffectiveRuntimeIdentity,
+    shapeRuntimeIdentityInputs,
+    requireParsedCoverageStatusLine,
+    requireWorkerCoverageBaseline,
+    verifyPostReplacementResidentReadback,
+  };
+
+  const validSha = 'c'.repeat(40);
+  const digests = { 'src/scene-worker-page-entry.mjs': 'aaa', 'src/scene-worker.entry.bundle.mjs': 'bbb' };
+
+  // Pre-fix WWH-15 failure 1: verifyEffectiveRuntimeIdentity must reject missing/null observedDirty and runtimeDirty!
+  for (const badDirty of [undefined, null, true, 'false', 0]) {
+    assert.throws(() => contractMod.verifyEffectiveRuntimeIdentity({
+      expectedCommit: validSha,
+      expectedRepoRoot: repoRoot,
+      observedHeadCommit: validSha,
+      observedDirty: badDirty,
+      runtimeDirty: false,
+      apiRepoRoot: repoRoot,
+      observedServerCwd: repoRoot,
+      servedDigests: digests,
+      checkoutDigests: digests,
+    }), /dirty|boolean/i, `expected observedDirty=${String(badDirty)} to throw`);
+
+    assert.throws(() => contractMod.verifyEffectiveRuntimeIdentity({
+      expectedCommit: validSha,
+      expectedRepoRoot: repoRoot,
+      observedHeadCommit: validSha,
+      observedDirty: false,
+      runtimeDirty: badDirty,
+      apiRepoRoot: repoRoot,
+      observedServerCwd: repoRoot,
+      servedDigests: digests,
+      checkoutDigests: digests,
+    }), /dirty|boolean/i, `expected runtimeDirty=${String(badDirty)} to throw`);
+  }
+
+  assert.equal(fs.existsSync(promotedContractPath), true, 'witness contract must live under tools/worker-workbench-host-witness-contract.mjs');
+  assert.equal(fs.existsSync(path.join(repoRoot, 'tools/worker-workbench-host-witness.mjs')), true, 'executable witness must live under tools/worker-workbench-host-witness.mjs');
+  assert.equal(fs.existsSync(legacyHelperPath), false, 'scratch helper under tests/helpers/ must be removed');
+
+  // Wrapper input-shaping tests (missing/null runtimeConfig.source.dirty, missing/null/mismatched lsof observedServerCwd even when runtimeConfig.source.repoRoot matches!)
+  assert.equal(typeof contractMod.shapeRuntimeIdentityInputs, 'function');
+  const validShaped = contractMod.shapeRuntimeIdentityInputs({
+    expectedCommit: validSha,
+    expectedRepoRoot: repoRoot,
+    reportDirty: false,
+    dirtyEntries: [],
+    runtimeConfig: { source: { commit: validSha, dirty: false, repoRoot } },
+    observedServerCwd: repoRoot,
+    servedDigests: digests,
+    checkoutDigests: digests,
+  });
+  assert.equal(contractMod.verifyEffectiveRuntimeIdentity(validShaped).verifiedFiles, 2);
+
+  for (const badRuntimeDirty of [undefined, null, true]) {
+    const shaped = contractMod.shapeRuntimeIdentityInputs({
+      expectedCommit: validSha,
+      expectedRepoRoot: repoRoot,
+      reportDirty: false,
+      dirtyEntries: [],
+      runtimeConfig: { source: { commit: validSha, dirty: badRuntimeDirty, repoRoot } },
+      observedServerCwd: repoRoot,
+      servedDigests: digests,
+      checkoutDigests: digests,
+    });
+    assert.throws(() => contractMod.verifyEffectiveRuntimeIdentity(shaped), /runtime.*dirty|boolean/i);
+  }
+
+  for (const badLsofCwd of [undefined, null, '', path.dirname(repoRoot)]) {
+    const shaped = contractMod.shapeRuntimeIdentityInputs({
+      expectedCommit: validSha,
+      expectedRepoRoot: repoRoot,
+      reportDirty: false,
+      dirtyEntries: [],
+      runtimeConfig: { source: { commit: validSha, dirty: false, repoRoot } },
+      observedServerCwd: badLsofCwd,
+      servedDigests: digests,
+      checkoutDigests: digests,
+    });
+    assert.throws(() => contractMod.verifyEffectiveRuntimeIdentity(shaped), /cwd/i);
+  }
+
+  // Absent coverage baselines must be refused (no zero fallback!)
+  assert.equal(typeof contractMod.requireParsedCoverageStatusLine, 'function');
+  assert.throws(() => contractMod.requireParsedCoverageStatusLine(['status without counters'], 'stage0'), /baseline|status/i);
+  assert.throws(() => contractMod.requireParsedCoverageStatusLine([], 'stage0'), /baseline|status/i);
+  assert.deepEqual(
+    contractMod.requireParsedCoverageStatusLine(['off · 0 moves / 0 checks'], 'stage0'),
+    { raw: 'off · 0 moves / 0 checks', moves: 0, checks: 0, mentionsFireDemand: false },
+  );
+
+  assert.equal(typeof contractMod.requireWorkerCoverageBaseline, 'function');
+  for (const badCov of [undefined, null, {}, { checks: null, moves: 0 }, { checks: 0, moves: undefined }]) {
+    assert.throws(() => contractMod.requireWorkerCoverageBaseline(badCov, 'worker pre-open'), /coverage baseline/i);
+  }
+  assert.deepEqual(contractMod.requireWorkerCoverageBaseline({ checks: 0, moves: 0 }, 'worker pre-open'), { checks: 0, moves: 0 });
+
+  // Post-replacement resident backend + effective sources coverage route verification
+  assert.equal(typeof contractMod.verifyPostReplacementResidentReadback, 'function');
+  const validPostReplace = contractMod.verifyPostReplacementResidentReadback({
+    preReplaceGeneration: 0,
+    postReplaceGeneration: 1,
+    read: {
+      enabled: true,
+      allocationBackend: 'gpu-resident',
+      allocatedBricks: 3272,
+      leafBricks: 2991,
+      observation: { status: 'observed', header: true, topology: false, steps: 8, ageSteps: 2 },
+    },
+    fireCoverage: {
+      options: { mode: 'sources', margin: 0.25 },
+      demandStatus: 'source-only',
+    },
+  });
+  assert.equal(validPostReplace.routeAuthority, 'scene-worker-resident-material-hierarchy-readback');
+  assert.equal(validPostReplace.allocationBackend, 'gpu-resident');
+
+  for (const badBackend of [undefined, null, 'cpu-fallback']) {
+    assert.throws(() => contractMod.verifyPostReplacementResidentReadback({
+      preReplaceGeneration: 0,
+      postReplaceGeneration: 1,
+      read: {
+        enabled: true,
+        allocationBackend: badBackend,
+        allocatedBricks: 3272,
+        leafBricks: 2991,
+        observation: { status: 'observed', header: true, steps: 8 },
+      },
+      fireCoverage: { options: { mode: 'sources', margin: 0.25 }, demandStatus: 'source-only' },
+    }), /gpu-resident|allocationBackend/i);
+  }
+
+  for (const badCov of [
+    undefined,
+    null,
+    { options: { mode: 'fire', margin: 0.25 }, demandStatus: 'source-only' },
+    { options: { mode: 'sources', margin: 0.15 }, demandStatus: 'source-only' },
+    { options: { mode: 'sources', margin: 0.25 }, demandStatus: 'measured' },
+    { options: { mode: 'sources', margin: 0.25 }, demandStatus: null },
+  ]) {
+    assert.throws(() => contractMod.verifyPostReplacementResidentReadback({
+      preReplaceGeneration: 0,
+      postReplaceGeneration: 1,
+      read: {
+        enabled: true,
+        allocationBackend: 'gpu-resident',
+        allocatedBricks: 3272,
+        leafBricks: 2991,
+        observation: { status: 'observed', header: true, steps: 8 },
+      },
+      fireCoverage: badCov,
+    }), /coverage|mode|margin|source-only/i);
+  }
 });

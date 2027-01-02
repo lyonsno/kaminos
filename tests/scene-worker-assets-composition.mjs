@@ -2,16 +2,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
+import {createSceneWorkerWorkbenchHost,workerWorkbenchHostAvailability} from '../src/scene-worker-workbench-host.mjs';
 
 test('actual worker entry mounts the shared drawer before its header can use the legacy tab fallback',async()=>{
  const source=await readFile(new URL('../src/scene-worker-page-entry.mjs',import.meta.url),'utf8');
  const entry=source.replace(/^import .*;\n/gm,'').replace(/^export /gm,'');
- let opened=null;const assets={open(mode){opened=mode;},close(){},panel:()=>({open:false,mode:'browse'})};let generationReads=0;let mounted=0,started=0,addMenu=0;const tab={dataset:{tab:'generate'},classList:{toggle(){}},addEventListener(_type,fn){this.click=fn;}};
+ let opened=null,installedHost=null;const assets={open(mode){opened=mode;},close(){},panel:()=>({open:false,mode:'browse'})};let generationReads=0;let mounted=0,started=0,addMenu=0;const tab={dataset:{tab:'generate'},classList:{toggle(){}},addEventListener(_type,fn){this.click=fn;}};
  const phases=[];let onProgress;
- const owner={image:{refresh:async()=>{generationReads++;}},editor:{edits:{},select(){}},start:async()=>{started++;assert.equal(phases.at(-1),'Starting scene worker');onProgress({value:{phase:'Preparing lighting meshes'}});onProgress({value:{ui:{loading:{}}}});assert.equal(phases.at(-1),'Preparing lighting meshes');},frameSelected(){}};
+ const owner={read:()=>({ui:null}),image:{refresh:async()=>{generationReads++;}},editor:{edits:{},select(){}},start:async()=>{started++;assert.equal(phases.at(-1),'Starting scene worker');onProgress({value:{phase:'Preparing lighting meshes'}});onProgress({value:{ui:{loading:{}}}});assert.equal(phases.at(-1),'Preparing lighting meshes');},frameSelected(){}};
  const doc={createElement:()=>({before(){}}),querySelector:()=>({before(){}}),body:{classList:{add(){}}},getElementById:()=>({addEventListener(){},before(){}}),querySelectorAll:selector=>selector==='.tab'?[tab]:[]};
  const win={kaminosStartup:{phase:label=>phases.push(label)},location:{hash:'',search:''},addEventListener(){}};
- const dependencies={mountWorkerGridEditor:()=>({dispose(){}}),createSceneWorkerWorkbenchHost:()=>({}),installOwnerExperimentEntry:async()=>({}),readOwnerExperimentAddress:()=>({}),installWorkerPlacement(){},mountSceneWorkerPage:options=>{onProgress=options.onProgress;return owner;},createUserPreferences:()=>({load:async()=>null}),
+ const dependencies={mountWorkerGridEditor:()=>({dispose(){}}),createSceneWorkerWorkbenchHost,installOwnerExperimentEntry:async({host})=>{installedHost=host;return {};},readOwnerExperimentAddress:()=>({}),installWorkerPlacement(){},mountSceneWorkerPage:options=>{onProgress=options.onProgress;return owner;},createUserPreferences:()=>({load:async()=>null}),
   initializeVolumeCockpitLayout:async()=>{assert.equal(phases.at(-1),'Building editor layout');return {};},installAuthoringWorkspace:()=>({setWorkbenchInspector(){}}),
   installWorkerAddMenu:({owner:actual,assets:drawer})=>{
    assert.equal(actual,owner);assert.equal(drawer,assets);assert.equal(started,0);addMenu++;return {dispose(){}};
@@ -23,7 +24,9 @@ test('actual worker entry mounts the shared drawer before its header can use the
  assert.equal(addMenu,1);
  assert.equal(generationReads,0,"scene startup must leave generation idle");
  assert.equal(mounted,1,'the actual worker page must install its shared Assets/Generate drawer');
- assert.equal(win.kaminosAssets,assets);assert.equal(started,1);tab.click();assert.equal(opened,'generate','legacy Workbench Generate must reach the shared bottom drawer too');
+ assert.equal(win.kaminosAssets,assets);assert.equal(started,1);
+ assert.equal(workerWorkbenchHostAvailability(installedHost)['fire.read']?.available,true);
+ tab.click();assert.equal(opened,'generate','legacy Workbench Generate must reach the shared bottom drawer too');
 });
 
 function mountImageConsumer({requestFailure=false}={}){return readFile(new URL('../src/scene-worker-assets-page.mjs',import.meta.url),'utf8').then(source=>{

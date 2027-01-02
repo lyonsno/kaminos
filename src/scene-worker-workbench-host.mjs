@@ -1,4 +1,4 @@
-// Worker-shell composer for the Workbench host contract (Step 5).
+// Worker-shell composer for the Workbench host contract (Step 5a transport & telemetry foundation).
 // Serves all 11 plain-data `snapshot` members synchronously from the worker
 // shell's revision-mirrored `owner.read().ui` projection, dispatches the 13
 // worker-owned `operation` members as RPC promises whose completion updates
@@ -6,7 +6,8 @@
 // helpers (`controls.installNumberDrag`, `scene.enterWorkbench`,
 // `scene.materials.subscribe`) directly on the page shell, and fails closed
 // with explicit reasons for device/Three-bound `pageOnly` members (including
-// any additive `*.host.mjs` declarations discovered from the checkout).
+// any additive declarations supplied via `discoveredDeclarations`; automatic
+// runtime declaration discovery on the worker page is scoped to Step 5b).
 // Intentionally imports zero `stage.mjs` or `src/page/*` modules.
 
 import { checkMember, crossesToWorker } from './workbench-host/contract.mjs';

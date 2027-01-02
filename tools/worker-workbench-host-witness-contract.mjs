@@ -1,6 +1,5 @@
 import { createHash } from 'node:crypto';
 import { realpathSync, writeFileSync } from 'node:fs';
-import path from 'node:path';
 
 export const WITNESS_SERVED_FILES = Object.freeze([
   'index.html',
@@ -19,12 +18,38 @@ export function persistReportSnapshot(reportPath, report) {
   writeFileSync(reportPath, `${JSON.stringify(report, null, 2)}\n`);
 }
 
+export function shapeRuntimeIdentityInputs({
+  expectedCommit,
+  expectedRepoRoot,
+  reportDirty,
+  dirtyEntries = [],
+  runtimeConfig,
+  observedServerCwd,
+  servedDigests,
+  checkoutDigests,
+}) {
+  return {
+    expectedCommit,
+    expectedRepoRoot,
+    observedHeadCommit: runtimeConfig?.source?.commit ?? null,
+    observedDirty: reportDirty,
+    runtimeDirty: runtimeConfig?.source?.dirty,
+    dirtyEntries,
+    apiRepoRoot: runtimeConfig?.source?.repoRoot ?? null,
+    observedServerCwd,
+    servedDigests,
+    checkoutDigests,
+  };
+}
+
 export function verifyEffectiveRuntimeIdentity({
   expectedCommit,
   expectedRepoRoot,
   observedHeadCommit,
   observedDirty,
+  runtimeDirty,
   dirtyEntries = [],
+  apiRepoRoot,
   observedServerCwd,
   servedDigests,
   checkoutDigests,
@@ -35,13 +60,32 @@ export function verifyEffectiveRuntimeIdentity({
   if (observedHeadCommit !== expectedCommit) {
     throw new Error(`Runtime HEAD commit (${observedHeadCommit}) does not match reviewed checkout (${expectedCommit})`);
   }
-  if (observedDirty) {
+  if (typeof observedDirty !== 'boolean') {
+    throw new Error(`Checkout cleanliness observation must be an explicit boolean (observed ${String(observedDirty)})`);
+  }
+  if (observedDirty !== false) {
     throw new Error(`Refusing to record WebGPU witness against dirty worktree: ${JSON.stringify(dirtyEntries)}`);
   }
+  if (typeof runtimeDirty !== 'boolean') {
+    throw new Error(`Runtime /api/runtime-config source.dirty must be an explicit boolean (observed ${String(runtimeDirty)})`);
+  }
+  if (runtimeDirty !== false) {
+    throw new Error('Refusing to record WebGPU witness when /api/runtime-config reports dirty=true');
+  }
   const canonicalExpectedRoot = realpathSync(expectedRepoRoot);
-  const canonicalServerRoot = observedServerCwd ? realpathSync(observedServerCwd) : null;
+  if (typeof apiRepoRoot !== 'string' || apiRepoRoot.length === 0) {
+    throw new Error(`Missing /api/runtime-config source.repoRoot (${String(apiRepoRoot)})`);
+  }
+  const canonicalApiRoot = realpathSync(apiRepoRoot);
+  if (canonicalApiRoot !== canonicalExpectedRoot) {
+    throw new Error(`Runtime /api/runtime-config source.repoRoot (${canonicalApiRoot}) does not match reviewed checkout root (${canonicalExpectedRoot})`);
+  }
+  if (typeof observedServerCwd !== 'string' || observedServerCwd.length === 0) {
+    throw new Error(`Missing independent lsof serve.py process cwd (${String(observedServerCwd)})`);
+  }
+  const canonicalServerRoot = realpathSync(observedServerCwd);
   if (canonicalServerRoot !== canonicalExpectedRoot) {
-    throw new Error(`serve.py process cwd (${canonicalServerRoot}) does not match reviewed checkout root (${canonicalExpectedRoot})`);
+    throw new Error(`Independent lsof serve.py process cwd (${canonicalServerRoot}) does not match reviewed checkout root (${canonicalExpectedRoot})`);
   }
   if (!servedDigests || !checkoutDigests) {
     throw new Error('Missing served or checkout module SHA-256 digests');
@@ -89,8 +133,23 @@ export function parseCoverageStatusLine(statuses) {
   return null;
 }
 
+export function requireParsedCoverageStatusLine(statuses, stageLabel = 'coverage') {
+  const parsed = parseCoverageStatusLine(statuses);
+  if (!parsed || !Number.isInteger(parsed.moves) || !Number.isInteger(parsed.checks)) {
+    throw new Error(`Missing numeric moves/checks coverage baseline at ${stageLabel}: ${JSON.stringify(statuses)}`);
+  }
+  return parsed;
+}
+
+export function requireWorkerCoverageBaseline(coverage, stageLabel = 'worker coverage') {
+  if (!coverage || typeof coverage !== 'object' || !Number.isInteger(coverage.checks) || !Number.isInteger(coverage.moves)) {
+    throw new Error(`Missing integer checks/moves coverage baseline at ${stageLabel}: ${JSON.stringify(coverage)}`);
+  }
+  return { checks: coverage.checks, moves: coverage.moves };
+}
+
 export function verifyCoverageProgress({
-  baselineChecks = 0,
+  baselineChecks,
   baselineMoves = 0,
   currentChecks,
   currentMoves,
@@ -123,6 +182,53 @@ export function verifyCoverageProgress({
   return {
     checksDelta: currentChecks - baselineChecks,
     movesDelta: Number.isInteger(currentMoves) && Number.isInteger(baselineMoves) ? currentMoves - baselineMoves : 0,
+  };
+}
+
+export function verifyPostReplacementResidentReadback({
+  preReplaceGeneration,
+  postReplaceGeneration,
+  read,
+  fireCoverage,
+  expectedMode = 'sources',
+  expectedMargin = 0.25,
+}) {
+  if (!Number.isInteger(preReplaceGeneration) || !Number.isInteger(postReplaceGeneration) || postReplaceGeneration <= preReplaceGeneration) {
+    throw new Error(`Scene generation did not advance across replacement (${preReplaceGeneration} -> ${postReplaceGeneration})`);
+  }
+  if (!read || read.enabled !== true) {
+    throw new Error(`Expected post-replacement adaptive material enabled=true (observed ${JSON.stringify(read)})`);
+  }
+  if (read.allocationBackend !== 'gpu-resident') {
+    throw new Error(`Expected post-replacement allocationBackend='gpu-resident' (observed ${String(read.allocationBackend)})`);
+  }
+  if (!Number.isFinite(read.allocatedBricks) || read.allocatedBricks <= 0 || !Number.isFinite(read.leafBricks) || read.leafBricks <= 0) {
+    throw new Error(`Expected positive post-replacement resident brick counts (observed ${JSON.stringify(read)})`);
+  }
+  if (read.observation?.header !== true || !Number.isInteger(read.observation?.steps) || read.observation.steps < 1) {
+    throw new Error(`Expected active post-replacement resident header observation (observed ${JSON.stringify(read.observation)})`);
+  }
+  if (!fireCoverage || typeof fireCoverage !== 'object') {
+    throw new Error(`Missing post-replacement fireCoverage snapshot (${String(fireCoverage)})`);
+  }
+  if (fireCoverage.options?.mode !== expectedMode) {
+    throw new Error(`Post-replacement coverage mode mismatch: expected ${expectedMode}, observed ${String(fireCoverage.options?.mode)}`);
+  }
+  if (!Number.isFinite(fireCoverage.options?.margin) || Math.abs(fireCoverage.options.margin - expectedMargin) > 1e-6) {
+    throw new Error(`Post-replacement coverage margin mismatch: expected ${expectedMargin}, observed ${String(fireCoverage.options?.margin)}`);
+  }
+  if (expectedMode === 'sources' && fireCoverage.demandStatus !== 'source-only') {
+    throw new Error(`Post-replacement sources-mode demandStatus must be 'source-only' (observed ${String(fireCoverage.demandStatus)})`);
+  }
+  return {
+    routeAuthority: 'scene-worker-resident-material-hierarchy-readback',
+    allocationBackend: read.allocationBackend,
+    allocatedBricks: read.allocatedBricks,
+    leafBricks: read.leafBricks,
+    postReplaceObservation: read.observation,
+    postReplaceCoverageMode: fireCoverage.options.mode,
+    postReplaceCoverageMargin: fireCoverage.options.margin,
+    postReplaceDemandStatus: fireCoverage.demandStatus,
   };
 }
 
