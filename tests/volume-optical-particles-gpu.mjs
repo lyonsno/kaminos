@@ -676,6 +676,57 @@ test('live carrier inspection shows hottest centers, isolated bands and only act
  },{outputSize:32}));
 });
 
+test('emitter soot keeps its represented amount and optical depth through a change of view and handoff',async t=>{
+ await withKaminosGpu(async({device:d})=>{
+  // An elongated parcel with a narrow third axis. At the origin the two
+  // perspective cameras have identical pixels per unit of normal area.
+  const results=[];
+  for(const [x,z,radius,thicknessRadius] of [[0,6,.5,.2],[6,0,.5,.2],[0,6,.32,.2],[6,0,.32,1]]){
+   const camera=new PerspectiveCamera(20,1,.1,20);
+   camera.coordinateSystem=WebGPUCoordinateSystem;camera.position.set(x,0,z);camera.lookAt(0,0,0);
+   await opticalFixture(d,async({draw,owner})=>{
+    const cfg={acquisitionMode:2,capacity:16,depthMode:1,depthScale:1,smokeHandoff:1,smokeGridWidth:12,
+     birthsEnabled:false,exchangeEnabled:false,groupingEnabled:false,transportEnabled:false,reactionEnabled:false,
+     radius,stretch:1.5,thicknessRadius,emitterDepthScale:.6,parcelDensity:1,
+     coverage:{opacity:[[0,.75],[1,.75]]}};
+    await draw(0,cfg);
+    const parcel=new Float32Array(24);
+    parcel[3]=10;parcel[11]=1;
+    parcel.set([.4,0,1,.5,0,.125,.5,0],16);
+    assert.ok(owner.submitMaterialQuery(0,(_,frame)=>{
+     d.queue.writeBuffer(frame.particles,0,parcel);
+     d.queue.writeBuffer(frame.birthGenerations,0,new Uint32Array([1]));
+    }).available);
+    const tau=pixels=>{
+     let total=0;
+     for(let i=3;i<pixels.length;i+=4)total-=Math.log1p(-pixels[i]/255);
+     return total;
+    };
+    const original=tau(await draw(0,{...cfg,parcelDensity:0}));
+    const before=tau(await draw(0,cfg));
+    const after=tau(await draw(1,cfg));
+    const {soot,heat}=await owner.smokeSnapshot();
+    const legacy=tau(await draw(1,{...cfg,parcelDensity:0}));
+    const restored=tau(await draw(1,cfg));
+    const dimmed=tau(await draw(1,{...cfg,emitterDepthScale:.3}));
+    results.push({x,z,radius,thicknessRadius,soot,heat,original,before,after,legacy,restored,dimmed});
+   },{...cameraView(camera),outputSize:64,materialQuery:true});
+  }
+  // The near-axis projected integral includes opacity, extinction and camera
+  // gain. Allow for the finite ray step and RGBA8 quantization at the tails.
+  const volume=.4**2*.5,scale=32/(6*Math.tan(Math.PI/18));
+  const tau=volume*.5*2*.6*.75*scale**2;
+  t.diagnostic(JSON.stringify({tau,results}));
+  for(const m of results){
+   const details=JSON.stringify(results);
+   assert.ok(Math.abs(m.soot-volume*.5)<1e-6&&Math.abs(m.heat-volume*.125)<1e-6,details);
+   for(const value of [m.before,m.after,m.dimmed*2])assert.ok(Math.abs(value/tau-1)<.06,details);
+   assert.equal(m.restored,m.after);
+   assert.ok(Math.abs(m.legacy-m.after)>1,details);
+  }
+ });
+});
+
 test('spent soot transfers once into a persistent grid instead of vanishing with its carrier',async()=>{
  await withKaminosGpu(async({device:d})=>opticalFixture(d,async({seed,draw,owner,setMaterial})=>{
   setMaterial(()=>[0,0,.4,1]);
@@ -1378,7 +1429,7 @@ test('emitter births use admitted supply without a ray batch, and light refresh 
    // of those same air slots to spent soot to check ordinary transfer.
    for(const smokeHandoffSteps of [0,4]){
     owner.reset();grid.upload(split);
-    const transfer={...air,depthMode:1,depthSlices:4,depthScale:1,smokeGridWidth:4,
+    const transfer={...air,depthMode:1,depthSlices:4,depthScale:1,smokeGridWidth:4,parcelDensity:1,smokeLife:100,
      smokeHandoff:1,smokeHandoffSteps,smokeHandoffAge:1,smokeHandoffSupport:0};
     await draw(0,transfer);await draw(1,transfer);
     const before=await draw(2,transfer);
@@ -1393,10 +1444,14 @@ test('emitter births use admitted supply without a ray batch, and light refresh 
     const spentAir=held.records.slice(24*index,24*(index+1));
     spentAir[11]=.2;spentAir.set([0,0,.125,0],20);
     assert.ok(owner.submitMaterialQuery(3,(_,frame)=>d.queue.writeBuffer(frame.particles,96*index,spentAir)).available);
+    let stored=0;
+    const portion=spentAir[16]**2*spentAir[19]*spentAir[22]/Math.max(1,smokeHandoffSteps);
     for(let j=0;j<Math.max(1,smokeHandoffSteps);j++){
      const after=await draw(4+j,isolated);
      assert.equal(cold(after).filter(p=>p[23]>.99).length,3);
-     assert.ok((await owner.smokeSnapshot()).soot>0,'a spent parcel of air origin still transfers soot');
+     stored=stored*Math.exp(-1/transfer.smokeLife)+portion;
+     check((await owner.smokeSnapshot()).soot,stored);
+     check(after.records[24*index+19],spentAir[19]*(1-(j+1)/Math.max(1,smokeHandoffSteps)));
     }
     assert.equal(cold(await draw(8,isolated)).length,3);
    }

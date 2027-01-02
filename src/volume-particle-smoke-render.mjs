@@ -15,9 +15,12 @@ fn smokeCoefficient(p:vec3<f32>)->f32{
  let q=(p+vec3<f32>(1))/smoke.extent.xyz*vec3<f32>(smoke.dims.xyz)-.5;let base=vec3<i32>(floor(q));let f=fract(q);var density=0.0;
  for(var z=0;z<2;z++){for(var y=0;y<2;y++){for(var x=0;x<2;x++){
   let c=clamp(base+vec3<i32>(x,y,z),vec3<i32>(0),vec3<i32>(smoke.dims.xyz)-1);let w=select(vec3<f32>(1)-f,f,vec3<bool>(x==1,y==1,z==1));
-  density+=smokeCells[u32(c.x)+smoke.dims.x*(u32(c.y)+smoke.dims.y*u32(c.z))].x*w.x*w.y*w.z;
+  let cell=smokeCells[u32(c.x)+smoke.dims.x*(u32(c.y)+smoke.dims.y*u32(c.z))];
+  let visible=select(cell.x,select(cell.z,cell.w,u.parcelDensity!=0u),u.acquisition.x==2u);
+  density+=visible*w.x*w.y*w.z;
  }}}
- return max(0.0,density)*u.material.x*u.material.y*u.material.w;
+ // Apply the live camera weight once, even to previously stored smoke.
+ return max(0.0,density)*u.material.x*u.material.y*u.material.w*select(1.0,u.seed.y,u.parcelDensity!=0u);
 }
 @compute @workgroup_size(8,8) fn march(@builtin(global_invocation_id) id:vec3<u32>){
  if(any(id.xy>=slices.size.xy)){return;}

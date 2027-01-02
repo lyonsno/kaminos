@@ -87,6 +87,13 @@ test('lighting folds above spent smoke without interrupting edits or resetting p
 test('persistent smoke controls preserve the transfer thresholds and expose a stop-new-transfers switch',async()=>{
  const x=await mounted({inputs:{particles:{acquisitionMode:2,capacity:16,depthMode:1,smokeGridWidth:12,smokeHandoffAge:40}}});
  try{
+  const density=x.field('parcelDensity');
+  assert.ok(density,'choose the represented parcel volume in the smoke controls');
+  assert.equal(density.type,'checkbox');
+  assert.equal(density.checked,false);
+  density.checked=true;density.fire('change');await Promise.resolve();
+  assert.equal(x.accepted().parcelDensity,1);
+  assert.equal(x.accepted().smokeHandoff,0);
   assert.equal(x.field('smokeHandoff').type,'checkbox');
   assert.equal(Number(x.field('smokeGridWidth').value),12);
   assert.equal(Number(x.field('smokeHandoffAge').value),40);
