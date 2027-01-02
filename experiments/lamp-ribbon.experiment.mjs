@@ -336,11 +336,12 @@ export default {
    const {translate,scale}=domainFrame();
    const map=p=>p.map((v,i)=>v*scale+translate[i]);
    if(preset==='off-frustum-blue'){
-    // Central 3D viewport aspect is ~1.13 between left/right sidebars (tan(20°)*1.13 ≈ 0.411):
-    // at z = 2.60 and x = 0.72, x_left(z = 0) ≈ -0.35, putting the entire blue nozzle & plume at x ≈ -0.56
-    // strictly outside the left frustum edge while keeping the blue-lit curling smoke ribbon (x ≈ -0.28..+0.15)
-    // and right orange flame (x ≈ +0.58) clearly inside the viewport!
-    session.setView({position:map([0.72,0.34,2.60]),target:map([0.72,0.32,0])});
+    // Full 1468x817 canvas has tan(20°)*1.797 ≈ 0.654, with sidebars covering NDC outside [-0.598, +0.571].
+    // From E = [0.22, 0.20, 1.15] -> T = [0.34, 0.20, 0]:
+    //   - Blue flame right edge (x = -0.45) projects to NDC x ≈ -1.12 < -1.0 (100% outside the WebGPU frustum!)
+    //   - Cold smoke ribbon (x = 0.0) projects to NDC x ≈ -0.46 (uncovered left-center, glowing electric blue!)
+    //   - Sooty orange flame (x = +0.58) projects to NDC x ≈ +0.31 (uncovered right-center!)
+    session.setView({position:map([0.22,0.20,1.15]),target:map([0.34,0.20,0])});
    }else if(preset==='underside-curl'){
     session.setView({position:map([-0.15,-0.02,2.75]),target:map([-0.20,0.48,0])});
    }else{
