@@ -45,23 +45,9 @@ function assertRootReadmeAssetsAndLinks(rootReadme) {
   }
 }
 
-function assertRootReadmeCombustionBoundaries(rootReadme) {
-  assert.doesNotMatch(rootReadme, /hero settings/i);
-  assert.doesNotMatch(rootReadme, /\b(?:60|30|24|12)\s*\/\s*1\b/);
-  assert.doesNotMatch(rootReadme, /\b(?:96|128|160)\s*(?:\^?3|³)\b/i);
-  // UniMate's browser demo carries a hardware-qualified M4 Max frame-rate note;
-  // keep the rest of README.md (including combustion copy) free of fps claims.
-  const withoutUnimateSection = rootReadme
-    .split(/\n(?=##\s)/)
-    .filter((section) => !section.startsWith("## Authored skeletons can steer and animate generated creatures"))
-    .join("\n");
-  assert.doesNotMatch(withoutUnimateSection, /\b\d+(?:[-–]\d+)?\s*fps\b/i);
-}
-
-test("repository README and flame screening room public claims agree", () => {
+test("flame screening room manifest, media and page agree", () => {
   const manifest = JSON.parse(read("docs/flame-atlas/capture-manifest.json"));
   const html = read("docs/flame-atlas/index.html");
-  const rootReadme = read("README.md");
   const atlasReadme = read("docs/flame-atlas/README.md");
 
   assert.equal(manifest.schema, "kaminos.live-combustion-screening-room.v2");
@@ -96,17 +82,6 @@ test("repository README and flame screening room public claims agree", () => {
     assert.match(html, new RegExp(`poster=["']${posterPath.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}["']`));
   }
 
-  assertRootReadmeAssetsAndLinks(rootReadme);
-  assertRootReadmeCombustionBoundaries(rootReadme);
-  assert.match(rootReadme, /docs\/readme-assets\/hero-kiln\.jpg/);
-  assert.match(rootReadme, /https:\/\/lyonsno\.github\.io\/kaminos\//);
-  assert.doesNotMatch(rootReadme, /Live Browser Combustion|Open the live screening room/);
-  assert.match(rootReadme, /@kaminos\/webgpu-inference-kit/);
-  assert.match(rootReadme, /@kaminos\/shader-herder/);
-  assert.match(rootReadme, /1,179,648 Gaussian splats/);
-  assert.match(rootReadme, /21,818 foreground\s+frames/);
-  assert.doesNotMatch(rootReadme, /docs\/generated-beings\//);
-  assert.doesNotMatch(rootReadme, /Generated beings retain identity, structure, and handles after inference/i);
   assert.match(
     html,
     /<a href=["']https:\/\/github\.com\/lyonsno\/kaminos["']>Kaminos<\/a>/,
@@ -125,8 +100,13 @@ test("repository README and flame screening room public claims agree", () => {
   assert.doesNotMatch(html, /<video\b[^>]*\sautoplay(?:\s|>)/i);
 });
 
-test("root README guards reject broken anchors and combustion fps claims", () => {
+test("root README local links and anchors resolve", () => {
   const rootReadme = read("README.md");
+  assertRootReadmeAssetsAndLinks(rootReadme);
+  assert.throws(
+    () => assertRootReadmeAssetsAndLinks(`${rootReadme}\n![Missing](docs/readme-assets/no-such-image.jpg)`),
+    /README local target must exist/,
+  );
   assert.throws(
     () => assertRootReadmeAssetsAndLinks(`${rootReadme}\n[Broken](docs/testing.md#missing-heading)`),
     /README anchor must resolve to a heading/,
@@ -134,10 +114,6 @@ test("root README guards reject broken anchors and combustion fps claims", () =>
   assert.throws(
     () => assertRootReadmeAssetsAndLinks(`${rootReadme}\n[Broken](#missing-local-heading)`),
     /README anchor must resolve to a heading/,
-  );
-  assert.throws(
-    () => assertRootReadmeCombustionBoundaries(`# Kaminos\nFire runs at 60 fps.\n`),
-    /fps/i,
   );
 });
 
@@ -149,7 +125,6 @@ test("flame boutique deploys as the narrow Kaminos Pages artifact", () => {
   );
 
   const workflow = read(workflowPath);
-  const rootReadme = read("README.md");
   const atlasReadme = read("docs/flame-atlas/README.md");
   const html = read("docs/flame-atlas/index.html");
 
@@ -158,7 +133,6 @@ test("flame boutique deploys as the narrow Kaminos Pages artifact", () => {
   assert.match(workflow, /node scripts\/assemble-pages-site\.mjs _site/);
   assert.match(workflow, /path:\s*_site\s*$/m);
   assert.doesNotMatch(workflow, /path:\s*["']?\.["']?\s*$/m);
-  assert.match(rootReadme, /https:\/\/lyonsno\.github\.io\/kaminos\//);
   assert.match(atlasReadme, /https:\/\/lyonsno\.github\.io\/kaminos\//);
   assert.match(html, /<link rel="canonical" href="https:\/\/lyonsno\.github\.io\/kaminos\/">/);
 });

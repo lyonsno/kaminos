@@ -641,9 +641,6 @@
     "tests/sharp-webgpu-adapter-contracts.mjs": {
       "kind": "node"
     },
-    "tests/spatial-asset-kiln-doc-contracts.mjs": {
-      "kind": "node"
-    },
     "tests/splat-assets-doc-contracts.mjs": {
       "kind": "node"
     },

@@ -1,72 +1,72 @@
 # Kaminos
 
-Kaminos is an open-source WebGPU workbench for generative 3D, live physics, and local inference on a single GPU. Pieces that survive inside a live scene graduate into standalone packages ([`@kaminos/webgpu-inference-kit`](webgpu-inference-kit/README.md), [`@kaminos/shader-herder`](docs/testing.md#native-shader-tests)).
+Kaminos is an open-source 3D workbench that runs in a browser tab. Image and 3D generators, fire, water and ash simulation, and learned materials all run locally, on the same GPU that draws the viewport.
+
+You build at the level you think in (a blockout, a hinge axis, a skeleton) and a model supplies the detail. What comes back is held to what you built: ports stay where the blockout put them, a generated bore is pulled back onto its pin, and a generated creature gets its skeleton back and walks.
 
 **Try live in browser:** [FLUX.2 Klein](https://lyonsno.github.io/kaminos/inference-kit/klein/) · [Image to 3D (TRELLIS.2)](https://lyonsno.github.io/kaminos/inference-kit/trellis2/) · [UniMate Motion](https://lyonsno.github.io/kaminos/inference-kit/unimate/) · [Relight a Photo](https://lyonsno.github.io/kaminos/inference-kit/material-photo/) · [Live Hand Mesh](https://lyonsno.github.io/kaminos/inference-kit/hand-mesh/) · [All browser demos](https://lyonsno.github.io/kaminos/inference-kit/)
 
-[![Golden flames pour out of an open refractory kiln door onto dark concentric floor rings in the Kaminos browser workbench.](docs/readme-assets/hero-kiln.jpg)](https://lyonsno.github.io/kaminos/)
+![The Kaminos workbench with a generated iron hinge, its pin selected and outlined, standing beside a plain white CAD hinge of the same design. The outliner lists the reference parts and the corrected generated parts.](docs/readme-assets/workbench-hinge.jpg)
 
-*A live WebGPU combustion study in Kaminos. [Watch the captured browser combustion films](https://lyonsno.github.io/kaminos/).*
+*A generated hinge beside its plain CAD twin. The pin, bore and rotation axis were authored first, and a 3D model invented the metalwork. The bore came back oval, so the authored features pull it onto the joint axis and leave the rest of the generated surface alone ([`docs/generated-part-authoring.md`](docs/generated-part-authoring.md)).*
 
-## Local inference can share a GPU with a live simulation
+## A blockout decides where the openings go
 
-Narrow a burner while it is lit and the tighter flame forms at the base while the wider plume is still rising above it—pausing simulation for a model call breaks that continuity. In measured Chrome runs on an M4 Max sharing one WebGPU device with live fire, SHARP reconstructed 1,179,648 Gaussian splats across 21,818 foreground frames (9.3 ms p95, 10.0 ms p99) and Stable Fast 3D built a textured GLB across 3,644 frames (9.7 ms p99), byte-identical to a monolithic run. That cooperative scheduler lives in [`@kaminos/webgpu-inference-kit`](webgpu-inference-kit/README.md) and powers Kaminos's standalone browser ports of FLUX.2 Klein, SAM 3, TRELLIS 2, UniMate, SuperMat, MoGe, SF3D, and SHARP.
+A text prompt rarely puts ports, slots or clearances where a working part needs them. Conditioning generation on a minimal CAD blockout carries that functional geometry through a complete change of style.
 
-## Coarse fluid grids can drive subgrid optical flame
+![Three plain CAD burner blockouts in the left column, each followed by four generated versions: steel and ceramic, Gothic iron, arcane gold, and painted toy.](docs/readme-assets/conditioning-3x5.jpg)
 
-Interactive Eulerian fire grids blur out fine detail quickly, and learned models have not held up for flame dynamics here. Instead, Kaminos pairs the coarse live fluid and combustion grid with a continuously refreshed reactive Lagrangian optical integrator ([`docs/reactive-lagrangian-optical-integrator.md`](docs/reactive-lagrangian-optical-integrator.md)): optical carriers seed from local observations, ride the coarse flow, and evolve between refreshes so fine soot curls survive without stepping the whole grid at high resolution.
-
-![Side-by-side comparison inside the same live fire and smoke domain box: on the left, the Eulerian grid baseline blurs into diffuse haze and stippled glow; on the right, the reactive Lagrangian optical integrator preserves crisp billowing dark smoke curls, internal amber illumination, and a bright combustion core.](docs/readme-assets/flame-integrator-ab.jpg)
-
-*Same live fluid domain: Eulerian grid baseline (left) versus the reactive Lagrangian optical integrator (right). Subgrid super-resolution applies to the optical representation riding the coarse velocity field.*
-
-## Rough geometry can steer generation across whole art styles
-
-Text prompting alone rarely puts ports, slots, or clearances where a real scene needs them. Conditioning generation on minimal CAD blockouts lets authored functional geometry survive a complete change of visual world.
-
-![A 3 by 5 grid showing three simple CAD burner blockouts on the left and generated Steel and ceramic, Gothic iron, Arcane gold, and Painted toy variants on the right, each preserving the 12 crown ports, top slot, or 35 degree bore.](docs/readme-assets/conditioning-3x5.jpg)
-
-*Three minimal CAD blockouts (12-port crown ring, continuous top slot, 35 degree lance nozzle) steered into four art styles while keeping openings and mounting footprints intact.*
-
-## Offline path-traced teachers can train live WebGPU materials
-
-Multi-bounce micro-geometry and peeling weathered coatings are too expensive to path-trace interactively. Kaminos runs offline path-traced teachers over explicit geometry and fits compact neural appearance networks ([`docs/neumip.md`](docs/neumip.md)) that run live in WebGPU under moving scene lights. For peeling turquoise enamel over rusted oxide, each flake keeps its own tracked surface coordinates on the posed mesh while the trained coating replaces the four-bounce path-traced integral across light angles, peel loads, and sliding oxide coordinates.
-
-![A 2 by 2 comparison of turquoise enamel flakes curling off rusted oxide steel: four-bounce path-traced teacher on the left versus the live trained WebGPU coating on the right, shown at minus 60 degrees with full peel load on the top row and plus 60 degrees grazing angle with interpolated 0.785 peel load on the bottom row.](docs/readme-assets/peeling-enamel-2x2.jpg)
-
-*Four-bounce path-traced teacher (left) versus live trained WebGPU coating with tracked per-flake coordinates (right), at `-60°` / peel `1.0` (top) and `+60°` grazing light / interpolated peel `0.785` (bottom).*
-
-## Generated geometry can go back into working mechanisms
-
-Specify a hinge's pin, bore, and rotation axis, then let a 3D model invent the metalwork. Keeping the authored feature identities lets you rectify an oval generated bore back onto the joint axis without sanding generated detail off the rest of the part ([`docs/generated-part-authoring.md`](docs/generated-part-authoring.md)).
-
-![Side-by-side workbench frames of a generated metal hinge swinging from minus 25 degrees to plus 70 degrees beside its white analytical CAD twin.](docs/readme-assets/hinge-pair.jpg)
-
-*A rectified generated metal hinge swinging from -25 to +70 degrees beside its analytical twin.*
+*Three blockouts (a 12-port crown ring, a continuous top slot, a 35 degree lance nozzle), each generated in four styles. The openings and mounting footprints stay where they were drawn.*
 
 ## Authored skeletons can steer and animate generated creatures
 
-Start from an authored rest skeleton ([`docs/skeleton-proportion-atlas.md`](docs/skeleton-proportion-atlas.md)), condition image generation on that layout, reconstruct the 3D cast, and refit the rest joints back into the returned anatomy before animating it. Motion runs locally in the browser through Kaminos's WebGPU port of [UniMate](https://lyonsno.github.io/kaminos/inference-kit/unimate/) ([`models/unimate/README.md`](models/unimate/README.md)), animating built-in skeletons or your own dropped rigged `.glb` in 10–30 seconds on an M4 Max while the scene stays near 60 fps.
+Draw a rest skeleton ([`docs/skeleton-proportion-atlas.md`](docs/skeleton-proportion-atlas.md)), condition image generation on it, reconstruct the creature in 3D, then refit the joints into the anatomy that came back. Motion runs in the browser through Kaminos's WebGPU port of [UniMate](https://lyonsno.github.io/kaminos/inference-kit/unimate/) ([`models/unimate/README.md`](models/unimate/README.md)), which animates the built-in skeletons or your own rigged `.glb` in 10–30 seconds on an M4 Max while the scene stays near 60 fps.
 
-![Four panels tracking one quadruped through the Kaminos creature pipeline: wireframe skeleton guide, conditioned creature image, blue original rig versus red fitted rig inside the reconstructed 3D cast, and live WebGPU UniMate running motion.](docs/readme-assets/creature-pipeline-strip.jpg)
+![Four panels following one quadruped: a wireframe skeleton, a generated creature image, a blue rig and a red rig overlaid inside the 3D model, and the model mid-stride.](docs/readme-assets/creature-pipeline-strip.jpg)
 
-*One quadruped carried from an authored skeleton guide to a conditioned image, a 3D cast with fitted rest joints, and live WebGPU UniMate motion.*
+*One quadruped, left to right: the authored skeleton, the image generated from it, the authored rig (blue) against the refitted rig (red) inside the 3D cast, and UniMate motion running live.*
 
-## Shaders are checked on real GPU hardware
+## A coarse fluid grid can drive a finer flame
 
-[`@kaminos/shader-herder`](docs/testing.md#native-shader-tests) extracts production WGSL functions directly from the renderer and executes them in-process on Dawn against Metal hardware—no regexing shader source text or booting a full browser just to test math kernels ([examples](docs/wgsl-testing/README.md)).
+Narrow a burner while it is lit and the tighter flame forms at the base while the wider plume is still rising above it. The fire is a live fluid and combustion grid, and a grid coarse enough to run interactively blurs fine detail. Learned models have not held up for flame dynamics here. So Kaminos keeps the coarse grid and draws from a second representation: optical carriers seeded from local observations ride the coarse flow and evolve between refreshes, which keeps thin soot curls without stepping the whole grid at high resolution ([`docs/reactive-lagrangian-optical-integrator.md`](docs/reactive-lagrangian-optical-integrator.md)).
+
+![The same fire and smoke inside one wireframe domain box, drawn twice: a diffuse haze on the left, and crisp dark smoke curls around a bright core on the right.](docs/readme-assets/flame-integrator-ab.jpg)
+
+*One live fluid domain drawn two ways: the grid alone (left) and through the optical integrator (right).*
+
+![The Kaminos viewport with a tall flame, blue at its base and orange above, trailing dark smoke. In the outliner beside it the flame source is selected, above its position, rotation and scale.](docs/readme-assets/flame-source-workbench.jpg)
+
+*A flame source selected in the workbench, drawn through the optical integrator. [Watch the captured browser combustion films](https://lyonsno.github.io/kaminos/).*
+
+## Fire, water and ash run in one scene
+
+A burner and a water source are ordinary scene objects: add one, select it, move it with the gizmo, and edit its flow in the inspector while it runs ([`docs/mls-finger-juice.md`](docs/mls-finger-juice.md)). Ash falls, settles on the meshes beneath it, and can be pressed and scraped.
+
+![A jet of water from a nozzle strikes a burning ring burner set among dark hexagonal basalt columns, with the sea behind.](docs/readme-assets/basalt-sea-forge.jpg)
+
+*A water jet striking a lit burner on a basalt shore. The jet and the flame are both simulating in the same scene.*
+
+## A path tracer can teach a live material
+
+Multi-bounce light in fine relief and peeling coatings is too expensive to path-trace interactively. Kaminos path-traces the explicit geometry offline and fits a compact neural material ([`docs/neumip.md`](docs/neumip.md)) that runs live in WebGPU under moving scene lights. In the enamel below, each flake keeps its own tracked surface coordinates while the trained coating stands in for the four-bounce result across light angles and peel loads.
+
+![A 2 by 2 grid of turquoise enamel flakes curling off rusted steel. The left column is path-traced and the right column is the live material, and the two columns match.](docs/readme-assets/peeling-enamel-2x2.jpg)
+
+*Four-bounce path-traced teacher (left) and the live trained coating (right), at `-60°` with peel `1.0` (top) and at `+60°` grazing light with an interpolated peel of `0.785` (bottom).*
+
+## Models share the GPU with the scene
+
+Generation does not pause the viewport. In one measured Chrome run on an M4 Max, SHARP generated 1,179,648 Gaussian splats in 185.3 seconds while a full fire volume kept simulating on every frame on the same GPU, across 21,818 foreground frames (9.3 ms p95, 10.0 ms p99). Stable Fast 3D built a textured GLB in 41.9 seconds while its host page kept rendering (3,644 frames, 9.7 ms p99), and the file was byte-identical to a run on its own.
+
+The scheduler that lets the scene render between model operations ships as [`@kaminos/webgpu-inference-kit`](webgpu-inference-kit/README.md). It works without the editor, and it runs the browser ports of FLUX.2 Klein, SAM 3, TRELLIS.2, UniMate, SuperMat, MoGe, SF3D and SHARP.
+
+## Shaders are tested on a real GPU
+
+[`@kaminos/shader-herder`](docs/testing.md#native-shader-tests) extracts production WGSL functions from the renderer and runs them in-process on Dawn against Metal. Tests exercise the shader itself, with no pattern-matching on source text and no browser to boot for a math kernel ([examples](docs/wgsl-testing/README.md)).
 
 ```sh
 SHADER_HERDER_STRICT_METAL=1 npm test -- --only tests/volume-flow-reconstruction-native.mjs
 ```
-
-## Across the workbench
-
-![A 2 by 5 contact strip of Kaminos workbench studies showing MLS water colliding with live flame, live adaptive Grist granular soil, an 18-sample path-traced Grist whole-tray integral, Flumpf ash settling on Gothic kilns, phase-field MPM cooling-front thermal cracks, NeuMIP rock on a generated kiln, a burning bear, live creature skeleton articulation, Grand Staircase rock benches, and live WebGPU SSGI reflections.](docs/readme-assets/workbench-banner.jpg)
-
-*Top: MLS water hitting live flame, live adaptive Grist granular soil, an 18-sample path-traced Grist whole-tray integral, Flumpf ash settling on Gothic kilns, and phase-field MPM cooling-front thermal cracks. Bottom: NeuMIP rock on a generated kiln, a burning bear, live creature skeleton articulation, Grand Staircase live GPU geology, and live WebGPU SSGI reflections.*
-
-All of these studies share one WebGPU workbench and scene architecture—combining generated meshes, neural relief, live combustion, fluid jets, surface-splat assets ([`docs/surface-splat-assets.md`](docs/surface-splat-assets.md)), granular soil, and rigged creatures.
 
 ## Run locally
 
