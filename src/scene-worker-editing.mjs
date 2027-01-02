@@ -1,7 +1,8 @@
 import {duplicateSceneRecord,placeSceneDuplicate} from './scene-duplicate.mjs';
 import {sceneObjectTransformState} from './scene-object-state.mjs';
 import {ordinaryObjectType,newWorkerObject} from './scene-worker-objects.mjs';
-import {GROUP_TYPE,identityGroupPose} from './scene-group.mjs';
+import {createLooseObjectGrouping} from './scene-loose-group.mjs';
+import {survivingSelection} from './scene-selection.mjs';
 import {checkedPose} from './scene-edit-session.mjs';
 import {createSceneMaterialOperations} from './scene-material-operations.mjs';
 
@@ -195,26 +196,21 @@ export function createSceneWorkerEditing({ordinary,edits,projection,beginPlaceme
   await changeField(record.type,{record,field,selection:{ids:[record.id],activeId:record.id}},'Add '+record.label);
   return {objectId:record.id};
  }
- const groupTarget='@scene-groups';
- edits.register(groupTarget,{
-  read:()=>({groups:structuredClone(scene.groups),selection:structuredClone(scene.selection)}),
-  check:value=>value,
-  write:value=>write(()=>{
+ const looseObjectGrouping=createLooseObjectGrouping({
+  edits,
+  scene,
+  readGroups:()=>structuredClone(scene.groups),
+  checkGroups:groups=>structuredClone(groups),
+  writeState:value=>write(()=>{
    scene.setGroups(value.groups);
-   scene.select(value.selection.ids,value.selection.activeId,['flame-field','water-field']);
+   const next=survivingSelection(value.selection,scene.selectableIds(['flame-field','water-field']));
+   scene.select(next.ids,next.activeId,['flame-field','water-field']);
   }),
  });
  const commands={
   'scene.group':(input,ctx)=>operation(ctx,()=>commit(()=>{
    assertSelectionScene(scene,input);
-   const ids=[...new Set(input?.ids??scene.selection.ids)];
-   if(!ids.length||ids.some(id=>!scene.find(id)||scene.find(id).groupId))throw Error('Choose ungrouped objects first');
-   const id='group:'+crypto.randomUUID(),selected='@group:'+id;
-   const transform=identityGroupPose();
-   for(const member of ids)scene.find(member).object.position.toArray().forEach((v,i)=>transform.position[i]+=v/ids.length);
-   const group={id,type:GROUP_TYPE,label:'Group',objectIds:ids,transform,createdAt:new Date().toISOString()};
-   edits.apply(groupTarget,{groups:[...scene.groups,group],selection:{ids:[selected],activeId:selected}},'Group objects');
-   return {groupId:id};
+   return {groupId:looseObjectGrouping.group({...(input?.ids!==undefined?{ids:input.ids}:{}),...(input?.label!==undefined?{label:input.label}:{})}).groupId};
   })),
   'scene.addObject':(input,ctx)=>operation(ctx,()=>{
    if(['flame-emitter','water-emitter','water-volume'].includes(input.kind))return addSource(input);

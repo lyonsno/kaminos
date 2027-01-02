@@ -198,9 +198,10 @@ export function mountSceneWorkerEditor({document,window,page,readCamera,readUi,r
    }
   }
   const selected=selection.ids.length===1?byId.get(selection.activeId):null;
-  if(inspector){inspector.hidden=false;inspector.dataset.selectedObjectId=selected?.id??'';inspector.dataset.selectionCount=String(selection.ids.length);}
+  const selectedGroup=selection.ids.length===1&&selection.activeId?.startsWith('@group:')?ui?.groups?.find(row=>row.id===selection.activeId.slice(7))??null:null;
+  if(inspector){inspector.hidden=false;inspector.dataset.selectedObjectId=selected?.id??'';inspector.dataset.selectedGroupId=selectedGroup?.id??'';inspector.dataset.selectionCount=String(selection.ids.length);}
   const selectedFlameField=selection.ids.length===1&&selection.activeId==='flame-field'&&ui?.fields?.some(row=>row.id==='flame-field');
-  if(fields)fields.hidden=!selected;if(none){none.hidden=!!selected||!!selectedFlameField;none.textContent=selection.ids.length?'Choose one source or mesh to edit its transform':'No object selected';}
+  if(fields)fields.hidden=!selected;if(none){none.hidden=!!selected||!!selectedFlameField;none.textContent=selectedGroup?`Group selected: ${selectedGroup.label??selectedGroup.id}`:selection.ids.length?'Choose one source or mesh to edit its transform':'No object selected';}
   if(selected){document.getElementById('transform-inspector-name').textContent=selected.label??selected.id;document.getElementById('transform-inspector-id').textContent=selected.id;}
   const editingBusy=pending+gesturePending>0||!!ui?.history?.active||ui?.history?.replaying;
   const editable=['glb','procedural-mesh','camera','light'].includes(selected?.type);

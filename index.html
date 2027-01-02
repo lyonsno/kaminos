@@ -3205,6 +3205,7 @@ import {installMaterialInspector} from './src/scene-material-inspector.mjs';
 import {PROCEDURAL_MESH_TYPE,PROCEDURAL_MESH_SOURCE,checkedProceduralMesh,checkedGeometry,createProceduralMesh,GEOMETRY_DEFAULTS} from './src/scene-geometry.mjs';
 import {canCollideWithFire,checkedObjectCollision,createSceneColliderCollection} from './src/scene-collider.mjs';
 import {GROUP_TYPE,checkedGroupPose,checkedGroupEdit,moveGroupMembers,identityGroupPose} from './src/scene-group.mjs';
+import {createLooseObjectGrouping,isLooseObjectSelection,looseGroupPivotPose} from './src/scene-loose-group.mjs';
 import { BURNER_DEFAULTS, normalizeBurner, burnerSource, createAnnularBurner } from './src/annular-burner.mjs';
 import { worldChamberReceiptSourceLabel, previewBenchPayloadUrlFromRoute, sourceFromRoute, worldChamberReceiptUrlFromRoute, loadWorldChamberReceiptFromUrl } from './src/page/world-chambers.mjs';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
@@ -3927,7 +3928,7 @@ if(typeof publishStage==='function')publishStage({waterFeature});
 const simFrameCoordinator = createSimFrameCoordinator();
 window.kaminosSimFrameCoordinator = () => simFrameCoordinator.read();
 
-let sceneRepetitionController=null,sceneRepetitionInspector=null;
+let sceneRepetitionController=null,sceneRepetitionInspector=null,looseObjectGrouping=null;
 const repetitionEditTargets=new Set();
 
 let greenroomPreviewState = null;
@@ -14952,12 +14953,8 @@ function disposeSceneSpotLight(id) {
   sceneLightingPreparation?.request();
 }
 
-function groupPivotPose(ids) {
-  const point=new THREE.Vector3();let count=0;
-  for(const id of ids){const entry=workingScene.objects.find(o=>o.id===id);if(entry){point.add(new THREE.Vector3(...sceneObjectTransformState(entry.object).position));count++;}}
-  if(count)point.divideScalar(count);
-  return {...identityGroupPose(),position:point.toArray()};
-}
+const sceneMemberPosition=entry=>(entry.type==='splat'?splatSceneTransformState(entry):sceneObjectTransformState(entry.object)).position;
+function groupPivotPose(ids){return looseGroupPivotPose(ids.filter(id=>workingScene.find(id)),id=>sceneMemberPosition(workingScene.find(id)));}
 function checkedSceneGroups(groups) {
   if(!Array.isArray(groups))throw Error('Groups must be an array');
   const ids=new Set(workingScene.objects.map(o=>o.id)),assigned=new Set(),names=new Set();
@@ -14968,7 +14965,7 @@ function checkedSceneGroups(groups) {
     return {...structuredClone(raw),...(raw.assembly?{assembly:checkedAssembly(raw.assembly,raw.objectIds)}:{}),type:GROUP_TYPE,transform:checkedGroupPose(raw.transform||groupPivotPose(raw.objectIds))};
   });
 }
-function writeSceneGroups(groups) {
+function writeSceneGroups(groups,nextSelection=null) {
   const checked=checkedSceneGroups(groups);
   const previous=structuredClone(workingScene.selection),expanded=sceneSelectionMembers(),field=workingScene.activeFieldId,wasWriting=burnerGraphWriting;
   burnerGraphWriting=true;
@@ -14976,9 +14973,9 @@ function writeSceneGroups(groups) {
     workingScene.clearSelection();
     setSceneGroupsFromRecords(checked);
     for(const [id,proxy] of groupProxies)if(!workingScene.groups.some(g=>g.id===id)){proxy.removeFromParent();groupProxies.delete(id);}
-    const valid=new Set([...workingScene.objects.map(o=>o.id),...workingScene.groups.map(g=>'@group:'+g.id)]);
-    const ids=previous.ids.every(id=>valid.has(id))?previous.ids:expanded.filter(id=>valid.has(id));
-    if(field)setSceneSelection([field],field);else setSceneSelection(ids,ids.includes(previous.activeId)?previous.activeId:ids.at(-1)??null);
+    const valid=new Set([...workingScene.objects.map(o=>o.id),...workingScene.groups.map(g=>'@group:'+g.id),...(nextSelection?sceneSelectionFieldIds():[])]);
+    const ids=nextSelection?nextSelection.ids.filter(id=>valid.has(id)):previous.ids.every(id=>valid.has(id))?previous.ids:expanded.filter(id=>valid.has(id));
+    if(!nextSelection&&field)setSceneSelection([field],field);else setSceneSelection(ids,ids.includes((nextSelection??previous).activeId)?(nextSelection??previous).activeId:ids.at(-1)??null);
   }finally{burnerGraphWriting=wasWriting;}
 }
 function editSceneGroups(change,label) {
@@ -14987,6 +14984,7 @@ function editSceneGroups(change,label) {
 }
 function groupSceneObjects(ids,label='Group') {
   const members=[...new Set(ids)];if(!members.length)throw Error('Choose objects to group');
+  if(looseObjectGrouping&&isLooseObjectSelection(workingScene,members)){assertSceneConstructionAvailable();return looseObjectGrouping.group({ids:members,id:makeSceneObjectId('group'),label}).groupId;}
   const id=makeSceneObjectId('group');
   editSceneGroups(groups=>{for(const g of groups)g.objectIds=g.objectIds.filter(member=>!members.includes(member));groups.splice(0,groups.length,...groups.filter(g=>g.objectIds.length));groups.push({id,label,type:GROUP_TYPE,transform:groupPivotPose(members),objectIds:members,createdAt:new Date().toISOString()});},'Group objects');
   setActiveSceneGroup(id);return id;
@@ -15497,6 +15495,7 @@ function installSceneConstruction() {
   installAuthoredAsh();
   sceneRepetitionController=createSceneRepetitionController({objects:()=>workingScene.objects,groups:()=>workingScene.groups,readPose:sceneObjectTransformState});
   edits.register('@scene-groups',{read:()=>({groups:serializeSceneGroups()}),check:value=>({groups:checkedSceneGroups(value.groups)}),write:value=>writeSceneGroups(value.groups)});
+  looseObjectGrouping=createLooseObjectGrouping({edits,scene:workingScene,readGroups:()=>serializeSceneGroups(),checkGroups:groups=>checkedSceneGroups(groups),readPosition:id=>sceneMemberPosition(workingScene.find(id)),writeState:value=>writeSceneGroups(value.groups,value.selection)});
   const host=document.getElementById('authoring-type-anchor')||document.getElementById('selected-flame-properties');
   const panel=document.createElement('section');panel.id='selected-mesh-properties';panel.hidden=true;
   panel.innerHTML='<h3>Geometry · <span id="geometry-kind"></span></h3><div id="mesh-shape-fields"></div><button type="button" class="btn" id="mesh-open-material">Edit material</button>';
@@ -15907,6 +15906,7 @@ function duplicateSelectedSceneObjects({interactive=false}={}){
 function groupSelectedObjects(label='Group'){
   sceneSelectionHistory?.assertTarget();
   if(workingScene.selection.ids.some(id=>id==='flame-field'||id==='water-field'))throw Error('Select scene objects without simulation volumes for this operation');
+  if(looseObjectGrouping&&isLooseObjectSelection(workingScene)){assertSceneConstructionAvailable();return looseObjectGrouping.group({id:makeSceneObjectId('group'),label}).groupId;}
   const ids=sceneSelectionMembers();if(!ids.length)throw Error('Choose objects to group');setSceneSelection(ids,ids.at(-1));return groupSceneObjects(ids,label);
 }
 function ungroupSelectedObjects(){
