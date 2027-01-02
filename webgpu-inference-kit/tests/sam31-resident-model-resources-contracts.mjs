@@ -66,8 +66,10 @@ const packageRuntime = {
 const lost = deferred();
 const buffers = [];
 const writes = [];
+let completedFences = 0;
 const device = {
   queue: {
+    async onSubmittedWorkDone() { await Promise.resolve(); completedFences++; },
     writeBuffer(buffer, offset, data) {
       acquisitionTrace.push('upload');
       writes.push({ buffer, offset, bytes: new Uint8Array(data.buffer, data.byteOffset, data.byteLength).slice() });
@@ -299,6 +301,7 @@ await borrowedModel.close();
 assert.equal(session.snapshot().status, 'active', 'public SAM factory must leave the application session usable');
 assert.equal(buffers.some(buffer => buffer.destroyCount !== 0), false);
 
+const fencesBeforeFailure = completedFences;
 const corruptedPackage = {
   ...packageRuntime,
   modelPackage: { ...packageRuntime.modelPackage, model: { id: 'facebook/sam3.1', revision: 'corrupted-input-probe' } },
@@ -312,6 +315,7 @@ await assert.rejects(() => createSam31ResidentModelResources({ packageRuntime: c
   assert.equal(error.packageReport.status, 'failed');
   assert.equal(error.packageReport.resources.length, 1, 'first child completed before second child failed verification');
   assert.equal(error.packageReport.cleanup.status, 'released');
+  assert.ok(completedFences > fencesBeforeFailure, 'rollback must await the queue covering the first upload');
   return /sha-?256|digest|hash/i.test(error.message);
 }, 'corrupted package child must not become resident or strand prior child leases');
 assert.equal(release.status, 'released');

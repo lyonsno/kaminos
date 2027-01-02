@@ -17,18 +17,17 @@ test('a worker executes preparation and repeated generation using only its injec
     (async()=>{
       const {createKleinAuthoringImageGeneration,readPngProvenance}=await import(${JSON.stringify(new URL('../src/authoring-image-operation.mjs',import.meta.url).href)});
       const log=[],device={features:new Set(['shader-f16']),queue:{onSubmittedWorkDone:async()=>{}}},png=Uint8Array.from(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==','base64'));
-      let loads=0,prepared=0;
-      const session={registerRoute:async({routeId})=>({routeId,runtime:{runInvocation:async(_options,work)=>work({})},
-        enqueue:({execute})=>({completion:Promise.resolve().then(()=>execute({})).then(output=>({status:'succeeded',output}))}),
-        drain:async()=>log.push('drain')}),unregisterRoute:()=>log.push('unregister')};
+      let loads=0,prepared=0,control;
+      const session={device,queue:device.queue,registerRoute:async({routeId})=>({routeId,runtime:{device,queue:device.queue,runInvocation:async(_options,work)=>work({})},
+        enqueue:({execute})=>{log.push(routeId.endsWith(':admission')?'admitted':'queued twice');return {completion:Promise.resolve().then(()=>execute({})).then(output=>({status:'succeeded',output}))};},
+        drain:async()=>log.push('drain')}),unregisterRoute:id=>log.push(id.endsWith(':admission')?'unregister':'unregister:'+control.snapshot().status)};
       const app={queue:device.queue,session:()=>session,beginRun:async()=>({foregroundOpportunities:{},withForeground:async(_phase,work)=>work(),finish:async()=>log.push('finish')})};
       const saved=[];
       const service=createKleinAuthoringImageGeneration({
         context:()=>({sharedGpu:{device}}),appHost:()=>app,weights:async()=>'/weights',
-        kit:async()=>({createWebGpuInferenceControl:()=>({close:async()=>log.push('close')})}),
         prepareReference:async()=>{prepared++;log.push('reference');return {width:16,height:16,rgb:new Float32Array(768),provenance:{source:'/reference.png'}};},
         createPipeline:()=>({load:async()=>{loads++;log.push('load');},generate:async request=>{
-          log.push('generate');request.onStep(1,1);
+          control=request.schedule.control;log.push('generate');request.onStep(1,1);
           return {width:request.width,height:request.height,rgba:new Uint8ClampedArray(request.width*request.height*4),timings:{}};
         }}),
         encodePng:async()=>new Blob([png],{type:'image/png'}),
@@ -48,7 +47,8 @@ test('a worker executes preparation and repeated generation using only its injec
   }finally{await worker.terminate();}
   assert.equal(result.isMainThread,false);
   assert.equal(result.loads,1);assert.equal(result.prepared,1);
-  assert.deepEqual(result.log,['reference','load','generate','close','unregister','finish','drain','unregister','generate','close','unregister','finish','drain','unregister']);
+  const invocation=['admitted','generate','unregister:closed','finish','drain','unregister'];
+  assert.deepEqual(result.log,['reference','load',...invocation,...invocation]);
   assert.deepEqual(result.saved.map(p=>[p.seed,p.width,p.height]),[[1,256,256],[2,256,256]]);
   assert.equal(result.saved[0].reference.source,'/reference.png');
   assert.equal(result.state.status,'complete');assert.equal(result.state.results.length,2);

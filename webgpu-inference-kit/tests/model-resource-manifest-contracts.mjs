@@ -370,6 +370,62 @@ assert.equal(modelB.release().status, 'released');
 assert.equal(residency.snapshot().activeLeaseCount, 0);
 assert.equal(residency.snapshot().evictionCandidates.length, 2);
 
+// A failed allocation remains live. Its siblings must not be released again,
+// even if the session is invalidated before the next attempt.
+async function checkReleaseRetry(load, invalidate) {
+  const sessionId = 'retry-release';
+  const ledger = createWebGpuResourceResidency({ sessionId });
+  const route = routeFixture({ routeId: 'retry', runtime: runtimeFixture(), residency: ledger,
+    factory: createWebGpuResourceFactory({ sessionId, residency: ledger }) });
+  const acquire = route.residency.acquireOrCreate;
+  const calls = [];
+  let busy = true;
+  route.residency.acquireOrCreate = async input => {
+    const lease = await acquire(input);
+    return { ...lease, release() {
+      calls.push(lease.leaseId);
+      if (busy && input.metadata.allocationId === 'decoder') {
+        return { status: 'release-failed', failures: [{ message: 'busy' }] };
+      }
+      return lease.release();
+    } };
+  };
+  const model = await load(route);
+  const [encoder, decoder] = model.allocations;
+  const failed = model.release();
+  assert.equal(failed.status, 'release-failed');
+  assert.equal(failed.identity, model.identity);
+  assert.equal(failed.routeId, route.routeId);
+  assert.equal(failed.releasedLeaseCount, 1);
+  assert.deepEqual(failed.failures, [{ resourceId: decoder.resourceId, message: 'busy' }]);
+  assert.equal(ledger.snapshot().activeLeaseCount, 1);
+  busy = false;
+  if (invalidate) ledger.invalidateAll({ reason: 'device-lost:test' });
+  const retry = model.release();
+  assert.equal(retry.status, invalidate ? 'invalidated' : 'released');
+  assert.equal(retry.identity, model.identity);
+  assert.equal(retry.routeId, route.routeId);
+  assert.equal(retry.invalidatedLeaseCount, invalidate ? 1 : 0);
+  assert.equal(retry.releasedLeaseCount, invalidate ? 0 : 1);
+  assert.equal(ledger.snapshot().activeLeaseCount, 0);
+  assert.equal(model.release().status, 'already-released');
+  assert.deepEqual(calls, [decoder.leaseId, encoder.leaseId, decoder.leaseId]);
+}
+
+const sources = {};
+const plan = kit.defineWebGpuModelResourceChunkPlan({
+  planId: 'retry-chunks', manifest,
+  allocations: manifest.allocations.map(({ allocationId, byteOffset, byteLength }) => {
+    const bytes = bundle.slice(byteOffset, byteOffset + byteLength);
+    sources[allocationId] = new Blob([bytes]);
+    return { allocationId, chunks: [{ chunkId: allocationId, byteOffset: 0, byteLength, sha256: sha256(bytes) }] };
+  }),
+});
+for (const invalidate of [false, true]) {
+  await checkReleaseRetry(route => loadWebGpuModelResources({ manifest, bundle, route }), invalidate);
+  await checkReleaseRetry(route => kit.loadWebGpuModelResourceChunksFromSources({ plan, sources, route }), invalidate);
+}
+
 const invalidatedModelResidency = createWebGpuResourceResidency({ sessionId: 'invalidated-model' });
 const invalidatedModelFactory = createWebGpuResourceFactory({
   sessionId: 'invalidated-model',
@@ -714,7 +770,7 @@ let lossBufferDestroyCount = 0;
 const lossSession = await kit.createWebGpuInferenceSession({
   sessionId: 'loss-during-model-create',
   device: {
-    queue: { writeBuffer() {} },
+    queue: { writeBuffer() {}, async onSubmittedWorkDone() {} },
     createBuffer() {
       lossDuringCreate.resolve({ reason: 'lost-during-create', message: 'fixture loss' });
       return {

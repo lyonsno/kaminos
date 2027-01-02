@@ -452,6 +452,11 @@ function createInterlock(input, outsideRun = false) {
 
 export const WEBGPU_FOREGROUND_SERVICE_SCHEMA = 'kaminos.webgpu-foreground-service.v0';
 
+// Internal capability inherited by a host's tracked run. Never call an
+// arbitrary host's successful finish to report an unresolved GPU handback.
+export const observeForegroundRun = Symbol.for('kaminos.webgpu.observeForegroundRun');
+export const quarantineForegroundRun = Symbol.for('kaminos.webgpu.quarantineForegroundRun');
+
 /**
  * One foreground requester across sequential model runs on a borrowed device.
  * beginRun(runId, { routeId }) identifies the model for that run; omitting
@@ -561,7 +566,7 @@ export function createWebGpuForegroundService(input = {}) {
       }
     }
 
-    function finish() {
+    function seal(failure) {
       if (run.finishing) return run.finishing;
       assertRunning();
       // Seal admission synchronously. New requests join idleTail behind this
@@ -570,11 +575,28 @@ export function createWebGpuForegroundService(input = {}) {
       let rejectFinish;
       run.finishing = new Promise((resolve, reject) => { resolveFinish = resolve; rejectFinish = reject; });
       run.service('foreground-run-finish').then(() => {
+        if (failure) { rejectFinish(failure); return; }
         const report = interlock.finish();
         current = null;
         resolveFinish(report);
       }, rejectFinish);
       return run.finishing;
+    }
+
+    // Only a deliberate quarantine whose final draw drained can be recovered.
+    // The holder must still finish through its host wrapper after a fresh fence.
+    async function quarantine(failure) {
+      try { await seal(failure); }
+      catch (error) {
+        if (error !== failure) throw error;
+        return () => {
+          if (current !== run) throw new Error('foreground run is no longer held');
+          run.finishing = Promise.resolve(interlock.finish());
+          // A wrapper can still reject handback. Keep serving idle draws, but
+          // do not admit another model until the whole handback succeeds.
+          return () => { if (current === run) current = null; };
+        };
+      }
     }
 
     const foregroundOpportunities = Object.freeze({
@@ -590,7 +612,13 @@ export function createWebGpuForegroundService(input = {}) {
     });
     // Reservation occurs before awaiting idle work: newly arriving frames join
     // the new run instead of prolonging startup indefinitely.
-    return idleTail.then(() => Object.freeze({ runId, routeId, foregroundOpportunities, withForeground, finish }));
+    return idleTail.then(() => {
+      const frames = Object.freeze({ runId, routeId, foregroundOpportunities, withForeground,
+        finish: () => seal(), [quarantineForegroundRun]: quarantine });
+      run.frames = frames;
+      runOptions.onAcquired?.(frames);
+      return frames;
+    });
   }
 
   function snapshot() {
@@ -624,5 +652,10 @@ export function createWebGpuForegroundService(input = {}) {
     schema: WEBGPU_FOREGROUND_SERVICE_SCHEMA, routeId: options.routeId,
     device: options.device, queue: options.queue,
     request, beginRun, snapshot, dispose,
+    [observeForegroundRun](id, routeId) {
+      const before = current;
+      return () => current && current !== before && (current.runId === id || current.routeId === routeId)
+        ? current.frames : null;
+    },
   });
 }

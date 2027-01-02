@@ -437,6 +437,18 @@ test('actual domain constructor receives a live shared-device reader that clears
  const read=input.readSharedGpu;await runtime.retire(f.context);assert.equal(read(),null);
 });
 
+test('worker retirement retries cutout cleanup before checking the host ledger',async()=>{
+ const f=fixture();let release;
+ f.options.meshOptions={availability:async()=>({status:'available'}),operation:{async recoverHeld(){release?.();},async retire(){}},persistence:{async retire(){}}};
+ const runtime=factory(f.options)({payload:f.payload,lifecycle:{}});
+ await runtime.initialize(f.context);
+ await runtime.commands['mesh.read']({},f.context);
+ release=runtime.host.retainUpload('cutout');
+ await runtime.recoverHeldImage();
+ assert.deepEqual(runtime.host.unsettledRuns(),[]);
+ await runtime.retire(f.context);
+});
+
 test('worker composition registers TRELLIS on the same host and retains its owner after failed retirement',async()=>{
  const f=fixture();let failures=1,retirements=0;
  f.options.meshOptions={availability:async()=>({status:'available'}),operation:{run:async()=>{},async retire(){retirements++;if(failures-- >0)throw Error('model retirement held');}},persistence:{persist:async()=>{},retire:async()=>{}},lease:async()=>{throw Error('no model execution in composition check');}};
@@ -526,4 +538,30 @@ test('saved scene bytes are decoded in the worker before domain preparation and 
   await assert.rejects(factory(bad.options)({payload:bad.payload,lifecycle:{}}).initialize(bad.context),/broken.kaminos.json/);
   assert.deepEqual(bad.calls,[]);assert.deepEqual(reported,['Parsing saved scene']);
  }
+});
+
+test('worker retirement retries an absent shared queue fence before disposal',async()=>{
+ const f=fixture(), runtime=factory(f.options)({payload:f.payload,lifecycle:{}});
+ await runtime.initialize(f.context);
+ f.device.queue.onSubmittedWorkDone=()=>undefined;
+ await assert.rejects(runtime.retire(f.context),/Promise/);
+ assert.equal(f.calls.includes('device.dispose'),false);
+ f.device.queue.onSubmittedWorkDone=async()=>{};
+ await runtime.retire(f.context);
+ assert.equal(f.calls.filter(x=>x==='device.dispose').length,1);
+});
+
+test('worker retirement checks the acquired generation even when the device wrapper changes',async()=>{
+ const f=fixture(),runtime=factory(f.options)({payload:f.payload,lifecycle:{}});
+ await runtime.initialize(f.context);
+ const original=f.device.queue;
+ let replaced=0;
+ original.onSubmittedWorkDone=async()=>{throw Error('original still busy');};
+ f.device.queue={...original,async onSubmittedWorkDone(){replaced++;}};
+ await assert.rejects(runtime.retire(f.context),/original still busy/);
+ assert.equal(f.calls.includes('device.dispose'),false);
+ original.onSubmittedWorkDone=async()=>{};
+ await runtime.retire(f.context);
+ assert.equal(replaced,0);
+ assert.equal(f.calls.filter(x=>x==='device.dispose').length,1);
 });

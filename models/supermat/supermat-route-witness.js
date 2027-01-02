@@ -2,8 +2,10 @@
 // cold then warm, against the pinned CPU reference outputs. No proof captures
 // run inside the route, so its phase timings are the route's own.
 import { compareWebGpuParityArrays, createWebGpuInferenceSession } from '../../webgpu-inference-kit/src/core.js';
+import { captureQueuePrefix } from '../../webgpu-inference-kit/src/queue-prefix.js';
 import { createSuperMatAdapter, mapsFromPlanes, superMatDeviceOptions } from './supermat-route.js';
 import { decodeImageRgba } from './supermat-image.js';
+import { retireSuperMatWitness, witnessError } from './supermat-witness.js';
 
 // Predeclared: the full-route output tolerance, and warm == cold exactly.
 // F16 weight storage gets its own bar (declared before its first run).
@@ -42,7 +44,7 @@ function byteDifference(a, b) {
 export async function runSuperMatRouteWitness({ fixtureSha256, weightsSha256, runs = 2, adapterOptions = {}, runOptions = {} }) {
   const result = { schema: 'supermat.route-witness.browser.v0', status: 'failed', phase: 'admission',
     fixtureSha256, weightsSha256, tolerance: ROUTE_TOLERANCE, runs: [], adapterOptions, runOptions };
-  let session, route, adapter;
+  let session, route, adapter, weightQueue, releasePartial;
   try {
     const reference = await (await fetch('/fixture/manifest.json', { cache: 'no-store' })).json();
     if (reference.status !== 'succeeded') throw new Error('reference manifest is not a succeeded export');
@@ -54,7 +56,9 @@ export async function runSuperMatRouteWitness({ fixtureSha256, weightsSha256, ru
     result.adapter = route.runtime.backendIdentity ?? null;
 
     result.phase = 'weights';
-    adapter = await createSuperMatAdapter({ route, weightsUrl: '/weights/', ...adapterOptions });
+    weightQueue = route.runtime.queue;
+    adapter = await createSuperMatAdapter({ weightsUrl: '/weights/', ...adapterOptions, route,
+      retain(release) { releasePartial = release; } });
     result.identity = adapter.identity;
     const tolerance = adapter.identity.gemmPrecision !== 'f32' || adapter.identity.activations === 'f16' ? ROUTE_TOLERANCE_F16_COMPUTE
       : adapter.identity.weightDtype === 'f16' ? ROUTE_TOLERANCE_F16_WEIGHTS : ROUTE_TOLERANCE;
@@ -116,11 +120,12 @@ export async function runSuperMatRouteWitness({ fixtureSha256, weightsSha256, ru
     result.phase = 'complete';
     result.status = pass ? 'passed' : 'failed-tolerance';
   } catch (error) {
-    result.error = `${error?.name ?? 'Error'}: ${error?.message ?? String(error)}`;
+    result.error = witnessError(error);
   } finally {
-    adapter?.release();
-    if (route) { await route.drain?.(); session?.unregisterRoute(route.routeId); }
-    await session?.close?.();
+    await retireSuperMatWitness(result, session, route, [
+      () => weightQueue && ['weights', 'decode'].includes(result.phase) && captureQueuePrefix(weightQueue),
+      () => adapter ? adapter.release() : releasePartial?.(),
+    ]);
   }
   return result;
 }

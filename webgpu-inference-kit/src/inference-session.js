@@ -1,3 +1,4 @@
+import { bindAllocationScope, createWebGpuAllocationScope } from './buffer-group.js';
 import {
   createWebGpuBackendIdentity,
   requestBrowserWebGpuDevice,
@@ -284,9 +285,38 @@ export async function createWebGpuInferenceSession(input = {}) {
         queue,
         attached: true,
         runtimeDisposal: null,
+        pendingUploads: 0,
         jobHandles: new Map(),
         handle: null,
       };
+      // A direct route has no app lifetime to own a failed upload. Keep
+      // concurrent callers independent and only fence the failed prefix.
+      async function upload(load, input) {
+        const retainPartial = route.allocations?.retain ?? input.retainPartial;
+        if (retainPartial) return load({ ...input, route: route.handle, retainPartial });
+        const scope = createWebGpuAllocationScope(context.device);
+        if (scope.queue !== runtime.queue) throw Error('upload must use the session queue');
+        route.pendingUploads++;
+        try {
+          const value = await load({ ...input, route: route.handle, retainPartial: scope.retain });
+          route.pendingUploads--;
+          return value;
+        } catch (error) {
+          let recovery;
+          const retryCleanup = () => recovery ??= scope.settle()
+            .then(() => { route.pendingUploads--; })
+            .catch(cause => { recovery = null; throw cause; });
+          if (!scope.pending) route.pendingUploads--;
+          else {
+            try { await retryCleanup(); }
+            catch (failure) {
+              throw Object.assign(new AggregateError([error, failure], 'model upload cleanup failed', { cause: error }),
+                { gpuRouteHeld: true, retryCleanup });
+            }
+          }
+          throw error;
+        }
+      }
       function acquireResource(resourceInput = {}) {
         assertAttached(route);
         assertActive();
@@ -323,6 +353,13 @@ export async function createWebGpuInferenceSession(input = {}) {
         runtime,
         residency: routeResidency,
         acquireResource,
+        [bindAllocationScope](scope) {
+          assertAttached(route);
+          if (scope.queue !== runtime.queue || (route.allocations && route.allocations !== scope)) {
+            throw Error('route already belongs to a different allocation owner');
+          }
+          route.allocations = scope;
+        },
         loadModelResources(modelInput = {}) {
           assertAttached(route);
           assertActive();
@@ -330,7 +367,7 @@ export async function createWebGpuInferenceSession(input = {}) {
           if (Object.hasOwn(modelInput, 'route')) {
             throw new Error('session route owns route; loadModelResources cannot override it');
           }
-          return loadWebGpuModelResources({ ...modelInput, route: route.handle });
+          return upload(loadWebGpuModelResources, modelInput);
         },
         loadResidentModelResources(modelInput = {}) {
           assertAttached(route);
@@ -379,10 +416,10 @@ export async function createWebGpuInferenceSession(input = {}) {
             assertActive();
             let lease;
             try {
-              lease = await loadWebGpuModelResources({
+              lease = await upload(loadWebGpuModelResources, {
                 manifest,
                 bundle: acquired.bundle,
-                route: route.handle,
+                retainPartial: modelInput.retainPartial,
                 signal,
                 subtle,
               });
@@ -404,7 +441,7 @@ export async function createWebGpuInferenceSession(input = {}) {
           if (Object.hasOwn(packageInput, 'route')) {
             throw new Error('session route owns route; loadModelResourcePackageFromSources cannot override it');
           }
-          return loadWebGpuModelResourcePackageFromSources({ ...packageInput, route: route.handle });
+          return upload(loadWebGpuModelResourcePackageFromSources, packageInput);
         },
         createModelResourcePackageLoader(packageInput = {}) {
           assertAttached(route);
@@ -422,7 +459,7 @@ export async function createWebGpuInferenceSession(input = {}) {
           if (Object.hasOwn(chunkInput, 'route')) {
             throw new Error('session route owns route; loadModelResourceChunksFromSources cannot override it');
           }
-          return loadWebGpuModelResourceChunksFromSources({ ...chunkInput, route: route.handle });
+          return upload(loadWebGpuModelResourceChunksFromSources, chunkInput);
         },
         enqueue(jobInput = {}) {
           assertAttached(route);
@@ -460,6 +497,7 @@ export async function createWebGpuInferenceSession(input = {}) {
   function unregisterRoute(routeId) {
     const route = state.routes.get(routeId);
     if (!route) throw new Error(`unknown route ${routeId || '<missing>'}`);
+    if (route.pendingUploads) throw Error(`route ${routeId} has unsettled model uploads`);
     const queueSnapshot = route.queue.snapshot();
     if (queueSnapshot.status !== 'idle') {
       throw new Error(`route ${routeId} must drain before unregister; active work is not preempted`);
@@ -488,12 +526,23 @@ export async function createWebGpuInferenceSession(input = {}) {
     return deepFreeze(snapshot());
   }
 
+  let deviceDestroyed = false;
+  function finishClose() {
+    const result = residency.invalidateAll({ reason: 'session-closed', disposeManaged: true });
+    if (!result.managedDisposal.failedCount && !deviceDestroyed && deviceOwnership === 'owned') {
+      context.device.destroy?.();
+      deviceDestroyed = true;
+    }
+    return deepFreeze(snapshot());
+  }
+
   function close() {
-    if (state.status === 'closed') return deepFreeze(snapshot());
+    if (state.status === 'closed') return finishClose();
     if (state.registeringRoutes.size > 0) {
       throw new Error('route registrations must settle before session close');
     }
     for (const route of state.routes.values()) {
+      if (route.pendingUploads) throw Error('all model uploads must settle before close');
       if (route.queue.snapshot().status !== 'idle') {
         throw new Error('all routes must drain before close; active work is not preempted');
       }
@@ -509,14 +558,12 @@ export async function createWebGpuInferenceSession(input = {}) {
       route.runtimeDisposal = typeof route.runtime.dispose === 'function' ? route.runtime.dispose() : null;
       route.attached = false;
     }
-    residency.invalidateAll({ reason: 'session-closed', disposeManaged: true });
-    if (deviceOwnership === 'owned' && typeof context.device.destroy === 'function') {
-      context.device.destroy();
-    }
-    return deepFreeze(snapshot());
+    return finishClose();
   }
 
+  const applicationHost = Symbol.for('kaminos.webgpu.applicationHost');
   const session = Object.freeze({
+    ...(input[applicationHost] && { [applicationHost]: input[applicationHost] }),
     sessionId: input.sessionId,
     adapter: context.adapter,
     device: context.device,

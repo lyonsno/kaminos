@@ -6,43 +6,46 @@
 import { defineWebGpuModelResourceManifest } from '../../webgpu-inference-kit/src/core.js';
 import { createMobReconNetwork, MOBRECON_LANDMARKS, MOBRECON_VERTICES } from './mobrecon-network.js';
 import { readModelPackage } from './model-package-source.js';
+import { createHandResources } from './hand-resources.js';
 
 export const MOBRECON_ROUTE_ID = 'mobrecon.crop-to-hand-mesh.webgpu-local.v0';
 export const MOBRECON_PACKAGE_SCHEMA = 'mobrecon.browser-weight-package.v0';
 
-async function readU32(device, tensor) {
+async function readU32(device, tensor, resources) {
   const staging = device.createBuffer({ size: tensor.byteLength, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
-  let mapped = false;
-  try {
-    const encoder = device.createCommandEncoder();
-    encoder.copyBufferToBuffer(tensor.buffer, tensor.bufferOffset, staging, 0, tensor.byteLength);
-    device.queue.submit([encoder.finish()]);
-    await staging.mapAsync(GPUMapMode.READ);
-    mapped = true;
-    return new Uint32Array(staging.getMappedRange().slice(0));
-  } finally {
-    try { if (mapped) staging.unmap(); }
-    finally { staging.destroy(); }
-  }
+  const clearStaging = resources.defer(() => staging.destroy());
+  const encoder = device.createCommandEncoder();
+  encoder.copyBufferToBuffer(tensor.buffer, tensor.bufferOffset, staging, 0, tensor.byteLength);
+  device.queue.submit([encoder.finish()]);
+  await staging.mapAsync(GPUMapMode.READ);
+  const clearMapping = resources.defer(() => staging.unmap());
+  const faces = new Uint32Array(staging.getMappedRange().slice(0));
+  // A successful map covers this copy. Otherwise the owner retains staging.
+  await staging.unmap(); clearMapping();
+  await staging.destroy(); clearStaging();
+  return faces;
 }
 
 // route: a kit session route (session.registerRoute). packageUrl: directory
 // holding package.json and the bundle written by pack-weights.py.
-export async function loadMobRecon({ route, packageUrl, packageSource, signal, onProgress } = {}) {
+export async function loadMobRecon({ route, packageUrl, packageSource, signal, onProgress, retain } = {}) {
   if (!route?.runtime?.device || typeof route.loadModelResourcesFromSource !== 'function') {
     throw new Error('MobRecon requires a registered kit session route');
   }
   const { metadata: weightPackage, source, row } = await readModelPackage({ packageUrl, packageSource, schema: MOBRECON_PACKAGE_SCHEMA, signal });
+  const resources = createHandResources(retain);
   const started = performance.now();
   const lease = await route.loadModelResourcesFromSource({
     manifest: defineWebGpuModelResourceManifest(row.manifest), source, signal,
     onProgress: event => onProgress?.({ phase: 'weights', loadedBytes: event.loadedBytes, totalBytes: event.totalBytes }),
   });
-  let network;
+  resources.defer(() => lease.release());
   try {
     const device = route.runtime.device;
-    network = createMobReconNetwork({ device, tensors: lease.tensors });
-    const faces = await readU32(device, lease.tensors['topology.faces']);
+    const keepNetwork = resources.defer();
+    const network = createMobReconNetwork({ device, tensors: lease.tensors, retain: keepNetwork });
+    keepNetwork(() => network.dispose());
+    const faces = await readU32(device, lease.tensors['topology.faces'], resources);
     if (faces.length !== 1538 * 3 || faces.some(v => v >= MOBRECON_VERTICES) || new Set(faces).size !== MOBRECON_VERTICES) {
       throw new Error('MobRecon faces must index all 778 vertices in 1538 triangles');
     }
@@ -52,20 +55,12 @@ export async function loadMobRecon({ route, packageUrl, packageSource, signal, o
       provenance: weightPackage.provenance, dispatchCount: network.dispatchCount,
       loadMs: performance.now() - started,
     });
-    let released = false;
     return Object.freeze({
       identity, network, faces,
       vertexCount: MOBRECON_VERTICES, landmarkCount: MOBRECON_LANDMARKS,
-      release() {
-        if (released) return;
-        released = true;
-        network.dispose();
-        lease.release();
-      },
+      release: resources.release,
     });
   } catch (error) {
-    try { network?.dispose(); }
-    finally { lease.release(); }
-    throw error;
+    return resources.fail(error);
   }
 }

@@ -1,4 +1,5 @@
 import {
+  createRetryableRelease,
   defineWebGpuModelResourceManifest,
   validateWebGpuModelResourceManifest,
 } from './model-resource-manifest.js';
@@ -35,6 +36,7 @@ function deepFreeze(value) {
 }
 
 function abortError(signal) {
+  if (signal?.reason?.name === 'AbortError') return signal?.reason;
   const error = new Error(String(signal?.reason || 'model resource package load aborted'));
   error.name = 'AbortError';
   return error;
@@ -114,17 +116,18 @@ function sourceMemoryBound(modelPackage, acquisition = { concurrency: 1 }) {
   });
 }
 
-function releaseChildLeases(childLeases) {
+function releaseChildLeases(childLeases, retry) {
   const releases = [];
   for (const child of childLeases) {
     try {
-      releases.push(deepFreeze({ resourceId: child.resourceId, release: child.lease.release() }));
+      releases.push(deepFreeze({ resourceId: child.resourceId, release: child.release() }));
     } catch (error) {
       releases.push(deepFreeze({
         resourceId: child.resourceId,
         release: { status: 'release-failed', message: String(error?.message || error) },
       }));
     }
+    if (releases.at(-1).release.status === 'release-failed') retry?.push(child);
   }
   const failedResourceIds = releases
     .filter(item => item.release.status === 'release-failed')
@@ -452,6 +455,23 @@ export async function loadWebGpuModelResourcePackageFromSources(input = {}) {
   const startedAtMs = now();
   const progress = [];
   const childLeases = [];
+  const header = { schema: WEBGPU_MODEL_RESOURCE_PACKAGE_LEASE_SCHEMA,
+    identity: modelPackage.identity, routeId: input.route.routeId };
+  const release = createRetryableRelease(childLeases, { ...header, releasedResourceCount: 0 },
+    (pending, retry) => ({ ...header, ...releaseChildLeases(pending, retry) }));
+  let withdraw, failure;
+  // A direct route fences rollback before returning the error. Report the
+  // actual cleanup result, not the earlier intention to defer it.
+  function rollback() {
+    const cleanup = release();
+    if (failure) failure.packageReport = deepFreeze({ ...failure.packageReport, cleanup });
+    return cleanup;
+  }
+  function failCleanup() {
+    return input.retainPartial && childLeases.length
+      ? { status: 'deferred', retainedLeaseCount: childLeases.length }
+      : releaseChildLeases(childLeases);
+  }
   const resources = [];
 
   function recordProgress(resource, resourceIndex, event) {
@@ -481,6 +501,7 @@ export async function loadWebGpuModelResourcePackageFromSources(input = {}) {
       signal: input.signal,
       subtle: input.subtle,
       now: input.now,
+      retainPartial: input.retainPartial,
       onProgress: event => recordProgress(resource, index, event),
     };
     return resource.chunkPlan
@@ -498,7 +519,8 @@ export async function loadWebGpuModelResourcePackageFromSources(input = {}) {
   }
 
   function recordLoaded(resource, lease) {
-    childLeases.push({ resourceId: resource.resourceId, lease });
+    childLeases.push({ resourceId: resource.resourceId, release: () => lease.release() });
+    if (childLeases.length === 1) withdraw = input.retainPartial?.({ release: rollback });
     resources.push(deepFreeze({
       resourceId: resource.resourceId,
       loadKind: resource.loadKind,
@@ -512,7 +534,7 @@ export async function loadWebGpuModelResourcePackageFromSources(input = {}) {
   }
 
   function failResource(error, failedResourceId) {
-    const cleanup = releaseChildLeases(childLeases);
+    const cleanup = failCleanup();
     const report = deepFreeze({
       schema: WEBGPU_MODEL_RESOURCE_PACKAGE_REPORT_SCHEMA,
       status: error?.name === 'AbortError' ? 'canceled' : 'failed',
@@ -539,7 +561,8 @@ export async function loadWebGpuModelResourcePackageFromSources(input = {}) {
       sourceMemoryBound: memoryBound(),
       cleanup,
     });
-    throw errorWithPackageReport(error, report);
+    failure = errorWithPackageReport(error, report);
+    throw failure;
   }
 
   // Bounded concurrent acquisition: resources start in package order while fewer than `concurrency` are in
@@ -593,7 +616,7 @@ export async function loadWebGpuModelResourcePackageFromSources(input = {}) {
     }
   } catch (error) {
     if (error?.packageReport) throw error;
-    const cleanup = releaseChildLeases(childLeases);
+    const cleanup = failCleanup();
     const report = deepFreeze({
       schema: WEBGPU_MODEL_RESOURCE_PACKAGE_REPORT_SCHEMA,
       status: error?.name === 'AbortError' ? 'canceled' : 'failed',
@@ -614,7 +637,8 @@ export async function loadWebGpuModelResourcePackageFromSources(input = {}) {
       sourceMemoryBound: memoryBound(),
       cleanup,
     });
-    throw errorWithPackageReport(error, report);
+    failure = errorWithPackageReport(error, report);
+    throw failure;
   }
 
   const allocations = [];
@@ -648,39 +672,20 @@ export async function loadWebGpuModelResourcePackageFromSources(input = {}) {
     cleanup: null,
   });
 
-  let released = false;
-  return Object.freeze({
-    schema: WEBGPU_MODEL_RESOURCE_PACKAGE_LEASE_SCHEMA,
-    identity: modelPackage.identity,
+  const lease = Object.freeze({
+    ...header,
     packageId: modelPackage.packageId,
     modelId: modelPackage.modelId,
     revision: modelPackage.revision,
-    routeId: input.route.routeId,
     package: modelPackage,
     resources: Object.freeze(resources),
     allocations: Object.freeze(allocations),
     tensors: Object.freeze(tensors),
     report,
-    release() {
-      if (released) {
-        return deepFreeze({
-          schema: WEBGPU_MODEL_RESOURCE_PACKAGE_LEASE_SCHEMA,
-          identity: modelPackage.identity,
-          routeId: input.route.routeId,
-          status: 'already-released',
-          releasedResourceCount: 0,
-        });
-      }
-      released = true;
-      const cleanup = releaseChildLeases(childLeases);
-      return deepFreeze({
-        schema: WEBGPU_MODEL_RESOURCE_PACKAGE_LEASE_SCHEMA,
-        identity: modelPackage.identity,
-        routeId: input.route.routeId,
-        ...cleanup,
-      });
-    },
+    release,
   });
+  if (typeof withdraw === 'function') withdraw();
+  return lease;
 }
 
 export function createWebGpuModelResourcePackageLoader(input = {}) {

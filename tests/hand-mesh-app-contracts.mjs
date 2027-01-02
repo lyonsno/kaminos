@@ -1,6 +1,7 @@
 // kaminos-test: node
 // Real shared runner/session/control; deterministic model dependencies, not GPU numerics.
 import assert from 'node:assert/strict';
+import { checkUploadRetirement } from './helpers/upload-retirement.mjs';
 import { existsSync } from 'node:fs';
 import { createWebGpuInferenceSession, createWebGpuForegroundService } from '../webgpu-inference-kit/src/core.js';
 const entry = new URL('../models/mobrecon/hand-mesh-app.js', import.meta.url);
@@ -15,19 +16,30 @@ const producers = [];
 async function Route(options) {
   const resident = await options.session.registerRoute({ routeId: `${options.routeId}:weights` });
   const producer = { options, faces: new Uint32Array([0,1,2]), identity: { backend: 'webgpu-local', fixture: true },
-    released: false, before: null, last: null,
+    releases: 0, get released() { return this.releases > 0; }, before: null, last: null,
     async infer(input) {
       this.last = input;
       await this.before?.();
       if (input.fail) throw Error('model failed');
       return { hasHand: false, identity: this.identity, acquisition: input.acquisition, inputSource: input.source };
     },
-    release() { this.released = true; options.session.unregisterRoute(resident.routeId); },
+    release() { this.releases++; options.session.unregisterRoute(resident.routeId); },
     async readCropBytes() { return new Uint8Array(4); },
   };
   producers.push(producer); return producer;
 }
 const input = { source: { frame: 1 }, width: 640, height: 480 };
+await checkUploadRetirement(device, options => createHandMeshApp({ ...options, Route }),
+  (dev, done, mode) => assert.equal(producers.at(-1).releases, Number(done), mode), 'load');
+{
+  const dev = device(), app = await createHandMeshApp({ device: dev, Route }), model = app.route;
+  dev.queue.onSubmittedWorkDone = () => undefined;
+  await assert.rejects(app.destroy(), { gpuRouteHeld: true });
+  assert.equal(model.released, false); assert.equal(app.session.snapshot().status, 'active');
+  dev.queue.onSubmittedWorkDone = async () => {};
+  await app.destroy();
+  assert.equal(model.released, true); assert.equal(dev.destroyed, 0);
+}
 {
   const dev = device(), app = await createHandMeshApp({ device: dev, Route });
   const model = app.route;
@@ -95,7 +107,12 @@ const input = { source: { frame: 1 }, width: 640, height: 480 };
   const dev = device(), gate = deferred(), entered = deferred();
   const app = await createHandMeshApp({ device: dev, load: false, Route: async options => { entered.resolve(); await gate.promise; return Route(options); } });
   const running = app.infer(input), rejection = assert.rejects(running, { name: 'AbortError' }); await entered.promise;
-  app.stop(); await rejection; const closing = app.destroy(); gate.resolve(); await closing;
+  app.stop(); await rejection;
+  dev.queue.onSubmittedWorkDone = () => undefined;
+  const held = assert.rejects(app.destroy(), { gpuRouteHeld: true }); gate.resolve(); await held;
+  assert.equal(producers.at(-1).released, false);
+  dev.queue.onSubmittedWorkDone = async () => {};
+  await app.destroy(); assert.equal(producers.at(-1).released, true);
   assert.equal(app.session.snapshot().status, 'closed'); assert.equal(dev.destroyed, 0);
 }
 console.log('Hand application ownership, repeated use, latest input after admission, queued cancellation and teardown passed');

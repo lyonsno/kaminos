@@ -757,9 +757,12 @@ export async function createWebGpuInferenceRuntime(input = {}) {
       ...(descriptor.metadata || {}),
       foregroundOpportunityService: clone(service),
     };
-    if (service.status === 'failed') {
-      const firstFailure = service.failures[0];
-      const error = new Error(firstFailure?.failure?.error?.message || 'foreground opportunity failed');
+    // A foreground frame can deliver Stop. Do not encode the model duty
+    // that yielded to it. A real service failure remains a separate cause.
+    if (service.status === 'failed' || input.invocationSignal?.aborted) {
+      const error = service.status === 'failed'
+        ? new Error(service.failures[0]?.failure?.error?.message || 'foreground opportunity failed')
+        : input.invocationSignal.reason;
       settleCommandDuty(descriptor, {
         status: 'failed-before-encode',
         phase: 'foreground-opportunity',

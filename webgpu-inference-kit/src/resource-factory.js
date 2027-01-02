@@ -32,7 +32,21 @@ function canonicalJson(value) {
   return JSON.stringify(value);
 }
 
+// A report-bearing flight can serve several applications. Keep the shared
+// error intact for chunk reports; only its own callers can recognize it as Stop.
+const cancelledCallers = Symbol.for('kaminos.webgpu.cancelledResourceCallers');
+export function isResourceStop(error, signal) {
+  const seen = new Set();
+  while (error?.name === 'AbortError' && !seen.has(error)) {
+    if (error === signal.reason || error[cancelledCallers]?.has(signal)) return true;
+    seen.add(error);
+    error = error.cause;
+  }
+  return false;
+}
+
 function abortError(reason) {
+  if (reason?.name === 'AbortError') return reason;
   const message = reason == null ? 'resource request aborted' : `resource request aborted: ${String(reason)}`;
   return new DOMException(message, 'AbortError');
 }
@@ -140,6 +154,9 @@ export function createWebGpuResourceFactory(input = {}) {
         if (waiter.cancelled || !flight.waiters.has(waiterId)) return;
         waiter.cancelled = true;
         waiter.abortReason = request.signal?.reason;
+        // A creator may still be settling after its last waiter stopped.
+        // A second abort cannot replace the reason the creator already saw.
+        flight.controller.signal.reason?.[cancelledCallers]?.add(request.signal);
         flight.cancelledWaiterCount += 1;
         request.signal?.removeEventListener('abort', waiter.abortListener);
         if (flight.cancellationMode === WEBGPU_RESOURCE_CANCELLATION_MODES.callerImmediate) {
@@ -147,7 +164,14 @@ export function createWebGpuResourceFactory(input = {}) {
           reject(abortError(waiter.abortReason));
         }
         if (activeWaiterCount(flight) === 0 && flight.status === 'active') {
-          flight.controller.abort('all-resource-waiters-cancelled');
+          if (flight.controller.signal.aborted) return;
+          if (flight.cancellationMode === WEBGPU_RESOURCE_CANCELLATION_MODES.creatorSettlement) {
+            const stop = new DOMException('all-resource-waiters-cancelled', 'AbortError');
+            Object.defineProperty(stop, cancelledCallers, {
+              value: new WeakSet(Array.from(flight.waiters.values(), w => w.request.signal)),
+            });
+            flight.controller.abort(stop);
+          } else flight.controller.abort('all-resource-waiters-cancelled');
           if (!flight.creatorStarted && flight.cancellationMode === WEBGPU_RESOURCE_CANCELLATION_MODES.callerImmediate) {
             flight.status = 'cancelled';
             flight.settledAtMs = now();

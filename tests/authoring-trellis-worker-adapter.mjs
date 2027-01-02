@@ -20,6 +20,21 @@ function fixture({run,save}={}){
  return {adapter,ctx,progress,leases,runs:()=>runs,saves:()=>saves,disposed:()=>disposed,prepared:()=>prepared};
 }
 const input={source:'/api/read?root=image-inbox&path=a.png',name:'a.png'};
+for(const leaseHeld of [false,true])test('cutout recovery cannot clear a different hold; Greenroom '+leaseHeld,async()=>{
+ const failure=Object.assign(Error('retained'),{gpuRouteHeld:true});
+ if(leaseHeld)failure.greenroomHandback={state:'kept-blocking',leaseId:'kept'};
+ let calls=0;
+ const adapter=module.createTrellisSceneWorkerAdapter({appHost:async()=>({unsettledRuns:()=>[]}),
+  availability:async()=>({status:'available'}),lease:async(_,run)=>run(),
+  operation:{async prepare(){},async run(){calls++;throw failure;},async recoverHeld(){return leaseHeld;},async retire(){}},
+  persistence:{async retire(){}}});
+ const run=()=>adapter.commands['mesh.generate'](input,fixture().ctx());
+ await assert.rejects(run(),e=>e===failure);
+ await assert.rejects(run(),e=>e===failure);
+ assert.equal(calls,1);
+ await assert.rejects(adapter.retire(),e=>e===failure);
+});
+
 test('ordinary worker generation selects existing queued page-lease admission and reports waiting truthfully',async()=>{
  const h=fixture();await h.adapter.commands['mesh.generate'](input,h.ctx());
  assert.equal(h.leases[0].admission,'queue','automated page generation must join FIFO instead of claiming around waiting jobs');

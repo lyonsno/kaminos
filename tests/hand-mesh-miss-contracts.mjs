@@ -1,6 +1,7 @@
 // kaminos-test: node
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
+import { createHandResources } from '../models/mobrecon/hand-resources.js';
 
 // Execute the production route with deterministic model/device dependencies.
 // No neural-network or crop math is replaced in the browser witness.
@@ -15,6 +16,7 @@ globalThis.GPUBufferUsage = { MAP_READ: 1, COPY_DST: 8, TEXTURE_BINDING: 4, REND
 globalThis.GPUTextureUsage = globalThis.GPUBufferUsage;
 globalThis.GPUMapMode = { READ: 1 };
 const dependencies = {
+  createHandResources,
   MOBRECON_ROUTE_ID: 'mesh', HAND_DETECTOR_ROUTE_ID: 'detector',
   loadMobRecon: async () => ({ identity: {}, faces: [], release() {}, network: { input: {}, outputs: { mesh: { buffer: {}, offset: 0 }, uv: { buffer: {}, offset: 0 } }, encode() { calls.mesh++; } } }),
   loadHandDetector: async () => ({ identity: {}, release() {}, async detect() { calls.detector++; return []; } }),

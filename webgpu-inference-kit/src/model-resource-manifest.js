@@ -182,6 +182,7 @@ function byteView(data) {
 }
 
 function abortError(reason) {
+  if (reason?.name === 'AbortError') return reason;
   const message = reason == null ? 'model resource load aborted' : `model resource load aborted: ${String(reason)}`;
   if (typeof DOMException === 'function') return new DOMException(message, 'AbortError');
   const error = new Error(message);
@@ -612,25 +613,25 @@ function assertRoute(route) {
   }
 }
 
-function releaseLeases(leases) {
+export function releaseLeases(leases, retry) {
   const releases = [];
   const failures = [];
   for (const lease of [...leases].reverse()) {
     try {
       const release = lease.release();
       releases.push(release);
-      if (release?.status === 'release-failed') {
-        failures.push({
-          resourceId: lease.resourceId,
-          message: String(release.message || 'lease release failed'),
-        });
-      }
+      if (release?.status !== 'release-failed') continue;
+      failures.push({
+        resourceId: lease.resourceId,
+        message: String(release.message || release.failures?.map(row => row.message).join(', ') || 'lease release failed'),
+      });
     } catch (error) {
       failures.push({
         resourceId: lease.resourceId,
         message: String(error?.message || error),
       });
     }
+    retry?.push(lease);
   }
   const invalidatedLeaseCount = releases.filter(release => release?.status === 'invalidated').length;
   const releasedLeaseCount = releases.filter(release => (
@@ -644,6 +645,31 @@ function releaseLeases(leases) {
     failedReleaseCount: failures.length,
     releases,
     failures,
+  });
+}
+
+export function createRetryableRelease(leases, exhausted, attempt) {
+  return function release() {
+    if (!leases.length) return deepFreeze({ ...exhausted, status: 'already-released' });
+    const retry = [];
+    const result = attempt(leases, retry);
+    leases = retry;
+    return deepFreeze(result);
+  };
+}
+
+export function createModelLeaseRelease(leases, identity, routeId) {
+  const header = { schema: WEBGPU_MODEL_RESOURCE_LEASE_SCHEMA, identity, routeId };
+  return createRetryableRelease(leases, { ...header, releasedLeaseCount: 0 }, (pending, retry) => {
+    const cleanup = releaseLeases(pending, retry);
+    retry.reverse(); // releaseLeases unwinds in reverse acquisition order.
+    return {
+      ...header,
+      status: cleanup.failedReleaseCount > 0
+        ? 'release-failed'
+        : (cleanup.invalidatedLeaseCount > 0 ? 'invalidated' : 'released'),
+      ...cleanup,
+    };
   });
 }
 
@@ -724,7 +750,6 @@ function createModelResourceLease({ manifest, route, verification, residentReuse
     }
   }
 
-  let released = false;
   return Object.freeze({
     schema: WEBGPU_MODEL_RESOURCE_LEASE_SCHEMA,
     identity: manifest.identity,
@@ -737,28 +762,7 @@ function createModelResourceLease({ manifest, route, verification, residentReuse
     residentReuseReport: residentReuseReport ?? null,
     allocations: Object.freeze(allocations),
     tensors: Object.freeze(tensors),
-    release() {
-      if (released) {
-        return deepFreeze({
-          schema: WEBGPU_MODEL_RESOURCE_LEASE_SCHEMA,
-          identity: manifest.identity,
-          routeId: route.routeId,
-          status: 'already-released',
-          releasedLeaseCount: 0,
-        });
-      }
-      released = true;
-      const cleanup = releaseLeases(leases);
-      return deepFreeze({
-        schema: WEBGPU_MODEL_RESOURCE_LEASE_SCHEMA,
-        identity: manifest.identity,
-        routeId: route.routeId,
-        status: cleanup.failedReleaseCount > 0
-          ? 'release-failed'
-          : (cleanup.invalidatedLeaseCount > 0 ? 'invalidated' : 'released'),
-        ...cleanup,
-      });
-    },
+    release: createModelLeaseRelease(leases, manifest.identity, route.routeId),
   });
 }
 
@@ -798,6 +802,7 @@ export async function loadResidentWebGpuModelResources(input = {}) {
         error.allocationId = allocation.allocationId;
         throw error;
       }
+      publishModelBuffer(lease.resource);
       leases.push(lease);
       allocations.push(modelAllocationFromLease(manifest, allocation, lease));
     }
@@ -823,11 +828,52 @@ export async function loadResidentWebGpuModelResources(input = {}) {
   });
 }
 
-// Residency keeps a resource's disposer for the resource's lifetime. A disposer defined beside create() would
-// share its closure context and keep the loader's full host copy of the bundle alive with every resident
-// buffer, so it lives at module scope and captures nothing.
-function destroyResidentModelBuffer(buffer) {
-  if (typeof buffer.destroy === 'function') buffer.destroy();
+// The creator can fail after writing, or the factory can discard a canceled
+// creation before returning any lease. In either case the upload owner must
+// keep the raw buffer until its queue settles. Publication to ANY waiter
+// transfers destruction to residency, even if the creator itself canceled.
+const unpublished = new WeakMap();
+
+function publishModelBuffer(buffer) {
+  const forget = unpublished.get(buffer);
+  unpublished.delete(buffer);
+  if (typeof forget === 'function') forget();
+}
+
+// Keep the shared disposer free of the loader's host bytes.
+export function destroyResidentModelBuffer(buffer) {
+  if (!unpublished.has(buffer) && typeof buffer.destroy === 'function') buffer.destroy();
+}
+
+// A queue owner may register each temporary release and return a function
+// that withdraws it. Keep allocation leases covered until the caller can
+// receive the aggregate lease, including during final report construction.
+export function createModelUpload(retainPartial, leases, releaseLeases) {
+  const withdrawals = [];
+  return {
+    allocated(buffer) {
+      if (!retainPartial) return;
+      const partial = { release() {
+        if (!unpublished.has(buffer)) return;
+        buffer.destroy?.();
+        unpublished.delete(buffer);
+      } };
+      unpublished.set(buffer, retainPartial(partial));
+    },
+    acquired(lease) {
+      leases.push(lease);
+      if (retainPartial) withdrawals.push(retainPartial(lease));
+      publishModelBuffer(lease.resource);
+    },
+    complete(lease) {
+      for (const forget of withdrawals) if (typeof forget === 'function') forget();
+      return lease;
+    },
+    cleanup() {
+      if (!retainPartial) return releaseLeases(leases);
+      return Object.freeze({ status: 'deferred', retainedLeaseCount: leases.length });
+    },
+  };
 }
 
 export async function loadWebGpuModelResources(input = {}) {
@@ -864,6 +910,7 @@ export async function loadWebGpuModelResources(input = {}) {
   const bytes = custody.bytes;
   const verification = input.bundle.verification;
   const leases = [];
+  const upload = createModelUpload(input.retainPartial, leases, releaseLeases);
   const allocations = [];
   try {
     for (const allocation of manifest.allocations) {
@@ -885,13 +932,14 @@ export async function loadWebGpuModelResources(input = {}) {
                 size: allocation.byteLength,
                 usage: allocation.usage,
               });
+              upload.allocated(buffer);
               route.runtime.writeBuffer(
                 buffer,
                 bytes.subarray(allocation.byteOffset, allocation.byteOffset + allocation.byteLength),
               );
               return buffer;
             } catch (error) {
-              if (buffer && typeof buffer.destroy === 'function') buffer.destroy();
+              if (buffer) destroyResidentModelBuffer(buffer);
               throw error;
             }
           },
@@ -905,21 +953,21 @@ export async function loadWebGpuModelResources(input = {}) {
         error.allocationId = allocation.allocationId;
         throw error;
       }
-      leases.push(lease);
+      upload.acquired(lease);
       allocations.push(modelAllocationFromLease(manifest, allocation, lease));
     }
   } catch (error) {
-    error.cleanup = releaseLeases(leases);
+    error.cleanup = upload.cleanup();
     error.verification = verification;
     throw error;
   }
 
-  return createModelResourceLease({
+  return upload.complete(createModelResourceLease({
     manifest,
     route,
     verification,
     residentReuseReport: null,
     leases,
     allocations,
-  });
+  }));
 }

@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import * as kit from '../src/index.js';
+// The consuming model can bundle its own Kit alongside the host's copy.
+import { isResourceStop } from '../src/resource-factory.js?bundled-model';
 
 assert.equal(typeof kit.createWebGpuResourceFactory, 'function');
 
@@ -200,6 +202,43 @@ assert.equal(creatorSettlementResults[1].reason.creatorFailureIdentity, 'chunk-1
 assert.equal(factory.snapshot().retention, 'uncapped-until-explicit-forget-flight');
 assert.equal(factory.snapshot().flights.length, 8);
 assert.equal(factory.forgetFlight(factory.snapshot().flights[0].flightId), true);
+
+// The creator observed exactly the factory's Stop, not an independent error.
+const callers = [new AbortController(), new AbortController()];
+const stopped = callers.map(({ signal }, index) => factory.acquireOrCreate({
+  resourceId: 'shared-stop', routeId: 'stop-' + index, declaredBytes: 4, signal,
+  cancellationMode: WEBGPU_RESOURCE_CANCELLATION_MODES.creatorSettlement,
+  async create({ signal }) { signal.throwIfAborted(); assert.fail('expected a cancelled flight'); },
+  dispose() {},
+}));
+for (const [index, caller] of callers.entries()) caller.abort(new DOMException('Stop ' + index, 'AbortError'));
+for (const [index, result] of (await Promise.allSettled(stopped)).entries()) {
+  assert.ok(isResourceStop(result.reason, callers[index].signal));
+  assert.equal(isResourceStop(result.reason, AbortSignal.abort()), false);
+  assert.equal(isResourceStop(creatorSettlementResults[0].reason, creatorSettlementAbort.signal), false);
+}
+
+// A caller can arrive while the already-aborted creator is cleaning up.
+{
+  const gate = deferred(), started = deferred();
+  const join = signal => factory.acquireOrCreate({
+    signal, resourceId: 'late-stop', routeId: 'stop', declaredBytes: 4,
+    cancellationMode: WEBGPU_RESOURCE_CANCELLATION_MODES.creatorSettlement,
+    async create({ signal }) { started.resolve(); await gate.promise; signal.throwIfAborted(); },
+    dispose() {},
+  });
+  const first = new AbortController(), second = new AbortController(), third = new AbortController();
+  const a = join(first.signal);
+  await started.promise;
+  first.abort();
+  const b = join(second.signal), c = join(third.signal);
+  second.abort();
+  gate.resolve();
+  const [one, two, live] = await Promise.allSettled([a, b, c]);
+  assert.ok(isResourceStop(one.reason, first.signal));
+  assert.ok(isResourceStop(two.reason, second.signal));
+  assert.equal(isResourceStop(live.reason, third.signal), false);
+}
 
 const lost = deferred();
 const session = await kit.createWebGpuInferenceSession({

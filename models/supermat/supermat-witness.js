@@ -3,11 +3,12 @@
 import {
   compareWebGpuParityArrays, createWebGpuInferenceSession, defineWebGpuModelResourceManifest,
 } from '../../webgpu-inference-kit/src/core.js';
+import { captureQueuePrefix } from '../../webgpu-inference-kit/src/queue-prefix.js';
 import { createSuperMatOps, storageKind } from './supermat-ops.js';
 import {
   createWeightAccessor, decodeLatent, decodeScaledLatent, encodeImage, runUnet, timeEmbedding,
 } from './supermat-model.js';
-import { superMatDeviceOptions } from './supermat-route.js';
+import { createSuperMatWeights, superMatDeviceOptions } from './supermat-route.js';
 
 // Predeclared before the first native run. A stage passes only when every
 // captured boundary meets its tolerance; failures are retained, not relaxed.
@@ -48,11 +49,44 @@ function squeezeBatch(shape) {
   return shape[0] === 1 ? shape.slice(1) : shape;
 }
 
+// The browser report crosses a by-value boundary. Keep the errors inside
+// execution/discard aggregates visible alongside any later teardown failure.
+export function witnessError(error) {
+  const text = `${error?.name ?? 'Error'}: ${error?.message ?? String(error)}`;
+  return error instanceof AggregateError ? `${text} (${error.errors.map(witnessError).join(', ')})` : text;
+}
+
+export async function retireSuperMatWitness(result, session, route, steps) {
+  if (route) steps.push(() => route.drain(), () => session.unregisterRoute(route.routeId));
+  if (session) steps.push(() => session.close());
+  async function retire() {
+    while (steps.length) {
+      await steps[0]();
+      steps.shift();
+    }
+  }
+  try { await retire(); }
+  catch (error) {
+    result.status = 'failed';
+    result.cleanupError = witnessError(error);
+    if (!result.error) {
+      result.phase = 'cleanup';
+      result.error = result.cleanupError;
+    }
+    // Only a caller in this realm can retry. Retain the unfinished steps
+    // without sending live handles through the serialized diagnostic.
+    let pending;
+    Object.defineProperty(result, 'retryCleanup', {
+      value: () => pending ??= retire().finally(() => { pending = null; }),
+    });
+  }
+}
+
 export async function runSuperMatWitness({ stage, fixtureSha256, weightsSha256, opsOptions = {} }) {
   const result = { schema: 'supermat.stage-witness.browser.v0', stage, status: 'failed', phase: 'admission',
     fixtureSha256, weightsSha256, requestedOpsOptions: opsOptions, tolerances: STAGE_TOLERANCES[stage], comparisons: {}, timings: {} };
-  let session, route, ops;
-  const leases = [];
+  let session, route, ops, weightQueue;
+  const { retainPartial, releaseWeights } = createSuperMatWeights();
   const captures = new Map();
   try {
     if (!STAGE_TOLERANCES[stage]) throw new Error(`unknown witness stage ${stage}`);
@@ -71,20 +105,23 @@ export async function runSuperMatWitness({ stage, fixtureSha256, weightsSha256, 
       maxStorageBufferBindingSize: device.limits.maxStorageBufferBindingSize };
 
     result.phase = 'weights';
+    weightQueue = route.runtime.queue;
     const tensors = {};
     const loadStart = performance.now();
     for (const resourceId of STAGE_RESOURCES[stage]) {
       const row = weightPackage.resources.find(item => item.resourceId === resourceId);
       if (!row) throw new Error(`weight resource ${resourceId} is missing`);
       const manifest = defineWebGpuModelResourceManifest(row.manifest);
-      const lease = await route.loadModelResourcesFromSource({ manifest, source: new URL(`/weights/${row.file}`, location.origin) });
-      leases.push(lease);
+      const lease = await route.loadModelResourcesFromSource({
+        manifest, source: new URL(`/weights/${row.file}`, location.origin), retainPartial });
+      retainPartial(lease);
       Object.assign(tensors, lease.tensors);
     }
     result.timings.weightLoadMs = performance.now() - loadStart;
     const w = createWeightAccessor(tensors);
 
     result.phase = 'execution';
+    if (device.queue !== weightQueue) throw Error('SuperMat witness requires the weight upload queue');
     device.pushErrorScope('validation');
     device.pushErrorScope('out-of-memory');
     ops = createSuperMatOps(device, { ...opsOptions, label: `supermat.${stage}` });
@@ -97,9 +134,9 @@ export async function runSuperMatWitness({ stage, fixtureSha256, weightsSha256, 
         : ops.affine({ x: tensor, shape: [count], dtype: 'f32', name: `capture.${name}.f32` });
       const byteLength = count * 4;
       const copy = device.createBuffer({ label: `capture.${name}`, size: byteLength, usage: 0x0004 | 0x0008 | 0x0080 });
+      captures.set(name, { buffer: copy, byteLength });
       ops.copy(wide, { buffer: copy, offset: 0, byteLength }, { size: byteLength });
       if (wide !== tensor) ops.release(wide);
-      captures.set(name, { buffer: copy, byteLength });
     };
     const outputs = {};
     const runStart = performance.now();
@@ -181,13 +218,16 @@ export async function runSuperMatWitness({ stage, fixtureSha256, weightsSha256, 
     result.phase = 'complete';
     result.status = pass ? 'passed' : 'failed-tolerance';
   } catch (error) {
-    result.error = `${error?.name ?? 'Error'}: ${error?.message ?? String(error)}`;
+    result.error = witnessError(error);
   } finally {
-    for (const { buffer } of captures.values()) buffer.destroy();
-    ops?.destroy();
-    for (const lease of leases) lease.release();
-    if (route) { await route.drain?.(); session?.unregisterRoute(route.routeId); }
-    await session?.close?.();
+    await retireSuperMatWitness(result, session, route, [
+      // Discard covers the same queue even if execution stopped before the
+      // first dispatch. Failed ops construction leaves just the upload prefix.
+      () => ops ? ops.discard() : weightQueue && captureQueuePrefix(weightQueue),
+      () => ops?.destroy(),
+      ...Array.from(captures.values(), ({ buffer }) => () => buffer.destroy()),
+      releaseWeights,
+    ]);
   }
   return result;
 }

@@ -5,6 +5,7 @@ function isNonEmptyString(value) {
 }
 
 function abortError(signal) {
+  if (signal?.reason?.name === 'AbortError') return signal?.reason;
   const error = new Error(String(signal?.reason || 'model resource CacheStorage operation aborted'));
   error.name = 'AbortError';
   return error;

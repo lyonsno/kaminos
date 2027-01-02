@@ -2,6 +2,10 @@ import {
   WEBGPU_MODEL_RESOURCE_LEASE_SCHEMA,
   WEBGPU_MODEL_RESOURCE_SHARING_POLICIES,
   WEBGPU_MODEL_RESOURCE_TENSOR_SCHEMA,
+  createModelLeaseRelease,
+  createModelUpload,
+  destroyResidentModelBuffer,
+  releaseLeases,
   validateWebGpuModelResourceManifest,
 } from './model-resource-manifest.js';
 import {
@@ -45,6 +49,7 @@ function canonicalJson(value) {
 }
 
 function abortError(signal) {
+  if (signal?.reason?.name === 'AbortError') return signal?.reason;
   const error = new Error(String(signal?.reason || 'model resource chunk load aborted'));
   error.name = 'AbortError';
   return error;
@@ -459,38 +464,6 @@ function assertRoute(route) {
   }
 }
 
-function releaseLeases(leases) {
-  const releases = [];
-  const failures = [];
-  for (const lease of [...leases].reverse()) {
-    try {
-      const release = lease.release();
-      releases.push(release);
-      if (release?.status === 'release-failed') {
-        failures.push({
-          resourceId: lease.resourceId,
-          message: String(release.message || 'lease release failed'),
-        });
-      }
-    } catch (error) {
-      failures.push({ resourceId: lease.resourceId, message: String(error?.message || error) });
-    }
-  }
-  const invalidatedLeaseCount = releases.filter(release => release?.status === 'invalidated').length;
-  const releasedLeaseCount = releases.filter(release => (
-    release?.status == null
-    || release.status === 'released'
-    || release.status === 'already-released'
-  )).length;
-  return deepFreeze({
-    releasedLeaseCount,
-    invalidatedLeaseCount,
-    failedReleaseCount: failures.length,
-    releases,
-    failures,
-  });
-}
-
 function errorWithChunkReport(cause, report) {
   const error = cause instanceof Error ? cause : new Error(String(cause));
   if (!Object.hasOwn(error, 'chunkReport')) {
@@ -504,12 +477,6 @@ function errorWithChunkReport(cause, report) {
   wrapped.cause = error;
   wrapped.chunkReport = report;
   return wrapped;
-}
-
-// Residency keeps a resource's disposer for its lifetime; defined beside create() it would share create()'s
-// closure context (plan, sources, input) and keep them alive, so it lives at module scope.
-function destroyResidentChunkBuffer(buffer) {
-  if (typeof buffer.destroy === 'function') buffer.destroy();
 }
 
 export async function loadWebGpuModelResourceChunksFromSources(input = {}) {
@@ -535,6 +502,7 @@ export async function loadWebGpuModelResourceChunksFromSources(input = {}) {
   const startedAtMs = now();
   const progress = [];
   const leases = [];
+  const upload = createModelUpload(input.retainPartial, leases, releaseLeases);
   const loadedAllocations = [];
   let failedAllocationId = null;
   let failedChunkId = null;
@@ -599,6 +567,7 @@ export async function loadWebGpuModelResourceChunksFromSources(input = {}) {
                 size: allocation.byteLength,
                 usage: allocation.usage,
               });
+              upload.allocated(buffer);
               for (let chunkIndex = 0; chunkIndex < allocation.chunks.length; chunkIndex += 1) {
                 const chunk = allocation.chunks[chunkIndex];
                 failedAllocationId = allocation.allocationId;
@@ -675,14 +644,14 @@ export async function loadWebGpuModelResourceChunksFromSources(input = {}) {
                 if (!error.chunkSourceReport && failedChunkReport) error.chunkSourceReport = failedChunkReport;
                 if (!error.completedChunkReports) error.completedChunkReports = [...chunkReports];
               } catch {}
-              if (buffer && typeof buffer.destroy === 'function') buffer.destroy();
+              if (buffer) destroyResidentModelBuffer(buffer);
               throw error;
             }
           },
-          dispose: destroyResidentChunkBuffer,
+          dispose: destroyResidentModelBuffer,
         });
       } catch (error) {
-        const cleanup = releaseLeases(leases);
+        const cleanup = upload.cleanup();
         const failedAllocationChunks = error?.completedChunkReports || chunkReports;
         const report = deepFreeze({
           schema: WEBGPU_MODEL_RESOURCE_CHUNK_LOAD_REPORT_SCHEMA,
@@ -709,11 +678,9 @@ export async function loadWebGpuModelResourceChunksFromSources(input = {}) {
         });
         throw errorWithChunkReport(error, report);
       }
-      leases.push(lease);
+      upload.acquired(lease);
       const provenance = chunkAllocationProvenance.get(lease.resource);
       if (!provenance) {
-        lease.release();
-        leases.pop();
         throw new Error(`chunk-authenticated resource ${allocation.resourceId} has no verification provenance`);
       }
       const allocationReport = deepFreeze({
@@ -727,7 +694,7 @@ export async function loadWebGpuModelResourceChunksFromSources(input = {}) {
     }
   } catch (error) {
     if (error?.chunkReport) throw error;
-    const cleanup = releaseLeases(leases);
+    const cleanup = upload.cleanup();
     const report = deepFreeze({
       schema: WEBGPU_MODEL_RESOURCE_CHUNK_LOAD_REPORT_SCHEMA,
       status: error?.name === 'AbortError' ? 'canceled' : 'failed',
@@ -814,8 +781,7 @@ export async function loadWebGpuModelResourceChunksFromSources(input = {}) {
     cleanup: null,
   });
 
-  let released = false;
-  return Object.freeze({
+  const lease = Object.freeze({
     schema: WEBGPU_MODEL_RESOURCE_LEASE_SCHEMA,
     identity: plan.identity,
     modelId: plan.manifest.modelId,
@@ -834,27 +800,7 @@ export async function loadWebGpuModelResourceChunksFromSources(input = {}) {
     allocations: Object.freeze(allocations),
     tensors: Object.freeze(tensors),
     chunkReport: report,
-    release() {
-      if (released) {
-        return deepFreeze({
-          schema: WEBGPU_MODEL_RESOURCE_LEASE_SCHEMA,
-          identity: plan.identity,
-          routeId: input.route.routeId,
-          status: 'already-released',
-          releasedLeaseCount: 0,
-        });
-      }
-      released = true;
-      const cleanup = releaseLeases(leases);
-      return deepFreeze({
-        schema: WEBGPU_MODEL_RESOURCE_LEASE_SCHEMA,
-        identity: plan.identity,
-        routeId: input.route.routeId,
-        status: cleanup.failedReleaseCount > 0
-          ? 'release-failed'
-          : (cleanup.invalidatedLeaseCount > 0 ? 'invalidated' : 'released'),
-        ...cleanup,
-      });
-    },
+    release: createModelLeaseRelease(leases, plan.identity, input.route.routeId),
   });
+  return upload.complete(lease);
 }

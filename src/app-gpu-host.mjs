@@ -14,8 +14,15 @@ export function createAppGpuHost({sharedGpu,host,kit,frameOwner,install=null,ses
   // The frame owner's frames are requested through the app service; inside a model run
   // they wait for the run's duty boundaries, outside one they are served at once.
   const requester=request=>{requireOpen();return foreground.request({...request,run:service=>host.runForegroundFrame(()=>request.run(service))});};
-  let session=null,installedOn=null,retiring=false,retirement=null,starting=0;const unsettled=new Set();
+  let session=null,installedOn=null,retiring=false,retirement=null,starting=0;const unsettled=new Map();
   function requireOpen(){if(retiring)throw Error('app GPU host is retiring');}
+  // Display IDs are reusable. A release belongs only to this acquisition.
+  function reserve(id){
+    if(unsettled.has(id))throw Error('duplicate upload or run id');
+    const release=()=>{if(unsettled.get(id)===release)unsettled.delete(id);};
+    unsettled.set(id,release);
+    return release;
+  }
   async function ensureFrames(){
     requireOpen();
     const owner=frameOwner();
@@ -27,31 +34,54 @@ export function createAppGpuHost({sharedGpu,host,kit,frameOwner,install=null,ses
     owner.setForegroundOpportunityRequester(requester);
     host.setForegroundServiceActive(true);installedOn=owner;
   }
-  return {
+  const app={
     adapter:sharedGpu.adapter,device,queue,foreground,requester,frameOwner,
     // Worker-owned ordinary frames use this host before any model beginRun.
     // Reuse the same owner installation and scene activation as model runs.
     activateFrames:ensureFrames,
     session(){
       requireOpen();
-      return session||=kit.createWebGpuInferenceSession({sessionId,adapter:sharedGpu.adapter,device,queue,
+      return session||=kit.createWebGpuInferenceSession({sessionId,[Symbol.for('kaminos.webgpu.applicationHost')]:app,adapter:sharedGpu.adapter,device,queue,
         adapterName:sharedGpu.adapter?.info?.description||sharedGpu.adapter?.info?.device||'kaminos-shared-device',deviceOwnership:'borrowed'});
     },
-    async beginRun(runId,{routeId}={}){
+    // Uploads may retain model buffers without ever starting a foreground run.
+    retainUpload(id){requireOpen();return reserve(id);},
+    // Closing can fail on resident leases. Their owners must still be able to
+    // fence and release resources, even after new admission has been sealed.
+    retainRetirement:()=>reserve('retirement:'+crypto.randomUUID()),
+    // An adapter may return an old handle or drop onAcquired. Retain the
+    // actual handback on the reservation, never on a reusable display ID.
+    [Symbol.for('kaminos.webgpu.observeForegroundRun')](id){
+      const before=unsettled.get(id);
+      return acquired=>{
+        const token=unsettled.get(id);
+        if(token!==before&&token?.frames)return token.frames;
+        // A forwarding adapter may change the display ID. Only follow a
+        // reservation whose actual foreground capability matches.
+        const frames=acquired&&unsettled.get(acquired.runId)?.frames;
+        return frames&&frames.foregroundOpportunities===acquired.foregroundOpportunities?frames:null;
+      };
+    },
+    async beginRun(runId,{routeId,onAcquired}={}){
       requireOpen();starting++;
       try{
       if(typeof routeId!=='string'||!routeId)throw Error('a model run needs its route id');
       await ensureFrames();
       requireOpen();
-      const run=await foreground.beginRun(runId,{routeId});
+      const release=reserve(runId);
+      let run;
+      try{run=await foreground.beginRun(runId,{routeId});}
+      catch(error){release();throw error;}
       // A run is unsettled from its start until its finish resolves. A rejected finish leaves it latched with no
       // certified settlement, so it stays in the ledger: the GPU is not known free, and whoever holds it on the
       // page's behalf (a Greenroom lease) must not hand it back, however the error is later wrapped.
-      // (The kit's run is frozen: the tracked finish shadows it on a run that inherits everything else.)
-      unsettled.add(runId);
-      const finish=(...args)=>run.finish(...args).then(receipt=>{unsettled.delete(runId);return receipt;},
+      // Keep window and quarantine capabilities enumerable across adapter spreads.
+      const finish=(...args)=>run.finish(...args).then(receipt=>{release();return receipt;},
         error=>{throw Object.assign(error instanceof Error?error:Error(String(error)),{gpuRouteHeld:true});});
-      return Object.freeze(Object.create(run,{finish:{value:finish,enumerable:true}}));
+      const tracked=Object.freeze({...run,finish});
+      release.frames=tracked;
+      onAcquired?.(tracked);
+      return tracked;
       }finally{starting--;}
     },
     async retire(){
@@ -62,15 +92,26 @@ export function createAppGpuHost({sharedGpu,host,kit,frameOwner,install=null,ses
         await foreground.dispose();
         // Do not create a session during cleanup. Keep a failed close reachable
         // for explicit retry; borrowed sessions never destroy the shared device.
-        if(session){await (await session).close();session=null;}
+        if(session){
+          const current=await session;
+          if(unsettled.size)throw Object.assign(Error('app GPU host has unsettled model retirement'),{gpuRouteHeld:true});
+          const closed=await current.close();
+          const disposal=closed?.residency?.invalidation?.managedDisposal;
+          if(disposal?.failedCount){
+            const reason=disposal.failures.map(row=>row.message).join(', ');
+            throw Object.assign(Error('managed GPU disposal failed: '+reason),{gpuRouteHeld:true});
+          }
+          session=null;
+        }
         installedOn=null;
       })();
       try{await retirement;}catch(error){retirement=null;throw error;}
     },
-    // Model runs whose settlement is unresolved (active, or a finish that rejected).
-    unsettledRuns:()=>[...unsettled],
+    // Model runs and uploads whose settlement is unresolved.
+    unsettledRuns:()=>[...unsettled.keys()],
     // A different owner took the frames (e.g. a producer that installs its own requester).
     released(){installedOn=null;},
     snapshot:()=>({foreground:foreground.snapshot(),framesOn:installedOn?.foregroundGpuContext?.().renderer??null}),
   };
+  return app;
 }

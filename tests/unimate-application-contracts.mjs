@@ -146,6 +146,34 @@ try {
   state.failPrepare = false;
   assert.equal((await generator.generate({ text: 'Walk.', seed: 7 })).motion, output, 'retry after unsubmitted preparation failure');
 
+  await assert.rejects(createUniMateGenerator({
+    device: { ...device, queue: { ...device.queue } }, session, beginRun, skeletonData,
+    weightsBase: '/weights/', t5Base: '/t5/',
+  }), /device and queue/);
+  for (const mode of ['reject', 'throw', 'missing']) {
+    const primary = Error('solver fence'), cleanup = Error('discard fence');
+    let attempts = 0;
+    device.queue.onSubmittedWorkDone = () => {
+      if (++attempts === 1) {
+        if (mode === 'throw') throw primary;
+        return mode === 'reject' ? Promise.reject(primary) : undefined;
+      }
+      return attempts === 2 ? Promise.reject(cleanup) : Promise.resolve();
+    };
+    const failure = await generator.generate({ text: 'Walk.', seed: 7 }).catch(error => error);
+    assert.ok(failure instanceof AggregateError, mode);
+    assert.equal(failure.errors.length, 2);
+    if (mode === 'missing') assert.ok(failure.errors[0] instanceof TypeError);
+    else assert.equal(failure.errors[0], primary);
+    assert.equal(failure.errors[1], cleanup);
+    assert.deepEqual(session.snapshot().routes, []);
+    assert.deepEqual(app.unsettledRuns(), []);
+    const submits = events.filter(e => e === 'submit').length;
+    assert.equal((await generator.generate({ text: 'Walk.', seed: 7 })).motion, output);
+    assert.ok(events.filter(e => e === 'submit').length > submits);
+  }
+  device.queue.onSubmittedWorkDone = async () => {};
+
   // Two default instances have different runtime identities and serialize through finishing.
   const second = await createUniMateGenerator({ device, session, beginRun, skeletonData, weightsBase: '/weights/', t5Base: '/t5/' });
   assert.notEqual(generator.routeId, second.routeId);
@@ -171,7 +199,18 @@ try {
   await generator.destroy();
   await assert.rejects(generator.generate({ text: 'Walk.', seed: 11 }), /destroyed/);
   assert.equal(session.snapshot().status, 'active'); assert.equal(app.foreground.snapshot().disposed, false);
+  events.length = 0;
+  device.queue.onSubmittedWorkDone = () => ({ then: false });
+  await assert.rejects(second.generate({ text: 'Walk.', seed: 12 }), { gpuRouteHeld: true });
+  assert.equal(app.unsettledRuns().length, 1);
+  await assert.rejects(second.destroy(), { gpuRouteHeld: true });
+  assert(!events.includes('den.destroy')); assert(!events.includes('t5.destroy'));
+  device.queue.onSubmittedWorkDone = async () => {};
   await second.destroy();
+  assert.deepEqual(app.unsettledRuns(), []);
+  assert.deepEqual(session.snapshot().routes, []);
+  assert.equal(events.filter(e => e === 'den.destroy').length, 1);
+  assert.equal(events.filter(e => e === 't5.destroy').length, 1);
   console.log('UniMate admission, controls, reuse, settlement and borrowed-host survival: pass');
 } finally {
   gate?.resolve();

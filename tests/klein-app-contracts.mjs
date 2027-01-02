@@ -3,6 +3,7 @@
 // The small producer stands in for expensive model kernels; native output is a browser witness.
 import assert from 'node:assert/strict';
 import { createKleinApp } from '../models/flux2-klein/klein-app.js';
+import { createAppGpuHost } from '../src/app-gpu-host.mjs';
 import { createWebGpuInferenceSession, createWebGpuForegroundService } from '../webgpu-inference-kit/src/core.js';
 const deferred = () => { let resolve; const promise = new Promise(r => { resolve = r; }); return { promise, resolve }; };
 function device() {
@@ -34,6 +35,42 @@ class Producer {
 async function frame(app, id) {
   const receipt = await app.foreground.request({ requestId: id, run: o => o.submit([id]) }).completion;
   assert.equal(receipt.status, 'completed');
+}
+
+// The borrowed device outlives its session. Destruction is not new work.
+{
+  const dev = device();
+  const host = createAppGpuHost({ sharedGpu: { device: dev }, kit: { createWebGpuInferenceSession, createWebGpuForegroundService } });
+  const app = await createKleinApp({ session: await host.session(), foreground: host, Pipeline: Producer });
+  const model = app.pipeline;
+  await host.retire();
+  await app.destroy();
+  assert.equal(model.destroyed, 1);
+  assert.equal(dev.destroyed, 0);
+  assert.deepEqual(host.unsettledRuns(), []);
+}
+
+// Even outside a run, a borrowed host must outlive the last retirement fence.
+{
+  const dev = device(), gate = Promise.withResolvers();
+  const host = createAppGpuHost({ sharedGpu: { device: dev }, kit: { createWebGpuInferenceSession, createWebGpuForegroundService } });
+  const session = await host.session();
+  const app = await createKleinApp({ session, foreground: host, Pipeline: Producer });
+  const model = app.pipeline;
+  dev.queue.onSubmittedWorkDone = () => gate.promise;
+  const retiring = app.destroy();
+  assert.equal(host.unsettledRuns().length, 1, 'reserve the borrowed host before returning from destroy');
+  await assert.rejects(host.retire(), { gpuRouteHeld: true });
+  gate.reject(Error('queue not settled'));
+  await assert.rejects(retiring, { gpuRouteHeld: true });
+  assert.equal(model.destroyed, 0);
+  await assert.rejects(host.retire(), { gpuRouteHeld: true });
+  assert.equal(session.snapshot().status, 'active');
+  dev.queue.onSubmittedWorkDone = async () => {};
+  await app.destroy();
+  assert.equal(model.destroyed, 1);
+  assert.deepEqual(host.unsettledRuns(), []);
+  await host.retire();
 }
 
 // Same app through idle frames, inference, failure, another generation and teardown.

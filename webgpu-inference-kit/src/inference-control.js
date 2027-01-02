@@ -28,6 +28,7 @@ export function createWebGpuInferenceControl({ queue, signal = null, withForegro
   function assertOpen() {
     if (failure) throw failure;
     if (signal?.aborted) {
+      if (signal.reason?.name === 'AbortError') throw signal.reason;
       const error = new Error(signal.reason?.message || String(signal.reason || 'inference stopped'));
       error.name = 'AbortError';
       throw error;
