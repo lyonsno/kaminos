@@ -12,9 +12,15 @@ Use a WebGPU browser on localhost or HTTPS. The first inference downloads about 
 
 **Upgrading from 0.1.x:** Starting with 0.2.0, npm installs the WebGPU Inference Kit as a dependency. Vite and esbuild resolve it. If you used to copy the raw npm file into a web page, use the [standalone build](#build-from-source) instead, or [map the Kit import](https://github.com/lyonsno/kaminos/blob/main/webgpu-inference-kit/docs/model-applications.md#browser-modules). For a local build, [install the Kit and model archives together](https://github.com/lyonsno/kaminos/blob/main/webgpu-inference-kit/docs/model-applications.md#install-the-source-packages).
 
-SuperMat uses a CPU worker for image preparation. Vite includes it automatically. With esbuild, copy the package's exported worker beside your built application module using the build recipe below.
+SuperMat uses a CPU worker for image preparation. **Vite** includes the worker in production builds. For development, add this setting to `vite.config.js` and restart the dev server. It keeps the model next to its worker so the browser doesn't look for `supermat-cpu-worker.js` in Vite's dependency cache.
 
-For esbuild applications, install the build tool:
+```js
+export default {
+  optimizeDeps: { exclude: ['@kaminos/supermat'] },
+};
+```
+
+**esbuild:** copy the worker beside your built application module. Install the build tool:
 
 ```sh
 npm install --save-dev esbuild

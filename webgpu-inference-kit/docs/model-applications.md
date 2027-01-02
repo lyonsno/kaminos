@@ -19,9 +19,11 @@ npm install @kaminos/unimate-webgpu@^0.2.1 @kaminos/webgpu-inference-kit@^0.1.60
 npm install @kaminos/u2net
 ```
 
-These commands work for individual models. SuperMat 0.1.x and U2Net 0.1.x include separate runtimes. For [one photo, two models](#one-photo-two-models), use **both 0.2.0 packages** with Kit **0.1.62**. If npm still offers 0.1.x, use the [local archives](#install-the-source-packages) below. The model packages install their Kit dependency; installing the Kit alone does not install models or weights.
+Install only the model you need. The package manager brings in its dependencies; the Kit alone doesn't include any models or weights.
 
-Serve the app on localhost or HTTPS. Weights download separately on first use. For esbuild, [copy SuperMat's CPU worker](https://github.com/lyonsno/kaminos/blob/main/models/supermat/GETTING_STARTED.md#install) beside your bundle.
+**Sharing a session?** The packages in this checkout use Kit `^0.1.62`: Klein `0.1.3`, UniMate `0.2.2`, SuperMat `0.2.0` or U2Net `0.2.0`. SuperMat and U2Net `0.1.x` each bundle their own runtime. If a version isn't on npm yet, [install matching local archives](#install-the-source-packages). In an existing project, run `npm ls @kaminos/webgpu-inference-kit` to check that the host and models resolve the same version.
+
+Serve the app on localhost or HTTPS. Weights download separately on first use. For SuperMat, [configure the CPU worker](https://github.com/lyonsno/kaminos/blob/main/models/supermat/GETTING_STARTED.md#install): exclude `@kaminos/supermat` from Vite's `optimizeDeps` or copy the worker beside your esbuild bundle.
 
 ## One photo, two models
 
