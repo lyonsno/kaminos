@@ -64,7 +64,11 @@ export function createKleinSceneWorkerAdapter({deliver,changed,appHost,...option
   return Object.freeze({operation,commands:{
     'image.generate':(payload,ctx)=>ctx.withFrames(()=>{
       const ticket={context:ctx,runId:null,origin:{requestId:ctx.requestId,epoch:ctx.epoch()}};
-      return execute(ctx,ticket,()=>operation.run({...payload,signal:ctx.signal,deliver:(file,provenance)=>save(file,provenance,ticket)}));
+      return execute(ctx,ticket,async()=>{
+        await operation.recoverHeld();
+        ctx.assertCurrent();
+        return operation.run({...payload,signal:ctx.signal,deliver:(file,provenance)=>save(file,provenance,ticket)});
+      });
     }),
     'image.retrySave':(payload,ctx)=>ctx.withFrames(()=>{
       const ticket=tickets.get(payload?.runId);
@@ -86,6 +90,7 @@ export function createKleinSceneWorkerAdapter({deliver,changed,appHost,...option
       if(action!=='decodeNow')throw Error(`Unsupported image control: ${action}`);
       return {accepted:operation.decodeNow()};
     },
+    recoverHeldImage:()=>operation.recoverHeld(),
     retire:()=>operation.destroy(),
   });
 }

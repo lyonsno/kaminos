@@ -238,6 +238,10 @@ export function installSceneWorkerHost({port=globalThis,createRuntime}={}){
       ctx.assertCurrent();initialized=true;phase='active';output={initialized:true};
     }else if(operation==='retire'){
       if(!runtime)throw Error('Scene worker not initialized');
+      // The image owner can release its own held run; only then is an empty
+      // host ledger a valid precondition for retiring the worker.
+      await runtime.recoverHeldImage?.();
+      ctx.assertCurrent();
       requireSettled();
       if(requiresRetirement&&typeof runtime.retire!=='function')throw Error('Two-stage scene worker requires retirement');
       phase='retiring';

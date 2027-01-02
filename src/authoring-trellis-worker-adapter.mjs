@@ -10,6 +10,13 @@ export function createTrellisSceneWorkerAdapter({appHost,request=globalThis.fetc
  if(typeof appHost!=='function')throw TypeError('TRELLIS worker requires its application host');
  let active=null,pending=null,available=null,held=null,retired=false;
  const check=()=>{if(retired)throw Error('TRELLIS worker operation retired');if(held)throw held;};
+ async function recoverHeld(){
+  if(active)return;
+  const failure=held;
+  const recovered=await operation.recoverHeld?.(failure);
+  // Settling a local upload proves nothing about Greenroom handback.
+  if(recovered&&held===failure&&!failure?.greenroomHandback)held=null;
+ }
  async function refresh(){
   if(availability)available=await availability();
   else{const response=await request('/api/runtime-config',{cache:'no-store'});if(!response.ok)throw Error(`TRELLIS configuration HTTP ${response.status}`);
@@ -54,7 +61,7 @@ export function createTrellisSceneWorkerAdapter({appHost,request=globalThis.fetc
  return {commands:{
   async 'mesh.read'(_input,ctx){ctx.assertCurrent();await refresh();ctx.assertCurrent();return snapshot();},
   'mesh.generate':(input,ctx)=>ctx.withFrames(async()=>{
-   check();ctx.assertCurrent();await refresh();ctx.assertCurrent();
+   ctx.assertCurrent();await recoverHeld();check();ctx.assertCurrent();await refresh();ctx.assertCurrent();
    return execute(ctx,{context:ctx,origin:{requestId:ctx.requestId,epoch:structuredClone(ctx.epoch())}},()=>service.run({...input,signal:ctx.signal}));
   }),
   async 'mesh.retrySave'(_input,ctx){return ctx.withFrames(()=>{
@@ -65,6 +72,6 @@ export function createTrellisSceneWorkerAdapter({appHost,request=globalThis.fetc
    }
    pending.context=ctx;return execute(ctx,pending,()=>service.retryPersistence());
   });},
- },async retire(){if(active)throw Error('TRELLIS generation is still active');if(held)throw held;
+ },recoverHeld,async retire(){if(active)throw Error('TRELLIS generation is still active');await recoverHeld();if(held)throw held;
    await operation.retire();await persistence.retire();retired=true;}};
 }
