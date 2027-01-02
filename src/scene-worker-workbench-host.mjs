@@ -28,7 +28,7 @@ const SHELL_LOCAL_PAGE_MEMBERS = new Set([
   'scene.materials.subscribe',
 ]);
 
-const WORKER_IMPLEMENTED_MEMBERS = new Set([
+export const WORKER_IMPLEMENTED_MEMBERS = new Set([
   'controls.installNumberDrag',
   'controls.transformSettings',
   'fire.add',
@@ -242,7 +242,7 @@ export function createSceneWorkerWorkbenchHost({
   const fireGroup = {
     placeBasin: failAsync('fire.placeBasin'),
     add: async presetId => {
-      const options = presetId ? { presetId } : {};
+      const options = withOriginGeneration(presetId ? { presetId } : {});
       const result = owner.editor?.addObject
         ? await owner.editor.addObject('flame-emitter', options)
         : await requestOrdered('scene.addObject', { kind: 'flame-emitter', ...options });
@@ -309,7 +309,7 @@ export function createSceneWorkerWorkbenchHost({
 
   const renderingGroup = {
     gi: async patch => {
-      const out = await requestForegroundResult('rendering.setGI', { patch: patch ?? {} });
+      const out = await requestForegroundResult('rendering.setGI', withOriginGeneration({ patch: patch ?? {} }));
       return out ?? renderingGroup.readGI();
     },
     readGI: () => {
@@ -317,7 +317,7 @@ export function createSceneWorkerWorkbenchHost({
       return projected ? structuredClone(projected) : resolveSceneGIControlState();
     },
     reflections: async patch => {
-      const out = await requestForegroundResult('rendering.setReflections', { patch: patch ?? {} });
+      const out = await requestForegroundResult('rendering.setReflections', withOriginGeneration({ patch: patch ?? {} }));
       return out ?? renderingGroup.readReflections();
     },
     readReflections: () => {
@@ -333,7 +333,7 @@ export function createSceneWorkerWorkbenchHost({
         ? structuredClone(projected)
         : { identity: 'world-position-fire-light-field-receiver-pass-v0', requested: false, status: 'pass-not-constructed', witnessMuted: false, witnessMuteRequested: false };
     },
-    muteFireLighting: async muted => requestForegroundResult('rendering.muteFireLighting', { muted: Boolean(muted) }),
+    muteFireLighting: async muted => requestForegroundResult('rendering.muteFireLighting', withOriginGeneration({ muted: Boolean(muted) })),
   };
 
   const sceneGroup = {

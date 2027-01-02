@@ -1,5 +1,6 @@
 import {createSceneEdits,checkedPose,settleScenePlacement} from './scene-edit-session.mjs';
 import {sceneObjectTransformState,applySceneObjectTransformState} from './scene-object-state.mjs';
+import {checkedGroupPose,checkedGroupEdit,moveGroupMembers} from './scene-group.mjs';
 import {changeSelection,createSceneSelectionHistory} from './scene-selection.mjs';
 import {pickSceneWorkerObject} from './scene-worker-picking.mjs';
 import {assertSelectionScene,createSceneWorkerEditing} from './scene-worker-editing.mjs';
@@ -9,10 +10,54 @@ import {assertSelectionScene,createSceneWorkerEditing} from './scene-worker-edit
 export function createSceneWorkerAuthoring({THREE,ordinary,fields=()=>[],domainGuide=()=>null,domainPlacement=null,checkTransform=()=>{},transformed=()=>{},changed=()=>{},editing=false,fireInspector=null,materialDefinitions=[],extraUi=()=>({})}){
  const scene=ordinary.workingScene;
  let workflow=null;
+ const groupEditTargets=new Set();
+ const normalizeGroupTargetId=id=>typeof id==='string'&&id.startsWith('@assembly:')?`@group:${id.slice(10)}`:id;
  function entry(id){const row=scene.find(id);if(!row)throw Error('Scene object is absent: '+id);return row;}
  function validate(id,value){const row=entry(id),pose=checkedPose(value);if(row.type!=='glb')checkTransform(row,pose);return pose;}
+ function applySingleObjectPose(id,value){
+  const pose=validate(id,value),root=entry(id).object;
+  applySceneObjectTransformState(root,pose);transformed(entry(id));root.updateWorldMatrix(true,true);
+ }
+ function findGroup(groupId){
+  const group=scene.groups.find(item=>item.id===groupId);
+  if(!group)throw Error('Scene group is absent: '+groupId);
+  return group;
+ }
+ function groupEditState(group){
+  return {...structuredClone(group.transform),frame:structuredClone(group.transform),members:Object.fromEntries(group.objectIds.map(memberId=>{
+   const row=entry(memberId);
+   return [memberId,sceneObjectTransformState(row.object)];
+  }))};
+ }
+ function writeGroupPose(groupId,value){
+  const apply=()=>{
+   const group=findGroup(groupId),before=groupEditState(group),next=checkedGroupPose(value);
+   const members=moveGroupMembers(value.frame||before.frame,next,value.members||before.members);
+   if(Object.keys(members).sort().join()!==[...group.objectIds].sort().join())throw Error('Group membership changed during placement');
+   for(const [memberId,memberPose] of Object.entries(members))validate(memberId,memberPose);
+   try{for(const [memberId,memberPose] of Object.entries(members))applySingleObjectPose(memberId,memberPose);}
+   catch(error){for(const [memberId,memberPose] of Object.entries(before.members))applySingleObjectPose(memberId,memberPose);throw error;}
+   scene.updateGroup(groupId,{transform:next});
+   return next;
+  };
+  return workflow?workflow.write(apply):apply();
+ }
+ function ensureGroupTarget(rawId){
+  const normalized=normalizeGroupTargetId(rawId);
+  if(typeof normalized!=='string'||!normalized.startsWith('@group:'))return normalized;
+  const group=findGroup(normalized.slice(7));
+  if(!groupEditTargets.has(normalized)){
+   edits.register(normalized,{
+    read:()=>groupEditState(findGroup(group.id)),
+    check:checkedGroupEdit,
+    write:value=>writeGroupPose(group.id,value),
+   });
+   groupEditTargets.add(normalized);
+  }
+  return normalized;
+ }
  const edits=createSceneEdits({read:id=>sceneObjectTransformState(entry(id).object),write(id,value){
-  const apply=()=>{const pose=validate(id,value),root=entry(id).object;applySceneObjectTransformState(root,pose);transformed(entry(id));root.updateWorldMatrix(true,true);};
+  const apply=()=>applySingleObjectPose(id,value);
   return workflow?workflow.write(apply):apply();
  },changed});
  function projection(){
@@ -117,28 +162,41 @@ export function createSceneWorkerAuthoring({THREE,ordinary,fields=()=>[],domainG
    ctx.assertCurrent();
    assertSelectionScene(scene,{sceneGeneration},'transform');
    assertPlacementAvailable();
-   const pose=validate(id,transform);
-   edits.apply(id,pose,'Transform '+(entry(id).label??id));
+   const targetId=ensureGroupTarget(id);
+   if(typeof targetId==='string'&&targetId.startsWith('@group:')){
+    const group=findGroup(targetId.slice(7)),pose=checkedGroupPose(transform);
+    const wasActive=Boolean(edits.state().active);
+    try{edits.apply(targetId,pose,'Transform '+(group.label??group.id));}
+    catch(error){if(!wasActive&&edits.state().active)edits.cancel();throw error;}
+   }else{
+    const pose=validate(targetId,transform);
+    edits.apply(targetId,pose,'Transform '+(entry(targetId).label??targetId));
+   }
    const ui=projection();
-   const result=typeof id==='string'&&id.startsWith('@group:')
-    ? ui.groups?.find(g=>`@group:${g.id}`===id)??null
-    : ui.objects?.find(o=>o.id===id)??null;
+   const result=typeof targetId==='string'&&targetId.startsWith('@group:')
+    ? ui.groups?.find(g=>`@group:${g.id}`===targetId)??null
+    : ui.objects?.find(o=>o.id===targetId)??null;
    return {result,ui};
   },
   'scene.transformComponent'({id,field,value,sceneGeneration}={},ctx){
    ctx.assertCurrent();assertSelectionScene(scene,{sceneGeneration});
-   if(sceneGeneration!==undefined&&(scene.selection.activeId!==id||scene.selection.ids.length!==1))throw Error('The selected object changed');
+   const targetId=ensureGroupTarget(id);
+   if(sceneGeneration!==undefined&&(scene.selection.activeId!==targetId||scene.selection.ids.length!==1))throw Error('The selected object changed');
    assertPlacementAvailable();
    const [group,axis]=String(field).split('.'),index={x:0,y:1,z:2}[axis];
    if(!['position','rotation','scale'].includes(group)||index===undefined||!Number.isFinite(value))throw Error('Transform component requires a valid field and finite value');
-   const pose=sceneObjectTransformState(entry(id).object);pose[group][index]=value;
-   edits.apply(id,validate(id,pose),'Edit '+field);return reply();
+   if(typeof targetId==='string'&&targetId.startsWith('@group:')){
+    const grp=findGroup(targetId.slice(7)),pose=structuredClone(grp.transform);pose[group][index]=value;
+    edits.apply(targetId,checkedGroupPose(pose),'Edit '+field);return reply();
+   }
+   const pose=sceneObjectTransformState(entry(targetId).object);pose[group][index]=value;
+   edits.apply(targetId,validate(targetId,pose),'Edit '+field);return reply();
   },
   'scene.undo':(_input,ctx)=>replay('undo',ctx),
   'scene.redo':(_input,ctx)=>replay('redo',ctx),
  };
  if(workflow){delete commands['scene.undo'];delete commands['scene.redo'];}
- return Object.freeze({projection,editState:()=>edits.state(),clear(){settlePlacement(false);edits.clear();workflow?.clear();if(workflow)ordinary.authored.membership.clearHistoryTargets();},
+ return Object.freeze({projection,editState:()=>edits.state(),clear(){settlePlacement(false);groupEditTargets.clear();edits.clear();workflow?.clear();if(workflow)ordinary.authored.membership.clearHistoryTargets();},
   cancelInterrupted(ctx){ctx.assertCurrent();settlePlacement(false);if(workflow)workflow.cancelInterrupted(ctx);else edits.cancel();},
   assertSettled(){if(edits.state().active||edits.state().replaying)throw Error('Finish the active scene edit before saving');},
   prepare:run=>workflow.prepare(run),commit:run=>workflow.commit(run),constructionContext:()=>workflow.constructionContext(),

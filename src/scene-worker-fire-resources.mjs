@@ -653,7 +653,8 @@ export function createSceneWorkerFireResources(input,{definitions,fetch:request=
    syncTransport();check(context);recoveryState=null;
   },
   prepareVisibleReceivers(){if(volume?.isActive()&&ordinary.visible('flame-field'))radiance?.prepareVisibleReceivers?.();},
-  prepareFrame(){syncSources();updateAutomaticFineCoverage();syncWaterSources();syncTransport();syncWaterPreview();},
+  prepareFrame(){if(adaptiveMaterialObservation.header)volume?.observeAdaptiveMaterial?.(adaptiveMaterialObservation);syncSources();updateAutomaticFineCoverage();syncWaterSources();syncTransport();syncWaterPreview();},
+  afterDraw(){if(adaptiveMaterialObservation.header)volume?.observeAdaptiveMaterial?.(adaptiveMaterialObservation);},
   readFrameState(){syncTransport();const params=route(),waterState=waterFeature.host?.state();return {transportRequired:transport,radianceReady:!radiance||!volume?.isActive()||!ordinary.visible('flame-field')||radiance.canRender(),fireLightFieldRoute:present()&&params.get('volume_light_field')==='1',distributed:present()&&params.get('volume_light_field_distributed')==='1',
    simInputs:{flame:{active:Boolean(volume?.isActive()&&ordinary.visible('flame-field'))},water:{active:Boolean(waterFeature.active&&ordinary.visible('water-field')),pending:Boolean(waterState?.solver?.pending),backlogSeconds:waterState?.clock?.backlogSeconds},ash:{active:false,due:false}}};},
   readDrawSettings(){return {waterVisible:ordinary.visible('water-field'),flameHDRActive:transport,customToneMapping:readFlameControls().toneMapping==='custom',matchFlameCamera:present()&&rendering['rendering-match-flame-camera']};},
@@ -671,12 +672,15 @@ export function createSceneWorkerFireResources(input,{definitions,fetch:request=
     ??controls.emitterSourceLaw
     ??null;
    const worldSources=controls.worldSmoke==='on'&&controls.emitterSourceLaw==='immersed-source';
-   const inDomain=sourceLaw==='immersed-source'
-    ? (worldSources||(Boolean(primary)&&flamePoseInDomain(primary.transform,translation,scale,controls)))
-    : true;
-   const rawRadius=Number(primary?.emission?.settings?.['volume-immersed-radius']?.value??controls.immersedRadius??0.2);
-   const radiusAdmitted=sourceLaw!=='immersed-source'||(Number.isFinite(rawRadius)&&rawRadius*(primary?.transform?.scale?.[0]??1)/scale>0);
-   const injectionSuspended=Boolean(present()&&primary&&(!inDomain||!radiusAdmitted));
+   let injectionSuspended=false;
+   if(present()&&primary&&primary.emissionEnabled!==false&&sourceLaw==='immersed-source'){
+    try{
+     const [mappedPrimary]=flameSourceInputs([primary],{controls,translation,scale,visible:()=>true,worldSources});
+     injectionSuspended=mappedPrimary?.controls?.immersedSourceEnabled!==true;
+    }catch{
+     injectionSuspended=true;
+    }
+   }
    return {
     domainGuide:domainGuide(),
     fields:domainFields(),
@@ -704,6 +708,7 @@ export function createSceneWorkerFireResources(input,{definitions,fetch:request=
     fireCoverage:fineOptions?plainCloneableData({options:fineOptions,...fineCoverageController.read(),...fineCoverageStatus}):null,
     fireAdaptiveMaterial:adaptiveValue,
     fireAdaptiveMaterialState:adaptiveRuntime,
+    fireAdaptiveMaterialObservation:{...adaptiveMaterialObservation},
     fireSettingsWarning:prepared?.warning??null,
     water:readWater(),
     fireLighting:structuredClone(lightingStatus),
@@ -782,6 +787,7 @@ export function createSceneWorkerFireResources(input,{definitions,fetch:request=
      const active=present()&&ordinary.visible('flame-field');
      if(active)startupPhase?.('Starting fire simulation');
      await volume.setActive(active);check(ctx);
+     if(adaptiveMaterialObservation.header)volume.observeAdaptiveMaterial(adaptiveMaterialObservation);
      await mount(ctx,{startupPhase,particles:data.opticalParticleSetup});
     }
     if(waterFeature.setup){

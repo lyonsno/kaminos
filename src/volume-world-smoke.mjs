@@ -476,7 +476,7 @@ export function createWorldSmoke(device,plan,anchor,{solidTexture,borrowMaterial
     worldSmokePipelines.set(device,cached);
   }
   const {layout,pipelines}=cached;
-  let adaptive=null,seed=null;
+  let adaptive=null,adaptiveObservation=null,seed=null;
   const sourceFlow=createGPUWorldSourceAtlas(device,{dims:plan.flowDims,min:plan.min,pitch:plan.flowPitch},'world source momentum and volume'),sourceMaterial=createGPUWorldSourceAtlas(device,{dims:plan.materialDims,min:plan.materialMin??plan.min,pitch:plan.materialPitch},'world source material');
   let sourceFlowView,sourceMaterialView,lastSourceKey;
   let sourceReceipt={count:0,parcels:0};
@@ -497,9 +497,17 @@ export function createWorldSmoke(device,plan,anchor,{solidTexture,borrowMaterial
       if(flowOnly)throw Error('Adaptive material requires an owned material field');
       if(options===null){adaptive?.destroy();adaptive=null;return null;}
       if(adaptive)return adaptive.configure(options);
-      adaptive=createMaterialHierarchyGPU(device,plan,WORLD_SMOKE_WGSL,options);return adaptive.read();
+      adaptive=createMaterialHierarchyGPU(device,plan,WORLD_SMOKE_WGSL,options);
+      if(adaptiveObservation)adaptive.observe(adaptiveObservation);
+      return adaptive.read();
     },
-    observeAdaptiveMaterial(options){adaptive?.observe(options);},
+    observeAdaptiveMaterial(options={}){
+      const next={...(adaptiveObservation??{header:false,topology:false})};
+      if(Object.hasOwn(options,'header'))next.header=Boolean(options.header);
+      if(Object.hasOwn(options,'topology'))next.topology=Boolean(options.topology);
+      adaptiveObservation=next;
+      adaptive?.observe({...next,...(Object.hasOwn(options,'demand')?{demand:Boolean(options.demand)}:{})});
+    },
     adaptiveMaterialState(){const state=adaptive?.read();return state?{...state,anchor}:null;},
     fineCoverageDemand(){
       const m=adaptive?.coverageDemand();if(!m)return {status:'adaptive-material-off',boxes:[]};

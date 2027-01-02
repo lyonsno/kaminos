@@ -18,14 +18,22 @@ registerHooks({
   },
 });
 import * as THREE from '../lib/three.webgpu.js';
-import { crossesToWorker, live } from '../src/workbench-host/contract.mjs';
-import { workbenchHostMembers } from '../src/workbench-host/compose.mjs';
+import { crossesToWorker, live, operation } from '../src/workbench-host/contract.mjs';
+import { composeWorkbenchHost, bindingsFrom, workbenchHostMembers } from '../src/workbench-host/compose.mjs';
 import { composeFromCheckout } from '../tools/workbench-host-check.mjs';
 import { loadExperimentContributions, openExperiment } from '../src/workbench-experiments.mjs';
 import { captureSceneWorkerCamera, createSceneWorkerPage, mergeSceneWorkerUi } from '../src/scene-worker-page.mjs';
+import { mountSceneWorkerEditor } from '../src/scene-worker-editor-page.mjs';
 import { installSceneWorkerHost } from '../src/scene-worker-handoff.mjs';
 import { createSceneWorkerRuntimeFactory } from '../src/scene-worker-runtime.mjs';
 import { createWebGpuForegroundService } from '../webgpu-inference-kit/src/core.js';
+import {
+  finalizeWitnessCleanup,
+  parseCoverageStatusLine,
+  qualifyPageAdapterProbe,
+  verifyCoverageProgress,
+  verifyEffectiveRuntimeIdentity,
+} from './helpers/worker-workbench-witness-predicates.mjs';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const hostModuleUrl = new URL('../src/scene-worker-workbench-host.mjs', import.meta.url);
@@ -104,6 +112,10 @@ function makeMiniDom() {
             if (!this.value) this.value = obj.value;
           }
         }
+      },
+      appendChild(node) {
+        this.append(node);
+        return node;
       },
       replaceChildren(...nodes) {
         this.children = [];
@@ -200,11 +212,17 @@ test('worker Workbench host composes canonical and additive declarations with ho
   assert.equal(availability['scene.spotLight'].available, false);
   await assert.rejects(async () => host.scene.spotLight(), /unavailable in the worker editor/i);
 
+  assert.ok(hostApi.WORKER_IMPLEMENTED_MEMBERS instanceof Set, 'worker host must export WORKER_IMPLEMENTED_MEMBERS Set');
   const expectedShellLocal = new Set(['controls.installNumberDrag', 'scene.enterWorkbench', 'scene.materials.subscribe']);
+  for (const implementedPath of hostApi.WORKER_IMPLEMENTED_MEMBERS) {
+    assert.ok(canonical.members[implementedPath], `implemented worker member ${implementedPath} must exist in canonical checkout composition`);
+    assert.equal(availability[implementedPath]?.available, true, `implemented worker member ${implementedPath} must be available`);
+  }
   for (const memberPath of canonicalPaths) {
     const row = availability[memberPath];
     assert.ok(row, `availability entry missing for ${memberPath}`);
-    const shouldBeAvailable = crossesToWorker(canonical.members[memberPath]) || expectedShellLocal.has(memberPath);
+    const implemented = hostApi.WORKER_IMPLEMENTED_MEMBERS.has(memberPath);
+    const shouldBeAvailable = implemented && (crossesToWorker(canonical.members[memberPath]) || expectedShellLocal.has(memberPath));
     assert.equal(row.available, shouldBeAvailable, `availability mismatch for ${memberPath}`);
     if (!shouldBeAvailable) {
       assert.equal(typeof row.reason, 'string');
@@ -829,7 +847,9 @@ async function createRealPortWorkerHostFixture(t, { worldSmoke = 'on' } = {}) {
   let lastPlayback = { active: false, paused: null };
   let mirroredUi = null;
   let scheduledFrame = null;
-  let observeHeader = false;
+  let residentWorldOwnerSeq = 0;
+  let residentWorldOwner = null;
+  let worldSmokeKey = null;
   let activeVolume = null;
   const relocatedFrames = [];
   const coverageSourceBox = { id: 'flame-emitter', lo: [0.8, 0.2, -0.1], hi: [1.2, 0.6, 0.1], weight: 1, authoredSupply: 's1' };
@@ -945,13 +965,23 @@ async function createRealPortWorkerHostFixture(t, { worldSmoke = 'on' } = {}) {
           isActive() { return this.active; },
           async setActive(v) {
             this.active = Boolean(v);
+            if (this.active && !residentWorldOwner) {
+              residentWorldOwner = { id: ++residentWorldOwnerSeq, observeHeader: false };
+              worldSmokeKey = `${liveControls.resolution}x${liveControls.gridHeightRatio}`;
+            }
             input.presentationSurface.setActive(this.active);
           },
           isSimulationPaused() { return this.paused; },
           setSimulationPaused(v) { this.paused = Boolean(v); return { mutationApplied: true, value: { paused: this.paused } }; },
           setSceneCompositionPresentation() {},
           setVolumePrimitives() {},
-          restoreWorldFrame() {},
+          restoreWorldFrame() {
+            // Mirror production src/volume-core.js:18427: restoreWorldFrame only invalidates
+            // worldSmokeKey = null; the actual resident worldSmoke owner is recreated lazily
+            // during prepareWorldSmoke() on the subsequent draw/simulation step (renderSharedFrame),
+            // AFTER configure() has already returned!
+            worldSmokeKey = null;
+          },
           worldFrame: () => null,
           relocateOrdinaryDomain(translate, _prims, scale) { relocatedFrames.push({ translate: [...translate], scale }); },
           setRaymarchSmokePresentationMode: mode => ({ effectiveMode: mode, fallbackReason: null }),
@@ -968,18 +998,29 @@ async function createRealPortWorkerHostFixture(t, { worldSmoke = 'on' } = {}) {
             demand: [],
             demandStatus: 'not-requested',
           }),
+          retainedObservation: null,
           observeAdaptiveMaterial(opts = {}) {
-            if (Object.hasOwn(opts, 'header')) observeHeader = Boolean(opts.header);
+            // Pre-fix volume-core.js behavior only forwarded to current worldSmoke (`residentWorldOwner?.observe(...)`).
+            // Production volume-core.js must retain observation across lazy prepareWorldSmoke() owner recreation;
+            // wire createRealPortWorkerHostFixture to delegate through real volume-core observation semantics via retained helper!
+            if (residentWorldOwner && Object.hasOwn(opts, 'header')) {
+              residentWorldOwner.observeHeader = Boolean(opts.header);
+            }
           },
           adaptiveMaterialState: () => ({
             requested: activeVolume.adaptiveOptions,
-            effective: activeVolume.adaptiveOptions ? {
-              leafBricks: observeHeader ? 64 : null,
-              allocatedBricks: observeHeader ? 72 : null,
+            effective: activeVolume.adaptiveOptions && residentWorldOwner ? {
+              ownerId: residentWorldOwner.id,
+              leafBricks: residentWorldOwner.observeHeader ? 64 : null,
+              allocatedBricks: residentWorldOwner.observeHeader ? 72 : null,
               capacity: 512,
               materialBytes: 1048576,
               estimatedCellWork: 4096,
               revision: 1,
+              observation: {
+                status: residentWorldOwner.observeHeader ? 'observed' : 'not-requested',
+                header: residentWorldOwner.observeHeader,
+              },
               bricks: [],
             } : null,
             error: null,
@@ -991,7 +1032,14 @@ async function createRealPortWorkerHostFixture(t, { worldSmoke = 'on' } = {}) {
             if (Object.hasOwn(next, 'adaptiveMaterial')) this.adaptiveOptions = next.adaptiveMaterial;
           },
           foregroundGpuContext: () => ({ device, queue: device.queue, renderer: 'ordinary-volume', productFrameOwner: 'prototype' }),
-          renderSharedFrame: () => ({ flameDrawn: true }),
+          renderSharedFrame() {
+            const desiredKey = `${liveControls.resolution}x${liveControls.gridHeightRatio}`;
+            if (!residentWorldOwner || worldSmokeKey !== desiredKey) {
+              residentWorldOwner = { id: ++residentWorldOwnerSeq, observeHeader: false };
+              worldSmokeKey = desiredKey;
+            }
+            return { flameDrawn: true };
+          },
           dispose: async () => {},
         };
         return activeVolume;
@@ -1181,7 +1229,8 @@ async function createRealPortWorkerHostFixture(t, { worldSmoke = 'on' } = {}) {
     stepFrame,
     liveControls,
     coverageSourceBox,
-    readObserveHeader: () => observeHeader,
+    readObserveHeader: () => Boolean(residentWorldOwner?.observeHeader),
+    readResidentOwnerId: () => residentWorldOwner?.id ?? 0,
     readVolume: () => activeVolume,
     captureCamera: () => captureSceneWorkerCamera(pageCamera, pageTarget),
   };
@@ -1438,15 +1487,517 @@ test('WWH-10: switching away from material-hierarchy during an in-flight worker 
   await fx.page.retire();
 });
 
-test('shared pure Workbench host declarations module feeds both page capability modules and worker host without a duplicated declaration table', async () => {
+test('shared pure Workbench host declarations module feeds baseline page capability modules and worker host while remaining tolerant of additive *.host.mjs capability files', async () => {
   const declMod = await import(new URL('../src/workbench-host/declarations.mjs', import.meta.url));
   assert.equal(typeof declMod.CANONICAL_HOST_DECLARATIONS, 'object');
   const canonical = await composeFromCheckout(repoRoot);
-  assert.deepEqual(
-    Object.keys(declMod.CANONICAL_HOST_DECLARATIONS).sort(),
-    Object.keys(canonical.members).sort(),
-    'shared declarations.mjs must match the checkout *.host.mjs composition 1-for-1',
-  );
+  for (const [memberPath, expectedDecl] of Object.entries(declMod.CANONICAL_HOST_DECLARATIONS)) {
+    assert.ok(canonical.members[memberPath], `baseline declaration ${memberPath} missing from checkout composition`);
+    assert.deepEqual(canonical.members[memberPath], expectedDecl, `baseline declaration ${memberPath} drifted from checkout module`);
+  }
   const workerSource = fs.readFileSync(path.join(repoRoot, 'src/scene-worker-workbench-host.mjs'), 'utf8');
   assert.equal(workerSource.includes("const CANONICAL_DECLARATIONS ="), false, 'worker host must import shared declarations rather than carrying a duplicate table');
+
+  // Verify additive capability modules (including unimplemented crossesToWorker operations like scene.clearSelection from f92cbcf90 and inline controls-edits from 7a2fc9e61) compose cleanly and fail closed in worker host
+  const additiveSpotLightModule = {
+    group: 'scene',
+    needs: [],
+    members: {
+      clearSelection: operation('clears current scene selection', { handles: 'none', revision: 'recorded in selection history', disposal: 'none' }),
+      placeSpotLight: live('attaches a live spot-light rig on the page'),
+    },
+    install: () => ({ clearSelection() {}, placeSpotLight() {} }),
+  };
+  const additiveControlsEditsModule = {
+    group: 'controls',
+    needs: [],
+    members: {
+      'edits.subscribe': live('subscribes to page edit session callbacks'),
+    },
+    install: () => ({ edits: { subscribe: () => () => {} } }),
+  };
+  const composedWithAdditives = composeWorkbenchHost({
+    contributions: [
+      ...canonical.contributions,
+      { source: 'src/workbench-host/scene-spot-light.host.mjs', module: additiveSpotLightModule },
+      { source: 'src/workbench-host/controls-edits.host.mjs', module: additiveControlsEditsModule },
+    ],
+    bind: () => ({ get value() { return () => {}; }, set value(_v) {} }),
+  });
+  const mergedMembers = workbenchHostMembers(composedWithAdditives);
+  assert.equal(crossesToWorker(mergedMembers['scene.clearSelection']), true);
+
+  const dummyOwner = {
+    read: () => ({ ui: null }),
+    canvases: { scene: { style: {} }, volume: { style: { opacity: '1' } } },
+    flame: { read: () => ({ active: false, paused: null }), subscribe: () => () => {}, setPaused: async () => ({}) },
+    editor: { particleQualityHost: null },
+    page: { request: () => ({ completion: Promise.resolve({ output: {} }) }) },
+  };
+  const workerHost = hostApi.createSceneWorkerWorkbenchHost({
+    owner: dummyOwner,
+    discoveredDeclarations: mergedMembers,
+  });
+  const availability = hostApi.workerWorkbenchHostAvailability(workerHost);
+  assert.equal(availability['scene.clearSelection']?.available, false, 'unimplemented additive crossesToWorker member must report available:false');
+  assert.match(availability['scene.clearSelection']?.reason ?? '', /not yet wired/i);
+  await assert.rejects(async () => workerHost.scene.clearSelection(), /unavailable in the worker editor/i);
+  await assert.rejects(async () => workerHost.controls.edits.subscribe(), /unavailable in the worker editor/i);
+});
+
+test('WWH-07 r4: production mountSceneWorkerEditor replacement race rejects outgoing fire.add, rendering.gi, rendering.reflections, and rendering.muteFireLighting without mutating incoming document or undo history', async t => {
+  const fx = await createRealPortWorkerHostFixture(t);
+  await fx.host.fire.add('vsp-' + 'c'.repeat(64));
+
+  const baseDom = makeMiniDom();
+  const byId = new Map();
+  const editorDom = {
+    ...baseDom,
+    body: baseDom.createElement('body'),
+    getElementById: id => {
+      if (id === 'selected-flame-fields' || id === 'selected-flame-properties' || id === 'authoring-material-properties') return null;
+      if (!byId.has(id)) byId.set(id, baseDom.createElement('div'));
+      return byId.get(id);
+    },
+    querySelectorAll: () => [],
+  };
+  const editorWin = {
+    Blob,
+    location: { href: 'http://localhost/?scene_worker=1&volume_light_field=1' },
+    history: { state: null, replaceState() {} },
+    addEventListener() {},
+    removeEventListener() {},
+  };
+  const realEditor = mountSceneWorkerEditor({
+    document: editorDom,
+    window: editorWin,
+    page: fx.page,
+    readCamera: fx.captureCamera,
+    readUi: () => fx.owner.read().ui,
+  });
+  t.after(() => realEditor.dispose());
+
+  // Wire host over the real production mountSceneWorkerEditor!
+  const prodOwner = { ...fx.owner, editor: realEditor };
+  const prodHost = hostApi.createSceneWorkerWorkbenchHost({ owner: prodOwner, workspace: { setMode() {} }, setActiveTab() {} });
+
+  // Configure initial scene so replacement document starts with GI 'combined' and reflections disabled
+  await prodHost.rendering.gi({ mode: 'combined' });
+  await prodHost.rendering.reflections({ enabled: false });
+  const captured0 = (await fx.send('scene.captureDocument', { camera: fx.captureCamera() })).output.document;
+  const incomingDoc = structuredClone(captured0);
+  incomingDoc.objects.find(o => o.id === 'flame-emitter').transform.position = [0.75, -0.5, 0];
+  assert.equal(incomingDoc.postprocessing.sceneGI.mode, 'combined');
+  assert.equal(incomingDoc.postprocessing.reflections.enabled, false);
+
+  // Run 1: Start editor.load(...) while page still reports generation 0, then immediately fire Add Flame, GI 'gtao', reflections enabled, muteFireLighting, and fire.setEnabled(false)
+  assert.equal(prodOwner.read().ui.sceneGeneration, 0);
+  const load1 = realEditor.load(new Blob([JSON.stringify(incomingDoc)], { type: 'application/json' }), { sceneFile: 'incoming-1.kaminos.json' });
+  const staleAddFlame = prodHost.fire.add('vsp-' + 'c'.repeat(64));
+  const staleGi = prodHost.rendering.gi({ mode: 'gtao' });
+  const staleReflections = prodHost.rendering.reflections({ enabled: true });
+  const staleMute = prodHost.rendering.muteFireLighting(true);
+  const staleEnable = prodHost.fire.setEnabled(false);
+  for (const p of [staleAddFlame, staleGi, staleReflections, staleMute, staleEnable]) p.catch(() => {});
+
+  await load1;
+  await Promise.allSettled([staleAddFlame, staleGi, staleReflections, staleMute, staleEnable]);
+  await assert.rejects(staleAddFlame, /replaced/i, 'WWH-07 r4: stale fire.add must reject instead of adding a second emitter to replacement scene');
+  await assert.rejects(staleGi, /replaced/i, 'WWH-07 r4: stale rendering.gi must reject instead of mutating replacement scene GI');
+  await assert.rejects(staleReflections, /replaced/i, 'WWH-07 r4: stale rendering.reflections must reject instead of mutating replacement scene reflections');
+  await assert.rejects(staleMute, /replaced/i, 'WWH-07 r4: stale rendering.muteFireLighting must reject across document replacement');
+  await assert.rejects(staleEnable, /replaced/i);
+
+  assert.equal(prodOwner.read().ui.sceneGeneration, 1);
+  assert.equal(prodOwner.read().ui.history.undoCount, 0, 'WWH-07 r4: replacement history must remain empty');
+  const afterLoad1 = (await fx.send('scene.captureDocument', { camera: fx.captureCamera() })).output.document;
+  const emitters1 = afterLoad1.objects.filter(o => o.type === 'flame-emitter');
+  assert.equal(emitters1.length, 1, 'WWH-07 r4: replacement object inventory must retain only its single emitter');
+  assert.deepEqual(emitters1[0].transform.position, [0.75, -0.5, 0]);
+  assert.equal(afterLoad1.postprocessing.sceneGI.mode, 'combined', 'WWH-07 r4: captured GI must remain combined');
+  assert.equal(afterLoad1.postprocessing.reflections.enabled, false, 'WWH-07 r4: captured reflections must remain disabled');
+
+  // Run 2: Substitute stale selection for Add Flame during replacement 1 -> 2
+  const load2 = realEditor.load(new Blob([JSON.stringify(incomingDoc)], { type: 'application/json' }), { sceneFile: 'incoming-2.kaminos.json' });
+  const staleSelect2 = prodHost.scene.select('flame-emitter');
+  const staleGi2 = prodHost.rendering.gi({ mode: 'gtao' });
+  const staleRefl2 = prodHost.rendering.reflections({ enabled: true });
+  for (const p of [staleSelect2, staleGi2, staleRefl2]) p.catch(() => {});
+  await load2;
+  await Promise.allSettled([staleSelect2, staleGi2, staleRefl2]);
+  await assert.rejects(staleSelect2, /replaced/i);
+  await assert.rejects(staleGi2, /replaced/i);
+  await assert.rejects(staleRefl2, /replaced/i);
+  const afterLoad2 = (await fx.send('scene.captureDocument', { camera: fx.captureCamera() })).output.document;
+  assert.equal(afterLoad2.postprocessing.sceneGI.mode, 'combined');
+  assert.equal(afterLoad2.postprocessing.reflections.enabled, false);
+  assert.equal(prodOwner.read().ui.history.undoCount, 0);
+
+  // Preserve normal same-generation behavior at generation 2
+  const acceptedGi = await prodHost.rendering.gi({ mode: 'gtao' });
+  assert.equal(acceptedGi.mode, 'gtao');
+  const acceptedRefl = await prodHost.rendering.reflections({ enabled: true });
+  assert.equal(acceptedRefl.enabled, true);
+  const secondFlameId = await prodHost.fire.add('vsp-' + 'c'.repeat(64));
+  assert.match(secondFlameId, /^flame-emitter:/);
+  await fx.page.retire();
+});
+
+test('WWH-05 r4: host.scene.setTransform transforms worker-created @group: and @assembly: targets, moves members, returns group record, and round-trips undo/redo', async t => {
+  const fx = await createRealPortWorkerHostFixture(t);
+  const boxA = (await fx.send('scene.addObject', { kind: 'box', camera: fx.captureCamera() })).output.objectId;
+  const boxB = (await fx.send('scene.addObject', { kind: 'box', camera: fx.captureCamera() })).output.objectId;
+  await fx.host.scene.setTransform(boxA, { position: [-1, 0, 0], rotation: [0, 0, 0], scale: [1, 1, 1] });
+  await fx.host.scene.setTransform(boxB, { position: [1, 0, 0], rotation: [0, 0, 0], scale: [1, 1, 1] });
+
+  const grouped = (await fx.send('scene.group', { ids: [boxA, boxB] })).output;
+  const groupId = grouped.groupId;
+  assert.ok(groupId.startsWith('group:'));
+  const initialGroup = fx.owner.read().ui.groups.find(g => g.id === groupId);
+  assert.deepEqual(initialGroup.transform.position, [0, 0, 0]);
+
+  const groupResult = await fx.host.scene.setTransform(`@group:${groupId}`, {
+    position: [1, 2, 3],
+    rotation: [0, 0, 0],
+    scale: [1, 1, 1],
+  });
+  assert.ok(groupResult, 'WWH-05 r4: @group: setTransform must return the updated group record');
+  assert.equal(Object.hasOwn(groupResult, 'ui'), false);
+  assert.equal(groupResult.id, groupId);
+  assert.deepEqual(groupResult.transform.position, [1, 2, 3]);
+
+  const uiAfterGroup = fx.owner.read().ui;
+  assert.deepEqual(uiAfterGroup.objects.find(o => o.id === boxA).transform.position, [0, 2, 3]);
+  assert.deepEqual(uiAfterGroup.objects.find(o => o.id === boxB).transform.position, [2, 2, 3]);
+
+  // Also test @assembly: alias normalization + uniform scale
+  const assemblyResult = await fx.host.scene.setTransform(`@assembly:${groupId}`, {
+    position: [2, 2, 3],
+    rotation: [0, 0, 0],
+    scale: [2, 2, 2],
+  });
+  assert.equal(assemblyResult?.id, groupId);
+  assert.deepEqual(assemblyResult?.transform?.position, [2, 2, 3]);
+  assert.deepEqual(fx.owner.read().ui.objects.find(o => o.id === boxA).transform.position, [0, 2, 3]);
+  assert.deepEqual(fx.owner.read().ui.objects.find(o => o.id === boxB).transform.position, [4, 2, 3]);
+
+  // Undo & redo round-trip
+  await fx.send('scene.undo');
+  assert.deepEqual(fx.owner.read().ui.groups.find(g => g.id === groupId).transform.position, [1, 2, 3]);
+  assert.deepEqual(fx.owner.read().ui.objects.find(o => o.id === boxB).transform.position, [2, 2, 3]);
+  await fx.send('scene.redo');
+  assert.deepEqual(fx.owner.read().ui.groups.find(g => g.id === groupId).transform.position, [2, 2, 3]);
+  assert.deepEqual(fx.owner.read().ui.objects.find(o => o.id === boxB).transform.position, [4, 2, 3]);
+  await fx.page.retire();
+});
+
+test('WWH-08 r4: resident world owner recreation across adaptive-enabled document replacement preserves active header observation while Material Hierarchy stays mounted in sources mode', async t => {
+  const fx = await createRealPortWorkerHostFixture(t);
+  await fx.host.fire.add('vsp-' + 'c'.repeat(64));
+
+  const matModule = (await import('../experiments/material-hierarchy.experiment.mjs')).default;
+  const dom = makeMiniDom();
+  const panel = dom.createElement('div');
+  const prevWin = globalThis.window;
+  globalThis.window = { addEventListener() {}, removeEventListener() {} };
+  try {
+    const matExp = await openExperiment(matModule, { host: fx.host });
+    await matExp.mount({ root: panel, document: dom });
+    await matExp.invoke('setEnabled', true);
+    await matExp.invoke('setCoverage', { mode: 'sources', margin: 0.25 });
+    await fx.stepFrame();
+
+    const firstOwnerId = fx.readResidentOwnerId();
+    assert.equal(fx.readObserveHeader(), true);
+    assert.equal((await matExp.read()).effective?.allocatedBricks, 72);
+
+    // Capture adaptive-enabled scene and apply it while Material Hierarchy stays mounted without remounting!
+    const adaptiveDoc = (await fx.send('scene.captureDocument', { camera: fx.captureCamera() })).output.document;
+    await fx.send('scene.applyDocument', { document: adaptiveDoc, emptySettings: true });
+    await fx.stepFrame();
+
+    const replacementOwnerId = fx.readResidentOwnerId();
+    assert.ok(replacementOwnerId > firstOwnerId, 'restoreWorldFrame must have recreated a new resident world owner');
+    assert.equal(fx.readObserveHeader(), true, 'WWH-08 r4: recreated resident world owner must retain header observation');
+    const afterReplaceRead = await matExp.read();
+    assert.equal(afterReplaceRead.effective?.ownerId, replacementOwnerId);
+    assert.equal(afterReplaceRead.effective?.allocatedBricks, 72, 'WWH-08 r4: replacement resident owner must report fresh finite brick counts');
+    assert.equal(afterReplaceRead.effective?.leafBricks, 64);
+
+    // Also verify real src/volume-core.js prepareWorldSmoke replays adaptiveMaterialObservation onto a freshly constructed resident worldSmoke owner!
+    const vm = await import('node:vm');
+    const { worldSmokePlan } = await import('../src/volume-world-smoke.mjs');
+    const { resolveWorldRegions } = await import('../src/volume-region-controls.mjs');
+    const { resolveSimulationLevers } = await import('../src/volume-world-calibration.mjs');
+    const { WORLD_CALIBRATION_UNIFORM_OFFSET } = await import('../src/volume-core.js');
+    const volumeCoreSource = fs.readFileSync(path.join(repoRoot, 'src/volume-core.js'), 'utf8');
+    const grabFn = name => {
+      const start = volumeCoreSource.indexOf(`  function ${name}(`);
+      return start < 0 ? '' : volumeCoreSource.slice(start, volumeCoreSource.indexOf('\n  }', start) + 4);
+    };
+    const constructedWorldOwners = [];
+    const vmCtx = {
+      worldFrameRestore: { translate: [0, 0, 0], scale: 1 },
+      worldReferenceDims: null,
+      pendingWorldSeed: false,
+      immersedCollectionPrepared: null,
+      adaptiveMaterialOptions: { budget: 2.2 },
+      adaptiveMaterialObservation: { header: true, topology: false },
+      adaptiveMaterialError: null,
+      worldSmoke: { destroy() {} },
+      worldSmokeKey: null,
+      worldSolidProducer: { destroy() {} },
+      intermediateFlow: null,
+      intermediateSolidProducer: null,
+      intermediateKey: null,
+      worldRenderUniform: {},
+      controlsSnapshot: { worldSmoke: 'on', worldSmokeFlow: 8, worldSmokeMaterial: 16, worldSmokeExtent: 3, emitterSourceLaw: 'immersed-source' },
+      uniforms: new Float32Array(512),
+      uniformBuffer: {},
+      OPEN_WORLD_UNIFORM_OFFSET: 472,
+      state: { reactantCombustion: { effective: { admitted: true } } },
+      gridSize: 32,
+      gridHeight: 64,
+      device: { queue: { writeBuffer() {} } },
+      resolveWorldRegions,
+      productTransform: { translate: [0, 0, 0], scale: 1 },
+      resolvePressureSolverConfig: () => ({ effective: { solver: 'converged' } }),
+      PRESSURE_SOLVER_CONVERGED: 'converged',
+      IMMERSED_SOURCE_LAW: 'immersed-source',
+      createGpuSceneSolidProducer: () => ({ destroy() {} }),
+      rebuildFluidBindGroups() {},
+      Float32Array,
+      resolveSimulationLevers,
+      WORLD_CALIBRATION_UNIFORM_OFFSET,
+      splitIntegral: null,
+      opticalTraceHeaderBuffer: {},
+      invalidateIntegralReconstruction() {},
+      assertIntegralSourceEditable() {},
+      gpuPipelines: { resolve: p => p, compute: p => p },
+      createWorldSmoke: (_dev, plan, anchor) => {
+        const owner = {
+          plan,
+          anchor,
+          configuredOptions: null,
+          observedOptions: null,
+          configureAdaptiveMaterial(opts) { this.configuredOptions = opts; },
+          observeAdaptiveMaterial(opts) { this.observedOptions = structuredClone(opts); },
+          destroy() {},
+        };
+        constructedWorldOwners.push(owner);
+        return owner;
+      },
+    };
+    vmCtx.uniforms[368] = 2;
+    void worldSmokePlan;
+    vm.createContext(vmCtx);
+    vm.runInContext(['retireIntermediateFlow', 'prepareWorldSmoke'].map(grabFn).join('\n'), vmCtx);
+    vmCtx.prepareWorldSmoke();
+    assert.equal(constructedWorldOwners.length, 1);
+    assert.deepEqual(constructedWorldOwners[0].configuredOptions, { budget: 2.2 });
+    assert.deepEqual(constructedWorldOwners[0].observedOptions, { header: true, topology: false }, 'WWH-08 r4: src/volume-core.js prepareWorldSmoke must replay adaptiveMaterialObservation onto newly constructed worldSmoke owner');
+
+    await matExp.dispose();
+    assert.equal(fx.readObserveHeader(), false, 'WWH-08 r4: disposal must release header observation on replacement owner');
+  } finally {
+    globalThis.window = prevWin;
+  }
+  await fx.page.retire();
+});
+
+test('WWH-09 r4: fire.read().injectionSuspended matches flameSourceInputs .rawValue ?? .value precedence on conflicting radius descriptors alongside zero, positive, disabled, out-of-domain, and world-source cases', async t => {
+  const fx = await createRealPortWorkerHostFixture(t, { worldSmoke: 'off' });
+  await fx.host.fire.add('vsp-' + 'c'.repeat(64));
+
+  const baseDoc = (await fx.send('scene.captureDocument', { camera: fx.captureCamera() })).output.document;
+
+  // Case 1: Conflicting descriptor { value: 0.2, rawValue: "0" } (in-bounds, enabled)
+  const conflictDoc = structuredClone(baseDoc);
+  const conflictSrc = conflictDoc.objects.find(o => o.id === 'flame-emitter');
+  conflictSrc.emission.settings['volume-immersed-radius'] = {
+    ...(conflictSrc.emission.settings['volume-immersed-radius'] ?? { id: 'volume-immersed-radius', param: 'volume_immersed_radius', tagName: 'INPUT', type: 'range' }),
+    value: 0.2,
+    rawValue: '0',
+  };
+  await fx.send('scene.applyDocument', { document: conflictDoc, emptySettings: true });
+  await fx.stepFrame();
+  assert.equal(fx.readVolume().sources[0]?.controls?.immersedSourceEnabled, false, 'mapped source disables injection when rawValue is "0"');
+  assert.equal(fx.host.fire.read().emissionEnabled, true);
+  assert.equal(fx.host.fire.read().injectionSuspended, true, 'WWH-09 r4: conflicting value:0.2 / rawValue:"0" must report injectionSuspended=true');
+
+  // Case 2: Ordinary zero radius { value: 0, rawValue: "0" }
+  const zeroDoc = structuredClone(conflictDoc);
+  zeroDoc.objects.find(o => o.id === 'flame-emitter').emission.settings['volume-immersed-radius'].value = 0;
+  await fx.send('scene.applyDocument', { document: zeroDoc, emptySettings: true });
+  await fx.stepFrame();
+  assert.equal(fx.host.fire.read().injectionSuspended, true);
+
+  // Case 3: Authored disablement even with zero radius -> emissionEnabled: false, injectionSuspended: false
+  await fx.host.fire.setEnabled(false);
+  assert.equal(fx.host.fire.read().emissionEnabled, false);
+  assert.equal(fx.host.fire.read().injectionSuspended, false);
+
+  // Case 4: Ordinary positive radius { value: 0.2, rawValue: "0.2" }
+  const posDoc = structuredClone(conflictDoc);
+  posDoc.objects.find(o => o.id === 'flame-emitter').emission.settings['volume-immersed-radius'] = {
+    ...conflictSrc.emission.settings['volume-immersed-radius'],
+    value: 0.2,
+    rawValue: '0.2',
+  };
+  await fx.send('scene.applyDocument', { document: posDoc, emptySettings: true });
+  await fx.stepFrame();
+  assert.equal(fx.readVolume().sources[0]?.controls?.immersedSourceEnabled, true);
+  assert.equal(fx.host.fire.read().injectionSuspended, false);
+  await fx.page.retire();
+});
+
+test('WWH-11 & cleanup r4: native witness predicates reject stale runtime, 10-checks / unchanged-counter / wrong-mode regressions, and retain Greenroom lease on unsettled or thrown child cleanup', async () => {
+  const validSha = 'a'.repeat(40);
+  const digests = { 'src/scene-worker-page-entry.mjs': '111', 'src/scene-worker.entry.bundle.mjs': '222' };
+  const verified = verifyEffectiveRuntimeIdentity({
+    expectedCommit: validSha,
+    expectedRepoRoot: repoRoot,
+    observedHeadCommit: validSha,
+    observedDirty: false,
+    observedServerCwd: repoRoot,
+    servedDigests: { ...digests },
+    checkoutDigests: { ...digests },
+  });
+  assert.equal(verified.verifiedFiles, 2);
+
+  // Stale-runtime negatives
+  assert.throws(() => verifyEffectiveRuntimeIdentity({
+    expectedCommit: validSha,
+    expectedRepoRoot: repoRoot,
+    observedHeadCommit: 'b'.repeat(40),
+    observedDirty: false,
+    observedServerCwd: repoRoot,
+    servedDigests: digests,
+    checkoutDigests: digests,
+  }), /does not match reviewed checkout/i);
+
+  assert.throws(() => verifyEffectiveRuntimeIdentity({
+    expectedCommit: validSha,
+    expectedRepoRoot: repoRoot,
+    observedHeadCommit: validSha,
+    observedDirty: false,
+    observedServerCwd: path.dirname(repoRoot),
+    servedDigests: digests,
+    checkoutDigests: digests,
+  }), /cwd .* does not match/i);
+
+  assert.throws(() => verifyEffectiveRuntimeIdentity({
+    expectedCommit: validSha,
+    expectedRepoRoot: repoRoot,
+    observedHeadCommit: validSha,
+    observedDirty: false,
+    observedServerCwd: repoRoot,
+    servedDigests: { ...digests, 'src/scene-worker-page-entry.mjs': 'stale-entry' },
+    checkoutDigests: digests,
+  }), /Served file src\/scene-worker-page-entry\.mjs sha256/i);
+
+  // Route qualification
+  const probe = qualifyPageAdapterProbe({ vendor: 'apple' });
+  assert.equal(probe.certifiesWorkerSelectedAdapter, false);
+
+  // Numeric coverage progress + 10 checks / 20 checks + negative checks
+  const parsed10 = parseCoverageStatusLine(['Automatic Fine coverage: active — 1 moves / 10 checks']);
+  assert.deepEqual(parsed10, { raw: 'Automatic Fine coverage: active — 1 moves / 10 checks', moves: 1, checks: 10, mentionsFireDemand: false });
+  const delta20 = verifyCoverageProgress({
+    baselineChecks: parsed10.checks,
+    baselineMoves: parsed10.moves,
+    currentChecks: 20,
+    currentMoves: 2,
+    requireMove: true,
+    effectiveMode: 'sources',
+    effectiveMargin: 0.25,
+    demandStatus: 'source-only',
+  });
+  assert.deepEqual(delta20, { checksDelta: 10, movesDelta: 1 });
+
+  // Unchanged counter negative
+  assert.throws(() => verifyCoverageProgress({
+    baselineChecks: 10,
+    baselineMoves: 1,
+    currentChecks: 10,
+    currentMoves: 1,
+    effectiveMode: 'sources',
+    effectiveMargin: 0.25,
+  }), /checks did not advance/i);
+
+  // Wrong-mode / wrong-margin / fire-demand-in-sources negatives
+  assert.throws(() => verifyCoverageProgress({
+    baselineChecks: 0,
+    currentChecks: 2,
+    effectiveMode: 'fire',
+    expectedMode: 'sources',
+    effectiveMargin: 0.25,
+  }), /mode mismatch/i);
+  assert.throws(() => verifyCoverageProgress({
+    baselineChecks: 0,
+    currentChecks: 2,
+    effectiveMode: 'sources',
+    effectiveMargin: 0.15,
+    expectedMargin: 0.25,
+  }), /margin mismatch/i);
+  assert.throws(() => verifyCoverageProgress({
+    baselineChecks: 0,
+    currentChecks: 2,
+    effectiveMode: 'sources',
+    effectiveMargin: 0.25,
+    demandStatus: 'measured',
+  }), /source-only/i);
+
+  // Fail-closed Greenroom lease cleanup: (1) unsettled browser returns false -> lease MUST NOT release!
+  let releaseCalls = 0;
+  const repUnsettled = { assertionsPassed: true, failurePhase: null, ok: false };
+  await finalizeWitnessCleanup({
+    report: repUnsettled,
+    browser: { pid: 4242, exitCode: null, signalCode: null },
+    server: { pid: 4343, exitCode: 0, signalCode: null },
+    stopChildFn: async child => child.pid !== 4242,
+    leaseClaimed: true,
+    leaseId: 'lease-unsettled-1',
+    releaseLeaseFn: async () => { releaseCalls++; },
+  });
+  assert.equal(releaseCalls, 0, 'WWH-11 cleanup: unsettled GPU holder must NOT release Greenroom lease');
+  assert.equal(repUnsettled.cleanup.leaseReleased, false);
+  assert.equal(repUnsettled.cleanup.leaseRetained, true);
+  assert.equal(repUnsettled.cleanup.retainedHolder?.browserPid, 4242);
+  assert.equal(repUnsettled.ok, false);
+
+  // Fail-closed Greenroom lease cleanup: (2) stopChild throws -> lease MUST NOT release!
+  const repThrown = { assertionsPassed: true, failurePhase: null, ok: false };
+  await finalizeWitnessCleanup({
+    report: repThrown,
+    browser: { pid: 5151, exitCode: null, signalCode: null },
+    server: { pid: 5252, exitCode: 0, signalCode: null },
+    stopChildFn: async child => {
+      if (child.pid === 5151) throw new Error('ESRCH / kill supervisor failure');
+      return true;
+    },
+    leaseClaimed: true,
+    leaseId: 'lease-thrown-2',
+    releaseLeaseFn: async () => { releaseCalls++; },
+  });
+  assert.equal(releaseCalls, 0, 'WWH-11 cleanup: thrown child termination must NOT release Greenroom lease');
+  assert.equal(repThrown.cleanup.leaseReleased, false);
+  assert.equal(repThrown.cleanup.leaseRetained, true);
+  assert.equal(repThrown.ok, false);
+
+  // Positive cleanup: both browser & server settled -> lease released once and report.ok === true
+  const repHealthy = { assertionsPassed: true, failurePhase: null, ok: false };
+  await finalizeWitnessCleanup({
+    report: repHealthy,
+    browser: { pid: 6161, exitCode: 0, signalCode: null },
+    server: { pid: 6262, exitCode: 0, signalCode: null },
+    stopChildFn: async () => true,
+    leaseClaimed: true,
+    leaseId: 'lease-healthy-3',
+    releaseLeaseFn: async () => { releaseCalls++; },
+  });
+  assert.equal(releaseCalls, 1);
+  assert.equal(repHealthy.cleanup.leaseReleased, true);
+  assert.equal(repHealthy.cleanup.leaseRetained, false);
+  assert.equal(repHealthy.ok, true);
 });

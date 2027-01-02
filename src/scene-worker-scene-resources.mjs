@@ -16,6 +16,7 @@ import {createSimFrameCoordinator} from './mls-juice-contract.mjs';
 import {createWorkingScene} from './working-scene.mjs';
 import {createAuthoredSceneRuntime,restoreAuthoredSceneRecord} from './scene-authored-runtime.mjs';
 import {createSceneWorkerAuthoring} from './scene-worker-authoring.mjs';
+import {assertSelectionScene} from './scene-worker-editing.mjs';
 import {buildSceneDocument} from './scene-persistence-core.js';
 import {savedSceneLocation} from './scene-authoring.mjs';
 import {createSceneDocumentApplication} from './scene-document-application.mjs';
@@ -293,7 +294,7 @@ export function createSceneWorkerSceneResources(context){
  }
  const sceneForegroundCommands={
   'rendering.setGI'(input,ctx){
-   current(ctx);
+   current(ctx);assertSelectionScene(workingScene,input,'rendering');
    const patch=input?.patch??input??{};
    gi=resolveSceneGIControlState({...gi,...patch});
    syncLighting();
@@ -301,7 +302,7 @@ export function createSceneWorkerSceneResources(context){
    return {result:structuredClone(gi),ui:shell.readUi()};
   },
   'rendering.setReflections'(input,ctx){
-   current(ctx);
+   current(ctx);assertSelectionScene(workingScene,input,'rendering');
    const patch=input?.patch??input??{};
    reflections=resolveReflectionSettings({...reflections,...patch});
    syncLighting();
@@ -309,7 +310,7 @@ export function createSceneWorkerSceneResources(context){
    return {result:readReflectionsUi(),ui:shell.readUi()};
   },
   'rendering.muteFireLighting'(input,ctx){
-   current(ctx);
+   current(ctx);assertSelectionScene(workingScene,input,'rendering');
    fireLightingWitnessMuted=Boolean(input?.muted);
    const receipt=output?.fireLightFieldPass?.setWitnessMute
     ? plainCloneable(output.fireLightFieldPass.setWitnessMute(fireLightingWitnessMuted))

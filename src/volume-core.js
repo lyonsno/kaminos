@@ -8380,7 +8380,7 @@ export function createKaminosVolumePrototype({
   }
   let worldOpticalFallback = null, worldRenderUniform = null, worldRenderField = null;
   let worldSmokeOverlay = 'off';
-  let adaptiveMaterialOptions = controlsSnapshot.adaptiveMaterial?validateAllocation(controlsSnapshot.adaptiveMaterial):null, adaptiveMaterialError = null;
+  let adaptiveMaterialOptions = controlsSnapshot.adaptiveMaterial?validateAllocation(controlsSnapshot.adaptiveMaterial):null, adaptiveMaterialError = null, adaptiveMaterialObservation = null;
   // All fluid bind groups include the optical texture, including compute passes
   // which do not sample it. Replace it before encoding any fine-grid commands.
   function prepareWorldSmoke() {
@@ -8421,7 +8421,11 @@ export function createKaminosVolumePrototype({
       worldSmoke=createWorldSmoke(device,plan,anchor);worldSmokeKey=key;
       worldReferenceDims??=[gridSize,gridHeight,gridSize];
       adaptiveMaterialError=null;
-      try {if(adaptiveMaterialOptions)worldSmoke.configureAdaptiveMaterial(adaptiveMaterialOptions);}
+      try {
+        if(adaptiveMaterialOptions)worldSmoke.configureAdaptiveMaterial(adaptiveMaterialOptions);
+        const wantedObs=typeof adaptiveMaterialObservation!=='undefined'?adaptiveMaterialObservation:null;
+        if(wantedObs)worldSmoke.observeAdaptiveMaterial(wantedObs);
+      }
       catch(error){adaptiveMaterialError=error.message;}
       rebuildFluidBindGroups();
     }
@@ -18409,6 +18413,7 @@ export function createKaminosVolumePrototype({
       const requested=options===null?null:validateAllocation({...adaptiveMaterialOptions,...options,weights:{...adaptiveMaterialOptions?.weights,...options?.weights}});
       if(JSON.stringify(requested)!==JSON.stringify(adaptiveMaterialOptions))assertIntegralSourceEditable('adaptive material');
       const effective=worldSmoke?.configureAdaptiveMaterial(requested)??null;
+      if(adaptiveMaterialObservation)worldSmoke?.observeAdaptiveMaterial(adaptiveMaterialObservation);
       adaptiveMaterialOptions=requested;adaptiveMaterialError=null;
       return {requested,effective,status:worldSmoke?'configured':'awaiting-world-field'};
     },
@@ -18421,7 +18426,13 @@ export function createKaminosVolumePrototype({
       immersedCollectionGPU?.observePuffs();const observed=immersedCollectionGPU?.puffObservation(),matching=observed?.packet===immersedCollectionPrepared&&observed.status==='measured',puffFactors=matching?new Map(observed.factors.map(f=>[f.id,f.factor])):null,coverageFractions=matching?new Map(observed.factors.map(f=>[f.id,f.coverageFraction])):null;
       return {status:'active',sourceObservation:matching?{status:'measured',sampledAt:observed.sampledAt,step:observed.step,ageSteps:state.simStepCount-observed.step}:{status:'awaiting-gpu-observation',weightAuthority:'nominal-authored'},frame,dims,world:{lo:plan.min.map((x,a)=>x*anchor.scale+anchor.translate[a]),hi:plan.max.map((x,a)=>x*anchor.scale+anchor.translate[a])},sources:sourceCoverageBounds(immersedCollectionPrepared,{dims,frame,puffFactors,coverageFractions}),demand:demand.boxes,demandStatus:demand.status,demandSampledAt:demand.sampledAt,demandRevision:demand.revision};
     },
-    observeAdaptiveMaterial(options){worldSmoke?.observeAdaptiveMaterial(options);},
+    observeAdaptiveMaterial(options={}){
+      const next={...(adaptiveMaterialObservation??{header:false,topology:false})};
+      if(Object.hasOwn(options,'header'))next.header=Boolean(options.header);
+      if(Object.hasOwn(options,'topology'))next.topology=Boolean(options.topology);
+      adaptiveMaterialObservation=next;
+      worldSmoke?.observeAdaptiveMaterial({...next,...(Object.hasOwn(options,'demand')?{demand:Boolean(options.demand)}:{})});
+    },
     adaptiveMaterialState(){return {requested:adaptiveMaterialOptions,effective:worldSmoke?.adaptiveMaterialState()??null,error:adaptiveMaterialError};},
     worldFrame(){const anchor=worldFrameRestore!==undefined?worldFrameRestore:worldSmoke?.anchor;return anchor?{translate:[...anchor.translate],scale:anchor.scale,referenceDims:[...(worldReferenceDims??[gridSize,gridHeight,gridSize])]}:null;},
     restoreWorldFrame(value){const frame=checkedWorldFrame(value);assertIntegralSourceEditable('World frame');invalidateIntegralReconstruction('world-frame-restored',{source:true});worldFrameRestore=frame?{translate:frame.translate,scale:frame.scale}:null;worldReferenceDims=frame?.referenceDims??null;worldSmokeKey=null;return frame;},

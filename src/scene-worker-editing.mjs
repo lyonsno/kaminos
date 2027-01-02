@@ -117,11 +117,12 @@ export function createSceneWorkerEditing({ordinary,edits,projection,beginPlaceme
    ...(Object.keys(assetOrigin).length?{assetOrigin}:{})});
   authored.assertLoadable([record]);return record;
  }
- async function insert(record,{source=null,interactive=false,before}={}){
+ async function insert(record,{source=null,interactive=false,before,sceneGeneration}={}){
   let prepared,token;
   try{
-   await prepare(async()=>{prepared=await authored.membership.prepareReconstruction(record);});
+   await prepare(async()=>{assertSelectionScene(scene,{sceneGeneration},'add');prepared=await authored.membership.prepareReconstruction(record);});
    await commit(()=>{
+    assertSelectionScene(scene,{sceneGeneration},'add');
     if(edits.state().active)throw Error('Finish the active scene edit first');
     // A delayed reconstruction must still belong to the requested gesture.
     if(interactive){
@@ -162,7 +163,8 @@ export function createSceneWorkerEditing({ordinary,edits,projection,beginPlaceme
   const {record,index,groups}=authored.membership.snapshot(source.id);
   return {selection,record,index,groups,field:ordinary.sources.capture(type)};
  }
- async function changeField(type,next,label){
+ async function changeField(type,next,label,sceneGeneration){
+  assertSelectionScene(scene,{sceneGeneration},'add');
   const target=fieldTarget(type),sources=ordinary.sources;
   if(label)edits.assertCanRecordApplied(target);
   const before=readField(type);
@@ -173,14 +175,16 @@ export function createSceneWorkerEditing({ordinary,edits,projection,beginPlaceme
   if(!next.record){
    if(!before.record||scene.objects.filter(row=>row.type===type).length!==1)throw Error('Expected one source to remove');
    await sources.stop(type,context);
-   return commit(()=>{authored.membership.remove(before.record.id,{recordHistory:false});select();});
+   return commit(()=>{assertSelectionScene(scene,{sceneGeneration},'add');authored.membership.remove(before.record.id,{recordHistory:false});select();});
   }
   const {record}=next;
   if(before.record||scene.find(record.id))throw Error('Source already exists: '+record.id);
   await sources.start(structuredClone(next),context);
   try{
+   assertSelectionScene(scene,{sceneGeneration},'add');
    const item=sources.prepareRecord(record,context);
    await commit(()=>{
+    assertSelectionScene(scene,{sceneGeneration},'add');
     item.commit();
     if(next.index!=null)scene.move(record.id,next.index);
     if(next.groups)authored.membership.restoreGroups(scene.find(record.id),next.groups);
@@ -195,12 +199,14 @@ export function createSceneWorkerEditing({ordinary,edits,projection,beginPlaceme
   read:()=>readField(type),check:value=>value,write:value=>changeField(type,value),
  });
  async function addSource(input){
+  assertSelectionScene(scene,input,'add');
   if(!ordinary.sources)throw Error('Simulation sources are unavailable in this worker');
   const {record,field}=await prepare(()=>ordinary.sources.prepare(input,context));
+  assertSelectionScene(scene,input,'add');
   authored.assertLoadable([record]);
-  if(!field)return insert(record);
+  if(!field)return insert(record,{sceneGeneration:input?.sceneGeneration});
   if(edits.state().active)throw Error('Finish the active scene edit first');
-  await changeField(record.type,{record,field,selection:{ids:[record.id],activeId:record.id}},'Add '+record.label);
+  await changeField(record.type,{record,field,selection:{ids:[record.id],activeId:record.id}},'Add '+record.label,input?.sceneGeneration);
   return {objectId:record.id};
  }
  const groupTarget='@scene-groups';
@@ -225,9 +231,10 @@ export function createSceneWorkerEditing({ordinary,edits,projection,beginPlaceme
    return {groupId:id};
   })),
   'scene.addObject':(input,ctx)=>operation(ctx,()=>{
+   assertSelectionScene(scene,input,'add');
    if(['flame-emitter','water-emitter','water-volume'].includes(input.kind))return addSource(input);
    const record=authored.records.normalize(newWorkerObject(input));
-   authored.assertLoadable([record]);return insert(record);
+   authored.assertLoadable([record]);return insert(record,{sceneGeneration:input?.sceneGeneration});
   }),
   ...(fireInspector?.readCoverage?{'fire.coverageGesture':(input,ctx)=>operation(ctx,()=>commit(()=>{
    if(input.generation!==scene.generation)throw Error('Particle scene changed');

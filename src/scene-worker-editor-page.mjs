@@ -30,7 +30,7 @@ export function mountSceneWorkerEditor({document,window,page,readCamera,readUi,r
  function call(name,input,options){
   // Exact choices (including the emitter inspector) can wait behind
   // history or placement. Bind to the document at activation.
-  if(name==='scene.select')return choose(name,{...input,sceneGeneration:readUi()?.sceneGeneration??null});
+  if(name==='scene.select')return choose(name,{...input,sceneGeneration:input?.sceneGeneration??readUi()?.sceneGeneration??null});
   const done=send(name,input,options);
   return options?.readOnly?done:trackProjection(done);
  }
@@ -264,7 +264,7 @@ export function mountSceneWorkerEditor({document,window,page,readCamera,readUi,r
   if(sceneFile)window.history.replaceState(window.history.state,'',savedSceneLocation(window.location.href,sceneFile));
   report('Loaded: '+(sceneFile??file.name??'scene'));return {ok:true,...result};
  }
- const addObject=(kind,options={})=>call('scene.addObject',{...options,kind,camera:readCamera()});
+ const addObject=(kind,options={})=>{const origin=readUi()?.sceneGeneration;return call('scene.addObject',{...(origin!==undefined?{sceneGeneration:origin}:{}),...options,kind,camera:readCamera()});};
  // A selection-dependent command must follow its choice and precede
  // subsequent choices. The worker checks the original document even
  // when the selection has the same ID in the replacement.
