@@ -15,11 +15,11 @@ export function sceneSmokeEnvironmentRecipe(scene,blur=0){
     intensity,blur,rotation,width,height:Math.ceil(width/2)};
 }
 
-export function createSceneSmokeEnvironment({renderer,scene,device,blur=0}){
+export function createSceneSmokeEnvironment({renderer,scene,device,blur=0,beforeReplace=()=>{}}){
   validateSmokeEnvironmentBlur(blur);
   const rotation=uniform(new THREE.Matrix3()),intensity=uniform(1),bandwidth=uniform(blur);
   let target=null,quad=null,source=null,key=null,generation=0,disposed=false;
-  function release(){target?.dispose();quad?.material.dispose();target=null;quad=null;source=null;key=null;}
+  function release(){if(target)beforeReplace();target?.dispose();quad?.material.dispose();target=null;quad=null;source=null;key=null;}
   return {
     setBlur(value){blur=validateSmokeEnvironmentBlur(value);},
     frame(){

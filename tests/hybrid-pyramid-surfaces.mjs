@@ -9,7 +9,8 @@ globalThis.GPUTextureUsage ??= { STORAGE_BINDING: 1, TEXTURE_BINDING: 2, COPY_SR
 
 test('hybrid surface route activates standalone pyramid surface irradiance when legacy lighting is off and resets surfaceOn cleanly on disable', async () => {
   let particleField = null;
-  let envTexReceived = undefined;
+  let wantsParticleEnv = false;
+  const envCalls = [];
   const pipeline = { getBindGroupLayout() { return {}; } };
   const device = {
     limits: {
@@ -38,11 +39,51 @@ test('hybrid surface route activates standalone pyramid surface irradiance when 
     setSceneMediumSource() {},
     setSceneSourceFrameConsumer() {},
     setSceneDistributedLightFrame() {},
-    setSceneEnvironmentTexture(tex) { envTexReceived = tex; },
+    setSceneEnvironmentTexture(tex, gen = 0) { envCalls.push({ tex, gen }); },
+    wantsSceneEnvironmentTexture: () => wantsParticleEnv,
     sceneVolumeSourceField: () => ({ status: 'unbuilt', texture: null }),
     particleDistributedLightField: () => particleField,
   };
-  const renderer = { library: new THREE.StandardNodeLibrary(), backend: { get() { return {}; } } };
+  const backendTextures = new WeakMap();
+  const renderer = {
+    library: new THREE.StandardNodeLibrary(),
+    backend: {
+      device,
+      get(tex) {
+        let entry = backendTextures.get(tex);
+        if (!entry) {
+          entry = { texture: { label: 'projected-env-' + (tex?.uuid ?? 'none'), destroyed: false } };
+          backendTextures.set(tex, entry);
+        }
+        return entry;
+      },
+    },
+    getRenderTarget: () => null,
+    setRenderTarget() {},
+    getActiveCubeFace: () => 0,
+    getActiveMipmapLevel: () => 0,
+    getRenderObjectFunction: () => null,
+    setRenderObjectFunction() {},
+    getPixelRatio: () => 1,
+    setPixelRatio() {},
+    getMRT: () => null,
+    setMRT() {},
+    getViewport: (v) => v?.set(0, 0, 4, 2),
+    setViewport() {},
+    getScissor: (v) => v?.set(0, 0, 4, 2),
+    setScissor() {},
+    getScissorTest: () => false,
+    setScissorTest() {},
+    getClearColor: (c) => c?.setRGB(0, 0, 0),
+    getClearAlpha: () => 0,
+    setClearColor() {},
+    autoClear: true,
+    toneMapping: THREE.NoToneMapping,
+    toneMappingExposure: 1,
+    outputColorSpace: THREE.SRGBColorSpace,
+    render() {},
+    renderObject() {},
+  };
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(50, 1, 0.1, 1000);
   camera.position.set(0, 0, 10);
@@ -120,7 +161,62 @@ test('hybrid surface route activates standalone pyramid surface irradiance when 
 
     assert.ok(stagedCommits >= 1, 'standalone pyramid surface lighting stages and installs receiver materials even when legacy shared lighting is off');
     assert.ok(mesh.material.sceneRadianceNode, 'receiver material has sceneRadianceNode installed');
-    assert.notEqual(envTexReceived, undefined, 'standalone pyramid lighting receives scene smoke environment updates');
+    assert.ok(envCalls.length >= 1, 'standalone pyramid lighting updates scene smoke environment');
+
+    // R2-F2: Standalone smoke-only mode (distributedLightEnabled=true, distributedLightSurfaces=false ->
+    // wantsParticleEnv=true while particleField=null) MUST still project & forward Studio Look HDRI,
+    // clear before replacing RenderTarget, and clear to null when pyramid lighting turns off!
+    const envMap4 = new THREE.Texture({ width: 4, height: 2 });
+    scene.environment = envMap4;
+    scene.environmentIntensity = 1.0;
+    const origQuadRender = THREE.QuadMesh.prototype.render;
+    THREE.QuadMesh.prototype.render = function () {};
+    try {
+      wantsParticleEnv = true;
+      particleField = null;
+      envCalls.length = 0;
+      mount.prepareVisibleReceivers();
+      assert.ok(envCalls.at(-1)?.tex && envCalls.at(-1)?.gen === 1, 'smoke-only standalone mode forwards projected HDRI even when Light scene surfaces is unchecked');
+      const firstProjectedTex = envCalls.at(-1).tex;
+
+      // Switch Studio Look HDRI to a different resolution (triggers smokeEnvironment release() -> beforeReplace)
+      const envMap8 = new THREE.Texture({ width: 8, height: 4 });
+      scene.environment = envMap8;
+      envCalls.length = 0;
+      mount.prepareVisibleReceivers();
+      assert.equal(envCalls[0]?.tex, null, 'smokeEnvironment beforeReplace clears borrowed texture before disposing previous RenderTarget');
+      assert.ok(envCalls.at(-1)?.tex && envCalls.at(-1).tex !== firstProjectedTex && envCalls.at(-1).gen === 2, 'new Studio Look HDRI forwards fresh texture and incremented generation=2');
+
+      // Disable pyramid lighting altogether -> must clear sceneEnvironmentTexture to null immediately!
+      wantsParticleEnv = false;
+      envCalls.length = 0;
+      mount.prepareVisibleReceivers();
+      assert.equal(envCalls.at(-1)?.tex, null, 'disabling pyramid lighting clears sceneEnvironmentTexture to null');
+    } finally {
+      THREE.QuadMesh.prototype.render = origQuadRender;
+      scene.environment = null;
+    }
+
+    // Restore active surface field for ExternalTexture swap verification
+    wantsParticleEnv = true;
+    particleField = {
+      status: 'effective',
+      fluxVolumeIdentity: 'particle-distributed-fluence-flux-v1',
+      device,
+      fluenceAtlas,
+      fluxDirAtlas,
+      grid: 16,
+      gridY: 16,
+      gridZ: 16,
+      tilesX: 8,
+      tilesY: 2,
+      atlasWidth: 128,
+      atlasHeight: 32,
+      worldMin: [-80, -80, -80],
+      worldMax: [80, 80, 80],
+      generation: 1,
+    };
+    mount.prepareVisibleReceivers();
 
     // Track ExternalTexture wrappers in the installed TSL graph across resize + disable + re-enable:
     // Three's WebGPUTextureUtils.createTexture throws "Texture already initialized" if an already-seen

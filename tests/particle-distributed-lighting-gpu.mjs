@@ -753,8 +753,211 @@ test('R1 regressions: high-gain multi-scatter stability & held reuse (F1), overd
       const centerAt = 8 * thinnedImg.stride + 8 * 4;
       const linearR = srgbToLinear(f16ToF32(thinnedImg.u16[centerAt]));
       assert.ok(Math.abs(linearR - albedo * J) < 0.03, `overdraw-thinned lit soot preserves Pass-2/Pass-4 parity at albedo*J=${albedo * J}: got ${linearR}`);
+
+      // Also exercise shutterActive (shutterSteps: 2) + overdraw thinning + pyramid distributed lighting
+      const shutterImg = await fx.draw(1, {
+        acquisitionMode: 1,
+        capacity: 16,
+        depthMode: 1,
+        depthSlices: 8,
+        depthScale: 1,
+        shutterSteps: 2,
+        shutterFraction: 1,
+        radius: 3.0,
+        stretch: 1,
+        gain: 0.5,
+        opacity: 4,
+        overdrawTargetPx: 2,
+        overdrawThinStrength: 1,
+        overdrawMinKeep: 0.05,
+        overdrawMaxTau: 0.05,
+        distributedLightEnabled: true,
+        distributedConstantFluence: 4 * Math.PI * J,
+      }, { density: 1, extinction: 4, albedo });
+      const shutterLinearR = srgbToLinear(f16ToF32(shutterImg.u16[centerAt]));
+      assert.ok(Number.isFinite(shutterLinearR) && shutterLinearR > 0.05, `shutterActive + overdraw thinning + pyramid lighting renders finite radiance (${shutterLinearR})`);
     } finally {
       fx.dispose();
+    }
+  });
+});
+
+test('R2 regressions: fire-only surface atlas & un-gained ambient sky (WO #1), complete heldReused invalidation on paused support/env edits (R2-F1), and 128x256x128 3D plan admission (R2-N1)', async () => {
+  // R2-N1: 128x256x128 tall domain passes workgroup & 2D-atlas checks on standard 8192/65535 device limits
+  const tallPlan = distributedLightPlan([128, 256, 128], 128, {
+    maxTextureDimension3D: 512,
+    maxTextureDimension2D: 8192,
+    maxComputeWorkgroupsPerDimension: 65535,
+    maxBufferSize: 1e9,
+    maxStorageBufferBindingSize: 1e9,
+  });
+  assert.deepEqual(tallPlan.sourceDims, [128, 256, 128]);
+  assert.deepEqual(tallPlan.lightDims, [64, 128, 64]);
+
+  await withKaminosGpu(async ({ device }) => {
+    // 1. WO #1: Ambient sky / HDRI is NOT multiplied by distributedLightGain in volume fluence,
+    // and surface fluenceAtlas excludes direct ambient sky / HDRI so PBR surfaces do not double-count IBL!
+    const dims = [16, 16, 16], smokeGridWidth = 16;
+    const plan = distributedLightPlan(dims, smokeGridWidth, device.limits);
+    const lighting = createParticleDistributedLighting(device);
+    try {
+      const emptySrc = new Float32Array(plan.sourceCount * 4);
+      const skyL = 0.25;
+      const eSky = device.createCommandEncoder();
+      lighting.encodeFromSourceGrid(eSky, {
+        dims,
+        smokeGridWidth,
+        sourceData: emptySrc,
+        kappaRgb: [1, 1, 1],
+        lightSurfaces: true,
+        lightGain: 4.0,
+        skyRadiance: skyL,
+      });
+      device.queue.submit([eSky.finish()]);
+      const skyVol = await lighting.readLightVolume();
+      const skySurf = await lighting.readSurfaceAtlas();
+      const centerCell = 4 * (4 + 8 * (4 + 8 * 4));
+      const expectedSkyPhi = 4 * Math.PI * skyL;
+      assert.ok(
+        Math.abs(skyVol.fluence[centerCell] - expectedSkyPhi) < 0.08,
+        `volume sky fluence must NOT be scaled by distributedLightGain=4.0: got ${skyVol.fluence[centerCell]} vs ${expectedSkyPhi}`
+      );
+      let maxSkySurf = 0;
+      for (let i = 0; i < skySurf.fluence.length; i += 4) {
+        maxSkySurf = Math.max(maxSkySurf, skySurf.fluence[i], skySurf.fluence[i + 1], skySurf.fluence[i + 2]);
+      }
+      assert.equal(maxSkySurf, 0, 'surface fluenceAtlas must be strictly 0 under pure sky/HDRI with zero fire');
+
+      // Now add a fire emitter P = 6.0 at cell (8, 8, 8): surface atlas receives 4.0 * phiFire (no sky),
+      // while volume receives 4.0 * phiFire + expectedSkyPhi!
+      const fireSrc = new Float32Array(plan.sourceCount * 4);
+      const emitterAt = 4 * (8 + 16 * (8 + 16 * 8));
+      const qFire = 6.0 / plan.cellVolume;
+      fireSrc[emitterAt] = qFire; fireSrc[emitterAt + 1] = qFire * 0.5; fireSrc[emitterAt + 2] = qFire * 0.2;
+
+      const eFireOnly = device.createCommandEncoder();
+      lighting.encodeFromSourceGrid(eFireOnly, {
+        dims,
+        smokeGridWidth,
+        sourceData: fireSrc,
+        kappaRgb: [1, 1, 1],
+        lightSurfaces: true,
+        lightGain: 1.0,
+        skyRadiance: 0.0,
+      });
+      device.queue.submit([eFireOnly.finish()]);
+      const fireOnlyVol = await lighting.readLightVolume();
+
+      const eCombined = device.createCommandEncoder();
+      lighting.encodeFromSourceGrid(eCombined, {
+        dims,
+        smokeGridWidth,
+        sourceData: fireSrc,
+        kappaRgb: [1, 1, 1],
+        lightSurfaces: true,
+        lightGain: 4.0,
+        skyRadiance: skyL,
+      });
+      device.queue.submit([eCombined.finish()]);
+      const combVol = await lighting.readLightVolume();
+      const combSurf = await lighting.readSurfaceAtlas();
+
+      const rec = 4 * (2 + 8 * (4 + 8 * 4));
+      const phiFire1x = fireOnlyVol.fluence[rec];
+      assert.ok(phiFire1x > 0.05, 'receiver sees positive fire fluence');
+      assert.ok(
+        Math.abs(combVol.fluence[rec] - (4.0 * phiFire1x + expectedSkyPhi)) < 0.15,
+        `volume fluence combines 4x fire + 1x sky: got ${combVol.fluence[rec]} vs ${4.0 * phiFire1x + expectedSkyPhi}`
+      );
+      // Tile (z=4) in 8x8x8 light volume with tilesX=8 is at atlas pixel (x=2 + 4*8 = 34, y=4)
+      const atlasIdx = 4 * ((2 + 4 * 8) + plan.atlasWidth * 4);
+      assert.ok(
+        Math.abs(combSurf.fluence[atlasIdx] - 4.0 * phiFire1x) < 0.12,
+        `surface atlas holds 4x fire-only fluence without sky double-count: got ${combSurf.fluence[atlasIdx]} vs ${4.0 * phiFire1x}`
+      );
+      assert.ok(
+        Math.abs(combSurf.fluxDir[atlasIdx] - fireOnlyVol.fluxDir[rec]) < 0.02,
+        `surface flux direction tracks fire direction without sky dilution: got ${combSurf.fluxDir[atlasIdx]} vs ${fireOnlyVol.fluxDir[rec]}`
+      );
+    } finally {
+      lighting.dispose();
+    }
+
+    // 2. R2-F1: heldReused cache invalidates when particle support/radius or envGeneration changes while paused,
+    // while staying heldReused=true across pure paused camera/phaseAsymmetry redraws!
+    const owner = createOpticalParticles(device, { transparent: true });
+    const cellCount = 8 * 8 * 8;
+    const identity = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+    const births = device.createBuffer({ size: 16 * 64 + 128, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
+    const uniform = device.createBuffer({ size: 240, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+    const fine = device.createBuffer({ size: cellCount * 64, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
+    const reactants = device.createTexture({ size: [8, 8, 8], dimension: '3d', format: 'rg32float', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
+    const target = device.createTexture({ size: [8, 8], format: 'rgba16float', usage: GPUTextureUsage.RENDER_ATTACHMENT });
+    const depth = device.createTexture({ size: [8, 8], format: 'depth32float', usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING });
+    const envTex = device.createTexture({ size: [4, 2], format: 'rgba16float', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
+    const sf = new Float32Array(60); sf.set(identity); sf.set([0, 2, 2 / 8, 0], 28);
+    device.queue.writeBuffer(uniform, 0, sf);
+    const rows = new Float32Array(16 * 16);
+    rows.set([10, 5, 2, 1, 0.0, 0.0, 0.0, 1, -0.2, 0.2, 1, 0.3, 10, 5, 2, 0], 0);
+    device.queue.writeBuffer(births, 0, rows);
+    const camera = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 100, 0, 0, 0, 1, 0]);
+    try {
+      const encodeHeld = (held, settingsPatch = {}, envGen = 1) => {
+        const e = device.createCommandEncoder();
+        const dp = e.beginRenderPass({ colorAttachments: [], depthStencilAttachment: { view: depth.createView(), depthLoadOp: 'clear', depthClearValue: 1, depthStoreOp: 'store' } });
+        dp.end();
+        const state = owner.encode(e, {
+          view: target.createView(),
+          format: 'rgba16float',
+          source: { buffer: births, uniform, width: 4, height: 4, pixels: 16, outputWidth: 8, outputHeight: 8, step: 1, held, backtrace: 0, reactionStepScale: 1, viewProj: identity },
+          fine,
+          reactants,
+          dims: [8, 8, 8],
+          invViewProj: identity,
+          environmentTexture: envTex,
+          environmentGeneration: envGen,
+          settings: {
+            enabled: true,
+            acquisitionMode: 1,
+            capacity: 16,
+            depthMode: 1,
+            reactionEnabled: false,
+            transportEnabled: false,
+            smokeGridWidth: 8,
+            distributedLightEnabled: true,
+            radius: 0.5,
+            ...settingsPatch,
+          },
+          cameraValues: camera,
+          depth,
+          identity: 'held-cache-check',
+          material: { density: 1, extinction: 2, albedo: 0.5, smokeVisible: 1 },
+        });
+        device.queue.submit([e.finish()]);
+        return state;
+      };
+
+      encodeHeld(false, { radius: 0.5 }, 1);
+      const held1 = encodeHeld(true, { radius: 0.5 }, 1);
+      assert.equal(held1.distributedLighting.heldReused, false, 'first held settle frame builds cache');
+      const held2 = encodeHeld(true, { radius: 0.5, phaseAsymmetry: 0.6 }, 1);
+      assert.equal(held2.distributedLighting.heldReused, true, 'pure camera/phaseAsymmetry change reuses cached light volume');
+      const lightSmallRadius = await owner.sampleDistributedLighting();
+
+      // Editing particle radius while paused MUST invalidate heldReused and double^2 the deposited power!
+      const heldRadiusEdit = encodeHeld(true, { radius: 1.0, phaseAsymmetry: 0.6 }, 1);
+      assert.equal(heldRadiusEdit.distributedLighting.heldReused, false, 'paused particle radius edit invalidates heldReused cache');
+      const lightLargeRadius = await owner.sampleDistributedLighting();
+      assert.ok(lightLargeRadius.fluence[0] > lightSmallRadius.fluence[0] * 2.5, 'recomputed paused light volume reflects larger particle radius');
+
+      const heldRadiusSettled = encodeHeld(true, { radius: 1.0, phaseAsymmetry: 0.6 }, 1);
+      assert.equal(heldRadiusSettled.distributedLighting.heldReused, true, 'next paused frame re-enters heldReused');
+
+      // Updating Studio Look HDRI generation on the same GPUTexture while paused MUST also invalidate heldReused!
+      const heldEnvEdit = encodeHeld(true, { radius: 1.0, phaseAsymmetry: 0.6 }, 2);
+      assert.equal(heldEnvEdit.distributedLighting.heldReused, false, 'paused Studio Look environmentGeneration edit invalidates heldReused cache');
+    } finally {
+      owner.dispose(); births.destroy(); uniform.destroy(); fine.destroy(); reactants.destroy(); target.destroy(); depth.destroy(); envTex.destroy();
     }
   });
 });

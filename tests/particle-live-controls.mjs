@@ -77,6 +77,14 @@ test('lighting folds above spent smoke without interrupting edits or resetting p
   const distToggle=x.field('distributedLightEnabled');distToggle.checked=true;distToggle.fire('change');
   await Promise.resolve();
   assert.equal(x.field('phaseAsymmetry').disabled,false,'enabling pyramid distributed lighting unlocks phase asymmetry');
+  assert.equal(x.field('distributedLightSurfaces').checked,true);
+  assert.equal(x.field('distributedSootMask').disabled,true,'soot mask stays disabled while Light scene surfaces is checked');
+  const surfToggle=x.field('distributedLightSurfaces');surfToggle.checked=false;surfToggle.fire('change');
+  await Promise.resolve();
+  assert.equal(x.field('distributedSootMask').disabled,false,'unchecking Light scene surfaces unlocks soot mask');
+  surfToggle.checked=true;surfToggle.fire('change');
+  await Promise.resolve();
+  assert.equal(x.field('distributedSootMask').disabled,true,'re-checking Light scene surfaces re-locks soot mask');
   const phase=x.field('phaseAsymmetry');phase.value='-0.45';phase.fire('input');phase.fire('change');
   await Promise.resolve();
   assert.equal(x.accepted().phaseAsymmetry,-0.45);

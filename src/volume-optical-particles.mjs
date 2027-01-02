@@ -822,7 +822,7 @@ export function createOpticalParticles(device,{transparent=false,indexedQuads=tr
   followState=follow.encode(encoder,{particles,source,fine,grouping:exchangeState,dims,settings:s,model,stepDelta,reactionDelta,staggered,profileWrites});
   stagedAcquisition={key,step:source.step};return followState;
  }
- function encode(encoder,{view,format,source,fine,reactants,model=REACTANT_MODEL,material={},dims,invViewProj,settings,cameraValues,depth,identity,depthZeroToOne=false,profileWrites=()=>({}),hasProfileWrites=false,gridExtinction=null,allowUnavailableGridExtinction=false,emitter=null,solid=emitter?.solid,incident=null,environmentTexture=null,worldBounds=null,opticalView:inspectionView=null,inspectionPaused=false,materialTransform=null,afterMaterialSubmit=null,materialSourceIsCurrent=null,residentVolume=null}){
+ function encode(encoder,{view,format,source,fine,reactants,model=REACTANT_MODEL,material={},dims,invViewProj,settings,cameraValues,depth,identity,depthZeroToOne=false,profileWrites=()=>({}),hasProfileWrites=false,gridExtinction=null,allowUnavailableGridExtinction=false,emitter=null,solid=emitter?.solid,incident=null,environmentTexture=null,environmentGeneration=0,worldBounds=null,opticalView:inspectionView=null,inspectionPaused=false,materialTransform=null,afterMaterialSubmit=null,materialSourceIsCurrent=null,residentVolume=null}){
   let materialRevision=materialHandoff.invalidate();
   if(!reactants)throw Error('Actual particle composition requires the current grid oxidizer texture');
   if(source.world||source.middle)throw Error('Carried-composition candidate currently requires a single Fine grid');
@@ -1066,7 +1066,7 @@ export function createOpticalParticles(device,{transparent=false,indexedQuads=tr
    ?distributedLighting.encode(encoder,{
      particles,options,coverageBuffer,smokeState,
      reactingPeerSupport:exchangeState?.peerSupport??null,displayKeys,fadeActive,
-     slots,dims,settings:s,material,envTexture:environmentTexture,worldBounds,frameCount:frame,step,held,hasProfileWrites,reset:resetNeeded,profileWrites,
+     slots,dims,settings:s,material,envTexture:environmentTexture,envGeneration:environmentGeneration,worldBounds,frameCount:frame,step,held,hasProfileWrites,reset:resetNeeded,profileWrites,
     })
    :(distributedLighting.reset(),null);
   const distLightReceipt=distLightFrame?.receipt??(s.distributedLightEnabled&&packetBuffer?{effective:'off',reason:'superseded-by-packet-lighting'}:{effective:'off'});

@@ -42,7 +42,7 @@ export function mountDistributedSceneRadiance({renderer,scene,prototype,device,d
     smokeShadowPlan({steps:Math.max(1,steps),resolution,count},device.limits);
   };
   validateSmoke(smokeShadowSteps,smokeShadowResolution);
-  const smokeEnvironment=createSceneSmokeEnvironment({renderer,scene,device,blur:smokeEnvironmentBlur});
+  const smokeEnvironment=createSceneSmokeEnvironment({renderer,scene,device,blur:smokeEnvironmentBlur,beforeReplace:()=>prototype.setSceneEnvironmentTexture?.(null,0)});
   const exteriorLight=createExteriorSmokeLight(device,{beforeReplace:()=>prototype.setSceneDistributedLightFrame(null)});
   const {uniform,texture,vec2,vec3,textureLoad,ivec2,positionWorld,normalWorld,screenCoordinate,Fn,If}=THREE.TSL;
   // Deferred surfaces reconstruct their world position per pixel. The default
@@ -405,10 +405,21 @@ export function mountDistributedSceneRadiance({renderer,scene,prototype,device,d
     for(const [light,shadow] of current)if(!previous.has(light)||previous.get(light)!==shadow)return false;
     return true;
   }
+  let forwardedParticleEnv=false;
   function syncParticleDistributedSurfaces(){
     if(disposed)return false;
     const df=prototype.particleDistributedLightField?.();
     const active=Boolean(df?.status==='effective'&&df.fluenceAtlas&&df.fluxDirAtlas&&df.device===device);
+    const wantsParticleEnv=Boolean(prototype.wantsSceneEnvironmentTexture?.()||active);
+    if(wantsParticleEnv){
+      smokeEnvironment.setBlur(lightingRequested?.environmentBlur??smokeEnvironmentBlur);
+      const envFrame=smokeEnvironment.frame();
+      prototype.setSceneEnvironmentTexture?.(envFrame?.texture??null,envFrame?.metadata?.generation??0);
+      forwardedParticleEnv=true;
+    }else if(forwardedParticleEnv){
+      prototype.setSceneEnvironmentTexture?.(null,0);
+      forwardedParticleEnv=false;
+    }
     if(!active){
       if(adoptedDistKey!==null){
         distFluenceNode.value=makeDistExternal(distBlackTexture,1,1);
@@ -419,8 +430,6 @@ export function mountDistributedSceneRadiance({renderer,scene,prototype,device,d
       surfaceOn.value=Boolean(surfacesInstalled&&hybridWantsSurfaces()&&frameSurface);
       return false;
     }
-    smokeEnvironment.setBlur(lightingRequested?.environmentBlur??smokeEnvironmentBlur);
-    prototype.setSceneEnvironmentTexture?.(smokeEnvironment.frame()?.texture??null);
     if(!surfacesInstalled&&!receiverError)prepareSurfaceMaterials();
     const key=`${df.generation}:${df.atlasWidth}x${df.atlasHeight}`;
     if(adoptedDistKey!==key||adoptedDistFluence!==df.fluenceAtlas||adoptedDistFluxDir!==df.fluxDirAtlas){
@@ -734,7 +743,7 @@ export function mountDistributedSceneRadiance({renderer,scene,prototype,device,d
     readback(options){if(!gather)throw new Error('hybrid not encoded');return gather.readback(options);},
     readPointRegions(){if(!surfaceEnabled)throw Error('surface lighting disabled');if(!valid)throw Error('hybrid source not current');return points.readback();},
     dispose(){
-      valid=false;disposed=true;cancelReceivers();prototype.setSceneSourceFrameConsumer(null);prototype.setSceneDistributedLightFrame(null);prototype.setSceneEnvironmentTexture?.(null);
+      valid=false;disposed=true;cancelReceivers();prototype.setSceneSourceFrameConsumer(null);prototype.setSceneDistributedLightFrame(null);prototype.setSceneEnvironmentTexture?.(null,0);forwardedParticleEnv=false;
       const cleanup=()=>{
         distFluenceNode.value=makeDistExternal(distBlackTexture,1,1);distFluxDirNode.value=makeDistExternal(distBlackTexture,1,1);distBlackTexture.destroy?.();
         releaseProxyAdapter?.();

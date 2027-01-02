@@ -284,7 +284,7 @@ struct FinalizeParams {
   smokeDims: vec4<u32>, // xyz: smokeDims, w: 0
   extent: vec4<f32>, // xyz: extent, w: invCellVolume
   kappaAlbedo: vec4<f32>, // xyz: kappaRgb, w: albedo
-  scales: vec4<f32>, // x: qStorageScale, y: 0, z: 0, w: 0
+  scales: vec4<f32>, // x: effectiveQStorageScale, y: fireLightGain, z: 0, w: 0
   flags: vec4<u32>, // x: hasSmokeGrid, y: multiScatter, z: directBufferInput, w: 0
 }
 @group(0) @binding(0) var<storage, read> rawAdditions: array<u32>;
@@ -335,6 +335,11 @@ fn finalizeMip0(@builtin(global_invocation_id) id: vec3<u32>) {
     q *= fin.extent.w;
     s *= fin.extent.w;
   }
+  // Scale direct fire emission by distributedLightGain once at deposit/finalize;
+  // multi-scatter feedback reads prevFluence (= G * phi_fire + 1.0 * phi_env) without
+  // re-multiplying by G, so feedback spectral radius <= albedo <= 1 for any G,
+  // while ambient sky/HDRI is never inflated by fire gain.
+  q *= fin.scales.y;
   let uvw = (vec3<f32>(c) + 0.5) / vec3<f32>(dims);
   if (fin.flags.x != 0u) {
     if (all(fin.smokeDims.xyz == dims)) {
@@ -345,7 +350,6 @@ fn finalizeMip0(@builtin(global_invocation_id) id: vec3<u32>) {
   }
   s = max(0.0, s);
   if (fin.flags.y != 0u && s > 0.0) {
-    // prevFluence holds un-gained physical fluence, so feedback stays energy-conserving for any lightGain.
     let phiPrev = max(vec3<f32>(0.0), textureSampleLevel(prevFluence, linSampler, uvw, 0.0).rgb);
     q += fin.kappaAlbedo.w * fin.kappaAlbedo.xyz * s * phiPrev;
   }
@@ -432,7 +436,7 @@ struct GatherParams {
   lightDims: vec4<u32>, // xyz: lightDims, w: tilesX
   flags: vec4<u32>, // x: useSootMask, y: hasEnvMap, z: writeSurfaceAtlas, w: maskMipLevel
   extentPitch: vec4<f32>, // xyz: extent, w: basePitch
-  kappaGain: vec4<f32>, // xyz: kappaRgb, w: surfaceLightGain
+  kappaGain: vec4<f32>, // xyz: kappaRgb, w: qUnscaleFactor (max(lightGain, 1.0))
   coneEnv: vec4<f32>, // x: coneScale, y: maxLod, z: envGain, w: skyRadiance
 }
 
@@ -518,6 +522,7 @@ fn gatherLightVolume(@builtin(global_invocation_id) id: vec3<u32>) {
   let extent = gat.extentPitch.xyz;
   let basePitch = gat.extentPitch.w;
   let invBasePitch = 1.0 / max(basePitch, 1e-8);
+  let qTapToFourPiInv = gat.kappaGain.w * invBasePitch;
   let lightPitch = extent / vec3<f32>(gat.lightDims.xyz);
   let p0 = -vec3<f32>(1.0) + (vec3<f32>(id) + 0.5) * lightPitch;
   let uvw0 = clamp((p0 + vec3<f32>(1.0)) / extent, vec3<f32>(0.0), vec3<f32>(1.0));
@@ -525,7 +530,7 @@ fn gatherLightVolume(@builtin(global_invocation_id) id: vec3<u32>) {
   let coneScale = gat.coneEnv.x;
   let maxLod = gat.coneEnv.y;
 
-  // Analytic center tap covering [0, r0]; sourcePyramid.rgb stores q * (basePitch / 4*pi)
+  // Analytic center tap covering [0, r0]; sourcePyramid.rgb stores q * (basePitch / (4*pi * max(G, 1)))
   let r0 = 0.5 * basePitch;
   let centerTap = textureSampleLevel(sourcePyramid, pyrSampler, uvw0, 0.0);
   let qCenterStored = max(vec3<f32>(0.0), centerTap.rgb);
@@ -535,9 +540,12 @@ fn gatherLightVolume(@builtin(global_invocation_id) id: vec3<u32>) {
   let boxHi = extent - vec3<f32>(1.0);
   let lumaWeights = vec3<f32>(0.2126, 0.7152, 0.0722);
 
-  var sumL = vec3<f32>(0.0);
-  var sumLuma = 0.0;
-  var sumNegDir = vec3<f32>(0.0);
+  var sumVolL = vec3<f32>(0.0);
+  var sumVolLuma = 0.0;
+  var sumVolNegDir = vec3<f32>(0.0);
+  var sumPyrL = vec3<f32>(0.0);
+  var sumPyrLuma = 0.0;
+  var sumPyrNegDir = vec3<f32>(0.0);
 
   for (var k = 0u; k < 12u; k++) {
     let dir = ICOSAHEDRON_DIRS[k];
@@ -553,7 +561,7 @@ fn gatherLightVolume(@builtin(global_invocation_id) id: vec3<u32>) {
 
     let seg0 = min(r0, tExit);
     let tau0 = kappa * sCenter * seg0;
-    var Lk = qCenterStored * distributedAvgTransmittanceVec(tau0) * (seg0 * invBasePitch);
+    var Lpyr = qCenterStored * distributedAvgTransmittanceVec(tau0) * (seg0 * qTapToFourPiInv);
     var T = exp(-tau0);
 
     var cur = r0;
@@ -568,39 +576,55 @@ fn gatherLightVolume(@builtin(global_invocation_id) id: vec3<u32>) {
       let qTapStored = max(vec3<f32>(0.0), tap.rgb);
       let sTap = max(0.0, tap.a);
       let dtau = kappa * sTap * dr;
-      Lk += T * qTapStored * distributedAvgTransmittanceVec(dtau) * (dr * invBasePitch);
+      Lpyr += T * qTapStored * distributedAvgTransmittanceVec(dtau) * (dr * qTapToFourPiInv);
       T *= exp(-dtau);
       cur = next;
     }
 
-    Lk += T * sampleEnvironmentRadiance(dir);
-    sumL += Lk;
-    let luma = dot(Lk, lumaWeights);
-    sumLuma += luma;
-    sumNegDir -= luma * dir;
+    // Track fire/medium radiance separately from un-gained domain-exit sky/HDRI:
+    // PBR scene surfaces already receive scene.environment IBL from Three.js, so surface
+    // atlases receive fire/medium light only (zero double-counted HDRI), while volume
+    // soot/smoke receives G * fire + 1.0 * (T * L_env).
+    sumPyrL += Lpyr;
+    let pyrLuma = dot(Lpyr, lumaWeights);
+    sumPyrLuma += pyrLuma;
+    sumPyrNegDir -= pyrLuma * dir;
+
+    let Lvol = Lpyr + T * sampleEnvironmentRadiance(dir);
+    sumVolL += Lvol;
+    let volLuma = dot(Lvol, lumaWeights);
+    sumVolLuma += volLuma;
+    sumVolNegDir -= volLuma * dir;
   }
 
-  let phiRaw = clampFluenceRgb((DIST_LIGHT_FOUR_PI / 12.0) * sumL, 65504.0);
-  var d = vec3<f32>(0.0);
-  var dLen = 0.0;
-  if (sumLuma > 1e-12) {
-    d = sumNegDir / sumLuma;
-    dLen = length(d);
-    if (dLen > 1.0) {
-      d /= dLen;
-      dLen = 1.0;
+  let phiVol = clampFluenceRgb((DIST_LIGHT_FOUR_PI / 12.0) * sumVolL, 65504.0);
+  var dVol = vec3<f32>(0.0);
+  var dVolLen = 0.0;
+  if (sumVolLuma > 1e-12) {
+    dVol = sumVolNegDir / sumVolLuma;
+    dVolLen = length(dVol);
+    if (dVolLen > 1.0) {
+      dVol /= dVolLen;
+      dVolLen = 1.0;
     }
   }
 
-  // Store un-gained physical fluence in fluenceOut (for energy-conserving multi-scatter feedback),
-  // and gained fluence in fluenceAtlasOut (for scene surface receivers).
-  textureStore(fluenceOut, c, vec4<f32>(phiRaw, 1.0));
-  let outDir = vec4<f32>(d, dLen);
-  textureStore(fluxDirOut, c, outDir);
+  textureStore(fluenceOut, c, vec4<f32>(phiVol, 1.0));
+  textureStore(fluxDirOut, c, vec4<f32>(dVol, dVolLen));
   if (gat.flags.z != 0u) {
-    let phiSurface = clampFluenceRgb(phiRaw * gat.kappaGain.w, 65504.0);
+    let phiSurface = clampFluenceRgb((DIST_LIGHT_FOUR_PI / 12.0) * sumPyrL, 65504.0);
+    var dSurf = vec3<f32>(0.0);
+    var dSurfLen = 0.0;
+    if (sumPyrLuma > 1e-12) {
+      dSurf = sumPyrNegDir / sumPyrLuma;
+      dSurfLen = length(dSurf);
+      if (dSurfLen > 1.0) {
+        dSurf /= dSurfLen;
+        dSurfLen = 1.0;
+      }
+    }
     textureStore(fluenceAtlasOut, atlasAt, vec4<f32>(phiSurface, 1.0));
-    textureStore(fluxDirAtlasOut, atlasAt, outDir);
+    textureStore(fluxDirAtlasOut, atlasAt, vec4<f32>(dSurf, dSurfLen));
   }
 }
 `;
@@ -649,6 +673,11 @@ async function readRgba16Float3D(device, texture, dims, mipLevel = 0) {
     read.unmap();
     read.destroy();
   }
+}
+
+async function readRgba16Float2D(device, texture, dims) {
+  const [w, h] = dims;
+  return readRgba16Float3D(device, texture, [w, h, 1], 0);
 }
 
 export function createParticleDistributedLighting(device, particleDeclarations = '', retireCallback = null) {
@@ -707,9 +736,9 @@ export function createParticleDistributedLighting(device, particleDeclarations =
   let fluxDirAtlas = null;
   let hasPreviousLight = false;
   let lastLightGain = 1;
+  let lastEffectiveQStorageScale = 1;
   let lastHeldSignature = null;
   let heldBounceCount = 0;
-  let lastSurfaceGain = null;
   let generation = 0;
   let lastReceipt = null;
   let lastSurfaceField = null;
@@ -736,7 +765,6 @@ export function createParticleDistributedLighting(device, particleDeclarations =
     hasPreviousLight = false;
     lastHeldSignature = null;
     heldBounceCount = 0;
-    lastSurfaceGain = null;
     lastReceipt = null;
     lastSurfaceField = null;
   }
@@ -819,11 +847,12 @@ export function createParticleDistributedLighting(device, particleDeclarations =
     heldReused = false,
   }) {
     lastLightGain = lightGain;
+    // fluenceTexture already stores (G * phi_fire + 1.0 * phi_env), so lookup multiplier is 1.0.
     const lookF = new Float32Array([
       ...plan.extent,
       phaseAsymmetry,
       constantFluence,
-      lightGain,
+      1.0,
       0,
       0,
     ]);
@@ -906,8 +935,9 @@ export function createParticleDistributedLighting(device, particleDeclarations =
       lightSurfaces ? 1 : 0,
       Math.min(1, plan.mipLevels - 1),
     ], 4);
+    const qUnscaleFactor = Math.max(1.0, Math.max(0, lightGain));
     gatF.set([...plan.extent, plan.basePitch], 8);
-    gatF.set([...kappaRgb, lightGain], 12);
+    gatF.set([...kappaRgb, qUnscaleFactor], 12);
     gatF.set([coneScale, Math.max(0, plan.mipLevels - 1), envGain, skyRadiance], 16);
     device.queue.writeBuffer(gatherUniform, 0, gatBuf);
 
@@ -932,7 +962,6 @@ export function createParticleDistributedLighting(device, particleDeclarations =
       Math.ceil(plan.lightDims[2] / 4)
     );
     gatPass.end();
-    lastSurfaceGain = lightSurfaces ? lightGain : null;
     return effectiveSootMask;
   }
 
@@ -956,6 +985,10 @@ export function createParticleDistributedLighting(device, particleDeclarations =
     frameCount = 0,
     profileWrites = () => ({}),
   }) {
+    const clampedGain = Math.max(0, lightGain);
+    const qUnscaleFactor = Math.max(1.0, clampedGain);
+    const effectiveQStorageScale = plan.qStorageScale / qUnscaleFactor;
+    lastEffectiveQStorageScale = effectiveQStorageScale;
     const multiScatterActive = Boolean(multiScatter && hasPreviousLight);
     const finBuf = new ArrayBuffer(96);
     const finU = new Uint32Array(finBuf);
@@ -964,7 +997,7 @@ export function createParticleDistributedLighting(device, particleDeclarations =
     finU.set([...(smokeDims ?? plan.sourceDims), 0], 4);
     finF.set([...plan.extent, 1 / plan.cellVolume], 8);
     finF.set([...kappaRgb, albedo], 12);
-    finF.set([plan.qStorageScale, 0, 0, 0], 16);
+    finF.set([effectiveQStorageScale, clampedGain, 0, 0], 16);
     finU.set([
       smokeBuffer ? 1 : 0,
       multiScatterActive ? 1 : 0,
@@ -1072,6 +1105,7 @@ export function createParticleDistributedLighting(device, particleDeclarations =
       settings: s,
       material = {},
       envTexture = null,
+      envGeneration = 0,
       worldBounds = null,
       frameCount = 0,
       step = 0,
@@ -1119,39 +1153,61 @@ export function createParticleDistributedLighting(device, particleDeclarations =
         step,
         pyramidWidth,
         dims,
+        slots,
+        airSlots(s),
         kappaScalar,
         albedo,
-        s.gain,
+        material.kelvinPerHeat ?? null,
+        material.thermalGain ?? null,
+        material.cleanGain ?? null,
+        material.sootBurnoutRate ?? null,
+        material.sootBurnoutKelvin ?? null,
+        s.acquisitionMode,
+        s.radius,
+        s.stretch,
+        s.thicknessRadius,
+        s.particleScale,
         s.emitterDepthScale,
+        s.depthSupport,
+        s.supportFloor,
+        s.pixelFloor,
+        s.maxFootprint,
+        s.expansion,
+        s.fitShape,
+        s.gain,
+        s.opacity,
         s.stateLife,
         s.lifeFade,
+        s.lifeFuel,
+        s.lifeHeat,
+        s.lifeSmoke,
+        s.lifeQuiet,
+        s.burnTime,
+        s.sootYield,
+        s.coverage ?? null,
+        fadeActive,
+        s.reactingFadeStart,
+        s.reactingFadeFull,
+        s.reactingFadeStrength,
+        s.reactingFadeWeakBurn,
+        s.reactingFadePeerBurn,
+        s.reactingFadeAfterglow,
+        s.distributedLightGain,
         s.distributedMultiScatter,
         effectiveSootMask,
         s.distributedLightSurfaces,
         s.distributedEnvGain,
         s.distributedSkyRadiance,
         s.distributedConeScale,
+        s.distributedConstantFluence,
         Boolean(envTexture),
+        envTexture ? envGeneration : 0,
         Boolean(smokeState),
         smokeState?.shape ?? null,
-        fadeActive,
       ]) : null;
 
       const targetBounces = s.distributedMultiScatter ? 2 : 1;
       if (held && !reset && !hasProfileWrites && hasPreviousLight && heldSig === lastHeldSignature && heldBounceCount >= targetBounces) {
-        if (s.distributedLightSurfaces && lastSurfaceGain !== s.distributedLightGain) {
-          encodeGatherOnly(encoder, {
-            kappaRgb,
-            useSootMask: s.distributedSootMask,
-            lightSurfaces: s.distributedLightSurfaces,
-            lightGain: s.distributedLightGain,
-            envTexture,
-            envGain: s.distributedEnvGain,
-            skyRadiance: s.distributedSkyRadiance,
-            coneScale: s.distributedConeScale,
-            constantFluence: s.distributedConstantFluence,
-          });
-        }
         return writeLookupAndState({
           phaseAsymmetry: s.phaseAsymmetry,
           lightGain: s.distributedLightGain,
@@ -1271,18 +1327,23 @@ export function createParticleDistributedLighting(device, particleDeclarations =
       if (!fluenceTexture || !fluxDirTexture || !plan) {
         return { available: false, fluence: new Float32Array(0), rawFluence: new Float32Array(0), fluxDir: new Float32Array(0), lightDims: [0, 0, 0] };
       }
-      const [rawFluence, fluxDir] = await Promise.all([
+      const [fluence, fluxDir] = await Promise.all([
         readRgba16Float3D(device, fluenceTexture, plan.lightDims, 0),
         readRgba16Float3D(device, fluxDirTexture, plan.lightDims, 0),
       ]);
-      const fluence = new Float32Array(rawFluence.length);
-      for (let i = 0; i < rawFluence.length; i += 4) {
-        fluence[i] = rawFluence[i] * lastLightGain;
-        fluence[i + 1] = rawFluence[i + 1] * lastLightGain;
-        fluence[i + 2] = rawFluence[i + 2] * lastLightGain;
-        fluence[i + 3] = rawFluence[i + 3];
+      return { available: true, lightDims: [...plan.lightDims], fluence, rawFluence: fluence, fluxDir };
+    },
+
+    async readSurfaceAtlas() {
+      if (!fluenceAtlas || !fluxDirAtlas || !plan) {
+        return { available: false, fluence: new Float32Array(0), fluxDir: new Float32Array(0), atlasDims: [0, 0] };
       }
-      return { available: true, lightDims: [...plan.lightDims], fluence, rawFluence, fluxDir };
+      const dims2d = [plan.atlasWidth, plan.atlasHeight];
+      const [fluence, fluxDir] = await Promise.all([
+        readRgba16Float2D(device, fluenceAtlas, dims2d),
+        readRgba16Float2D(device, fluxDirAtlas, dims2d),
+      ]);
+      return { available: true, atlasDims: dims2d, fluence, fluxDir };
     },
 
     async readSourceMip(level = 0) {
@@ -1291,7 +1352,8 @@ export function createParticleDistributedLighting(device, particleDeclarations =
       }
       const dims = plan.mips[level];
       const values = await readRgba16Float3D(device, sourcePyramid, dims, level);
-      const invQScale = 1 / plan.qStorageScale;
+      const gainDivisor = lastLightGain > 0 ? lastLightGain : 1;
+      const invQScale = 1 / (lastEffectiveQStorageScale * gainDivisor);
       for (let i = 0; i < values.length; i += 4) {
         values[i] *= invQScale;
         values[i + 1] *= invQScale;
