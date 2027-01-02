@@ -9,7 +9,7 @@ import { parseArgs } from "node:util";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
-const copyToSite=(out,file)=>{const target=path.join(out,file);fs.mkdirSync(path.dirname(target),{recursive:true});fs.copyFileSync(path.join(repoRoot,file),target);};
+export const copyToSite=(out,file)=>{const target=path.join(out,file);fs.mkdirSync(path.dirname(target),{recursive:true});fs.copyFileSync(path.join(repoRoot,file),target);};
 
 // Kaminos' own UV worker build, which the TRELLIS app replaces with its WASM one.
 const NOT_PUBLISHED=new Set(["lib/sf3d/assets/uv_unwrap_worker-29CGZ7RB.js"]);
@@ -27,6 +27,19 @@ export function browserFiles(entry){
     }
   }
   return [...seen];
+}
+
+// TRELLIS.2: the page, and every module, worker and wasm file its app can load.
+// The page names three.js through an import map, so that graph is not copied here.
+export const TRELLIS_PAGE="inference-kit/trellis2/index.html";
+export function copyTrellisPage(out){
+  const trellis=path.join(out,path.dirname(TRELLIS_PAGE));
+  fs.mkdirSync(trellis,{recursive:true});
+  fs.copyFileSync(path.join(repoRoot,"models","trellis2","index.html"),path.join(out,TRELLIS_PAGE));
+  for(const file of browserFiles("models/trellis2/trellis-demo.js"))copyToSite(out,file);
+  for(const file of fs.readdirSync(path.join(repoRoot,"models","trellis2","assets")))if(file.endsWith('.jpg'))copyToSite(out,`models/trellis2/assets/${file}`);
+  for(const dir of fs.readdirSync(path.join(repoRoot,"models","trellis2","vendor")))
+    for(const file of fs.readdirSync(path.join(repoRoot,"models","trellis2","vendor",dir)))if(/^(LICENSE|COPYING|NOTICE)/i.test(file))copyToSite(out,`models/trellis2/vendor/${dir}/${file}`);
 }
 
 export function assemblePagesSite(out, { supermatWeightsUrl = null } = {}) {
@@ -83,14 +96,7 @@ export function assemblePagesSite(out, { supermatWeightsUrl = null } = {}) {
     filter: source => fs.statSync(source).isDirectory() || source.endsWith(".js"),
   });
 
-  // TRELLIS.2: the page, and every module, worker and wasm file its app can load.
-  const trellis=path.join(out,"inference-kit","trellis2");
-  fs.mkdirSync(trellis,{recursive:true});
-  fs.copyFileSync(path.join(repoRoot,"models","trellis2","index.html"),path.join(trellis,"index.html"));
-  for(const file of browserFiles("models/trellis2/trellis-demo.js"))copyToSite(out,file);
-  for(const file of fs.readdirSync(path.join(repoRoot,"models","trellis2","assets")))if(file.endsWith('.jpg'))copyToSite(out,`models/trellis2/assets/${file}`);
-  for(const dir of fs.readdirSync(path.join(repoRoot,"models","trellis2","vendor")))
-    for(const file of fs.readdirSync(path.join(repoRoot,"models","trellis2","vendor",dir)))if(/^(LICENSE|COPYING|NOTICE)/i.test(file))copyToSite(out,`models/trellis2/vendor/${dir}/${file}`);
+  copyTrellisPage(out);
 
   const photograph=path.join(out,"inference-kit","material-photo");
   fs.mkdirSync(photograph,{recursive:true});
