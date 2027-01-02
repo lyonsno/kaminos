@@ -1,5 +1,4 @@
 import {prepareImageForTrellis,describeTrellisInput} from './authoring-trellis-page.mjs';
-export const U2NET_PACKAGE_URL='https://huggingface.co/BasinShapers/u2net-webgpu/resolve/f4f82a54b6e8d7ffd4321005dbff1cb03198c78b/f32/';
 
 // Where this page's TRELLIS weights come from. A server with no package installed uses the published
 // ones; a package that is disabled or fails its check keeps its own reason and is not replaced.
@@ -24,16 +23,36 @@ export function createTrellisAuthoringOperation({appGpuHost,request=globalThis.f
  loadModule=specifier=>import(specifier),WorkerClass=globalThis.Worker,loadHostedWeights=async({signal}={})=>{
   const {createTrellisHostedCheckpoints,TRELLIS_HOSTED_WEIGHTS}=await loadModule('../models/trellis2/hosted-checkpoints.js');return createTrellisHostedCheckpoints({...TRELLIS_HOSTED_WEIGHTS,signal});}}={}){
  if(typeof appGpuHost!=='function')throw TypeError('TRELLIS requires the actual application GPU host');
- let u2netRunner=null;
- function backgroundRunner(appGpu){
-  if(!u2netRunner){
-   const pending=(async()=>{const {loadU2NetPackage,createU2NetRunner}=await loadModule('../models/u2net/u2net-webgpu.js');
-    return createU2NetRunner({device:appGpu.device,...await loadU2NetPackage(U2NET_PACKAGE_URL)});})();
-   u2netRunner=pending;
-   // Failed initialization owns no returned runner; another attempt may load it.
-   pending.catch(()=>{if(u2netRunner===pending)u2netRunner=null;});
+ let background=null;
+ async function backgroundApp(host){
+  if(background&&(await background).foreground!==host)await retire();
+  if(!background){
+   const pending=background=(async()=>{
+    const {createU2NetApp}=await loadModule('../models/u2net/index.js');
+    return createU2NetApp({session:await host.session(),foreground:host,load:false});
+   })();
+   pending.catch(()=>{if(background===pending)background=null;});
   }
-  return u2netRunner;
+  return background;
+ }
+ async function retire(){
+  const pending=background;if(!pending)return;
+  const app=await pending.catch(()=>null);
+  await app?.destroy();
+  if(background===pending)background=null;
+ }
+ async function segment({runner:app,...input}){
+  try{return await app.removeForeground(input);}
+  catch(error){
+   // Stop normally leaves a shared download running. This app belongs
+   // only to this operation: settle its upload before returning the lease.
+   if(input.signal?.aborted&&!app.snapshot().loaded){
+    try{await retire();}catch(cleanup){
+     throw Object.assign(new AggregateError([error,cleanup],'U2Net cancellation cleanup failed'),{gpuRouteHeld:true});
+    }
+   }
+   throw error;
+  }
  }
   let hosted=null;
   async function checkpoints({signal,onPhase}={}){
@@ -63,19 +82,13 @@ export function createTrellisAuthoringOperation({appGpuHost,request=globalThis.f
     if(image){
       // In the page, no server step: real alpha goes to the alpha preparation, an opaque photo
       // through browser U2Net first (weights from the shop's hosted package).
-      const [{prepareTrellisAlphaRgba},{normalizePreparedTrellisRgb},{removeForegroundU2Net}]=await Promise.all([
-        loadModule('../models/trellis2/alpha-preparation.js'),loadModule('../models/trellis2/generation-inputs.js'),loadModule('../models/u2net/rembg-u2net.js')]);
+      const [{prepareTrellisAlphaRgba},{normalizePreparedTrellisRgb}]=await Promise.all([
+        loadModule('../models/trellis2/alpha-preparation.js'),loadModule('../models/trellis2/generation-inputs.js')]);
       const response=await request(image.source,{signal});if(!response.ok)throw Error(`TRELLIS input image HTTP ${response.status}`);
       const blob=await response.blob(),bytes=new Uint8Array(await blob.arrayBuffer());
       imageSha256=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),b=>b.toString(16).padStart(2,'0')).join('');
       const prepared=await prepareImageForTrellis({bytes,type:blob.type||undefined,signal,prepareTrellisAlphaRgba,highResolution:needsHighConditioning,
-        removeForegroundU2Net:async options=>{
-          // One model at a time on the page device: U2Net holds the app run while it segments,
-          // yielding scene frames and Stop between its GPU segments (foreground: the run).
-          const run=await appGpu.beginRun(`u2net-${crypto.randomUUID()}`,{routeId:'u2net.foreground-removal'});
-          try{return await removeForegroundU2Net({...options,foreground:run});}finally{await run.finish();}
-        },
-        runner:()=>backgroundRunner(appGpu)});
+        removeForegroundU2Net:segment,runner:()=>backgroundApp(appGpu)});
       check();pixelValues=normalizePreparedTrellisRgb(prepared);
       highResolutionPixelValues=needsHighConditioning?normalizePreparedTrellisRgb(prepared.highResolution):undefined;preparation={source:image.source,...prepared.provenance};
       // What TRELLIS actually used, kept and shown: the image itself, or the saved U2Net cutout.
@@ -136,11 +149,5 @@ export function createTrellisAuthoringOperation({appGpuHost,request=globalThis.f
 
  // prepare() downloads published weights if they are needed: call it before taking the GPU, which would
  // otherwise wait on the network. run() checks again and returns at once when they are stored.
- return {run,async prepare(options){await checkpoints(options);},async retire(){
-  const pending=u2netRunner;if(!pending)return;
-  let runner;
-  try{runner=await pending;}catch{if(u2netRunner===pending)u2netRunner=null;return;}
-  const app=await appGpuHost();await app.queue.onSubmittedWorkDone();runner.dispose();
-  if(u2netRunner===pending)u2netRunner=null;
- }};
+ return {run,async prepare(options){await checkpoints(options);},retire};
 }
