@@ -70,8 +70,8 @@ export function createSceneWorkerRuntimeFactory({THREE,createSceneResources,imag
   }
   function runtimeUi(extra={}){
    const live=sceneResources?.readUi?.()??{};
-   return {...live,...extra,surfaces:{...live.surfaces,...extra.surfaces,
-    volume:{...live.surfaces?.volume,...extra.surfaces?.volume,...surfaceState}}};
+   return {...extra,...live,surfaces:{...extra.surfaces,...live.surfaces,
+    volume:{...extra.surfaces?.volume,...live.surfaces?.volume,...surfaceState}}};
   }
   async function releaseHost(){
    if(appHost?.unsettledRuns().length)throw Object.assign(Error('Scene worker still has unsettled inference runs'),{gpuRouteHeld:true});
@@ -239,7 +239,7 @@ export function createSceneWorkerRuntimeFactory({THREE,createSceneResources,imag
    },
    async requestFrame(input,ctx,draw){
     current();const receipt=await frames.requestFrame(input,ctx,draw);
-    return {...receipt,ui:receipt.result.ui};
+    return {...receipt,ui:runtimeUi(receipt.result?.ui)};
    },
    async requestMutation(operation,input,ctx,apply){
     current();const receipt=await mutations.requestMutation(operation,input,ctx,apply);

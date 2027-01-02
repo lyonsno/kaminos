@@ -59,9 +59,11 @@ export function createSceneWorkerEditing({ordinary,edits,projection,beginPlaceme
  if(fireInspector?.readFineCoverage)edits.register(fineCoverageTarget,{read:()=>fireInspector.readFineCoverage(),check:value=>value,write:value=>write(()=>fireInspector.writeFineCoverage(value,context))});
  const adaptiveMaterialTarget='@fire-adaptive-material';
  if(fireInspector?.readAdaptiveMaterial)edits.register(adaptiveMaterialTarget,{read:()=>fireInspector.readAdaptiveMaterial(),check:value=>value,write:value=>write(()=>fireInspector.writeAdaptiveMaterial({patch:value.value,authored:value.authored},context))});
+ let activeMaterialOrigin=undefined;
  const materialOperations=createSceneMaterialOperations({materials:ordinary.materials,definitions:materialDefinitions,
   selected:id=>scene.find(id??scene.selection.activeId),assertAvailable:current,prepare,
   apply:(value,label)=>commit(()=>{
+   assertSelectionScene(scene,{sceneGeneration:activeMaterialOrigin},'material');
    try{return edits.apply(materialTarget,value,label);}
    catch(error){if(edits.state().active?.id===materialTarget)edits.cancel();throw error;}
   })});
@@ -246,12 +248,14 @@ export function createSceneWorkerEditing({ordinary,edits,projection,beginPlaceme
    if(typeof input?.enabled!=='boolean')throw Error('Fire source enablement requires a Boolean');
    const enabled=input.enabled;
    return commit(()=>{
+    assertSelectionScene(scene,input,'fire');
     const currentSource=fireInspector.readSourceEnabled();
     edits.apply(sourceEnabledTarget,{id:currentSource.id,enabled},enabled?'Enable fire source':'Disable fire source');
     return {enabled};
    });
   })}:{}),
   ...(fireInspector?.readFineCoverage?{'fire.setCoverage':(input,ctx)=>operation(ctx,()=>commit(()=>{
+   assertSelectionScene(scene,input,'fire');
    const patch=input?.patch??input??{},history=input?.history!==false;
    if(!history)return {options:fireInspector.writeFineCoverage(patch,ctx)};
    const before=fireInspector.readFineCoverage();
@@ -263,6 +267,7 @@ export function createSceneWorkerEditing({ordinary,edits,projection,beginPlaceme
   }))}:{}),
   ...(fireInspector?.readAdaptiveMaterial?{
    'fire.setAdaptiveMaterial':(input,ctx)=>operation(ctx,()=>commit(()=>{
+    assertSelectionScene(scene,input,'fire');
     const patch=input?.patch??input??{},history=input?.history!==false;
     if(!history)return {result:fireInspector.writeAdaptiveMaterial({patch,authored:true},ctx)};
     const before=fireInspector.readAdaptiveMaterial();
@@ -272,9 +277,13 @@ export function createSceneWorkerEditing({ordinary,edits,projection,beginPlaceme
     edits.recordApplied(adaptiveMaterialTarget,before,fireInspector.readAdaptiveMaterial(),'Edit adaptive material');
     return {result};
    })),
-   'fire.adoptAdaptiveMaterial':(input,ctx)=>operation(ctx,()=>commit(()=>({
-    adopted:fireInspector.adoptAdaptiveMaterial(input?.inputs??input??{},ctx),
-   }))),
+   'fire.adoptAdaptiveMaterial':(input,ctx)=>operation(ctx,()=>commit(()=>{
+    assertSelectionScene(scene,input,'fire');
+    return {adopted:fireInspector.adoptAdaptiveMaterial(input?.inputs??input??{},ctx)};
+   })),
+   ...(fireInspector?.observeAdaptiveMaterial?{'fire.observeAdaptiveMaterial':(input,ctx)=>operation(ctx,()=>commit(()=>({
+    observation:fireInspector.observeAdaptiveMaterial(input?.options??input??{},ctx),
+   })))}:{}),
   }:{}),
   ...(fireInspector?.gridValues?{'fire.applyGrid':(input,ctx)=>operation(ctx,async()=>{
    await commit(()=>{
@@ -352,8 +361,18 @@ export function createSceneWorkerEditing({ordinary,edits,projection,beginPlaceme
   'scene.undo':(_input,ctx)=>operation(ctx,()=>replay('undo')),
   'scene.redo':(_input,ctx)=>operation(ctx,()=>replay('redo')),
   'scene.editorState':(_input,ctx)=>operation(ctx,async()=>({})),
-  'scene.materialCreate':(input,ctx)=>operation(ctx,async()=>({recipeId:await materialOperations.create(input)})),
-  'scene.materialEdit':(input,ctx)=>operation(ctx,async()=>({changed:await materialOperations.edit(input.recipeId,input.patch)})),
+  'scene.materialCreate':(input,ctx)=>operation(ctx,async()=>{
+   assertSelectionScene(scene,input,'material');
+   activeMaterialOrigin=input?.sceneGeneration;
+   try{return {recipeId:await materialOperations.create(input)};}
+   finally{activeMaterialOrigin=undefined;}
+  }),
+  'scene.materialEdit':(input,ctx)=>operation(ctx,async()=>{
+   assertSelectionScene(scene,input,'material');
+   activeMaterialOrigin=input?.sceneGeneration;
+   try{return {changed:await materialOperations.edit(input.recipeId,input.patch)};}
+   finally{activeMaterialOrigin=undefined;}
+  }),
   'scene.materialAssign':(input,ctx)=>operation(ctx,async()=>({changed:await materialOperations.assign(input)})),
   'scene.materialUnique':(input,ctx)=>operation(ctx,async()=>({recipeId:await materialOperations.makeUnique(input)})),
   'scene.materialSources':(input,ctx)=>operation(ctx,async()=>{

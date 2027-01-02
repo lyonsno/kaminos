@@ -113,7 +113,18 @@ export function createSceneWorkerAuthoring({THREE,ordinary,fields=()=>[],domainG
    selection.set(ids,activeId);
    return reply();
   },
-  'scene.transform'({id,transform}={},ctx){ctx.assertCurrent();assertPlacementAvailable();const pose=validate(id,transform);edits.apply(id,pose,'Transform '+(entry(id).label??id));return reply();},
+  'scene.transform'({id,transform,sceneGeneration}={},ctx){
+   ctx.assertCurrent();
+   assertSelectionScene(scene,{sceneGeneration},'transform');
+   assertPlacementAvailable();
+   const pose=validate(id,transform);
+   edits.apply(id,pose,'Transform '+(entry(id).label??id));
+   const ui=projection();
+   const result=typeof id==='string'&&id.startsWith('@group:')
+    ? ui.groups?.find(g=>`@group:${g.id}`===id)??null
+    : ui.objects?.find(o=>o.id===id)??null;
+   return {result,ui};
+  },
   'scene.transformComponent'({id,field,value,sceneGeneration}={},ctx){
    ctx.assertCurrent();assertSelectionScene(scene,{sceneGeneration});
    if(sceneGeneration!==undefined&&(scene.selection.activeId!==id||scene.selection.ids.length!==1))throw Error('The selected object changed');
@@ -127,7 +138,7 @@ export function createSceneWorkerAuthoring({THREE,ordinary,fields=()=>[],domainG
   'scene.redo':(_input,ctx)=>replay('redo',ctx),
  };
  if(workflow){delete commands['scene.undo'];delete commands['scene.redo'];}
- return Object.freeze({projection,clear(){settlePlacement(false);edits.clear();workflow?.clear();if(workflow)ordinary.authored.membership.clearHistoryTargets();},
+ return Object.freeze({projection,editState:()=>edits.state(),clear(){settlePlacement(false);edits.clear();workflow?.clear();if(workflow)ordinary.authored.membership.clearHistoryTargets();},
   cancelInterrupted(ctx){ctx.assertCurrent();settlePlacement(false);if(workflow)workflow.cancelInterrupted(ctx);else edits.cancel();},
   assertSettled(){if(edits.state().active||edits.state().replaying)throw Error('Finish the active scene edit before saving');},
   prepare:run=>workflow.prepare(run),commit:run=>workflow.commit(run),constructionContext:()=>workflow.constructionContext(),

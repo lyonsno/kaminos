@@ -1,11 +1,9 @@
 // Workbench host: fluid.
-import {live} from './contract.mjs';
+import {HOST_DECLARATIONS_BY_GROUP} from './declarations.mjs';
 
 export const group='fluid';
 export const needs=['workbenchViewerReady','waterFeature','setActiveTab'];
-export const members={
-  open:live('returns the water feature’s experiment capability, an object of live methods, and reveals the page’s water tool'),
-};
+export const members=HOST_DECLARATIONS_BY_GROUP.fluid.members;
 export function install(page){
   return {
     async open(setup){

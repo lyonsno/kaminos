@@ -23,6 +23,10 @@ export default {
    const colors=[0x7799bb,0x36cc9a,0xe5b45b,0xed7b51,0xda57ac];materials=colors.map(color=>new LineBasicMaterial({color,transparent:true,opacity:.4}));
   }
   const source=()=>win?.__kaminosVolumePrototype??null;
+  const requestObservation=opts=>{
+   if(typeof settings.observe==='function')return settings.observe(opts);
+   return source()?.observeAdaptiveMaterial?.(opts);
+  };
   const runtimeState=()=>source()?.adaptiveMaterialState?.()??host.fire.read?.()?.adaptiveMaterialState??null;
   const read=()=>{
    const {enabled,options}=settings.read(),rt=runtimeState(),emitter=host.fire.read?.();
@@ -32,12 +36,12 @@ export default {
     status:(source()?.adaptiveMaterialState||emitter?.active)?'available':'awaiting-fire-runtime',
    };
   };
-  const persist=()=>updateInputs({overlay});
+  const persist=()=>{if(!disposed)updateInputs({overlay});};
   const clear=()=>{if(!root)return;for(const child of [...root.children]){root.remove(child);child.geometry.dispose();}};
   const sync=()=>{
    if(disposed)return;
    const state=read(),effective=state.effective,{enabled,requested}=state;
-   source()?.observeAdaptiveMaterial?.({header:true,topology:overlay});
+   if(session)source()?.observeAdaptiveMaterial?.({header:true,topology:overlay});
    if(status)status.textContent=state.error?`Allocation unchanged: ${state.error}`:Number.isFinite(effective?.allocatedBricks)?`${effective.leafBricks.toLocaleString()} leaf bricks · ${effective.allocatedBricks.toLocaleString()} / ${effective.capacity.toLocaleString()} resident bricks · ${(effective.materialBytes/1048576).toFixed(1)} MiB material · ${effective.estimatedCellWork.toLocaleString()} estimated cell updates/restrictions. ${effective.error??''}`:effective?'GPU allocation active · awaiting observed counts.':enabled?'Enable the world field in the fire Quality controls to allocate material.':'Adaptive material off; ordinary world transport active.';
    const activeEl=mountedDoc?.activeElement??(pageSceneAvailable?host.controls.document.activeElement:null);
    if(panel){for(const el of panel.querySelectorAll('[data-setting]')){if(activeEl===el)continue;const k=el.dataset.setting;el.value=String(k.startsWith('weight.')?requested.weights[k.slice(7)]:requested[k]);}for(const el of panel.querySelectorAll('[data-toggle]'))el.checked=el.dataset.toggle==='setEnabled'?enabled:overlay;}
@@ -59,12 +63,21 @@ export default {
    }
   };
   let rafId=null,rafWin=null;
+  const pendingWrites=new Set();
   const stop=session?session.onFrame(sync):(host.scene?.materials?.subscribe?.(sync)??(()=>{}));
-  const after=(res,fn)=>(res&&typeof res.then==='function'?res.then(fn):fn(res));
+  const after=(res,fn)=>{
+   if(res&&typeof res.then==='function'){
+    const tracked=res.then(fn);
+    pendingWrites.add(tracked);
+    tracked.finally(()=>pendingWrites.delete(tracked)).catch(()=>{});
+    return tracked;
+   }
+   return fn(res);
+  };
   const operations={
    setCoverage(patch){if(!host.fire.coverage)throw Error('Fine coverage controls unavailable');return after(host.fire.coverage.set(patch),()=>{controlError=null;sync();return host.fire.coverage.read();});},
    setOptions(patch){return after(settings.set({options:patch}),()=>{controlError=null;persist();sync();record({kind:'material-allocation.policy',requested:patch,effective:read()});return read();});},
-   setEnabled(value){return after(settings.set({enabled:value}),()=>{lastRevision=-1;controlError=null;persist();sync();record({kind:'material-allocation.enabled',effective:read()});return read();});},
+   setEnabled(value){return after(settings.set({enabled:value}),()=>{if(!disposed&&!session)Promise.resolve(requestObservation({header:true,topology:false})).catch(()=>{});lastRevision=-1;controlError=null;persist();sync();record({kind:'material-allocation.enabled',effective:read()});return read();});},
    setOverlay(value){if(!session)throw Error('3D brick refinement overlay requires the page scene host');overlay=!!value;lastRevision=-1;persist();sync();session.redraw();return read();},
   };
   const drags=[];
@@ -91,14 +104,23 @@ export default {
      }
      coverageStatus=document.createElement('p');coverageStatus.style.cssText='font-size:12px;line-height:1.6;color:#b2c6d2';coverageStatus.setAttribute('role','status');group.append(coverageStatus);
     }
-    status=document.createElement('p');status.style.cssText='font-size:12px;line-height:1.6;color:#b2c6d2';status.setAttribute('role','status');target.append(status);sync();
+    status=document.createElement('p');status.style.cssText='font-size:12px;line-height:1.6;color:#b2c6d2';status.setAttribute('role','status');target.append(status);
+    if(!session)Promise.resolve(requestObservation({header:true,topology:false})).catch(()=>{});
+    sync();
     if(!session&&typeof document?.defaultView?.requestAnimationFrame==='function'){
      rafWin=document.defaultView;
      const tick=()=>{if(disposed)return;sync();rafId=rafWin.requestAnimationFrame(tick);};
      rafId=rafWin.requestAnimationFrame(tick);
     }
    },
-   async dispose(){disposed=true;if(rafId!==null)rafWin?.cancelAnimationFrame?.(rafId);rafId=null;source()?.observeAdaptiveMaterial?.({header:false,topology:false});stop();for(const d of drags)d?.dispose?.();clear();for(const m of materials)m.dispose();if(session)await session.dispose();},
+   async dispose(){
+    disposed=true;
+    if(rafId!==null)rafWin?.cancelAnimationFrame?.(rafId);rafId=null;
+    stop();for(const d of drags)d?.dispose?.();clear();for(const m of materials)m.dispose();
+    if(pendingWrites.size)await Promise.allSettled([...pendingWrites]);
+    try{await requestObservation({header:false,topology:false});}catch{}
+    if(session)await session.dispose();
+   },
   };
  },
 };

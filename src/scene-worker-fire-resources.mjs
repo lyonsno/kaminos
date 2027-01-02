@@ -6,7 +6,7 @@ import {FLAME_PROPERTY_GROUPS,FLAME_EMITTER_QUICK_GROUPS} from './flame-authorin
 import {planSceneRestore} from './scene-persistence-core.js';
 import {createSceneWorkerFireSettingsLoader} from './scene-worker-fire-settings.mjs';
 import {fireControlOwner,flameSourceInputs,checkedFireSourceRecord} from './scene-fire-domain.mjs';
-import {FLAME_EMITTER_TYPE,createFlameEmitterHandle,normalizeFlameDomainScale} from './scene-flame-emitter.mjs';
+import {FLAME_EMITTER_TYPE,createFlameEmitterHandle,flamePoseInDomain,normalizeFlameDomainScale} from './scene-flame-emitter.mjs';
 import {checkedPose} from './scene-edit-session.mjs';
 import {applySceneObjectTransformState} from './scene-object-state.mjs';
 import {checkedFireRendering} from './scene-fire-render-settings.mjs';
@@ -56,6 +56,7 @@ export function createSceneWorkerFireResources(input,{definitions,fetch:request=
  const url=new URL(payload.location?.href??payload.location??'http://localhost/');
  let volume=null,plan=null,prepared=null,radiance=null,hdr=null,retiring=false,transport=false,lightingStatus=null,configured=null,sourceSignature=null;
  let rendering=checkedFireRendering(),documentData=null,waterPreview=false,waterContext=null,waterSignature=null,adaptiveMaterialAuthored=false;
+ let adaptiveMaterialObservation={header:false,topology:false};
  let fineCoverageController=new FineCoverageController(),fineCoverageStatus={status:'off'};
  const preparedDocuments=new WeakMap(),receiverOwners=new Set(),pendingHandles=new Set();
  const present=()=>Boolean(plan?.composition||plan?.hasVolumePrimitiveScene||url.searchParams.get('kaminos_volume_smoke')==='1');
@@ -159,7 +160,8 @@ export function createSceneWorkerFireResources(input,{definitions,fetch:request=
    const options=fireInspector.readFineCoverage();
    if(!options||options.mode==='off'){fineCoverageController.release();fineCoverageStatus={status:'off'};return;}
    if(!present()||!volume?.isActive()){fineCoverageStatus={status:'awaiting-runtime'};return;}
-   if(retiring||ordinary.document?.session.state().blocked){fineCoverageStatus={status:'editing'};return;}
+   const editState=ordinary.editState;
+   if(retiring||ordinary.document?.session.state().blocked||editState?.replaying||editState?.active?.id==='@flame-domain'){fineCoverageStatus={status:'editing'};return;}
    if(!fineCoverageController.due(options,now))return;
    const input=volume.fineCoverageInputs?.({activity:options.mode==='fire'});
    if(input?.status!=='active'){fineCoverageStatus={status:input?.status??'awaiting-runtime'};return;}
@@ -191,6 +193,12 @@ export function createSceneWorkerFireResources(input,{definitions,fetch:request=
  function domainPose(){
   const [x,y,z]=plan?.flameDomainTranslation??[0,0,0],s=plan?.flameDomainScale??1;
   return {position:[x,y+s,z],rotation:[0,0,0],scale:[s,s,s]};
+ }
+ function domainFields(){
+  return [
+   ...(present()?[{id:'flame-field',label:'Fire & smoke',...(plan&&volume?{transform:domainPose()}:{})}]:[]),
+   ...(waterFeature.setup?[{id:'water-field',label:'Water simulation'}]:[]),
+  ];
  }
  const domainPlacement={
   read(){
@@ -295,6 +303,7 @@ export function createSceneWorkerFireResources(input,{definitions,fetch:request=
    applyInspectorControls(mapped,ctx);
    const value=readAdaptiveMaterialControls(mapped.settings.domControls);
    volume?.setControls?.({adaptiveMaterial:value.enabled?value.options:null});
+   if(adaptiveMaterialObservation.header)volume?.observeAdaptiveMaterial?.(adaptiveMaterialObservation);
    prepared={...prepared,...mapped};
    adaptiveMaterialAuthored=Boolean(authored);
    return value;
@@ -304,6 +313,12 @@ export function createSceneWorkerFireResources(input,{definitions,fetch:request=
    if(adaptiveMaterialAuthored||!prepared?.settings?.domControls)return false;
    this.writeAdaptiveMaterial({patch:{enabled:inputs?.enabled??true,options:inputs?.options},authored:true},ctx);
    return true;
+  },
+  observeAdaptiveMaterial(options={},ctx){
+   check(ctx);
+   adaptiveMaterialObservation={header:Boolean(options?.header),topology:false};
+   volume?.observeAdaptiveMaterial?.(adaptiveMaterialObservation);
+   return {...adaptiveMaterialObservation};
   },
   grid(){
    if(!prepared||!volume?.isActive())throw Error('Load an authored fire scene to edit its grids');
@@ -385,6 +400,7 @@ export function createSceneWorkerFireResources(input,{definitions,fetch:request=
   if(configured===null||JSON.stringify(configured.world)!==JSON.stringify(next.world))volume.restoreWorldFrame(next.world);
   if(configured===null||JSON.stringify(configured.translation)!==JSON.stringify(next.translation)||configured.scale!==next.scale)volume.relocateOrdinaryDomain(next.translation,primitives,next.scale);
   if(prepared){const receipt=volume.setRaymarchSmokePresentationMode(prepared.presentation);if(receipt?.fallbackReason||receipt?.effectiveMode!==prepared.presentation)throw Error('Smoke presentation did not apply');}
+  if(adaptiveMaterialObservation.header)volume?.observeAdaptiveMaterial?.(adaptiveMaterialObservation);
   configured=structuredClone(next);syncSources();
  }
  function syncTransport(){
@@ -648,8 +664,22 @@ export function createSceneWorkerFireResources(input,{definitions,fetch:request=
    const fineOptions=fireInspector.readFineCoverage();
    const adaptiveValue=fireInspector.readAdaptiveMaterial().value;
    const adaptiveRuntime=plainCloneableData(volume?.adaptiveMaterialState?.()??null)??null;
+   const controls=readFlameControls?.()??{};
+   const translation=plan?.flameDomainTranslation??[0,0,0],scale=plan?.flameDomainScale??1;
+   const sourceLaw=primary?.emission?.settings?.['volume-emitter-source-law']?.rawValue
+    ??primary?.emission?.settings?.['volume-emitter-source-law']?.value
+    ??controls.emitterSourceLaw
+    ??null;
+   const worldSources=controls.worldSmoke==='on'&&controls.emitterSourceLaw==='immersed-source';
+   const inDomain=sourceLaw==='immersed-source'
+    ? (worldSources||(Boolean(primary)&&flamePoseInDomain(primary.transform,translation,scale,controls)))
+    : true;
+   const rawRadius=Number(primary?.emission?.settings?.['volume-immersed-radius']?.value??controls.immersedRadius??0.2);
+   const radiusAdmitted=sourceLaw!=='immersed-source'||(Number.isFinite(rawRadius)&&rawRadius*(primary?.transform?.scale?.[0]??1)/scale>0);
+   const injectionSuspended=Boolean(present()&&primary&&(!inDomain||!radiusAdmitted));
    return {
     domainGuide:domainGuide(),
+    fields:domainFields(),
     firePlayback:{active:Boolean(volume?.isActive()),paused:volume?.isActive()?volume.isSimulationPaused():null},
     fireEmitter:{
      registered:Boolean(primary),
@@ -660,12 +690,14 @@ export function createSceneWorkerFireResources(input,{definitions,fetch:request=
      pose:primary?structuredClone(primary.transform):{position:[0,0,0],rotation:[0,0,0],scale:[1,1,1]},
      sources:structuredClone(activeSources),
      domain:'translated-world-aligned-volume',
-     domainTranslation:[...(plan?.flameDomainTranslation??[0,0,0])],
-     domainScale:plan?.flameDomainScale??1,
+     domainTranslation:[...translation],
+     domainScale:scale,
      followSource:plan?.flameDomainFollowSource??true,
-     source:prepared?.source?{presetId:prepared.source.presetId,label:prepared.source.label??null}:null,
-     effectiveMode:prepared?.controls?.emitterSourceLaw??null,
-     injectionSuspended:Boolean(primary&&primary.emissionEnabled===false),
+     source:null,
+     effectiveMode:null,
+     authoredSourceLaw:sourceLaw,
+     basinSource:prepared?.source?{presetId:prepared.source.presetId,label:prepared.source.label??null}:null,
+     injectionSuspended,
      adaptiveMaterialState:adaptiveRuntime,
     },
     fireSettings:prepared?.settings?structuredClone({...prepared.settings,...(prepared.source?{source:{presetId:prepared.source.presetId,label:prepared.source.label??null}}:{})}):null,
@@ -766,7 +798,7 @@ export function createSceneWorkerFireResources(input,{definitions,fetch:request=
    sources,
    fireInspector,
    domainGuide,domainPlacement,
-   fields:()=>[...(present()?[{id:'flame-field',label:'Fire & smoke',...(plan&&volume?{transform:domainPose()}:{})}]:[]),...(waterFeature.setup?[{id:'water-field',label:'Water simulation'}]:[])],
+   fields:domainFields,
    checkTransform(row,pose){
     if(row.type===FLAME_EMITTER_TYPE){checkedFireSourceRecord({...ordinary.authored.records.serialize(row),transform:pose});return;}
     if(row.type===LOCAL_LIQUID_EMITTER_TYPE){normalizeLocalLiquidEmitter(row.localLiquidEmitter,pose);return;}

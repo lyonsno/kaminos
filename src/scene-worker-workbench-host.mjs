@@ -9,8 +9,9 @@
 // any additive `*.host.mjs` declarations discovered from the checkout).
 // Intentionally imports zero `stage.mjs` or `src/page/*` modules.
 
-import { live, mount, operation, snapshot, checkMember, crossesToWorker } from './workbench-host/contract.mjs';
+import { checkMember, crossesToWorker } from './workbench-host/contract.mjs';
 import { WORKBENCH_HOST_MEMBERS, workbenchHostMembers } from './workbench-host/compose.mjs';
+import { CANONICAL_HOST_DECLARATIONS } from './workbench-host/declarations.mjs';
 import { installRelativeNumberDrag } from './scene-control-history.mjs';
 import { resolveSceneGIControlState } from './scene-gi-settings.mjs';
 import { resolveReflectionSettings } from './scene-reflection-settings.mjs';
@@ -39,6 +40,7 @@ const WORKER_IMPLEMENTED_MEMBERS = new Set([
   'fire.adaptiveMaterial.read',
   'fire.adaptiveMaterial.set',
   'fire.adaptiveMaterial.adopt',
+  'fire.adaptiveMaterial.observe',
   'fire.select',
   'fire.setVisible',
   'rendering.gi',
@@ -63,62 +65,6 @@ const GETTER_PAGE_ONLY_MEMBERS = new Set([
   'volume.ready',
 ]);
 
-const CANONICAL_DECLARATIONS = Object.freeze({
-  'atmosphere.open': { ...live('returns the ash atmosphere, which holds the live scene, camera and renderer and owns GPU resources'), source: 'src/workbench-host/atmosphere.host.mjs' },
-  'controls.document': { ...live('the page Document'), source: 'src/workbench-host/controls.host.mjs' },
-  'controls.installNumberDrag': { ...mount('binds drag-to-change to a number input in the page'), source: 'src/workbench-host/controls.host.mjs' },
-  'controls.mountObject': { ...mount('mounts an object’s property and playback controls in the page inspector, with selection callbacks'), source: 'src/workbench-host/controls.host.mjs' },
-  'controls.transformSettings': { ...snapshot('the transform orientation and pivot preferences'), source: 'src/workbench-host/controls.host.mjs' },
-  'controls.components.register': { ...live('takes a component-editing adapter made of callbacks'), source: 'src/workbench-host/controls.host.mjs' },
-  'fire.placeBasin': {
-    ...operation('places a fire unit from a saved basin', {
-      handles: 'the fire unit’s object id, out',
-      revision: 'none; the unit is owned by the caller, outside scene history',
-      disposal: 'the returned dispose() removes the owned unit',
-      pageOnly: 'the result carries active() and dispose() as callbacks',
-    }),
-    source: 'src/workbench-host/fire.host.mjs',
-  },
-  'fire.add': { ...operation('adds the scene’s flame field, from a saved basin when one is named', { handles: 'the basin id, in', revision: 'as scene authoring records it', disposal: 'none' }), source: 'src/workbench-host/fire.host.mjs' },
-  'fire.setEnabled': { ...operation('enables or disables the fire source', { handles: 'none', revision: 'recorded as a scene edit', disposal: 'none' }), source: 'src/workbench-host/fire.host.mjs' },
-  'fire.read': { ...snapshot('the flame emitter’s state'), source: 'src/workbench-host/fire.host.mjs' },
-  'fire.settings': { ...snapshot('the authored flame settings'), source: 'src/workbench-host/fire.host.mjs' },
-  'fire.coverage.read': { ...snapshot('fine coverage options, controller state and status'), source: 'src/workbench-host/fire.host.mjs' },
-  'fire.coverage.set': { ...operation('patches fine coverage settings', { handles: 'none', revision: 'recorded as a flame edit unless history is false', disposal: 'none' }), source: 'src/workbench-host/fire.host.mjs' },
-  'fire.adaptiveMaterial.read': { ...snapshot('adaptive material settings'), source: 'src/workbench-host/fire.host.mjs' },
-  'fire.adaptiveMaterial.set': { ...operation('patches adaptive material settings', { handles: 'none', revision: 'recorded as a flame edit unless history is false', disposal: 'none' }), source: 'src/workbench-host/fire.host.mjs' },
-  'fire.adaptiveMaterial.adopt': { ...operation('seeds adaptive material settings from experiment inputs when none are authored', { handles: 'none', revision: 'none', disposal: 'none' }), source: 'src/workbench-host/fire.host.mjs' },
-  'fire.select': { ...operation('selects the primary flame source', { handles: 'none', revision: 'recorded in selection history', disposal: 'none' }), source: 'src/workbench-host/fire.host.mjs' },
-  'fire.setVisible': { ...operation('shows or hides the fire layer', { handles: 'none', revision: 'none', disposal: 'none' }), source: 'src/workbench-host/fire.host.mjs' },
-  'flame.open': { ...live('returns the flame workbench, an object of methods that includes a subscribe callback'), source: 'src/workbench-host/flame.host.mjs' },
-  'fluid.open': { ...live('returns the water feature’s experiment capability, an object of live methods, and reveals the page’s water tool'), source: 'src/workbench-host/fluid.host.mjs' },
-  'rendering.gi': { ...operation('sets scene global-illumination controls', { handles: 'none', revision: 'none', disposal: 'none' }), source: 'src/workbench-host/rendering.host.mjs' },
-  'rendering.readGI': { ...snapshot('the scene global-illumination settings'), source: 'src/workbench-host/rendering.host.mjs' },
-  'rendering.reflections': { ...operation('sets scene reflection settings', { handles: 'none', revision: 'none', disposal: 'none' }), source: 'src/workbench-host/rendering.host.mjs' },
-  'rendering.readReflections': { ...snapshot('scene reflection state and settings'), source: 'src/workbench-host/rendering.host.mjs' },
-  'rendering.openGISourceComparison': { ...mount('mounts the GI source comparison in a page element the caller supplies'), source: 'src/workbench-host/rendering.host.mjs' },
-  'rendering.readFireLighting': { ...snapshot('the fire light field’s debug state'), source: 'src/workbench-host/rendering.host.mjs' },
-  'rendering.muteFireLighting': { ...operation('mutes or restores fire lighting for a witness', { handles: 'none', revision: 'none', disposal: 'none; call again with false to restore' }), source: 'src/workbench-host/rendering.host.mjs' },
-  'scene.open': { ...live('returns a scene session that attaches live Three roots and frame callbacks, and reveals the page’s assets tool'), source: 'src/workbench-host/scene.host.mjs' },
-  'scene.refreshPresentation': { ...live('takes the session handle that carries the live Three root'), source: 'src/workbench-host/scene.host.mjs' },
-  'scene.rendering': { ...live('returns the shared render context: renderer, scene and camera'), source: 'src/workbench-host/scene.host.mjs' },
-  'scene.isVisible': { ...snapshot('whether the scene item with this object id is shown in the viewport'), source: 'src/workbench-host/scene.host.mjs' },
-  'scene.renderer': { ...live('returns the Three renderer'), source: 'src/workbench-host/scene.host.mjs' },
-  'scene.objects': { ...live('returns the working scene’s records, each holding its live Three object'), source: 'src/workbench-host/scene.host.mjs' },
-  'scene.select': { ...operation('selects a scene object', { handles: 'the object id, in', revision: 'recorded in selection history', disposal: 'none' }), source: 'src/workbench-host/scene.host.mjs' },
-  'scene.materials.create': { ...operation('creates a scene material', { handles: 'the material id, out', revision: 'recorded as a scene edit', disposal: 'none; undo removes it' }), source: 'src/workbench-host/scene.host.mjs' },
-  'scene.materials.edit': { ...operation('edits a scene material', { handles: 'the material id, in', revision: 'recorded as a scene edit', disposal: 'none' }), source: 'src/workbench-host/scene.host.mjs' },
-  'scene.materials.read': { ...snapshot('the scene’s materials'), source: 'src/workbench-host/scene.host.mjs' },
-  'scene.materials.subscribe': { ...live('takes a listener callback and returns its unsubscribe'), source: 'src/workbench-host/scene.host.mjs' },
-  'scene.ground': { ...snapshot('the ground plane’s centre, height, radius and visibility'), source: 'src/workbench-host/scene.host.mjs' },
-  'scene.frame': { ...live('takes live Three objects to frame in the viewport camera'), source: 'src/workbench-host/scene.host.mjs' },
-  'scene.setTransform': { ...operation('sets a scene object’s pose', { handles: 'the object id, in', revision: 'recorded as a scene edit', disposal: 'none' }), source: 'src/workbench-host/scene.host.mjs' },
-  'scene.enterWorkbench': { ...mount('switches the page to the Workbench workspace and its assets tool'), source: 'src/workbench-host/scene.host.mjs' },
-  'volume.ready': { ...live('a promise for the volume runtime'), source: 'src/workbench-host/volume.host.mjs' },
-  'volume.get': { ...live('returns the volume runtime, which owns GPU resources'), source: 'src/workbench-host/volume.host.mjs' },
-  'volume.followObject': { ...live('takes a live Three object and binds the flame domain to follow it'), source: 'src/workbench-host/volume.host.mjs' },
-});
-
 const DEFAULT_FIRE_EMITTER_STATE = Object.freeze({
   registered: false,
   authoredPresent: false,
@@ -133,6 +79,8 @@ const DEFAULT_FIRE_EMITTER_STATE = Object.freeze({
   followSource: true,
   source: null,
   effectiveMode: null,
+  authoredSourceLaw: null,
+  basinSource: null,
   injectionSuspended: false,
   adaptiveMaterialState: null,
 });
@@ -175,7 +123,7 @@ export function createSceneWorkerWorkbenchHost({
   }
 
   const mergedDeclarations = {
-    ...CANONICAL_DECLARATIONS,
+    ...CANONICAL_HOST_DECLARATIONS,
     ...(discoveredDeclarations ?? {}),
   };
 
@@ -218,6 +166,14 @@ export function createSceneWorkerWorkbenchHost({
   }
 
   const readUi = () => owner.read()?.ui ?? null;
+  const activeSceneGeneration = () => {
+    const gen = readUi()?.sceneGeneration;
+    return Number.isInteger(gen) ? gen : undefined;
+  };
+  const withOriginGeneration = (input = {}) => {
+    const gen = activeSceneGeneration();
+    return gen !== undefined ? { ...input, sceneGeneration: gen } : { ...input };
+  };
   const ensureTransport = command => {
     if (!owner.page || typeof owner.page.request !== 'function') {
       throw new Error(`Worker command ${command} is unavailable: worker transport is not mounted`);
@@ -230,13 +186,16 @@ export function createSceneWorkerWorkbenchHost({
     return reply?.output ?? null;
   };
   // Foreground mutation commands return `{ mutationApplied, value: { result, ui }, ui }` at `reply.output`.
+  // Never allow a missing `result` property to leak a `{ ui }` transport envelope to callers.
   const requestForegroundResult = async (command, input = {}) => {
     ensureTransport(command);
     const reply = await owner.page.request(command, input).completion;
     const envelope = reply?.output?.value ?? reply?.output;
-    return envelope && typeof envelope === 'object' && Object.hasOwn(envelope, 'result')
-      ? envelope.result
-      : envelope;
+    if (envelope && typeof envelope === 'object') {
+      if (Object.hasOwn(envelope, 'result')) return envelope.result;
+      if (Object.hasOwn(envelope, 'ui')) return undefined;
+    }
+    return envelope;
   };
 
   const failSync = memberPath => () => {
@@ -270,9 +229,14 @@ export function createSceneWorkerWorkbenchHost({
   };
 
   const selectSceneIds = async id => {
+    const payload = withOriginGeneration();
     const ids = id == null ? [] : Array.isArray(id) ? id.filter(Boolean) : [id];
-    if (owner.editor?.select) return owner.editor.select(ids);
-    return requestForegroundResult('scene.select', { ids, activeId: ids.at(-1) ?? null });
+    if (owner.editor?.select) {
+      await owner.editor.select(ids);
+      return undefined;
+    }
+    await requestForegroundResult('scene.select', { ...payload, ids, activeId: ids.at(-1) ?? null });
+    return undefined;
   };
 
   const fireGroup = {
@@ -286,7 +250,7 @@ export function createSceneWorkerWorkbenchHost({
     },
     setEnabled: async enabled => {
       if (typeof enabled !== 'boolean') throw new Error('Fire source enablement requires a Boolean');
-      const out = await requestOrdered('fire.setSourceEnabled', { enabled });
+      const out = await requestOrdered('fire.setSourceEnabled', withOriginGeneration({ enabled }));
       return typeof out?.enabled === 'boolean' ? out.enabled : enabled;
     },
     read: () => {
@@ -305,7 +269,7 @@ export function createSceneWorkerWorkbenchHost({
           : { options: structuredClone(DEFAULT_FINE_COVERAGE_OPTIONS), moves: 0, checks: 0, status: 'off' };
       },
       set: async (patch, options = {}) => {
-        const out = await requestOrdered('fire.setCoverage', { patch, history: options?.history !== false });
+        const out = await requestOrdered('fire.setCoverage', withOriginGeneration({ patch, history: options?.history !== false }));
         return out?.options ?? fireGroup.coverage.read().options;
       },
     },
@@ -315,12 +279,16 @@ export function createSceneWorkerWorkbenchHost({
         return projected ? structuredClone(projected) : defaultAdaptiveMaterial(document);
       },
       set: async (patch, options = {}) => {
-        const out = await requestOrdered('fire.setAdaptiveMaterial', { patch, history: options?.history !== false });
+        const out = await requestOrdered('fire.setAdaptiveMaterial', withOriginGeneration({ patch, history: options?.history !== false }));
         return out?.result ?? fireGroup.adaptiveMaterial.read();
       },
       adopt: async inputs => {
-        const out = await requestOrdered('fire.adoptAdaptiveMaterial', { inputs: inputs ?? {} });
+        const out = await requestOrdered('fire.adoptAdaptiveMaterial', withOriginGeneration({ inputs: inputs ?? {} }));
         return Boolean(out?.adopted);
+      },
+      observe: async options => {
+        const out = await requestOrdered('fire.observeAdaptiveMaterial', { options: options ?? {} });
+        return out?.observation ?? null;
       },
     },
     select: () => {
@@ -381,14 +349,27 @@ export function createSceneWorkerWorkbenchHost({
     select: id => selectSceneIds(id),
     materials: {
       create: async options => {
+        const input = withOriginGeneration(options ?? {});
         const res = owner.editor?.materials?.create
-          ? await owner.editor.materials.create(options)
-          : await requestOrdered('scene.materialCreate', options);
+          ? await owner.editor.materials.create(input)
+          : await requestOrdered('scene.materialCreate', input);
         return typeof res === 'string' ? res : (res?.recipeId ?? null);
       },
-      edit: async (id, patch) => (owner.editor?.materials?.edit
-        ? owner.editor.materials.edit(id, patch)
-        : requestOrdered('scene.materialEdit', { recipeId: id, patch })),
+      edit: async (id, patch) => {
+        const gen = activeSceneGeneration();
+        const res = owner.editor?.materials?.edit
+          ? await owner.editor.materials.edit(id, patch, gen)
+          : await requestOrdered('scene.materialEdit', {
+              recipeId: id,
+              patch,
+              ...(gen !== undefined ? { sceneGeneration: gen } : {}),
+            });
+        if (res && typeof res === 'object') {
+          if (Object.hasOwn(res, 'changed')) return res.changed;
+          if (Object.hasOwn(res, 'ui')) return undefined;
+        }
+        return res;
+      },
       read: () => structuredClone(owner.editor?.materials?.read?.() ?? readUi()?.materials ?? { recipes: [], bindings: [] }),
       subscribe: listener => (owner.editor?.edits?.subscribe ? owner.editor.edits.subscribe(listener) : () => {}),
     },
@@ -399,7 +380,7 @@ export function createSceneWorkerWorkbenchHost({
     frame: failSync('scene.frame'),
     setTransform: (id, pose) => {
       const normalizedId = typeof id === 'string' && id.startsWith('@assembly:') ? `@group:${id.slice(10)}` : id;
-      return requestForegroundResult('scene.transform', { id: normalizedId, transform: pose });
+      return requestForegroundResult('scene.transform', withOriginGeneration({ id: normalizedId, transform: pose }));
     },
     enterWorkbench: () => {
       workspace?.setMode?.('workbench');

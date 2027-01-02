@@ -1,12 +1,10 @@
 // Workbench host: atmosphere.
-import {live} from './contract.mjs';
+import {HOST_DECLARATIONS_BY_GROUP} from './declarations.mjs';
 import {renderer} from '../workbench-state/stage.mjs';
 
 export const group='atmosphere';
 export const needs=['workbenchViewerReady','ownerVolumeReady','scene','camera','groundPlane','sceneAshAtmosphereSettings','keepSharedAshAtmosphere'];
-export const members={
-  open:live('returns the ash atmosphere, which holds the live scene, camera and renderer and owns GPU resources'),
-};
+export const members=HOST_DECLARATIONS_BY_GROUP.atmosphere.members;
 export function install(page,{loadAtmosphere=()=>import('../../ash/atmosphere-gpu.mjs')}={}){
   return {
     async open(settings){

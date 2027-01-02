@@ -108,7 +108,8 @@ export function mountSceneWorkerPage({document,window,THREE,createControls,insta
    if(value.environmentLoading){const state=value.environmentLoading,label=document.getElementById('env-loading');if(label){label.style.display=state.quality==='full'?'none':'block';label.textContent=state.pending?`${state.name??'Environment'} · lighting loading…`:`${state.name??'Environment'} · ${state.quality==='preview'?'preview lighting':'neutral fallback'} · full map unavailable`;}}
    if(value.fireSettingsWarning&&value.fireSettingsWarning!==ui?.fireSettingsWarning)report(value.fireSettingsWarning);
    const guideChanged='domainGuide' in value&&JSON.stringify(value.domainGuide)!==JSON.stringify(ui?.domainGuide);
-   updateUi(next);if(Object.keys(value).some(key=>['objects','selection','groups','history','document'].includes(key))){editor?.render(ui);placement?.sync();}else if(guideChanged)placement?.sync();waterControls?.render(ui);
+   const fieldsChanged='fields' in value&&JSON.stringify(value.fields)!==JSON.stringify(ui?.fields);
+   updateUi(next);if(fieldsChanged||Object.keys(value).some(key=>['objects','selection','groups','history','document'].includes(key))){editor?.render(ui);placement?.sync();}else if(guideChanged)placement?.sync();waterControls?.render(ui);
   },
   onFirstDraw(){drawn=true;if(firstDrawStatus)firstDrawStatus.hidden=true;},
   onPhase(value){

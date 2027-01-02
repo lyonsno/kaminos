@@ -257,7 +257,7 @@ export function createSceneWorkerSceneResources(context){
   get bloom(){return sceneBloom;},decorateOutput:node=>selection.output(node),
   get lightingPreparation(){return lightingPreparation;},get surfaceLighting(){return lighting()?.sceneGI.surfaceLighting;},
   get output(){return output;},get coordinator(){return coordinator;},readSettings:settings,get editorDisplay(){return editorDisplay;},applySettings,visible,
-  get sources(){return domains?.authoring?.sources;},get startup(){return startup;},
+  get sources(){return domains?.authoring?.sources;},get startup(){return startup;},get editState(){return authoring?.editState?.()??null;},
   readBounds(){const box=new THREE.Box3();for(const row of workingScene.objects)if(row.object&&row.type!=='light'&&row.type!=='camera')box.expandByObject(row.object);return box.isEmpty()?null:{min:box.min.toArray(),max:box.max.toArray()};},
   rebuildDisplay:()=>display.rebuild(),registerSceneObject:(...args)=>authored.registerSceneObject(...args),
   setArrival(patch){arrival={...arrival,...structuredClone(patch)};replanAppearance();},
@@ -311,9 +311,10 @@ export function createSceneWorkerSceneResources(context){
   'rendering.muteFireLighting'(input,ctx){
    current(ctx);
    fireLightingWitnessMuted=Boolean(input?.muted);
-   if(output?.fireLightFieldPass?.setWitnessMute)output.fireLightFieldPass.setWitnessMute(fireLightingWitnessMuted);
-   const result=readFireLightingUi(domains?.readUi?.()?.fireLighting);
-   return {result,ui:shell.readUi()};
+   const receipt=output?.fireLightFieldPass?.setWitnessMute
+    ? plainCloneable(output.fireLightFieldPass.setWitnessMute(fireLightingWitnessMuted))
+    : {error:'fire-light-field-pass-not-constructed',witnessMuteRequested:fireLightingWitnessMuted};
+   return {result:receipt,ui:shell.readUi()};
   },
  };
  const shell={ordinary,projection,
