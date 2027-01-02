@@ -250,6 +250,15 @@ test('hybrid surface route activates standalone pyramid surface irradiance when 
       2,
       'pyramid surface graph must bind only the 2 pyramid atlases (excluding legacy shadow/point textures) so TRELLIS2 PBR materials stay within WebGPU maxSamplersPerShaderStage=16'
     );
+    // Guard against TSL a.mix(b, t) method-chaining trap (in Three TSL, x.mix(a, b) treats x as weight t,
+    // which would use fluence RGB as the Z-slice interpolation factor instead of scalar sMix!).
+    const mixNodes = graphNodes.filter((n) => n.method === 'mix');
+    assert.ok(mixNodes.length >= 2, 'pyramid surface graph performs Z-slice linear mix on fluence and fluxDir');
+    for (const mn of mixNodes) {
+      assert.equal(mn.cNode?.isTextureNode || mn.cNode?.node?.isTextureNode, undefined, 'mix() weight cNode must be scalar sMix, never a sampled atlas texture');
+      assert.notEqual(mn.cNode?.property, 'rgb', 'mix() weight cNode must not be .rgb swizzle of fluence');
+      assert.notEqual(mn.cNode?.property, 'xyz', 'mix() weight cNode must not be .xyz swizzle of fluxDir');
+    }
     const seenWrappers = new Map([
       [fluenceTexNode.value, fluenceTexNode.value.version],
       [fluxDirTexNode.value, fluxDirTexNode.value.version],

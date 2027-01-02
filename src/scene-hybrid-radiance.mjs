@@ -54,6 +54,7 @@ export function mountDistributedSceneRadiance({renderer,scene,prototype,device,d
   let nextDistVersion=0;
   const makeDistExternal=(tex,w,h)=>{const ext=new THREE.ExternalTexture(tex);ext.image={width:w,height:h,depth:1};ext.format=THREE.RGBAFormat;ext.type=THREE.HalfFloatType;ext.colorSpace=THREE.NoColorSpace;ext.minFilter=ext.magFilter=THREE.LinearFilter;ext.generateMipmaps=false;ext.version=++nextDistVersion;return ext;};
   const distFluenceNode=texture(makeDistExternal(distBlackTexture,1,1)),distFluxDirNode=texture(makeDistExternal(distBlackTexture,1,1));
+  distFluenceNode.setUpdateMatrix(false);distFluxDirNode.setUpdateMatrix(false);
   const useParticleDistVolume=uniform(false,'bool');
   const distWorldMin=uniform(new THREE.Vector3(-1,-1,-1)),distWorldMax=uniform(new THREE.Vector3(1,3,1));
   const distGrid=uniform(new THREE.Vector3(16,16,16)),distTilesX=uniform(8.0),distAtlasInvSize=uniform(new THREE.Vector2(1/128,1/32));
@@ -104,8 +105,8 @@ export function mountDistributedSceneRadiance({renderer,scene,prototype,device,d
         const inTile=vec2(uvw.x.mul(distGrid.x),uvw.y.mul(distGrid.y)).clamp(vec2(0.5),vec2(distGrid.x,distGrid.y).sub(0.5));
         const uvFor=s=>vec2(s.mod(distTilesX).mul(distGrid.x).add(inTile.x),s.div(distTilesX).floor().mul(distGrid.y).add(inTile.y)).mul(distAtlasInvSize);
         const uv0=uvFor(s0),uv1=uvFor(s1);
-        const phi=distFluenceNode.sample(uv0).rgb.mix(distFluenceNode.sample(uv1).rgb,sMix);
-        const d=distFluxDirNode.sample(uv0).xyz.mix(distFluxDirNode.sample(uv1).xyz,sMix);
+        const phi=THREE.TSL.mix(distFluenceNode.sample(uv0).rgb,distFluenceNode.sample(uv1).rgb,sMix);
+        const d=THREE.TSL.mix(distFluxDirNode.sample(uv0).xyz,distFluxDirNode.sample(uv1).xyz,sMix);
         const domainHalfWidth=distWorldMax.sub(distWorldMin).x.mul(0.5).max(1e-4);
         const exteriorNorm=distWorldMin.sub(receiverPosition).max(receiverPosition.sub(distWorldMax)).max(vec3(0.0)).length().div(domainHalfWidth);
         const falloff=THREE.TSL.float(1.0).div(exteriorNorm.mul(exteriorNorm).mul(3.0).add(exteriorNorm.mul(1.5)).add(1.0));
