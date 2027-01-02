@@ -120,7 +120,7 @@ test('cockpit pause uses shared scene playback and leaves material/view controls
  const win={__kaminosVolumePrototype:runtime,kaminosScenePlayback:{read:()=>({paused}),setPaused:value=>{paused=value;writes.push(value);}}};
  const ex=await definition.create({host:{controls:{document:{defaultView:win,getElementById:()=>null}},scene:{open:async()=>({onFrame:()=>()=>{},redraw(){},async dispose(){}})}},inputs:{},record(){},updateInputs(){}});
  assert.equal(ex.operations.setPaused(true).playback.paused,true);
- ex.operations.setOptions({lockIntegrationView:true});assert.equal(paused,true);assert.equal(settings.updateEnabled,true);
+ ex.operations.setOptions({smokeHandoff:0,lockIntegrationView:true});assert.equal(paused,true);assert.equal(settings.updateEnabled,true);
  assert.equal(ex.operations.setPaused(false).playback.paused,false);assert.equal(settings.lockIntegrationView,true);
  assert.deepEqual(writes,[true,false]);await ex.dispose();
 });

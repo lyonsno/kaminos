@@ -28,8 +28,8 @@ import {SMOKE_HANDOFF_DEFAULTS,validateSmokeHandoff,validateSmokeHandoffRoute,cr
 import {createCarrierInspector} from './volume-particle-inspector.mjs';
 import {createSmokeRenderer} from './volume-particle-smoke-render.mjs';
 import {createParticleDrawList} from './volume-particle-draw-list.mjs';
-import {CANONICAL_GRID_TRANSFER,CANONICAL_PARTICLE_DEFAULTS,OPTICAL_QUALITY_MODES,inferOpticalQualityMode,resolveOpticalParticleGovernor,stepOpticalQualityGovernor} from './volume-particle-governor.mjs';
-export {CANONICAL_GRID_TRANSFER,CANONICAL_PARTICLE_DEFAULTS,OPTICAL_QUALITY_MODES,inferOpticalQualityMode,resolveOpticalParticleGovernor,stepOpticalQualityGovernor};
+import {CANONICAL_GRID_TRANSFER,CANONICAL_PARTICLE_DEFAULTS,GOVERNED_OPTICAL_KEYS,OPTICAL_QUALITY_MODES,inferOpticalQualityMode,resolveOpticalParticleGovernor,stepOpticalQualityGovernor} from './volume-particle-governor.mjs';
+export {CANONICAL_GRID_TRANSFER,CANONICAL_PARTICLE_DEFAULTS,GOVERNED_OPTICAL_KEYS,OPTICAL_QUALITY_MODES,inferOpticalQualityMode,resolveOpticalParticleGovernor,stepOpticalQualityGovernor};
 export {checkedOpticalPacketIncident} from './volume-particle-packet-incident.mjs';
 export {PARTICLE_OVERDRAW_MATH_WGSL};
 
@@ -38,11 +38,13 @@ export function showingSeedNeighbors(settings,simulationPaused){
  // would only change the optical presentation of the frozen frame.
  return simulationPaused && settings.showParticles && settings.showSeedNeighbors && (settings.visiblePercent<100 || settings.phaseFilter>0);
 }
-export function canonicalParticleSettings(input={}){
+export function canonicalParticleSettings(input={},{dims=[36,72,36]}={}){
  const legacyRay=input.acquisitionMode===0||input.acquisitionMode===1;
  if(legacyRay)return opticalParticleSettings(input);
+ const fineWidth=Math.max(8,Number(dims?.[0])||36);
+ const defaultSmokeWidth=Math.round(Math.min(64,Math.max(24,fineWidth*(4/3))));
  const coverage=input.coverage!==undefined?input.coverage:{basis:'heat',heatMax:1,gridTransfer:{enabled:CANONICAL_GRID_TRANSFER.enabled,points:CANONICAL_GRID_TRANSFER.points.map(p=>[...p])}};
- return opticalParticleSettings({...CANONICAL_PARTICLE_DEFAULTS,...input,coverage});
+ return opticalParticleSettings({...CANONICAL_PARTICLE_DEFAULTS,smokeGridWidth:defaultSmokeWidth,...input,coverage});
 }
 export function opticalParticleSettings(input={}) {
  const s={enabled:false,carrierView:0,refresh:.18,depthSupport:2,radius:.4,stretch:2,gain:1,opacity:1,
@@ -52,7 +54,7 @@ export function opticalParticleSettings(input={}) {
   flow:1,rise:0,drag:4,expansion:0,spacing:1,maxAge:0,
   populationWidth:0,populationHeight:0,targetScale:1,fineAcquisition:0,flowAlignment:0,pixelFloor:.5,supportFloor:0,projection:1,
   capacity:0,acquisitionMode:0,acquisitionSamples:8192,emitterBirthsPerStep:128,lightRefreshEvery:0,filmJitter:1,fineCoverage:1,coarseCoverage:0,sourceBias:.75,sourceHistory:4,sourceMargin:1,
-  autoCull:false,precomputeVisibility:true,depthMode:0,depthSlices:16,depthScale:.25,fillExtinction:0,extinctionSlack:0,extinctionView:0,scatteredGain:input.scatteredGain??input.carriedSmokeGain??1,scatteredLife:0,carriedSmokeGain:1,generatedSmokeGain:1,showParticles:true,showRaymarch:false,referenceEmission:0,sourceColorOutput:false,...PARTICLE_STATE_DEFAULTS,...PARTICLE_WORK_DEFAULTS,...PARTICLE_DETAIL_DEFAULTS,...PARTICLE_OVERDRAW_DEFAULTS,...SMOKE_HANDOFF_DEFAULTS,...AIR_DEFAULTS,profileMode:input.profileMode??((input.acquisitionMode===2||[input.emissionFalloff,input.extinctionFalloff].some(v=>v!==undefined&&v!==1))?1:0),...input};
+  autoCull:false,precomputeVisibility:true,depthMode:0,depthSlices:16,depthScale:.25,fillExtinction:0,extinctionSlack:0,extinctionView:0,scatteredGain:input.scatteredGain??input.carriedSmokeGain??1,scatteredLife:0,carriedSmokeGain:1,generatedSmokeGain:1,showParticles:true,showRaymarch:false,referenceEmission:0,sourceColorOutput:false,...PARTICLE_STATE_DEFAULTS,...PARTICLE_WORK_DEFAULTS,...PARTICLE_DETAIL_DEFAULTS,...PARTICLE_OVERDRAW_DEFAULTS,...SMOKE_HANDOFF_DEFAULTS,...AIR_DEFAULTS,profileMode:input.profileMode??([input.emissionFalloff,input.extinctionFalloff].some(v=>v!==undefined&&v!==1)?1:0),...input};
  if(!Number.isInteger(s.carrierView)||s.carrierView<0||s.carrierView>7)throw Error('Invalid particle carrier view');
  if(![0,1,2].includes(s.depthMode)||!Number.isSafeInteger(s.depthSlices)||s.depthSlices<1||s.depthSlices>0xffffffff||s.depthScale<=0)throw Error('Invalid particle depth settings');
  const flags=['airEnabled','fitShape','precomputeVisibility','autoCull','showSeedNeighbors','enabled','showParticles','showRaymarch','sourceColorOutput','renewalDiagnostics',...PARTICLE_WORK_FLAGS];for(const key of flags)if(typeof s[key]!=='boolean')throw Error('Particle '+key+' must be boolean');

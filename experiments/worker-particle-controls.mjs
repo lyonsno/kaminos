@@ -4,6 +4,7 @@ import {velocityControls,velocityKeys,velocityInactive} from './particle-velocit
 import {
  canonicalParticleSettings,
  opticalParticleSettings,
+ GOVERNED_OPTICAL_KEYS,
  inferOpticalQualityMode,
  resolveOpticalParticleGovernor,
 } from '../src/volume-optical-particles.mjs';
@@ -25,11 +26,7 @@ const WORKER_PARTICLE_KEYS=[
  ...Object.keys(AIR_DEFAULTS),
 ];
 const WORKER_ALLOWED=new Set(WORKER_PARTICLE_KEYS);
-const GOVERNED_OPTICAL_KEYS=new Set([
- 'targetScale','depthScale','depthSlices','smokeGridWidth','autoCull',
- 'tightSupportCutoff','pixelFloor','maxFootprint',
- 'overdrawTargetPx','overdrawThinStrength','overdrawMinKeep','overdrawMaxTau',
-]);
+const GOVERNED_OPTICAL_SET=new Set(GOVERNED_OPTICAL_KEYS);
 
 const workerSlice=settings=>Object.fromEntries(WORKER_PARTICLE_KEYS.filter(k=>settings[k]!==undefined).map(k=>[k,settings[k]]));
 const support=({coverage,pixelFloor,maxFootprint})=>({coverage,pixelFloor,maxFootprint});
@@ -40,24 +37,27 @@ export async function createWorkerParticleExperiment({host,inputs={},updateInput
    Object.keys(inputs.particles??{}).some(key=>!WORKER_ALLOWED.has(key)))throw Error('Unsupported worker particle controls');
  let before=await flame.readOpticalParticles(),priorLight=await flame.readLighting();
  let lighting=priorLight,settings=before.settings,boundary=before.ambientBoundary??null;
+ let liveDims=before.dims??boundary?.domain?.dims??[36,72,36];
+ let liveLimits=before.deviceLimits??null;
  let boundaryOverrides={...inputs.ambientBoundary};
+ const hasSaved=Boolean(inputs.particles&&Object.keys(inputs.particles).length);
  let governor={
   quality:inputs.governor?.quality??null,
   autoCapacity:Boolean(inputs.governor?.autoCapacity),
  };
  try{
   if(!before.sceneOwnsSetup){
-   const hasSaved=Boolean(inputs.particles&&Object.keys(inputs.particles).length);
    const initial=hasSaved
     ?opticalParticleSettings({enabled:true,...inputs.particles})
-    :canonicalParticleSettings({enabled:true});
-   const governed=governor.quality&&governor.quality!=='custom'
-    ?resolveOpticalParticleGovernor(initial,{quality:governor.quality==='auto'?'balanced':governor.quality,autoCapacity:governor.autoCapacity}).settings
+    :canonicalParticleSettings({enabled:true},{dims:liveDims});
+   // Never let a persisted governor.quality overwrite explicit saved inputs.particles fields on reopen
+   const governed=!hasSaved&&governor.quality&&governor.quality!=='custom'
+    ?resolveOpticalParticleGovernor(initial,{quality:governor.quality==='auto'?'balanced':governor.quality,dims:liveDims,limits:liveLimits,autoCapacity:governor.autoCapacity}).settings
     :initial;
    settings=await flame.setOpticalParticles(workerSlice(governed),before.generation);
    if(flame.setAmbientBoundary){
     if(Object.keys(boundaryOverrides).length)boundary=await flame.setAmbientBoundary(boundaryOverrides,before.generation);
-    else if(boundary?.settings&&boundary.settings.widthCells===null&&boundary.settings.widthWorld===null){
+    else if(!hasSaved&&boundary?.settings&&boundary.settings.widthCells===null&&boundary.settings.widthWorld===null){
      boundary=await flame.setAmbientBoundary({widthCells:AMBIENT_BOUNDARY_DEFAULT_WIDTH_CELLS},before.generation);
     }
    }
@@ -68,7 +68,7 @@ export async function createWorkerParticleExperiment({host,inputs={},updateInput
   if(before.ambientBoundary?.settings&&flame.setAmbientBoundary)await flame.setAmbientBoundary(before.ambientBoundary.settings,before.generation);
   throw error;
  }
- governor.quality??=inferOpticalQualityMode(settings);
+ governor.quality=hasSaved?inferOpticalQualityMode(settings,liveDims):(governor.quality??inferOpticalQualityMode(settings,liveDims));
  let tail=Promise.resolve(),pending=0,gesture=null,stop=()=>{},popups,status,disposed=false;
  let generation=before.generation,revision=0,queuedPreview=null;
  const persist=()=>!disposed&&updateInputs({
@@ -90,32 +90,44 @@ export async function createWorkerParticleExperiment({host,inputs={},updateInput
  const setEnabled=value=>ordered(async()=>{
   settings=await flame.setOpticalParticles({enabled:value},generation);persist();return settings.enabled;
  });
- const setParticlePatch=(patch,{fromGovernor=false}={})=>ordered(async()=>{
-  if(!patch||!Object.keys(patch).length||Object.keys(patch).some(k=>!WORKER_ALLOWED.has(k)))throw Error('Unsupported worker particle patch');
-  if(!fromGovernor&&Object.keys(patch).some(k=>GOVERNED_OPTICAL_KEYS.has(k)))governor={...governor,quality:'custom'};
-  settings=await flame.setOpticalParticles(patch,generation);persist();return settings;
- });
- const setOptions=patch=>{
+ const setOptions=rawPatch=>ordered(async()=>{
+  if(!rawPatch||!Object.keys(rawPatch).length)throw Error('Unsupported worker particle patch');
+  let patch={...rawPatch};
   if('verticalRadius' in patch){
    const v=patch.verticalRadius;
    if(!Number.isFinite(v)||v<=0)throw Error('Radius must be positive');
-   const {verticalRadius:_ignored,...rest}=patch;
-   return setParticlePatch({...rest,stretch:v/settings.radius});
+   delete patch.verticalRadius;
+   patch.stretch=v/settings.radius;
+  }else if('radius' in patch&&!('stretch' in patch)){
+   const v=patch.radius;
+   if(!Number.isFinite(v)||v<=0)throw Error('Radius must be positive');
+   const vertical=settings.radius*settings.stretch;
+   patch.stretch=vertical/v;
   }
   if('exchangeEmitterSubdivisions' in patch){
-   return setParticlePatch({exchangeWholeSheet:true,exchangeSpacing:0,exchangeCellSize:1,...patch});
+   patch={exchangeWholeSheet:true,exchangeSpacing:0,exchangeCellSize:1,...patch};
   }
-  return setParticlePatch(patch);
- };
+  if(Object.keys(patch).some(k=>!WORKER_ALLOWED.has(k)))throw Error('Unsupported worker particle patch');
+  const candidate=opticalParticleSettings({...settings,...patch});
+  if(governor.autoCapacity&&['emitterBirthsPerStep','exchangeEmitterSubdivisions','airEnabled','airBand'].some(k=>Object.hasOwn(patch,k))){
+   const resolved=resolveOpticalParticleGovernor(candidate,{quality:'custom',dims:liveDims,limits:liveLimits,autoCapacity:true,preservePoolHysteresis:true});
+   Object.assign(patch,resolved.capacityPatch);
+  }
+  const nextSettings=await flame.setOpticalParticles(patch,generation);
+  settings=nextSettings;
+  if(Object.keys(rawPatch).some(k=>GOVERNED_OPTICAL_SET.has(k)))governor={...governor,quality:'custom'};
+  persist();return settings;
+ });
  const setGovernor=patch=>ordered(async()=>{
   const next={...governor,...patch};
   const resolved=resolveOpticalParticleGovernor(settings,{
    quality:next.quality==='auto'?'balanced':next.quality,
+   dims:liveDims,limits:liveLimits,
    autoCapacity:next.autoCapacity,
   });
-  governor=next;
   const delta=workerSlice({...resolved.opticalPatch,...resolved.capacityPatch});
   if(Object.keys(delta).length)settings=await flame.setOpticalParticles(delta,generation);
+  governor=next;
   persist();return {governor,settings};
  });
  const setAmbientBoundary=patch=>ordered(async()=>{
@@ -135,7 +147,6 @@ export async function createWorkerParticleExperiment({host,inputs={},updateInput
    if(!gesture)throw Error('Start a coverage edit first');
    const token=gesture;
    if(patch.coverage)patch={...patch,coverage:particleCoverage(patch.coverage)};
-   if(Object.keys(patch).some(k=>GOVERNED_OPTICAL_KEYS.has(k)))governor={...governor,quality:'custom'};
    settings={...settings,...patch};
    if(queuedPreview?.token===token){Object.assign(queuedPreview.patch,patch);return;}
    const next={token,patch:{...patch}};queuedPreview=next;
@@ -299,7 +310,9 @@ export async function createWorkerParticleExperiment({host,inputs={},updateInput
       const [state,light]=await Promise.all([flame.readOpticalParticles(),flame.readLighting()]);
       if(!disposed&&!pending&&!gesture&&started===revision){
        const replaced=state.generation!==generation;
-       if(replaced){before=state;priorLight=light;generation=state.generation;governor.quality=inferOpticalQualityMode(state.settings);}
+       if(state.dims)liveDims=state.dims;
+       if(state.deviceLimits)liveLimits=state.deviceLimits;
+       if(replaced){before=state;priorLight=light;generation=state.generation;governor.quality=inferOpticalQualityMode(state.settings,liveDims);}
        const changed=JSON.stringify(support(settings))!==JSON.stringify(support(state.settings));
        settings=state.settings;if(state.ambientBoundary)boundary=state.ambientBoundary;lighting=light;toggle.checked=settings.enabled;if(changed||replaced)persist();
        for(const {key,input,checkbox} of bound){

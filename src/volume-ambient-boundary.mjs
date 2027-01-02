@@ -29,6 +29,19 @@ export function resolveAmbientBoundary(controls={},context={}) {
  const reason=!context.reactant?'requires-reactant-law':context.joined||context.open?'exterior-owns-boundary':widthLocal===0?'zero-contact-width':null;
  return {identity:'kaminos.ambient-boundary.v1',settings,effective:{applied:reason===null,reason,widthCells:widthLocal/cellWidthLocal,widthWorld:widthLocal*scale,widthLocal,exchangePower,velocityDamping:settings.velocityDamping,faces:['sides','floor'],top:'passive-outflow',sourceExemptions:true},uniforms:[widthLocal,exchangePower,settings.velocityDamping,0],domain:{scale,translate:[...(context.translate??[0,0,0])],dims},view:'geometric-envelope; source openings remain simulation-owned'};
 }
+export function mergeAmbientBoundaryPatch(current={},patch={}){
+ for(const key of Object.keys(patch))if(!AMBIENT_BOUNDARY_KEYS.includes(key))throw Error('Unknown ambient boundary control '+key);
+ const merged={...current,...patch};
+ if(Object.hasOwn(patch,'widthWorld')&&patch.widthWorld!==null&&!Object.hasOwn(patch,'widthCells'))merged.widthCells=null;
+ if(Object.hasOwn(patch,'widthCells')&&patch.widthCells!==null&&!Object.hasOwn(patch,'widthWorld'))merged.widthWorld=null;
+ return ambientBoundarySettings(merged);
+}
+export function mergeAmbientBoundaryControls(controls={},next={}){
+ if(Object.hasOwn(next,'ambientBoundaryWidth')&&!Object.hasOwn(next,'ambientBoundaryWidthCells')){
+  return {...controls,...next,ambientBoundaryWidthCells:null};
+ }
+ return {...controls,...next};
+}
 export function ambientBoundaryControlPatch(settings) {
  return {ambientBoundaryWidthCells:settings.widthCells??null,ambientBoundaryWidth:settings.widthWorld,ambientBoundaryExchangeTime:settings.exchangeTime,ambientBoundaryVelocityDamping:settings.velocityDamping};
 }

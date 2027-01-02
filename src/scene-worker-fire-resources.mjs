@@ -317,12 +317,15 @@ export function createSceneWorkerFireResources(input,{definitions,fetch:request=
  }
  // Saved particles can turn off a lit route. Device recovery can override
  // them in turn. Admit only the final request, on every way into a field.
- async function mount(ctx,{startupPhase,particles,liveParticles,lighting}={}){
+ async function mount(ctx,{startupPhase,particles,liveParticles,liveBoundary,lighting}={}){
   await mountLighting(ctx,startupPhase);check(ctx);
   if(particles){
    startupPhase?.('Restoring particle settings');
    restoreParticles(particles);
-  }else if(liveParticles)volume.setOpticalParticles(liveParticles);
+  }else{
+   if(liveBoundary&&volume.setAmbientBoundary)volume.setAmbientBoundary(liveBoundary);
+   if(liveParticles)volume.setOpticalParticles(liveParticles);
+  }
   if(lighting&&radiance?.configureLiveLighting)radiance.configureLiveLighting(lighting);
   prepareSurfaceMaterials();
  }
@@ -512,6 +515,7 @@ export function createSceneWorkerFireResources(input,{definitions,fetch:request=
    check(context);
    recoveryState??={particles:captureParticles().opticalParticleSetup??documentData?.opticalParticleSetup,
     liveParticles:volume?.opticalParticleSettings?.(),
+    liveBoundary:volume?.ambientBoundaryState?.()?.settings??null,
     lighting:radiance?.liveLightingState?.()?.requested,world:volume?.worldFrame?.(),water:waterFeature.recoveryRequested,waterPaused:waterFeature.paused};
    particleBaseline=null;
    if(waterFeature.host||waterFeature.isLoading())waterFeature.restart(waterFeature.setup);
@@ -525,7 +529,7 @@ export function createSceneWorkerFireResources(input,{definitions,fetch:request=
    configure();
    if(recoveryState?.world)volume.restoreWorldFrame(recoveryState.world);
    await mount(context,{particles:recoveryState?.particles??documentData?.opticalParticleSetup,
-    liveParticles:recoveryState?.liveParticles,lighting:recoveryState?.lighting});
+    liveParticles:recoveryState?.liveParticles,liveBoundary:recoveryState?.liveBoundary,lighting:recoveryState?.lighting});
    if(recoveryState?.water)await waterOperation(context,()=>waterFeature.recover(recoveryState.waterPaused));
    syncTransport();check(context);recoveryState=null;
   },
@@ -684,8 +688,8 @@ export function createSceneWorkerFireResources(input,{definitions,fetch:request=
    'fire.liveLighting'(_input,ctx){check(ctx);return radiance?.liveLightingState?.()??null;},
    'fire.readOpticalParticles'(_input,ctx){
    check(ctx);if(!volume?.isActive())throw Error('An active flame is required');
-   const {effective,reason,reactingFade,velocity,exchange,air}=volume.opticalParticleState();
-   return {settings:volume.opticalParticleSettings(),ambientBoundary:volume.ambientBoundaryState?.()??null,sceneOwnsSetup:Boolean(documentData?.opticalParticleSetup),effective,reason,reactingFade,velocity,exchange,air,generation:ordinary.workingScene.generation};
+   const {effective,reason,reactingFade,velocity,exchange,air,dims,deviceLimits,budgets}=volume.opticalParticleState();
+   return {settings:volume.opticalParticleSettings(),ambientBoundary:volume.ambientBoundaryState?.()??null,dims:dims??null,deviceLimits:deviceLimits??null,budgets:budgets??null,sceneOwnsSetup:Boolean(documentData?.opticalParticleSetup),effective,reason,reactingFade,velocity,exchange,air,generation:ordinary.workingScene.generation};
   },'fire.inspect'({id},ctx){check(ctx);return fireInspector.inspect(id);},'water.release'(_input,ctx){return waterOperation(ctx,()=>waterFeature.release());},'water.read'(_input,ctx){check(ctx);return readWater();},'fire.read'(_input,ctx){check(ctx);return {active:Boolean(volume?.isActive()),present:present(),source:prepared?.source?{presetId:prepared.source.presetId}:null,lighting:structuredClone(lightingStatus)};}},
   async retire(ctx){ctx.assertCurrent();retiring=true;if(volume)releaseParticles();if(volume)await volume.setActive(false);colliders.clear();await colliders.whenIdle();await releaseRadiance();for(const owner of receiverOwners){await owner.dispose();receiverOwners.delete(owner);}for(const object of pendingHandles){object.removeFromParent();object.traverse(node=>{node.geometry?.dispose();for(const material of [].concat(node.material??[]))material.dispose();});pendingHandles.delete(object);}waterSignature=null;waterFeature.clear();volume=null;},
  };

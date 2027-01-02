@@ -328,6 +328,16 @@ test('worker optical settings distinguish a request from the effective renderer'
   for(const [key,value] of Object.entries(air))assert.equal(settings[key],value,key);
   const state=f.resources.commands['fire.readOpticalParticles']({},f.ctx);
   assert.equal(state.settings.enabled,true);assert.equal(state.effective,'off');assert.match(state.reason,/beauty/);
+  let liveBoundary={widthCells:null,widthWorld:null,exchangeTime:1,velocityDamping:1};
+  f.volume.ambientBoundaryState=()=>({settings:liveBoundary,effective:{widthCells:.5}});
+  f.volume.setAmbientBoundary=patch=>(liveBoundary={...liveBoundary,...patch});
+  f.resources.foregroundCommands['fire.setAmbientBoundary']({generation:3,patch:{widthCells:.5}},f.ctx);
+  assert.equal(liveBoundary.widthCells,.5);
+  await f.resources.releaseVolume({context:f.ctx});
+  liveBoundary={widthCells:null,widthWorld:null,exchangeTime:1,velocityDamping:1};
+  await f.resources.prepareVolume({volume:f.volume,context:f.ctx});
+  await f.resources.reattachVolume({volume:f.volume,context:f.ctx});
+  assert.equal(liveBoundary.widthCells,.5,'GPU recovery preserves live worker ambient boundary');
  }finally{await f.resources.retire(f.ctx);}
 });
 

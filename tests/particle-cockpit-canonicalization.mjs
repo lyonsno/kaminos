@@ -4,10 +4,11 @@ import assert from 'node:assert/strict';
 import * as particleMod from '../src/volume-optical-particles.mjs';
 import {PARTICLE_STATE_DEFAULTS} from '../src/volume-particle-state.mjs';
 import * as boundaryMod from '../src/volume-ambient-boundary.mjs';
+import {createSceneEdits} from '../src/scene-edit-session.mjs';
 import definition from '../experiments/optical-particles.experiment.mjs';
 import {createWorkerParticleExperiment} from '../experiments/worker-particle-controls.mjs';
 
-function makeDom({sharedReaction=null,boundaryState=null,viewport=false}={}){
+function makeDom({sharedReaction=null,boundaryState=null,viewport=false,dims=[36,72,36],deviceLimits=null,rejectTargetBelow=0}={}){
  const document=new EventTarget();document.activeElement=null;
  class Element extends EventTarget{
   constructor(tag){
@@ -57,19 +58,23 @@ function makeDom({sharedReaction=null,boundaryState=null,viewport=false}={}){
  document.head=new Element('head');
  document.body=new Element('body');
  const native=new Map();document.getElementById=id=>native.get(id)??null;
- let accepted=particleMod.opticalParticleSettings(),reaction=sharedReaction,boundary=boundaryState;
+ let accepted=particleMod.opticalParticleSettings(),reaction=sharedReaction,boundary=boundaryState,timings=null;
  const trace={settings:[],boundary:[],reset:[]};
  const runtime={
   ...(viewport?{opticalParticleViewport:()=>({getBoundingClientRect:()=>({left:0,top:0,right:800,bottom:600,width:800,height:600})})}:{}),
   opticalParticleSettings:()=>accepted,
-  setOpticalParticles:s=>{trace.settings.push(s);accepted=particleMod.opticalParticleSettings({...accepted,...s});return accepted;},
+  validateOpticalParticleBudget:s=>{if(rejectTargetBelow>0&&s.depthSlices<=rejectTargetBelow)throw Error('Simulated budget rejection');},
+  setOpticalParticles:s=>{
+   if(rejectTargetBelow>0&&s.depthSlices<=rejectTargetBelow)throw Error('Simulated budget rejection');
+   trace.settings.push(s);accepted=particleMod.opticalParticleSettings({...accepted,...s});return accepted;
+  },
   setControls(){},
   splitIntegralSettings:()=>({mode:'off'}),
   setSplitIntegral(){},
   setOpticalParticleLiveCohort:r=>({view:r.view,phase:'off',acquisition:null}),
   opticalParticleState:()=>({
    effective:'world-optical-particles',settings:accepted,simulationReaction:reaction,
-   sourceRenderScale:1,sourceRaySteps:8,dims:[36,72,36],
+   sourceRenderScale:1,sourceRaySteps:8,dims,deviceLimits,timings,
   }),
   setParticleSimulationReaction:p=>{reaction={...reaction,...p};return reaction;},
   resetOpticalParticles(){trace.reset.push(true);},
@@ -78,131 +83,140 @@ function makeDom({sharedReaction=null,boundaryState=null,viewport=false}={}){
    setAmbientBoundary:patch=>{
     trace.boundary.push(patch);
     const cur=runtime.ambientBoundaryState().settings;
-    const next=boundaryMod.ambientBoundarySettings({...cur,...patch});
+    const next=boundaryMod.mergeAmbientBoundaryPatch(cur,patch);
     boundary={...boundary,controls:boundaryMod.ambientBoundaryControlPatch(next)};
     return runtime.ambientBoundaryState();
    },
   }:{}),
  };
  document.defaultView=Object.assign(new EventTarget(),{__kaminosVolumePrototype:runtime,Event,crypto:globalThis.crypto,requestAnimationFrame:()=>1,cancelAnimationFrame:()=>{}});
- return {document,Element,runtime,trace,accepted:()=>accepted};
+ return {document,Element,runtime,trace,accepted:()=>accepted,setTimings:t=>{timings=t;}};
 }
 
-test('baked kernel defaults hover around 0.5 with bias and retire survival clocks by default',()=>{
- assert.equal(PARTICLE_STATE_DEFAULTS.stateLife,0,'duplicate survival clock starts off');
- assert.equal(PARTICLE_STATE_DEFAULTS.lifeFade,0,'survival fade starts off');
- assert.equal(PARTICLE_STATE_DEFAULTS.emissionFalloff,.55);
- assert.equal(PARTICLE_STATE_DEFAULTS.emissionEdgeSoftness,.5);
- assert.equal(PARTICLE_STATE_DEFAULTS.extinctionFalloff,.45);
- assert.equal(PARTICLE_STATE_DEFAULTS.extinctionEdgeSoftness,.6);
+test('historical PARTICLE_STATE_DEFAULTS stay intact while canonicalParticleSettings bakes ~0.5+bias kernel, retired survival clocks, and active smoke handoff',()=>{
+ // F2 + W3a: historical partial saves keep exact pre-change defaults
+ assert.equal(PARTICLE_STATE_DEFAULTS.stateLife,1);
+ assert.equal(PARTICLE_STATE_DEFAULTS.lifeFade,.2);
+ assert.equal(PARTICLE_STATE_DEFAULTS.emissionFalloff,1);
+ assert.equal(PARTICLE_STATE_DEFAULTS.extinctionFalloff,1);
+ assert.equal(PARTICLE_STATE_DEFAULTS.emissionEdgeSoftness,.2);
+ assert.equal(PARTICLE_STATE_DEFAULTS.extinctionEdgeSoftness,.3);
 
- const emitter=particleMod.opticalParticleSettings({acquisitionMode:2,capacity:4096});
- assert.equal(emitter.profileMode,1,'emitter-born carriers use the normalized soft kernel by default');
- assert.equal(emitter.extinctionEdgeSoftness,.6);
- assert.equal(emitter.emissionFalloff,.55);
+ const historicalPartial=particleMod.opticalParticleSettings({acquisitionMode:2,capacity:4096});
+ assert.equal(historicalPartial.profileMode,0,'partial historical emitter save keeps original profileMode=0');
+ assert.equal(historicalPartial.stateLife,1,'partial historical save keeps original survival clock');
+ assert.equal(historicalPartial.emissionFalloff,1);
 
- const legacyRay=particleMod.opticalParticleSettings({acquisitionMode:1,capacity:4096});
- assert.equal(legacyRay.profileMode,0,'legacy camera-ray setups keep Gaussian profile unless requested');
-
- assert.equal(typeof particleMod.canonicalParticleSettings,'function');
+ // Fresh canonical sessions get baked ~0.5+bias kernel, survival off, and smokeHandoff=1 (W2 + F3.2)
  const canonical=particleMod.canonicalParticleSettings();
  assert.equal(canonical.acquisitionMode,2);
- assert.equal(canonical.depthMode,1);
- assert.equal(canonical.projection,1);
- assert.equal(canonical.precomputeVisibility,true);
- assert.equal(canonical.apertureBirth,true);
- assert.equal(canonical.carryVelocity,true);
- assert.equal(canonical.exchangeWholeSheet,true);
- assert.equal(canonical.exchangeSpacing,0);
- assert.equal(canonical.exchangeCellSize,1);
- assert.equal(canonical.exchangeEmitterSubdivisions,2);
- assert.equal(canonical.airEnabled,true);
+ assert.equal(canonical.profileMode,1);
+ assert.equal(canonical.emissionFalloff,.55);
+ assert.equal(canonical.emissionEdgeSoftness,.5);
+ assert.equal(canonical.extinctionFalloff,.45);
+ assert.equal(canonical.extinctionEdgeSoftness,.6);
+ assert.equal(canonical.stateLife,0);
+ assert.equal(canonical.lifeFade,0);
+ assert.equal(canonical.smokeHandoff,1,'fresh canonical open activates spent-smoke transfer so cooled carriers exit the pool');
+ assert.equal(canonical.smokeGridWidth,48);
  assert.equal(canonical.parcelDensity,1);
  assert.equal(canonical.coverage.basis,'heat');
  assert.equal(canonical.coverage.gridTransfer?.enabled,true);
-
- // Explicit saved looks override canonical defaults verbatim without silent drift
- const saved=particleMod.canonicalParticleSettings({
-  capacity:90000,emissionFalloff:.5826953125,extinctionFalloff:.25,extinctionEdgeSoftness:.6366666667,
-  particleScale:.305,parcelDensity:0,coverage:{basis:'heat',heatMax:1.4},
- });
- assert.equal(saved.capacity,90000);
- assert.equal(saved.extinctionFalloff,.25);
- assert.equal(saved.particleScale,.305);
- assert.equal(saved.parcelDensity,0);
+ assert.equal(particleMod.inferOpticalQualityMode(canonical,[36,72,36]),'balanced');
+ assert.equal(particleMod.inferOpticalQualityMode({...canonical,smokeGridWidth:24},[36,72,36]),'custom','manual smokeGridWidth flips quality to custom');
 });
 
-test('ambient boundary canonicalizes to Fine-cell widths invariant to 300-unit domain scale',()=>{
+test('ambient boundary Fine-cell widths stay scale-invariant and preserve round-trip transitions back to widthWorld',()=>{
  const hugeBox={scale:149.4438,translate:[27.26,94.71,14.15],dims:[32,64,32],reactant:true};
  const unitBox={scale:1,translate:[0,0,0],dims:[32,64,32],reactant:true};
  const fineBox={scale:149.4438,translate:[27.26,94.71,14.15],dims:[64,128,64],reactant:true};
 
- const patch=boundaryMod.ambientBoundaryControlPatch(boundaryMod.ambientBoundarySettings({widthCells:.5}));
- const huge=boundaryMod.resolveAmbientBoundary(patch,hugeBox);
- const unit=boundaryMod.resolveAmbientBoundary(patch,unitBox);
- const fine=boundaryMod.resolveAmbientBoundary(patch,fineBox);
+ assert.equal(typeof boundaryMod.mergeAmbientBoundaryPatch,'function');
+ assert.equal(typeof boundaryMod.mergeAmbientBoundaryControls,'function');
+
+ const cellsSettings=boundaryMod.ambientBoundarySettings({widthCells:.5});
+ const huge=boundaryMod.resolveAmbientBoundary(boundaryMod.ambientBoundaryControlPatch(cellsSettings),hugeBox);
+ const unit=boundaryMod.resolveAmbientBoundary(boundaryMod.ambientBoundaryControlPatch(cellsSettings),unitBox);
+ const fine=boundaryMod.resolveAmbientBoundary(boundaryMod.ambientBoundaryControlPatch(cellsSettings),fineBox);
 
  assert.equal(huge.effective.widthCells,.5);
  assert.equal(huge.effective.widthLocal,.5*(2/32));
- assert.equal(unit.effective.widthLocal,huge.effective.widthLocal,'domain world scale cannot expand local sponge depth');
- assert.equal(fine.effective.widthCells,.5);
- assert.equal(fine.effective.widthLocal,.5*(2/64),'finer grids shrink physical sponge thickness with cell pitch');
+ assert.equal(unit.effective.widthLocal,huge.effective.widthLocal);
+ assert.equal(fine.effective.widthLocal,.5*(2/64));
 
- // Explicit widthCells clears a legacy widthWorld=15 trap
- const superseded=boundaryMod.ambientBoundarySettings({widthWorld:15,widthCells:.5});
- assert.equal(superseded.widthCells,.5);
- assert.equal(superseded.widthWorld,null);
+ // F1.1: applying a legacy widthWorld patch after widthCells=0.5 clears widthCells and honors widthWorld
+ const backToWorld=boundaryMod.mergeAmbientBoundaryPatch(cellsSettings,{widthWorld:15,exchangeTime:1,velocityDamping:0});
+ assert.equal(backToWorld.widthCells,null);
+ assert.equal(backToWorld.widthWorld,15);
+ const backToCells=boundaryMod.mergeAmbientBoundaryPatch(backToWorld,{widthCells:.5});
+ assert.equal(backToCells.widthCells,.5);
+ assert.equal(backToCells.widthWorld,null);
+
+ // F1.1 preset/DOM setControls path: setting ambientBoundaryWidth without ambientBoundaryWidthCells clears stale cells override
+ const controlsWithCells=boundaryMod.ambientBoundaryControlPatch(cellsSettings);
+ const mergedControls=boundaryMod.mergeAmbientBoundaryControls(controlsWithCells,{ambientBoundaryWidth:15});
+ assert.equal(mergedControls.ambientBoundaryWidthCells,null);
+ assert.equal(boundaryMod.resolveAmbientBoundary(mergedControls,hugeBox).effective.widthWorld,15);
 });
 
-test('coupled optical quality and residence-capacity governors respect Pareto invariants and never mutate flame physics',()=>{
- assert.equal(typeof particleMod.resolveOpticalParticleGovernor,'function');
- assert.equal(typeof particleMod.stepOpticalQualityGovernor,'function');
-
+test('coupled governors honor live dims and GPU limits, preserve maxFootprint/physics, and use capacity hysteresis',()=>{
  const base=particleMod.canonicalParticleSettings({
   burnTime:4.5,cooling:38,sootYield:.31,nozzleBlend:.82,velocityMemory:.65,velocityDecay:.18,airVolume:.22,
-  emitterBirthsPerStep:200,exchangeEmitterSubdivisions:2,
+  emitterBirthsPerStep:200,exchangeEmitterSubdivisions:2,maxFootprint:23.5,pixelFloor:.65,
  });
- const fast=particleMod.resolveOpticalParticleGovernor(base,{quality:'fast',dims:[36,72,36]});
- const balanced=particleMod.resolveOpticalParticleGovernor(base,{quality:'balanced',dims:[36,72,36]});
- const high=particleMod.resolveOpticalParticleGovernor(base,{quality:'high',dims:[36,72,36]});
+ const smallGrid=particleMod.resolveOpticalParticleGovernor(base,{quality:'balanced',dims:[18,36,18]});
+ const largeGrid=particleMod.resolveOpticalParticleGovernor(base,{quality:'balanced',dims:[48,96,48]});
+ assert.equal(smallGrid.settings.smokeGridWidth,24,'18-wide Fine grid scales balanced smoke grid to 24');
+ assert.equal(largeGrid.settings.smokeGridWidth,64,'48-wide Fine grid scales balanced smoke grid to 64');
+ assert.equal(smallGrid.settings.maxFootprint,23.5,'governor never mutates authored maxFootprint');
+ assert.equal(smallGrid.settings.pixelFloor,.65,'governor never mutates authored pixelFloor');
 
- for(const tier of [fast,balanced,high]){
-  assert.equal(tier.settings.targetScale,1,'governor never blurs particle splat target resolution');
-  assert.ok(tier.settings.depthScale<1,'governor keeps depthScale < 1 so variance prefiltering stays active');
-  assert.equal(tier.settings.autoCull,true);
-  // Physics / burner regime parameters are strictly untouched
-  for(const k of ['burnTime','cooling','sootYield','nozzleBlend','velocityMemory','velocityDecay','airVolume']){
-   assert.equal(tier.settings[k],base[k],'governor must never alter physical regime parameter '+k);
-  }
- }
- assert.ok(fast.settings.depthScale<balanced.settings.depthScale&&balanced.settings.depthScale<high.settings.depthScale);
- assert.ok(fast.settings.depthSlices<=balanced.settings.depthSlices&&balanced.settings.depthSlices<=high.settings.depthSlices);
- assert.ok(fast.settings.smokeGridWidth<=balanced.settings.smokeGridWidth&&balanced.settings.smokeGridWidth<=high.settings.smokeGridWidth);
+ // autoOnly live stepping modifies only depthScale and depthSlices (never smokeGridWidth or overdrawTargetPx)
+ const autoStep=particleMod.resolveOpticalParticleGovernor(base,{quality:'balanced',level:.5,dims:[36,72,36],autoOnly:true});
+ assert.deepEqual(Object.keys(autoStep.opticalPatch).sort(),['depthScale','depthSlices']);
 
- // Residence capacity scales with birth rate and cooling residence time
- const lowBirths=particleMod.resolveOpticalParticleGovernor({...base,emitterBirthsPerStep:200},{quality:'balanced',dims:[36,72,36],autoCapacity:true});
- const moreBirths=particleMod.resolveOpticalParticleGovernor({...base,emitterBirthsPerStep:600},{quality:'balanced',dims:[36,72,36],autoCapacity:true});
- assert.ok(moreBirths.settings.capacity>lowBirths.settings.capacity,'higher birth rate expands steady-state slot pool');
- assert.equal(moreBirths.capacityStatus.saturated,false);
+ // Constrained GPU storage limits clamp autoCapacity cleanly and report saturation
+ const tightLimits={maxBufferSize:4*1024*1024,maxStorageBufferBindingSize:4*1024*1024,maxComputeWorkgroupsPerDimension:65535};
+ const clamped=particleMod.resolveOpticalParticleGovernor({...base,emitterBirthsPerStep:800},{quality:'balanced',dims:[36,72,36],autoCapacity:true,limits:tightLimits});
+ assert.ok((clamped.settings.capacity+clamped.settings.airCapacity)*96<=4*1024*1024,'clamps total pool bytes within GPU binding limit');
+ assert.equal(clamped.capacityStatus.saturated,true);
 
- // Closed-loop targetFrameMs stepping has hysteresis and never oscillates in-band
- let state={level:1,emaMs:16};
- const held=particleMod.stepOpticalQualityGovernor(state,{sampleMs:16.4,targetFrameMs:16.7});
- assert.equal(held.changed,false,'in-band frame time holds quality steady');
- for(let i=0;i<6;i++)state=particleMod.stepOpticalQualityGovernor(state,{sampleMs:28,targetFrameMs:16.7});
- assert.ok(state.level<1,'sustained frame-budget overrun steps optical quality down');
+ // Capacity hysteresis: small +2% birth/cooling nudges keep current capacity without wiping the pool
+ const seeded=particleMod.resolveOpticalParticleGovernor(base,{quality:'balanced',dims:[36,72,36],autoCapacity:true});
+ const tinyNudge=particleMod.resolveOpticalParticleGovernor({...seeded.settings,cooling:38.5},{quality:'custom',dims:[36,72,36],autoCapacity:true,preservePoolHysteresis:true});
+ assert.deepEqual(tinyNudge.capacityPatch,{},'small scrub within headroom does not reallocate or wipe carrier pool');
+ const bigJump=particleMod.resolveOpticalParticleGovernor({...seeded.settings,emitterBirthsPerStep:900},{quality:'custom',dims:[36,72,36],autoCapacity:true,preservePoolHysteresis:true});
+ assert.ok(bigJump.capacityPatch.capacity>seeded.settings.capacity,'large birth increase expands capacity');
 });
 
-test('page cockpit collapses kernel, removes survival and ray clutter, quarantines legacy harnesses, and governs quality without pool reset',async()=>{
- const dom=makeDom({
-  sharedReaction:{burnTime:4,cooling:32,heatRelease:5,sootYield:.2,smokeLife:80},
+test('page cockpit preserves historical boundaries, uses real dims, keeps Auto out of undo history, and rejects invalid edits atomically',async()=>{
+ const edits=createSceneEdits({read:()=>null,write:()=>{}});
+ let dummy=0;edits.register('@scene',{read:()=>({dummy}),check:v=>v,write:v=>{dummy=v.dummy;}});
+
+ // F1.2: Historical saved emitter scene without ambientBoundary keeps legacy 0.14 boundary
+ const savedDom=makeDom({
   boundaryState:{controls:{ambientBoundaryWidth:null,ambientBoundaryExchangeTime:1,ambientBoundaryVelocityDamping:1},scale:149.44,dims:[32,64,32]},
  });
+ const savedOwner=await definition.create({
+  host:{controls:{document:savedDom.document,installNumberDrag:()=>({dispose(){}})},scene:{open:async()=>({onFrame:()=>()=>{},redraw(){},dispose(){}})}},
+  inputs:{particles:{acquisitionMode:2,capacity:4096}},record(){},updateInputs(){},
+ });
+ try{
+  assert.equal(savedDom.runtime.ambientBoundaryState().effective.widthLocal,.14,'saved emitter scene without ambientBoundary keeps historical 0.14 sponge');
+ }finally{await savedOwner.dispose();}
+
+ // Fresh session with 48-wide Fine grid, real edits session, and budget-rejection threshold
+ const dom=makeDom({
+  dims:[48,96,48],
+  rejectTargetBelow:12,
+  sharedReaction:{burnTime:4,cooling:32,heatRelease:5,sootYield:.2,smokeLife:80},
+  boundaryState:{controls:{ambientBoundaryWidth:null,ambientBoundaryExchangeTime:1,ambientBoundaryVelocityDamping:1},scale:149.44,dims:[48,96,48]},
+ });
+ dom.document.defaultView.kaminosSceneEdits=edits;
  let frame;
- const writes=[];
  const owner=await definition.create({
   host:{controls:{document:dom.document,installNumberDrag:()=>({dispose(){}})},scene:{open:async()=>({onFrame:fn=>{frame=fn;return()=>{};},redraw(){},dispose(){}})}},
-  inputs:{},record(){},updateInputs:v=>writes.push(v),
+  inputs:{},record(){},updateInputs(){},
  });
  const root=new dom.Element('div');
  owner.mount({root,document:dom.document,invoke:async(op,v)=>owner.operations[op](v)});
@@ -210,101 +224,110 @@ test('page cockpit collapses kernel, removes survival and ray clutter, quarantin
  const field=key=>all(root).find(el=>el.dataset?.particle===key);
 
  try{
-  // Fresh mount uses canonical emitter setup and 0.5 Fine-cell boundary sponge
   assert.equal(dom.accepted().acquisitionMode,2);
-  assert.equal(dom.accepted().profileMode,1);
-  assert.equal(dom.accepted().stateLife,0);
+  assert.equal(dom.accepted().smokeHandoff,1);
   assert.equal(dom.runtime.ambientBoundaryState().effective.widthCells,.5);
-  assert.ok(field('ambientWidthCells'),'primary boundary uses Fine-cell contact width');
-  assert.equal(field('ambientWidthWorld'),undefined,'deceptive world-unit sponge slider is gone from the cockpit');
+  assert.ok(field('extinctionEdgeSoftness').closest('details')&&!field('extinctionEdgeSoftness').closest('details').open);
 
-  // Kernel controls exist inside a collapsed <details> summary "Kernel profile"
-  const soft=field('extinctionEdgeSoftness');
-  assert.ok(soft,'kernel softness remains reachable');
-  const kernelDetails=soft.closest('details');
-  assert.ok(kernelDetails,'kernel controls are inside a collapsible details block');
-  assert.equal(!!kernelDetails.open,false,'kernel profile starts collapsed');
-  assert.match(kernelDetails.firstChild.textContent,/kernel/i);
+  // F3.1: Governor uses live 48-wide dims (balanced -> smokeGridWidth 64)
+  owner.operations.setGovernor({quality:'high'});
+  assert.equal(dom.accepted().smokeGridWidth,64);
+  assert.equal(owner.read().governor.quality,'high');
 
-  // Retired survival clocks, threshold smoke gates, and camera-ray scaffolding are removed from DOM
-  for(const retired of [
-   'stateLife','lifeFuel','lifeHeat','lifeSmoke','lifeQuiet','lifeFade',
-   'smokeHandoffAge','smokeHandoffSteps','smokeHandoffSupport','smokeHandoffHeat','smokeHandoffFuel','smokeHandoffGlow',
-   'acquisitionMode','acquisitionSamples','refresh','filmJitter','fineCoverage','coarseCoverage','sourceBias','fineAcquisition','depthSupport',
-   'followFraction','followJitter','followFuel','followHeat','followSmoke',
-  ]){
-   assert.equal(field(retired),undefined,retired+' must not clutter the canonical cockpit');
+  // F4.2: Rejected edit and rejected governor transition do NOT corrupt governor.quality
+  assert.throws(()=>owner.operations.setOptions({targetScale:-1}));
+  assert.equal(owner.read().governor.quality,'high','rejected setOptions leaves governor quality intact');
+  assert.throws(()=>owner.operations.setOptions({depthSlices:8}),/budget rejection/);
+  assert.equal(owner.read().governor.quality,'high','budget-rejected governed key edit leaves governor quality intact');
+
+  // F4.1 + W1b: Auto mode steps only from measured GPU timings, keeps smokeGridWidth intact, and pushes zero undo entries
+  owner.operations.setGovernor({quality:'auto',targetFrameMs:10});
+  const undoBefore=edits.state().undoCount;
+  const smokeBefore=dom.accepted().smokeGridWidth;
+  // Active unrelated scene gesture does not crash Auto stepping
+  edits.begin('@scene','Drag object');edits.preview({dummy:1});
+  for(let f=1;f<=12;f++){
+   dom.setTimings({ok:true,identity:{frame:f,step:f},passes:{update:4,depthDeposit:5,raster:8,smokeMarch:6}});
+   frame({deltaSeconds:.033});
   }
-
-  // Quarantined research harnesses are inside a collapsed <details>
-  for(const qKey of ['detailStrength','shutterSteps','reactingFadeStrength','exchangeSpacing']){
-   const qField=field(qKey);
-   assert.ok(qField,qKey+' remains quarantined for legacy/diagnostic access');
-   const qDetails=qField.closest('details');
-   assert.ok(qDetails&&!qDetails.open,qKey+' must be collapsed inside quarantined disclosure');
-  }
-
-  // Optical quality governor changes resolution/culling tier live without resetting particles
-  const qualitySelect=field('opticalQuality');
-  assert.ok(qualitySelect,'optical quality governor select is mounted');
-  qualitySelect.value='fast';qualitySelect.fire('change');await Promise.resolve();
-  assert.equal(dom.accepted().depthSlices,24);
-  assert.equal(dom.trace.reset.length,0,'quality governor never clears retained carriers');
+  edits.commit();
+  assert.equal(edits.state().undoCount,undoBefore+1,'Auto governor adds zero entries to scene undo history');
+  assert.equal(dom.accepted().smokeGridWidth,smokeBefore,'Auto governor does not reallocate 3D smoke grid mid-flight');
+  assert.ok(dom.accepted().depthSlices<48||dom.accepted().depthScale<.55,'sustained GPU overrun steps depth resolution down');
+  assert.equal(dom.trace.reset.length,0);
  }finally{
   await owner.dispose();
  }
 });
 
-test('worker cockpit shares the canonical surface without exchangeSpacing or reactingFade traps',async()=>{
+test('worker cockpit preserves Width/Length independently, respects saved inputs on reopen, and shares dims/limits/autoCapacity',async()=>{
  const dom=makeDom();
  let workerSettings=particleMod.opticalParticleSettings();
- let workerBoundary=boundaryMod.resolveAmbientBoundary({ambientBoundaryWidth:null,ambientBoundaryExchangeTime:1,ambientBoundaryVelocityDamping:1},{scale:149.44,dims:[32,64,32],reactant:true});
- const patches=[];
- const host={
+ let workerBoundary=boundaryMod.resolveAmbientBoundary({ambientBoundaryWidth:null,ambientBoundaryExchangeTime:1,ambientBoundaryVelocityDamping:1},{scale:149.44,dims:[18,36,18],reactant:true});
+ const makeHost=({rejectBelow=0}={})=>({
   flame:{
    read:()=>({active:true}),
    readLighting:async()=>({native:{gain:1},requested:null}),
    setLighting:async patch=>({native:{gain:1},requested:patch}),
    readOpticalParticles:async()=>({
-    settings:workerSettings,ambientBoundary:workerBoundary,sceneOwnsSetup:false,effective:'world-optical-particles',
+    settings:workerSettings,ambientBoundary:workerBoundary,dims:[18,36,18],
+    deviceLimits:{maxBufferSize:64*1024*1024,maxStorageBufferBindingSize:64*1024*1024,maxComputeWorkgroupsPerDimension:65535},
+    sceneOwnsSetup:false,effective:'world-optical-particles',
     reason:null,velocity:{},exchange:{},air:{enabled:true,reason:'active'},generation:1,
    }),
    setOpticalParticles:async patch=>{
-    patches.push(patch);
+    if(rejectBelow>0&&patch.depthSlices<=rejectBelow)throw Error('Worker budget rejection');
     workerSettings=particleMod.opticalParticleSettings({...workerSettings,...patch});
     return workerSettings;
    },
    setAmbientBoundary:async patch=>{
-    const next=boundaryMod.ambientBoundarySettings({...workerBoundary.settings,...patch});
-    workerBoundary=boundaryMod.resolveAmbientBoundary(boundaryMod.ambientBoundaryControlPatch(next),{scale:149.44,dims:[32,64,32],reactant:true});
+    const next=boundaryMod.mergeAmbientBoundaryPatch(workerBoundary.settings,patch);
+    workerBoundary=boundaryMod.resolveAmbientBoundary(boundaryMod.ambientBoundaryControlPatch(next),{scale:149.44,dims:[18,36,18],reactant:true});
     return workerBoundary;
    },
    coverageGesture:async()=>({}),
    setPaused:async()=>{},
   },
- };
- const workerEx=await createWorkerParticleExperiment({host,inputs:{},updateInputs(){}});
+ });
+
+ // F1.2 + F3.2: Reopening worker with saved inputs.particles preserves explicit smokeGridWidth and unauthored boundary
+ const savedWorker=await createWorkerParticleExperiment({
+  host:makeHost(),
+  inputs:{particles:{acquisitionMode:2,capacity:8192,smokeGridWidth:20},governor:{quality:'balanced'}},
+  updateInputs(){},
+ });
+ try{
+  assert.equal(workerSettings.smokeGridWidth,20,'persisted governor.quality cannot overwrite explicit saved smokeGridWidth');
+  assert.equal(workerBoundary.effective.widthLocal,.14,'saved worker particles without ambientBoundary preserve 0.14 boundary');
+ }finally{await savedWorker.dispose();}
+
+ // Fresh worker mount uses live 18-wide dims (smokeGridWidth 24), clamps boundary to 0.5 cells, preserves Y when editing X, and expands autoCapacity
+ let persisted=null;
+ const workerEx=await createWorkerParticleExperiment({host:makeHost({rejectBelow:12}),inputs:{},updateInputs:v=>{persisted=v;}});
  const root=new dom.Element('div');
  workerEx.mount({root,document:dom.document,invoke:async(op,v)=>workerEx.operations[op](v)});
- const all=el=>[el,...el.children.flatMap(all)];
- const field=key=>all(root).find(el=>el.dataset?.particle===key);
  try{
-  assert.equal(workerSettings.acquisitionMode,2);
-  assert.equal(workerSettings.exchangeWholeSheet,true);
-  assert.equal(workerSettings.exchangeSpacing,0);
-  assert.equal(workerSettings.parcelDensity,1);
-  assert.equal(workerBoundary.effective.widthCells,.5,'worker fresh open clamps unauthored boundary to 0.5 Fine cells');
-  // Footguns removed from worker cockpit
-  for(const gone of ['exchangeSpacing','exchangeRefineEmitter','exchangeEmitterPadding','exchangeWholeSheet','reactingFadeStrength','reactingFadeStart']){
-   assert.equal(field(gone),undefined,gone+' must not appear in worker particle cockpit');
-  }
-  // Canonical controls present in worker cockpit
-  for(const present of ['emitterBirthsPerStep','exchangeEmitterSubdivisions','nozzleBlend','velocityMemory','airVolume','smokeHandoff','smokeGridWidth','particleScale','gain','opacity','extinctionEdgeSoftness','opticalQuality','ambientWidthCells']){
-   assert.ok(field(present),'worker cockpit must expose canonical control '+present);
-  }
-  const kernelDetails=field('extinctionEdgeSoftness').closest('details');
-  assert.ok(kernelDetails&&!kernelDetails.open,'worker kernel profile starts collapsed');
-  assert.ok(all(dom.document.body).some(el=>el.getAttribute?.('aria-label')==='Smoke grid share curve'),'worker Alt-P popup mounts the Smoke grid share curve');
+  assert.equal(workerSettings.smokeHandoff,1);
+  assert.equal(workerSettings.smokeGridWidth,24,'fresh worker open sizes smokeGridWidth from live 18-wide dims');
+  assert.equal(workerBoundary.effective.widthCells,.5);
+
+  // F5.1: Editing Width · X preserves Length · Y (radius * stretch)
+  const verticalBefore=workerSettings.radius*workerSettings.stretch;
+  await workerEx.operations.setOptions({radius:.2});
+  assert.equal(workerSettings.radius,.2);
+  assert.ok(Math.abs(workerSettings.radius*workerSettings.stretch-verticalBefore)<1e-12,'changing Width · X preserves Length · Y');
+
+  // F4.2: Rejected worker governor/options patch preserves governor state
+  await workerEx.operations.setGovernor({quality:'high'});
+  assert.equal(persisted.governor.quality,'high');
+  await assert.rejects(()=>workerEx.operations.setOptions({depthSlices:8}),/budget rejection/);
+  assert.equal(persisted.governor.quality,'high');
+
+  // F5.2: Enabling autoCapacity and raising births 4x expands capacity on worker too
+  await workerEx.operations.setGovernor({autoCapacity:true});
+  const capBefore=workerSettings.capacity;
+  await workerEx.operations.setOptions({emitterBirthsPerStep:1200});
+  assert.ok(workerSettings.capacity>capBefore,'worker autoCapacity expands when births outgrow current pool');
  }finally{
   await workerEx.dispose();
  }

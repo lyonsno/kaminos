@@ -1,6 +1,7 @@
 // Canonical emitter-born particle defaults and coupled runtime governors.
 // Governors adjust only optical resolution/culling and steady-state pool sizes;
-// they never touch physical combustion, cooling, soot yield, nozzle slip or air dose.
+// they never touch physical combustion, cooling, soot yield, nozzle slip, air dose
+// or Alt-P pixelFloor / maxFootprint support authoring.
 
 const clamp=(v,lo,hi)=>Math.min(hi,Math.max(lo,v));
 const lerp=(a,b,t)=>a+(b-a)*t;
@@ -38,6 +39,8 @@ export const CANONICAL_PARTICLE_DEFAULTS=Object.freeze({
  extinctionEdgeSoftness:.6,
  stateLife:0,
  lifeFade:0,
+ smokeHandoff:1,
+ smokeGridWidth:48,
  parcelDensity:1,
  autoCull:true,
  tightSupportCutoff:.1,
@@ -48,6 +51,11 @@ export const CANONICAL_PARTICLE_DEFAULTS=Object.freeze({
  overdrawMinKeep:.1,
  overdrawMaxTau:.25,
 });
+
+export const GOVERNED_OPTICAL_KEYS=Object.freeze([
+ 'targetScale','depthScale','depthSlices','smokeGridWidth','autoCull',
+ 'tightSupportCutoff','overdrawTargetPx','overdrawThinStrength','overdrawMinKeep','overdrawMaxTau',
+]);
 
 export const OPTICAL_QUALITY_MODES=Object.freeze(['auto','fast','balanced','high','custom']);
 
@@ -65,8 +73,6 @@ function interpolateTier(level,fineWidth=36){
   smokeGridWidth:Math.round(clamp(fineWidth*gridRatio,24,64)),
   autoCull:true,
   tightSupportCutoff:.1,
-  pixelFloor:.5,
-  maxFootprint:Number(seg(18,21,26).toFixed(2)),
   overdrawTargetPx:Math.round(seg(14,20,28)),
   overdrawThinStrength:.8,
   overdrawMinKeep:.1,
@@ -81,21 +87,26 @@ export function inferOpticalQualityMode(settings,dims=[36,72,36]){
   if(settings.targetScale===tier.targetScale&&
      Math.abs(settings.depthScale-tier.depthScale)<1e-3&&
      settings.depthSlices===tier.depthSlices&&
+     settings.smokeGridWidth===tier.smokeGridWidth&&
      settings.autoCull===tier.autoCull&&
      Math.abs(settings.tightSupportCutoff-tier.tightSupportCutoff)<1e-3&&
-     Math.abs(settings.overdrawTargetPx-tier.overdrawTargetPx)<=1)return mode;
+     Math.abs(settings.overdrawTargetPx-tier.overdrawTargetPx)<=1&&
+     Math.abs(settings.overdrawThinStrength-tier.overdrawThinStrength)<1e-3&&
+     Math.abs(settings.overdrawMinKeep-tier.overdrawMinKeep)<1e-3&&
+     Math.abs(settings.overdrawMaxTau-tier.overdrawMaxTau)<1e-3)return mode;
  }
  return 'custom';
 }
 
-export function resolveOpticalParticleGovernor(settings,{quality='balanced',level=null,dims=[36,72,36],autoCapacity=false,limits=null}={}){
+export function resolveOpticalParticleGovernor(settings,{quality='balanced',level=null,dims=[36,72,36],autoCapacity=false,limits=null,autoOnly=false,preservePoolHysteresis=false}={}){
  if(!OPTICAL_QUALITY_MODES.includes(quality))throw Error('Unknown optical quality mode '+quality);
  const fineWidth=Math.max(8,Number(dims?.[0])||36);
  const splits=Math.max(1,Number(settings.exchangeEmitterSubdivisions)||2);
  const binSizeCells=(settings.exchangeSpacing>0?settings.exchangeSpacing/(2/fineWidth):(settings.exchangeCellSize||1))/splits;
  const airParcelFineCells=(binSizeCells**3)*(settings.airVolume??.2);
  const effectiveLevel=quality==='custom'?null:Number.isFinite(level)?clamp(level,0,2):(QUALITY_LEVELS[quality]??1);
- const opticalPatch=effectiveLevel===null?{}:interpolateTier(effectiveLevel,fineWidth);
+ const fullOptical=effectiveLevel===null?{}:interpolateTier(effectiveLevel,fineWidth);
+ const opticalPatch=effectiveLevel===null?{}:autoOnly?{depthScale:fullOptical.depthScale,depthSlices:fullOptical.depthSlices}:fullOptical;
 
  const residenceSteps=Math.max(48,(settings.burnTime||8)+1.75*(settings.cooling||10));
  const desiredSlots=roundGroup(Math.max(16384,(settings.emitterBirthsPerStep||128)*residenceSteps*2.25));
@@ -103,14 +114,23 @@ export function resolveOpticalParticleGovernor(settings,{quality='balanced',leve
  const maxBytes=limits?Math.min(limits.maxBufferSize??2**28,limits.maxStorageBufferBindingSize??2**28):2**28;
  const maxDispatchSlots=limits?.maxComputeWorkgroupsPerDimension?limits.maxComputeWorkgroupsPerDimension*64:4194240;
  const maxTotalSlots=Math.max(1024,Math.min(Math.floor(maxBytes/96),maxDispatchSlots));
- const airBudget=settings.airEnabled?Math.min(desiredAirSlots,Math.floor(maxTotalSlots*.35)):settings.airCapacity;
+ const airBudget=settings.airEnabled?Math.max(512,Math.min(desiredAirSlots,Math.floor(maxTotalSlots*.35))):settings.airCapacity;
  const emitterBudget=Math.min(desiredSlots,Math.max(512,maxTotalSlots-(settings.airEnabled?airBudget:0)));
  const saturated=desiredSlots+(settings.airEnabled?desiredAirSlots:0)>maxTotalSlots;
 
- const capacityPatch=autoCapacity?{
-  capacity:emitterBudget,
-  ...(settings.airEnabled?{airCapacity:Math.max(1024,airBudget)}:{}),
- }:{};
+ const capacityPatch={};
+ if(autoCapacity){
+  const totalLimit=settings.airEnabled?maxTotalSlots:Infinity;
+  let needAir=settings.airEnabled&&(!preservePoolHysteresis||airBudget>settings.airCapacity*1.25||airBudget<settings.airCapacity*.45||
+   (settings.capacity+settings.airCapacity>totalLimit));
+  let nextAir=settings.airEnabled?(needAir?airBudget:settings.airCapacity):0;
+  const needCap=!preservePoolHysteresis||emitterBudget>settings.capacity*1.25||emitterBudget<settings.capacity*.45||
+   (settings.capacity+nextAir>maxTotalSlots);
+  const nextCap=needCap?emitterBudget:settings.capacity;
+  if(settings.airEnabled&&nextCap+nextAir>totalLimit){needAir=true;nextAir=airBudget;}
+  if(needCap&&nextCap!==settings.capacity)capacityPatch.capacity=nextCap;
+  if(needAir&&nextAir!==settings.airCapacity)capacityPatch.airCapacity=nextAir;
+ }
 
  return {
   quality,
@@ -119,7 +139,12 @@ export function resolveOpticalParticleGovernor(settings,{quality='balanced',leve
   capacityPatch,
   settings:{...settings,...opticalPatch,...capacityPatch},
   parcelParity:{binSizeCells,airParcelFineCells},
-  capacityStatus:{desiredSlots,desiredAirSlots,appliedSlots:autoCapacity?emitterBudget:settings.capacity,appliedAirSlots:autoCapacity&&settings.airEnabled?Math.max(1024,airBudget):settings.airCapacity,maxTotalSlots,saturated},
+  capacityStatus:{
+   desiredSlots,desiredAirSlots,
+   appliedSlots:capacityPatch.capacity??settings.capacity,
+   appliedAirSlots:capacityPatch.airCapacity??settings.airCapacity,
+   maxTotalSlots,saturated,
+  },
  };
 }
 

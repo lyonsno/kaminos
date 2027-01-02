@@ -5,7 +5,7 @@ export {resolvePressureSolverConfig, PRESSURE_SOLVER_LEGACY, PRESSURE_SOLVER_CON
   PRESSURE_SOLVER_DEFAULT_SWEEPS, PRESSURE_SOLVER_MAX_SWEEPS} from './volume-pressure-solver-config.mjs';
 import {createBrowserVolumeSurface} from './volume-runtime-surface.mjs';
 import {checkedParticleInspectionView,particleInspectionProjection} from './volume-particle-inspection.mjs';
-import {ambientBoundarySettings,resolveAmbientBoundary,ambientBoundaryControlPatch,AMBIENT_BOUNDARY_KEYS} from './volume-ambient-boundary.mjs';
+import {ambientBoundarySettings,resolveAmbientBoundary,ambientBoundaryControlPatch,mergeAmbientBoundaryPatch,mergeAmbientBoundaryControls,AMBIENT_BOUNDARY_KEYS} from './volume-ambient-boundary.mjs';
 import {immersedSourceIntegerBounds} from './volume-immersed-source-geometry-gpu.mjs';
 import {createGPUImmersedCollection} from './volume-immersed-source-gpu.mjs';
 import {createGPUImmersedWorldSources} from './volume-immersed-world-source-gpu.mjs';
@@ -17676,11 +17676,12 @@ export function createKaminosVolumePrototype({
       return plan;
     },
     setControls(next) {
-      resolveAmbientBoundary({...controlsSnapshot,...next},{scale:productTransform.scale});
-      integralReconstructionSettings({...controlsSnapshot,...next});
+      const mergedControls=mergeAmbientBoundaryControls(controlsSnapshot,next);
+      resolveAmbientBoundary(mergedControls,{scale:productTransform.scale});
+      integralReconstructionSettings(mergedControls);
       rayHistorySettings({influence:Object.hasOwn(next,'historyInfluence')?next.historyInfluence:controlsSnapshot.historyInfluence,window:Object.hasOwn(next,'historyWindow')?next.historyWindow:controlsSnapshot.historyWindow});
       if(Object.hasOwn(next,'occupancyThreshold'))emptySpaceThreshold(next.occupancyThreshold);
-      const controlRetirement=stripRetiredRaymarchControls({...controlsSnapshot,...next});
+      const controlRetirement=stripRetiredRaymarchControls(mergedControls);
       const effectiveNext=applyRuntimeQualityControls(controlRetirement.controls);
       const integralChanges=reconstructionSourceChanges(controlsSnapshot,effectiveNext);
       if(integralChanges.length)assertIntegralSourceEditable(integralChanges.join(', '));
@@ -18479,11 +18480,10 @@ export function createKaminosVolumePrototype({
     },
     opticalParticleViewport(){return canvas;},
     opticalParticleSettings(){return {...particleSettings};},
-    opticalParticleState(){return {...state.opticalParticles,liveCohort:opticalParticles?.liveCohortState(),timings:!particleSettings.liveTimings?{ok:false,reason:"Passive GPU intervals off"}:particleTimings?.read()??{ok:false,reason:"Waiting for a fresh particle frame"},budgets:particleSettings.enabled?particleBudget():null,sourceRenderScale:controlsSnapshot.renderScale,sourceRaySteps:controlsSnapshot.raySteps,simulationReaction:particleReactionFromSimulation(state.reactantCombustion),reactionLaw:state.reactantCombustion?.effective?.law??null};},
+    opticalParticleState(){return {...state.opticalParticles,dims:[gridSize,gridHeight,gridSize],deviceLimits:device?{maxBufferSize:device.limits.maxBufferSize,maxStorageBufferBindingSize:device.limits.maxStorageBufferBindingSize,maxComputeWorkgroupsPerDimension:device.limits.maxComputeWorkgroupsPerDimension}:null,liveCohort:opticalParticles?.liveCohortState(),timings:!particleSettings.liveTimings?{ok:false,reason:"Passive GPU intervals off"}:particleTimings?.read()??{ok:false,reason:"Waiting for a fresh particle frame"},budgets:particleSettings.enabled?particleBudget():null,sourceRenderScale:controlsSnapshot.renderScale,sourceRaySteps:controlsSnapshot.raySteps,simulationReaction:particleReactionFromSimulation(state.reactantCombustion),reactionLaw:state.reactantCombustion?.effective?.law??null};},
     ambientBoundaryState(){return resolveAmbientBoundary(controlsSnapshot,{scale:productTransform.scale,translate:productTransform.translate,dims:[gridSize,gridHeight,gridSize],reactant:state.reactantCombustion?.effective?.admitted,joined:state.joinedBoundary?.admitted,open:uniforms[OPEN_WORLD_UNIFORM_OFFSET]>.5});},
     setAmbientBoundary(patch){
-      for(const key of Object.keys(patch))if(!AMBIENT_BOUNDARY_KEYS.includes(key))throw Error('Unknown ambient boundary control '+key);
-      const next=ambientBoundarySettings({...this.ambientBoundaryState().settings,...patch});
+      const next=mergeAmbientBoundaryPatch(this.ambientBoundaryState().settings,patch);
       this.setControls(ambientBoundaryControlPatch(next));updateUniforms(performance.now());return this.ambientBoundaryState();
     },
     setParticleSimulationReaction(patch){
