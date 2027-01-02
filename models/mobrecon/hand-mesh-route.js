@@ -7,6 +7,7 @@
 // left hand. Diagnostic output: no interaction authority.
 import { loadMobRecon, MOBRECON_ROUTE_ID } from './mobrecon-route.js';
 import { createMobReconCrop } from './mobrecon-crop.js';
+import { createHandResources } from './hand-resources.js';
 import { HAND_DETECTOR_ROUTE_ID, loadHandDetector } from '../wilor-hand-detector/detector-route.js';
 import { squareCrop } from '../wilor-hand-detector/detections.js';
 
@@ -33,34 +34,35 @@ async function read(device, buffer, offset, bytes, Type = Float32Array) {
 }
 
 // session: a kit inference session (for example the page's app GPU host session).
-export async function createBrowserHandMeshRoute({ session, routeId, mobreconPackageUrl, detectorPackageUrl, mobreconPackageSource, detectorPackageSource, signal, onProgress } = {}) {
-  const registered = [];
-  let mobrecon, detector, crop;
-  // Leases first, then the routes, so the shared session can host this route again.
-  const teardown = () => {
-    crop?.dispose();
-    detector?.release();
-    mobrecon?.release();
-    for (const routeId of registered.reverse()) session.unregisterRoute(routeId);
-  };
-  let device;
+export async function createBrowserHandMeshRoute({ session, routeId, mobreconPackageUrl, detectorPackageUrl, mobreconPackageSource, detectorPackageSource, signal, onProgress, checkRoute, retain } = {}) {
+  const resources = createHandResources(retain, session.queue ?? session.device?.queue);
+  let device, mobrecon, detector, crop, frame, busy = false;
+  async function register(id) {
+    const route = await session.registerRoute({ routeId: id });
+    resources.defer(() => session.unregisterRoute(id));
+    checkRoute?.(route);
+    return route;
+  }
   try {
-    const mobreconRoute = await session.registerRoute({ routeId: routeId ? `${routeId}:mobrecon` : MOBRECON_ROUTE_ID });
-    registered.push(routeId ? `${routeId}:mobrecon` : MOBRECON_ROUTE_ID);
-    const detectorRoute = await session.registerRoute({ routeId: routeId ? `${routeId}:detector` : HAND_DETECTOR_ROUTE_ID });
-    registered.push(routeId ? `${routeId}:detector` : HAND_DETECTOR_ROUTE_ID);
+    const mobreconRoute = await register(routeId ? `${routeId}:mobrecon` : MOBRECON_ROUTE_ID);
+    const detectorRoute = await register(routeId ? `${routeId}:detector` : HAND_DETECTOR_ROUTE_ID);
     device = mobreconRoute.runtime.device;
     if (detectorRoute.runtime.device !== device) throw new Error('detector and MobRecon routes must share one device');
-    mobrecon = await loadMobRecon({ route: mobreconRoute, packageUrl: mobreconPackageUrl, packageSource: mobreconPackageSource, signal,
+    const keepMesh = resources.defer();
+    mobrecon = await loadMobRecon({ route: mobreconRoute, packageUrl: mobreconPackageUrl, packageSource: mobreconPackageSource, signal, retain: keepMesh,
       onProgress: event => onProgress?.({ model: 'mobrecon', ...event }) });
-    detector = await loadHandDetector({ route: detectorRoute, packageUrl: detectorPackageUrl, packageSource: detectorPackageSource, signal,
+    keepMesh(() => mobrecon.release());
+    const keepDetector = resources.defer();
+    detector = await loadHandDetector({ route: detectorRoute, packageUrl: detectorPackageUrl, packageSource: detectorPackageSource, signal, retain: keepDetector,
       onProgress: event => onProgress?.({ model: 'hand-detector', ...event }) });
-    crop = createMobReconCrop({ device, input: mobrecon.network.input });
+    keepDetector(() => detector.release());
+    const keepCrop = resources.defer();
+    crop = createMobReconCrop({ device, input: mobrecon.network.input, retain: keepCrop });
+    keepCrop(() => crop.dispose());
+    resources.defer(() => frame?.destroy());
   } catch (error) {
-    teardown();
-    throw error;
+    return resources.fail(error);
   }
-  let frame = null, busy = false, released = false;
   const identity = Object.freeze({ routeId: HAND_MESH_ROUTE_ID, backend: 'webgpu-local', device: 'browser-gpu',
     mobrecon: mobrecon.identity, detector: detector.identity, interactionAuthority: false });
 
@@ -84,7 +86,7 @@ export async function createBrowserHandMeshRoute({ session, routeId, mobreconPac
     // reported as such. handedness chooses the MobRecon input flip; the
     // detector's class is reported, not applied.
     async infer({ source, width, height, handedness, acquisition, schedule = null }) {
-      if (released) throw new Error('browser hand mesh route released');
+      if (resources.retiring) throw new Error('browser hand mesh route released');
       if (busy) throw new Error('browser hand mesh route already has an inference in flight');
       if (!['left', 'right'].includes(handedness)) throw new Error('handedness must be left or right');
       const { mode, padding = 1.4, threshold = 0.18, manualBox, onMiss = 'manual' } = acquisition ?? {};
@@ -158,11 +160,6 @@ export async function createBrowserHandMeshRoute({ session, routeId, mobreconPac
     },
     // RGBA8 bytes of the last 128x128 network crop (after any left-hand flip).
     readCropBytes: () => read(device, crop.crop, 0, 128 * 128 * 4, Uint8Array),
-    release() {
-      if (released) return;
-      released = true;
-      frame?.destroy();
-      teardown();
-    },
+    release: resources.release,
   });
 }

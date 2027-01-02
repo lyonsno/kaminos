@@ -2,13 +2,14 @@
 // Execute the production MobRecon loader with deterministic allocation/readback failures.
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
+import { createHandResources } from '../models/mobrecon/hand-resources.js';
 globalThis.GPUBufferUsage = { MAP_READ: 1, COPY_DST: 2 };
 globalThis.GPUMapMode = { READ: 1 };
 const counts = { created: 0, disposed: 0, staging: 0, destroyed: 0, unmapped: 0, released: 0 };
 let mode;
 const metadata = { schema: 'mobrecon.browser-weight-package.v0', status: 'succeeded', resources: [{ manifest: { modelId: 'fixture', bundle: { sha256: 'fixture' } } }] };
 const device = {
-  queue: { submit() {} },
+  queue: { submit() {}, async onSubmittedWorkDone() {} },
   createCommandEncoder() { return { copyBufferToBuffer() { if (mode === 'copy') throw Error('copy failed'); }, finish() { return {}; } }; },
   createBuffer() {
     counts.staging++;
@@ -20,6 +21,7 @@ const device = {
   },
 };
 globalThis.__handLoadFixture = {
+  createHandResources,
   defineWebGpuModelResourceManifest: value => value,
   createMobReconNetwork() { counts.created++; return { dispatchCount: 1, dispose() { counts.disposed++; } }; },
   MOBRECON_LANDMARKS: 21, MOBRECON_VERTICES: 778,

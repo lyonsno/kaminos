@@ -22,8 +22,8 @@ export function chooseDetectorTile(M, N, minWorkgroups = DEFAULT_MIN_WORKGROUPS)
   return TILES.find(t => Math.ceil(N / (16 * t.tn)) * Math.ceil(M / (16 * t.tm)) >= minWorkgroups) ?? TILES[TILES.length - 1];
 }
 
-export function createHandDetectorNetwork({ device, tensors, label = 'hand-detector', minWorkgroups = DEFAULT_MIN_WORKGROUPS }) {
-  const graph = createStaticGraph({ device, tensors, label, missing: key => `missing hand detector tensor ${key}` });
+export function createHandDetectorNetwork({ device, tensors, label = 'hand-detector', minWorkgroups = DEFAULT_MIN_WORKGROUPS, retain }) {
+  const graph = createStaticGraph({ device, tensors, label, retain, missing: key => `missing hand detector tensor ${key}` });
   const { weight, weightResource, alloc, slice, name, whole, uniform, record, grid1, named, steps } = graph;
 
   // Conv block (k x k, stride s, same padding, folded BN, SiLU unless `act` is null).
@@ -145,9 +145,8 @@ export function createHandDetectorNetwork({ device, tensors, label = 'hand-detec
       return { output: got.output.data, captures };
     },
     dispose() {
-      if (disposed) return;
       disposed = true;
-      graph.dispose();
+      return graph.dispose();
     },
   });
 }

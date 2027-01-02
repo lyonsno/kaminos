@@ -11,6 +11,8 @@
 // mapping separates into per-column and per-row tables, computed here in JS
 // with exact float32 rounding; the GPU only gathers taps and interpolates.
 
+import { handBufferCleanup } from './hand-resources.js';
+
 export const CROP_SIZE = 128;
 const f32 = Math.fround;
 // Exact for float32 operands: the product is exact in double, one rounding to float.
@@ -77,9 +79,10 @@ fn main(@builtin(global_invocation_id) gid:vec3<u32>){
 }`;
 
 // Writes the network input buffer (and RGBA crop bytes) from a source texture.
-export function createMobReconCrop({ device, input, label = 'mobrecon-crop' }) {
+export function createMobReconCrop({ device, input, label = 'mobrecon-crop', retain }) {
   const usage = GPUBufferUsage;
   const owned = [];
+  const dispose = handBufferCleanup(owned, retain);
   const make = (size, flags, tag) => { const b = device.createBuffer({ label: `${label}:${tag}`, size, usage: flags }); owned.push(b); return b; };
   const params = make(16, usage.UNIFORM | usage.COPY_DST, 'params');
   const columns = make(CROP_SIZE * 8, usage.STORAGE | usage.COPY_DST, 'columns');
@@ -114,6 +117,6 @@ export function createMobReconCrop({ device, input, label = 'mobrecon-crop' }) {
       pass.end();
       return tables.matrix;
     },
-    dispose() { for (const b of owned) b.destroy(); },
+    dispose,
   });
 }
