@@ -37,7 +37,7 @@ export function mergeAmbientBoundaryPatch(current={},patch={}){
  return ambientBoundarySettings(merged);
 }
 export function mergeAmbientBoundaryControls(controls={},next={}){
- if(Object.hasOwn(next,'ambientBoundaryWidth')&&!Object.hasOwn(next,'ambientBoundaryWidthCells')){
+ if(Object.hasOwn(next,'ambientBoundaryWidth')&&next.ambientBoundaryWidth!=null&&!Object.hasOwn(next,'ambientBoundaryWidthCells')){
   return {...controls,...next,ambientBoundaryWidthCells:null};
  }
  return {...controls,...next};

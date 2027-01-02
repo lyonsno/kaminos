@@ -12,9 +12,8 @@ import {
  GOVERNED_OPTICAL_KEYS,
  inferOpticalQualityMode,
  resolveOpticalParticleGovernor,
- stepOpticalQualityGovernor,
 } from '../src/volume-optical-particles.mjs';
-import {AMBIENT_BOUNDARY_DEFAULT_WIDTH_CELLS} from '../src/volume-ambient-boundary.mjs';
+import {AMBIENT_BOUNDARY_DEFAULT_WIDTH_CELLS,mergeAmbientBoundaryPatch} from '../src/volume-ambient-boundary.mjs';
 import {particleProposalShares} from '../src/volume-particle-acquisition.mjs';
 import {PARTICLE_WORK_FLAGS} from '../src/volume-particle-work.mjs';
 import {bindParticleNumber} from '../src/particle-number-control.mjs';
@@ -30,7 +29,7 @@ const BOUNDARY_FIELDS={ambientWidthCells:'widthCells',ambientExchangeTime:'excha
 const REACTION_KEYS=['burnTime','cooling','heatRelease','sootYield','smokeLife'];
 const GOVERNED_OPTICAL_SET=new Set(GOVERNED_OPTICAL_KEYS);
 
-function inactiveControls(settings,inspectingNeighbors,cohortActive=false,renderedShutter,governorQuality='custom'){
+function inactiveControls(settings,inspectingNeighbors,cohortActive=false,renderedShutter,smokeActive=false){
  const mode=settings.acquisitionMode,emitter=mode===2,ray=mode!==2;
  const plannedShutter=settings.showParticles&&!settings.debugView&&!settings.lockIntegrationView&&!settings.showSeedNeighbors&&!cohortActive&&!settings.detailStrength&&settings.depthMode!==2&&
   (!settings.extinctionView||settings.visiblePercent<100||settings.phaseFilter>0);
@@ -38,7 +37,7 @@ function inactiveControls(settings,inspectingNeighbors,cohortActive=false,render
  return new Set([
   ...(!ray?['scatteredLife']:[]),
   ...(!emitter?['emitterDepthScale','emitterBirthsPerStep','exchangeWholeSheet','parcelDensity']:[]),
-  ...(governorQuality!=='auto'?['targetFrameMs']:[]),
+  ...(smokeActive?['depthMode','lockIntegrationView','debugView','visiblePercent','phaseFilter','fillExtinction','extinctionView','extinctionSlack']:[]),
   ...airKeys.filter(key=>airInactive(settings,key)),
   ...velocityKeys.filter(key=>velocityInactive(settings,key)),
   ...(emitter&&settings.exchangeWholeSheet?['exchangeRefineEmitter','exchangeEmitterPadding']:[]),
@@ -126,12 +125,11 @@ export default {
    return mode;
   }
   const {particles:_particles,simulationReaction:_reaction,source:_source,ambientBoundary,sharedLighting,lighting,integralView:_integralView,packetLighting:_packetLighting,lightSlice:_lightSlice,governor:_governor,...forwarded}=inputs;
+  const normalizeQuality=q=>q==='auto'?'balanced':q;
   let governorSettings={
-   quality:inputs.governor?.quality??null,
-   targetFrameMs:Number.isFinite(inputs.governor?.targetFrameMs)&&inputs.governor.targetFrameMs>0?inputs.governor.targetFrameMs:16.7,
+   quality:normalizeQuality(inputs.governor?.quality??null),
    autoCapacity:Boolean(inputs.governor?.autoCapacity),
   };
-  let autoState={level:1,emaMs:null,cooldown:0},lastAutoTimedFrame=null;
   let packetSettings={enabled:false,...packetNetworkSettings(),...inputs.packetLighting},packetOwner=null,packetHelper=null,packetStatus=null,packetInspection=null,packetSupportView=null,packetInspecting=null;const packetFields=[];
   const legacyShared=lighting&&['intervalMs','environmentBlur','lightSurfaces','volumeGrid','sourceGrid'].some(key=>Object.hasOwn(lighting,key))
    &&!['width','transportWidth','filterLength','padding','supportSigmas','albedo','mode'].some(key=>Object.hasOwn(lighting,key));
@@ -149,6 +147,7 @@ export default {
   function source(){
    const next=win.__kaminosVolumePrototype;if(!next?.opticalParticleState)throw Error('This revision does not supply the particle controls');
    if(next!==current){
+    const firstMount=current===null;
     if(current)try{
      releaseResidentVolume();
      current.setOpticalParticles(previous.particles);
@@ -165,8 +164,13 @@ export default {
     };
     const runtimeState=next.opticalParticleState();
     const liveDims=runtimeState.dims??next.ambientBoundaryState?.()?.domain?.dims??[36,72,36];
-    if(!hasSavedParticles)settings=canonicalParticleSettings({enabled:true,carrierView:0},{dims:liveDims});
-    governorSettings.quality??=hasSavedParticles?inferOpticalQualityMode(settings,liveDims):'balanced';
+    if(!hasSavedParticles&&firstMount){
+     const base=canonicalParticleSettings({enabled:true,carrierView:0},{dims:liveDims});
+     settings=(governorSettings.quality&&governorSettings.quality!=='custom')||governorSettings.autoCapacity
+      ?opticalParticleSettings({...resolveOpticalParticleGovernor(base,{quality:governorSettings.quality??'balanced',dims:liveDims,limits:runtimeState.deviceLimits??null,autoCapacity:governorSettings.autoCapacity}).settings,enabled:true,carrierView:0})
+      :base;
+    }
+    if(firstMount)governorSettings.quality??=inferOpticalQualityMode(settings,liveDims);
     next.setOpticalParticles(liveSettings(settings));
     if(Object.keys(sourceSettings).length)applySource(next,sourceSettings);
     if(Object.keys(reactionOverrides).length){
@@ -252,7 +256,6 @@ export default {
   }
   const value=(key,e,boundary)=>
    key==='opticalQuality'?governorSettings.quality:
-   key==='targetFrameMs'?governorSettings.targetFrameMs:
    key==='autoCapacity'?governorSettings.autoCapacity:
    key in BOUNDARY_FIELDS?(key==='ambientWidthCells'?boundary?.effective.widthCells:boundary?.settings[BOUNDARY_FIELDS[key]]):
    key==='sourceRenderScale'?authoredSourceValue('renderScale')??e.sourceRenderScale:
@@ -261,7 +264,7 @@ export default {
    key==='radius'?settings.radius:
    e.simulationReaction&&REACTION_KEYS.includes(key)?e.simulationReaction[key]:settings[key];
   const text=(el,next)=>{if(el.textContent!==next)el.textContent=next;};
-  let transferNote,fadeStatus,governorStatus,controlPolicy,governorPolicy,manualPolicy,neighborhoodPolicy,cohortPolicy,shutterPolicy,unavailable,stretchLegend;
+  let transferNote,smokeInspectRow,smokeInspectNote,fadeStatus,governorStatus,controlPolicy,smokePolicy,manualPolicy,neighborhoodPolicy,cohortPolicy,shutterPolicy,unavailable,stretchLegend;
   function sync(force=false){
    if(!panel)return;let e;try{e=read().effective;}catch(err){error=err.message;e={};}
    if(packetStatus){const state=packetOwner?.read(),r=state?.receipt;const actual=packetInspection?.available?` · ${packetInspection.activePackets} occupied / ${r?.packetCapacity??'?'} · ${packetInspection.emittingPackets} emitting · supports at step ${packetInspection.identity.step}`:'';packetStatus.textContent=state?.error??`${state?.phase??'off'}${r?.available?(state.settings.mode==='material-packets'?` · ${r.packetDims.join(' × ')} packet capacity · ${r.settings.materialSubdivisions}³ material strata/packet`:' · '+r.settings.receivers+' material receivers · '+r.settings.sources+' source groups')+' · '+r.settings.width+'² transverse rays · '+r.settings.sections+' sections · step '+r.identity.step:''}${actual}`;}
@@ -269,7 +272,13 @@ export default {
    if(fadeStatus)text(fadeStatus,reactingFadeStatus(e.reactingFade));
    projectReaction(e.simulationReaction);
    if(pauseButton){const held=playback().paused;pauseButton.textContent=held?'Resume simulation and particles':'Pause simulation and particles';pauseButton.setAttribute('aria-pressed',String(held));}
-   if(directionButton)directionButton.textContent=directionView?'Select integral direction':'Edit integral direction';
+   const smokeActive=Boolean(settings.smokeHandoff||e.smokeHandoff);
+   if(directionButton){directionButton.textContent=directionView?'Select integral direction':'Edit integral direction';directionButton.disabled=smokeActive;}
+   if(smokeInspectRow){
+    smokeInspectRow.hidden=!smokeActive;
+    smokeInspectRow.style.display=smokeActive?'block':'none';
+    if(smokeInspectNote&&smokeActive)text(smokeInspectNote,'Persistent smoke grid requires the ordinary viewing camera; suspend spent smoke to unlock optical view lock, cohorts and carried-material views.');
+   }
    syncHud(e,force);
    if(stretchLegend){
     stretchLegend.hidden=settings.debugView!==9;
@@ -293,7 +302,7 @@ export default {
    if(governorStatus){
     const dims=e.dims??current?.ambientBoundaryState?.()?.domain?.dims??[36,72,36];
     const limits=e.deviceLimits??null;
-    const gov=resolveOpticalParticleGovernor(settings,{quality:governorSettings.quality==='auto'?'balanced':governorSettings.quality,level:governorSettings.quality==='auto'?autoState.level:null,dims,limits,autoCapacity:governorSettings.autoCapacity});
+    const gov=resolveOpticalParticleGovernor(settings,{quality:governorSettings.quality,dims,limits,autoCapacity:governorSettings.autoCapacity});
     text(governorStatus,`Depth ${(settings.depthScale*100).toFixed(0)}% × ${settings.depthSlices} slices · smoke ${settings.smokeGridWidth}³ · bin ${gov.parcelParity.binSizeCells.toFixed(2)} Fine cells · pool ${settings.capacity.toLocaleString()}${gov.capacityStatus.saturated?' (GPU limit reached)':''}`);
    }
    if(renewalLabel){const r=population;const count=v=>Number.isFinite(v)?v.toLocaleString():'—';text(renewalLabel,r?.available?`Read at step ${r.state.step}; renewal at step ${r.renewal?.step??'—'}: ${count(r.active)} active / ${count(r.state.slots)} slots · ${count(r.evaluated)} current anchored evaluations · ${count(r.valid)} valid · ${count(r.placed)} placed${r.air?' · last air update '+count(r.air.placed)+' placed, '+count(r.air.deferred)+' deferred at capacity':''} · ${r.droppedBirths==null?count(r.overwritten)+' overwritten':count(r.droppedBirths)+' dropped at capacity'} · ${count(r.expired)} expired · ${count(r.escaped)} outside. Age ${r.age.min.toFixed(2)}–${r.age.max.toFixed(2)}, mean ${r.age.mean.toFixed(2)} reaction steps. Last population update Δsim ${r.renewal?.stepDelta??'—'}, Δreaction ${r.reactionDelta.toFixed(3)}. ${r.renewal?.tracked?'':'Renewal detail was not tracked at that update.'} Pool turnover ${r.overwriteUpdates===null?'—':r.overwriteUpdates.toFixed(1)+' updates at this placed-birth rate'}.`:r?.reason??'Population has not been read. Read once or enable live renewal readouts.');}
@@ -301,15 +310,15 @@ export default {
    const boundary=current?.ambientBoundaryState?.();
    const cohortActive=!!(e.liveCohort?.view&&e.liveCohort.view!=='off');
    const renderedShutter=e.shutter?.active;
-   if(controlPolicy!==settings||governorPolicy!==governorSettings.quality||!!e.opticalView?.manual!==manualPolicy||e.seedNeighborhood!==neighborhoodPolicy||cohortActive!==cohortPolicy||renderedShutter!==shutterPolicy){
-    neighborhoodPolicy=e.seedNeighborhood;cohortPolicy=cohortActive;controlPolicy=settings;governorPolicy=governorSettings.quality;manualPolicy=!!e.opticalView?.manual;shutterPolicy=renderedShutter;
+   if(controlPolicy!==settings||smokeActive!==smokePolicy||!!e.opticalView?.manual!==manualPolicy||e.seedNeighborhood!==neighborhoodPolicy||cohortActive!==cohortPolicy||renderedShutter!==shutterPolicy){
+    neighborhoodPolicy=e.seedNeighborhood;cohortPolicy=cohortActive;controlPolicy=settings;smokePolicy=smokeActive;manualPolicy=!!e.opticalView?.manual;shutterPolicy=renderedShutter;
     for(const key of ['emitterDepthScale','parcelDensity']){
      const input=fields.get(key)?.input;
      if(input)input.parentNode.style.display=(settings.acquisitionMode===2)?'grid':'none';
     }
     if(transferNote)text(transferNote,settings.coverage.gridTransfer?.enabled?
      'Carried heat sets the smoke-grid transfer ramp (Alt-P).':'Enable the carried-heat grid transfer curve (Alt-P) for cooling-driven smoke handoff.');
-    unavailable=inactiveControls({...settings,lockIntegrationView:settings.lockIntegrationView||manualPolicy},neighborhoodPolicy==='paused-gather',cohortActive,renderedShutter,governorSettings.quality);
+    unavailable=inactiveControls({...settings,lockIntegrationView:settings.lockIntegrationView||manualPolicy},neighborhoodPolicy==='paused-gather',cohortActive,renderedShutter,smokeActive);
    }
    for(const [key,{input,digits}] of fields){
     const disabled=(key in BOUNDARY_FIELDS&&!boundary)||unavailable.has(key);
@@ -418,15 +427,13 @@ export default {
    record(reactionOnly?{kind:shared?'simulation.reaction':'particle.reaction-fallback',values:reaction}:{kind:'optical-particles.settings',settings,simulationReaction:reactionOverrides});session.redraw();sync(true);return read();
   }
   function setGovernor(patch){
-   const nextGov={...governorSettings,...patch};
-   if(!(Number.isFinite(nextGov.targetFrameMs)&&nextGov.targetFrameMs>0))throw Error('Invalid target frame time');
+   const nextGov={...governorSettings,...patch,quality:normalizeQuality(patch?.quality??governorSettings.quality)};
    if(typeof nextGov.autoCapacity!=='boolean')throw Error('Invalid autoCapacity setting');
    const runtime=source(),runtimeState=runtime.opticalParticleState();
    const dims=runtimeState.dims??runtime.ambientBoundaryState?.()?.domain?.dims??[36,72,36];
    const limits=runtimeState.deviceLimits??null;
    const resolved=resolveOpticalParticleGovernor(settings,{
-    quality:nextGov.quality==='auto'?'balanced':nextGov.quality,
-    level:nextGov.quality==='auto'?autoState.level:null,
+    quality:nextGov.quality,
     dims,limits,
     autoCapacity:nextGov.autoCapacity,
    });
@@ -445,8 +452,14 @@ export default {
   }
   async function samplePopulation(){if(reading)return population;reading=true;lastPopulationRead=Date.now();try{const next=await source().sampleOpticalParticleStatistics();if(!disposed){population=next;sync();}return next;}finally{reading=false;}}
   function setAmbientBoundary(patch){
-   applyBoundary(source(),patch);boundaryOverrides={...boundaryOverrides,...patch};
+   applyBoundary(source(),patch);boundaryOverrides=mergeAmbientBoundaryPatch(boundaryOverrides,patch);
    persist();record({kind:'simulation.ambient-boundary',values:patch});session.redraw();sync(true);return read();
+  }
+  function suspendSmokeForInspection(){
+   const runtime=source(),retained=Boolean(runtime.opticalParticleState().smokeHandoff);
+   if(settings.smokeHandoff)commitOptions({smokeHandoff:0});
+   if(retained)runtime.resetOpticalParticles();
+   session.redraw();sync(true);return read();
   }
   function setPaused(paused){
    if(typeof paused!=='boolean')throw Error('Particle playback pause must be boolean');
@@ -487,7 +500,7 @@ export default {
   const cohortCockpit=createLiveCohortCockpit({runtime:source,session,document:host.controls.document,record,playback,setPaused});
   const cohortOperations=Object.fromEntries(Object.entries(cohortCockpit.operations).map(([key,fn])=>[key,(...args)=>{const out=fn(...args);sync();return out;}]));
   const operations={
-   ...cohortOperations,setCarrierView,setGovernor,setResidentVolume,reseedResidentVolume,
+   ...cohortOperations,setCarrierView,setGovernor,suspendSmokeForInspection,setResidentVolume,reseedResidentVolume,
    setLightSlice:lightSlice.configure,pickLightSliceHandle:lightSlice.pick,holdLightSlice:lightSlice.hold,trackLightSliceSource:lightSlice.trackSource,inspectLightSlice:lightSlice.inspect,
    setPacketLighting,inspectPackets,setIntegralDirection,setPaused,setAmbientBoundary,setOptions,setReaction,setSource,setCoverage,setLighting,samplePopulation,
    sampleEmitterSupport:()=>source().sampleOpticalParticleWork({fineSupport:true}),
@@ -515,23 +528,6 @@ export default {
   const stop=session.onFrame(({deltaSeconds}={})=>{
    if(Number.isFinite(deltaSeconds)&&deltaSeconds>0)frameMs=frameMs===null?deltaSeconds*1000:frameMs*.9+deltaSeconds*100;
    const runtime=source(),rtState=runtime.opticalParticleState();
-   if(governorSettings.quality==='auto'&&!playback().paused&&rtState.timings?.ok&&rtState.timings.identity?.frame!==lastAutoTimedFrame){
-    lastAutoTimedFrame=rtState.timings.identity?.frame;
-    const gpuPassMs=Object.values(rtState.timings.passes??{}).reduce((sum,v)=>sum+(Number.isFinite(v)&&v>0?v:0),0);
-    if(gpuPassMs>0){
-     const candidateAuto=stepOpticalQualityGovernor(autoState,{sampleMs:gpuPassMs,targetFrameMs:governorSettings.targetFrameMs});
-     if(candidateAuto.changed){
-      const dims=rtState.dims??runtime.ambientBoundaryState?.()?.domain?.dims??[36,72,36];
-      const resolved=resolveOpticalParticleGovernor(settings,{quality:'balanced',level:candidateAuto.level,dims,autoOnly:true});
-      try{
-       const next=opticalParticleSettings({...settings,...resolved.opticalPatch});
-       runtime.validateOpticalParticleBudget?.(next);
-       runtime.setOpticalParticles(liveSettings(next));
-       settings=next;autoState=candidateAuto;
-      }catch{}
-     }else autoState=candidateAuto;
-    }
-   }
    cohortCockpit.update();lightSlice.tick();const v=rtState.residentVolume,s=runtime.opticalParticleResidentVolume?.();
    if(v?.effective!==RESIDENT_VOLUME_ROUTE||v.requested!==s?.mode)packetOwner?.tick();if(packetSettings.view!=='off'&&!packetInspecting&&packetOwner?.read().receipt?.available)void inspectPackets().catch(e=>{error=e.message;sync();});
    if(lightingSettings&&win.__kaminosSceneRadiance!==lightingOwner)lightingRoute();popups?.sync();
@@ -670,11 +666,10 @@ export default {
    const govSection=section('Optical quality governor');
    const qualRow=document.createElement('label'),qualSelect=document.createElement('select'),qualLabel=document.createElement('span');
    qualLabel.textContent='Optical quality';qualSelect.dataset.particle='opticalQuality';qualSelect.setAttribute('aria-label','Optical quality');
-   for(const [v,label] of [['auto','Auto (target ms)'],['fast','Fast'],['balanced','Balanced'],['high','High'],['custom','Custom']]){const o=document.createElement('option');o.value=v;o.textContent=label;qualSelect.append(o);}
+   for(const [v,label] of [['fast','Fast'],['balanced','Balanced'],['high','High'],['custom','Custom']]){const o=document.createElement('option');o.value=v;o.textContent=label;qualSelect.append(o);}
    fields.set('opticalQuality',{input:qualSelect,digits:0});
    qualSelect.addEventListener('change',()=>invoke('setGovernor',{quality:qualSelect.value}).then(()=>{error=null;sync();}).catch(e=>{error=e.message;sync();}));
    qualRow.style.cssText='display:grid;grid-template-columns:minmax(0,1fr) 9rem;gap:10px;align-items:center;margin:8px 0';qualRow.append(qualLabel,qualSelect);controlRoot.append(qualRow);
-   control('Target frame time (ms)','targetFrameMs','Closed-loop presentation budget in Auto mode. Steps depth/smoke/overdraw resolution smoothly with hysteresis without touching flame chemistry or clearing carriers.',{step:.5,digits:1,min:4,operation:'setGovernor'});
    control('Auto-size particle & air pools','autoCapacity','Size carrier and air slot pools automatically from emitter birth rate, residence time and GPU storage limits.',{operation:'setGovernor'});
    governorStatus=document.createElement('p');governorStatus.style.cssText='font-size:12px;color:#b4cddd;margin:6px 0';controlRoot.append(governorStatus);
 
@@ -708,6 +703,11 @@ export default {
    control('Air exchange time','ambientExchangeTime','E-folding time in reference steps at full air contact.',{step:.05,digits:4,operation:'setAmbientBoundary'});
    control('Boundary velocity damping','ambientVelocityDamping','Multiplier on side and floor braking.',{step:.05,digits:3,operation:'setAmbientBoundary'});
    section('Hold and inspect',inspectDetails);
+   smokeInspectRow=document.createElement('div');smokeInspectRow.style.cssText='margin:6px 0;padding:6px;border:1px solid #6b5230;border-radius:4px';
+   smokeInspectNote=document.createElement('p');smokeInspectNote.style.cssText='font-size:12px;line-height:1.4;margin:0 0 6px;color:#ffc181';
+   const suspendSmokeBtn=document.createElement('button');suspendSmokeBtn.type='button';suspendSmokeBtn.dataset.particleAction='suspendSmokeForInspection';suspendSmokeBtn.textContent='Suspend spent smoke for inspection';
+   suspendSmokeBtn.addEventListener('click',()=>invoke('suspendSmokeForInspection').catch(e=>{error=e.message;sync();}));
+   smokeInspectRow.append(smokeInspectNote,suspendSmokeBtn);controlRoot.append(smokeInspectRow);
    pauseButton=document.createElement('button');pauseButton.type='button';pauseButton.setAttribute('aria-label','Pause or resume simulation and particles');pauseButton.addEventListener('click',()=>invoke('setPaused',!playback().paused).catch(e=>{error=e.message;sync();}));controlRoot.append(pauseButton);
    control('Lock optical view','lockIntegrationView','Pin the current splat planes and attenuation direction while orbiting.');
    directionButton=document.createElement('button');directionButton.type='button';directionButton.textContent=directionView?'Select integral direction':'Edit integral direction';directionButton.setAttribute('aria-label','Edit integral direction');directionButton.addEventListener('click',()=>invoke('setIntegralDirection',true).catch(e=>{error=e.message;sync();}));controlRoot.append(directionButton);

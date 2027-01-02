@@ -9,7 +9,7 @@ const roundGroup=n=>Math.max(64,Math.ceil(n/64)*64);
 
 export const CANONICAL_GRID_TRANSFER=Object.freeze({
  enabled:true,
- points:Object.freeze([[0,1],[.2,1],[.45,0],[1,0]].map(p=>Object.freeze(p))),
+ points:Object.freeze([[0,1],[.1,1],[.2,0],[1,0]].map(p=>Object.freeze(p))),
 });
 
 export const CANONICAL_PARTICLE_DEFAULTS=Object.freeze({
@@ -40,6 +40,7 @@ export const CANONICAL_PARTICLE_DEFAULTS=Object.freeze({
  stateLife:0,
  lifeFade:0,
  smokeHandoff:1,
+ smokeHandoffHeat:.2,
  smokeGridWidth:48,
  parcelDensity:1,
  autoCull:true,
@@ -57,7 +58,7 @@ export const GOVERNED_OPTICAL_KEYS=Object.freeze([
  'tightSupportCutoff','overdrawTargetPx','overdrawThinStrength','overdrawMinKeep','overdrawMaxTau',
 ]);
 
-export const OPTICAL_QUALITY_MODES=Object.freeze(['auto','fast','balanced','high','custom']);
+export const OPTICAL_QUALITY_MODES=Object.freeze(['fast','balanced','high','custom']);
 
 const QUALITY_LEVELS=Object.freeze({fast:0,balanced:1,high:2});
 
@@ -99,12 +100,13 @@ export function inferOpticalQualityMode(settings,dims=[36,72,36]){
 }
 
 export function resolveOpticalParticleGovernor(settings,{quality='balanced',level=null,dims=[36,72,36],autoCapacity=false,limits=null,autoOnly=false,preservePoolHysteresis=false}={}){
- if(!OPTICAL_QUALITY_MODES.includes(quality))throw Error('Unknown optical quality mode '+quality);
+ const normalizedQuality=quality==='auto'?'balanced':quality;
+ if(!OPTICAL_QUALITY_MODES.includes(normalizedQuality))throw Error('Unknown optical quality mode '+quality);
  const fineWidth=Math.max(8,Number(dims?.[0])||36);
  const splits=Math.max(1,Number(settings.exchangeEmitterSubdivisions)||2);
  const binSizeCells=(settings.exchangeSpacing>0?settings.exchangeSpacing/(2/fineWidth):(settings.exchangeCellSize||1))/splits;
  const airParcelFineCells=(binSizeCells**3)*(settings.airVolume??.2);
- const effectiveLevel=quality==='custom'?null:Number.isFinite(level)?clamp(level,0,2):(QUALITY_LEVELS[quality]??1);
+ const effectiveLevel=normalizedQuality==='custom'?null:Number.isFinite(level)?clamp(level,0,2):(QUALITY_LEVELS[normalizedQuality]??1);
  const fullOptical=effectiveLevel===null?{}:interpolateTier(effectiveLevel,fineWidth);
  const opticalPatch=effectiveLevel===null?{}:autoOnly?{depthScale:fullOptical.depthScale,depthSlices:fullOptical.depthSlices}:fullOptical;
 
@@ -133,7 +135,7 @@ export function resolveOpticalParticleGovernor(settings,{quality='balanced',leve
  }
 
  return {
-  quality,
+  quality:normalizedQuality,
   level:effectiveLevel,
   opticalPatch,
   capacityPatch,

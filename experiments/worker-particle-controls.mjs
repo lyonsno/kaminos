@@ -8,7 +8,7 @@ import {
  inferOpticalQualityMode,
  resolveOpticalParticleGovernor,
 } from '../src/volume-optical-particles.mjs';
-import {AMBIENT_BOUNDARY_DEFAULT_WIDTH_CELLS} from '../src/volume-ambient-boundary.mjs';
+import {AMBIENT_BOUNDARY_DEFAULT_WIDTH_CELLS,mergeAmbientBoundaryPatch} from '../src/volume-ambient-boundary.mjs';
 import {mountParticleLivePopups} from './particle-live-popups.mjs';
 import {installRelativeNumberDrag} from '../src/scene-control-history.mjs';
 import {particleCoverage} from '../src/volume-particle-coverage.mjs';
@@ -41,8 +41,9 @@ export async function createWorkerParticleExperiment({host,inputs={},updateInput
  let liveLimits=before.deviceLimits??null;
  let boundaryOverrides={...inputs.ambientBoundary};
  const hasSaved=Boolean(inputs.particles&&Object.keys(inputs.particles).length);
+ const normalizeQuality=q=>q==='auto'?'balanced':q;
  let governor={
-  quality:inputs.governor?.quality??null,
+  quality:normalizeQuality(inputs.governor?.quality??null),
   autoCapacity:Boolean(inputs.governor?.autoCapacity),
  };
  try{
@@ -51,8 +52,8 @@ export async function createWorkerParticleExperiment({host,inputs={},updateInput
     ?opticalParticleSettings({enabled:true,...inputs.particles})
     :canonicalParticleSettings({enabled:true},{dims:liveDims});
    // Never let a persisted governor.quality overwrite explicit saved inputs.particles fields on reopen
-   const governed=!hasSaved&&governor.quality&&governor.quality!=='custom'
-    ?resolveOpticalParticleGovernor(initial,{quality:governor.quality==='auto'?'balanced':governor.quality,dims:liveDims,limits:liveLimits,autoCapacity:governor.autoCapacity}).settings
+   const governed=!hasSaved&&((governor.quality&&governor.quality!=='custom')||governor.autoCapacity)
+    ?resolveOpticalParticleGovernor(initial,{quality:governor.quality??'balanced',dims:liveDims,limits:liveLimits,autoCapacity:governor.autoCapacity}).settings
     :initial;
    settings=await flame.setOpticalParticles(workerSlice(governed),before.generation);
    if(flame.setAmbientBoundary){
@@ -119,9 +120,9 @@ export async function createWorkerParticleExperiment({host,inputs={},updateInput
   persist();return settings;
  });
  const setGovernor=patch=>ordered(async()=>{
-  const next={...governor,...patch};
+  const next={...governor,...patch,quality:normalizeQuality(patch?.quality??governor.quality)};
   const resolved=resolveOpticalParticleGovernor(settings,{
-   quality:next.quality==='auto'?'balanced':next.quality,
+   quality:next.quality,
    dims:liveDims,limits:liveLimits,
    autoCapacity:next.autoCapacity,
   });
@@ -133,7 +134,7 @@ export async function createWorkerParticleExperiment({host,inputs={},updateInput
  const setAmbientBoundary=patch=>ordered(async()=>{
   if(!flame.setAmbientBoundary)throw Error('Worker flame boundary controls are unavailable');
   boundary=await flame.setAmbientBoundary(patch,generation);
-  boundaryOverrides={...boundaryOverrides,...patch};
+  boundaryOverrides=mergeAmbientBoundaryPatch(boundaryOverrides,patch);
   persist();return boundary;
  });
  const send=(phase,token,extra={})=>flame.coverageGesture({phase,token,generation,...extra});

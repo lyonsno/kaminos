@@ -122,6 +122,9 @@ test('historical PARTICLE_STATE_DEFAULTS stay intact while canonicalParticleSett
  assert.equal(canonical.parcelDensity,1);
  assert.equal(canonical.coverage.basis,'heat');
  assert.equal(canonical.coverage.gridTransfer?.enabled,true);
+ assert.equal(canonical.smokeHandoffHeat,.2);
+ assert.deepEqual(canonical.coverage.gridTransfer?.points,[[0,1],[Math.fround(.1),1],[Math.fround(.2),0],[1,0]]);
+ assert.deepEqual(particleMod.OPTICAL_QUALITY_MODES,['fast','balanced','high','custom']);
  assert.equal(particleMod.inferOpticalQualityMode(canonical,[36,72,36]),'balanced');
  assert.equal(particleMod.inferOpticalQualityMode({...canonical,smokeGridWidth:24},[36,72,36]),'custom','manual smokeGridWidth flips quality to custom');
 });
@@ -152,8 +155,11 @@ test('ambient boundary Fine-cell widths stay scale-invariant and preserve round-
  assert.equal(backToCells.widthCells,.5);
  assert.equal(backToCells.widthWorld,null);
 
- // F1.1 preset/DOM setControls path: setting ambientBoundaryWidth without ambientBoundaryWidthCells clears stale cells override
+ // F1.1 + R2-F1.1 preset/DOM setControls path: full DOM/inspector snapshots with ambientBoundaryWidth: null preserve cells override, while explicit non-null width clears it
  const controlsWithCells=boundaryMod.ambientBoundaryControlPatch(cellsSettings);
+ const snapshotWithEmptyWorld=boundaryMod.mergeAmbientBoundaryControls(controlsWithCells,{resolution:48,ambientBoundaryWidth:null});
+ assert.equal(snapshotWithEmptyWorld.ambientBoundaryWidthCells,.5,'full control snapshot with null world width preserves 0.5-cell sponge');
+ assert.equal(boundaryMod.resolveAmbientBoundary(snapshotWithEmptyWorld,hugeBox).effective.widthCells,.5);
  const mergedControls=boundaryMod.mergeAmbientBoundaryControls(controlsWithCells,{ambientBoundaryWidth:15});
  assert.equal(mergedControls.ambientBoundaryWidthCells,null);
  assert.equal(boundaryMod.resolveAmbientBoundary(mergedControls,hugeBox).effective.widthWorld,15);
@@ -171,7 +177,7 @@ test('coupled governors honor live dims and GPU limits, preserve maxFootprint/ph
  assert.equal(smallGrid.settings.maxFootprint,23.5,'governor never mutates authored maxFootprint');
  assert.equal(smallGrid.settings.pixelFloor,.65,'governor never mutates authored pixelFloor');
 
- // autoOnly live stepping modifies only depthScale and depthSlices (never smokeGridWidth or overdrawTargetPx)
+ // autoOnly option still supported for callers, while static quality tiers are ['fast','balanced','high','custom']
  const autoStep=particleMod.resolveOpticalParticleGovernor(base,{quality:'balanced',level:.5,dims:[36,72,36],autoOnly:true});
  assert.deepEqual(Object.keys(autoStep.opticalPatch).sort(),['depthScale','depthSlices']);
 
@@ -204,6 +210,17 @@ test('page cockpit preserves historical boundaries, uses real dims, keeps Auto o
  try{
   assert.equal(savedDom.runtime.ambientBoundaryState().effective.widthLocal,.14,'saved emitter scene without ambientBoundary keeps historical 0.14 sponge');
  }finally{await savedOwner.dispose();}
+
+ // R2-F2: Fresh page open with inputs.governor (and legacy 'auto' normalization) resolves governor on initial mount
+ const govInitDom=makeDom({dims:[48,96,48]});
+ const govInitOwner=await definition.create({
+  host:{controls:{document:govInitDom.document,installNumberDrag:()=>({dispose(){}})},scene:{open:async()=>({onFrame:()=>()=>{},redraw(){},dispose(){}})}},
+  inputs:{governor:{quality:'high',autoCapacity:true}},record(){},updateInputs(){},
+ });
+ try{
+  assert.equal(govInitDom.accepted().depthSlices,48,'fresh mount applies inputs.governor quality');
+  assert.equal(govInitDom.accepted().smokeGridWidth,64,'fresh mount sizes high smokeGridWidth from 48-wide dims');
+ }finally{await govInitOwner.dispose();}
 
  // Fresh session with 48-wide Fine grid, real edits session, and budget-rejection threshold
  const dom=makeDom({
@@ -240,21 +257,36 @@ test('page cockpit preserves historical boundaries, uses real dims, keeps Auto o
   assert.throws(()=>owner.operations.setOptions({depthSlices:8}),/budget rejection/);
   assert.equal(owner.read().governor.quality,'high','budget-rejected governed key edit leaves governor quality intact');
 
-  // F4.1 + W1b: Auto mode steps only from measured GPU timings, keeps smokeGridWidth intact, and pushes zero undo entries
-  owner.operations.setGovernor({quality:'auto',targetFrameMs:10});
-  const undoBefore=edits.state().undoCount;
-  const smokeBefore=dom.accepted().smokeGridWidth;
-  // Active unrelated scene gesture does not crash Auto stepping
-  edits.begin('@scene','Drag object');edits.preview({dummy:1});
-  for(let f=1;f<=12;f++){
-   dom.setTimings({ok:true,identity:{frame:f,step:f},passes:{update:4,depthDeposit:5,raster:8,smokeMarch:6}});
-   frame({deltaSeconds:.033});
-  }
-  edits.commit();
-  assert.equal(edits.state().undoCount,undoBefore+1,'Auto governor adds zero entries to scene undo history');
-  assert.equal(dom.accepted().smokeGridWidth,smokeBefore,'Auto governor does not reallocate 3D smoke grid mid-flight');
-  assert.ok(dom.accepted().depthSlices<48||dom.accepted().depthScale<.55,'sustained GPU overrun steps depth resolution down');
-  assert.equal(dom.trace.reset.length,0);
+  // R2-F1.2: boundaryOverrides clears widthCells when transitioning to widthWorld
+  owner.operations.setAmbientBoundary({widthCells:.75});
+  owner.operations.setAmbientBoundary({widthWorld:15});
+  assert.equal(owner.snapshotInputs().ambientBoundary.widthCells,null);
+  assert.equal(owner.snapshotInputs().ambientBoundary.widthWorld,15);
+  assert.ok(Math.abs(dom.runtime.ambientBoundaryState().effective.widthWorld-15)<1e-12);
+
+  // R2-W2: Diagnostic controls are disabled while persistent smoke is active, and 1-click suspend unlocks them cleanly
+  assert.equal(field('lockIntegrationView').disabled,true,'lockIntegrationView disabled while smokeHandoff=1');
+  assert.equal(field('debugView').disabled,true,'debugView disabled while smokeHandoff=1');
+  owner.operations.suspendSmokeForInspection();
+  assert.equal(dom.accepted().smokeHandoff,0);
+  assert.equal(field('lockIntegrationView').disabled,false,'suspendSmokeForInspection unlocks lockIntegrationView');
+  assert.equal(field('debugView').disabled,false,'suspendSmokeForInspection unlocks debugView');
+  owner.operations.setOptions({lockIntegrationView:true});
+  assert.equal(dom.accepted().lockIntegrationView,true);
+  owner.operations.setOptions({lockIntegrationView:false,smokeHandoff:1});
+
+  // R2-F2: Runtime replacement in a fresh session preserves live user edits instead of resetting to canonical defaults
+  owner.operations.setOptions({emitterBirthsPerStep:500,gain:2.5});
+  const replacementDom=makeDom({
+   dims:[48,96,48],
+   sharedReaction:{burnTime:4,cooling:32,heatRelease:5,sootYield:.2,smokeLife:80},
+   boundaryState:{controls:{ambientBoundaryWidth:null,ambientBoundaryExchangeTime:1,ambientBoundaryVelocityDamping:1},scale:149.44,dims:[48,96,48]},
+  });
+  dom.document.defaultView.__kaminosVolumePrototype=replacementDom.runtime;
+  frame({deltaSeconds:.016});
+  assert.equal(replacementDom.accepted().emitterBirthsPerStep,500,'runtime replacement preserves live births edit');
+  assert.equal(replacementDom.accepted().gain,2.5,'runtime replacement preserves live gain edit');
+  assert.ok(Math.abs(replacementDom.runtime.ambientBoundaryState().effective.widthWorld-15)<1e-12,'runtime replacement preserves widthWorld transition');
  }finally{
   await owner.dispose();
  }
@@ -328,6 +360,12 @@ test('worker cockpit preserves Width/Length independently, respects saved inputs
   const capBefore=workerSettings.capacity;
   await workerEx.operations.setOptions({emitterBirthsPerStep:1200});
   assert.ok(workerSettings.capacity>capBefore,'worker autoCapacity expands when births outgrow current pool');
+
+  // R2-F1.2 on worker: boundaryOverrides clears widthCells when transitioning to widthWorld
+  await workerEx.operations.setAmbientBoundary({widthCells:.75});
+  await workerEx.operations.setAmbientBoundary({widthWorld:15});
+  assert.equal(persisted.ambientBoundary.widthCells,null);
+  assert.equal(persisted.ambientBoundary.widthWorld,15);
  }finally{
   await workerEx.dispose();
  }
