@@ -8,6 +8,9 @@ import { createSceneSelectionHistory } from '../src/scene-selection.mjs';
 import { createWorkingScene } from '../src/working-scene.mjs';
 import { createSceneWorkerEditing } from '../src/scene-worker-editing.mjs';
 import { mountSceneWorkerEditor } from '../src/scene-worker-editor-page.mjs';
+import { moveGroupMembers } from '../src/scene-group.mjs';
+import { applySceneObjectTransformState, sceneObjectTransformState } from '../src/scene-object-state.mjs';
+import { composeSplatObjectPivotTransform } from '../src/page/splat-overlay.mjs';
 import {
   LOOSE_GROUP_TARGET,
   createLooseObjectGrouping,
@@ -37,18 +40,24 @@ function buildEditorHarness() {
     fields: () => ['flame-field', 'water-field'],
     write: next => scene.select(next.ids, next.activeId, ['flame-field', 'water-field']),
   });
-  let failWriteOnce = false;
+  let failWriteMode = null;
   const grouping = createLooseObjectGrouping({
     edits,
     scene,
     readGroups: () => structuredClone(scene.groups),
     checkGroups: groups => structuredClone(groups),
     writeState(value) {
-      if (failWriteOnce) {
-        failWriteOnce = false;
+      if (failWriteMode === 'before-mutate') {
+        failWriteMode = null;
         throw new Error('simulated group write failure');
       }
+      // Mirror ordinary-page multi-step publication (clearSelection -> setGroups -> select):
+      scene.clearSelection();
       scene.setGroups(value.groups);
+      if (failWriteMode === 'after-groups') {
+        failWriteMode = null;
+        throw new Error('simulated partial group write failure after setGroups');
+      }
       scene.select(value.selection.ids, value.selection.activeId, ['flame-field', 'water-field']);
     },
   });
@@ -57,8 +66,8 @@ function buildEditorHarness() {
     edits,
     selectionHistory,
     grouping,
-    armWriteFailure() {
-      failWriteOnce = true;
+    armWriteFailure(mode = 'before-mutate') {
+      failWriteMode = mode;
     },
   };
 }
@@ -110,10 +119,12 @@ test('Group -> Undo -> Redo preserves ordered selection, first-object-active mem
   {
     const h = buildEditorHarness();
     h.scene.put(makeObject('c1', [1, 0, 0], 'Cube 1'));
-    h.scene.put(makeObject('c2', [1, 0, 0], 'Cube 2'));
-    h.scene.put(makeObject('c3', [1, 0, 0], 'Cube 3'));
-    // Verify exact 3-item mean without repeated 1/3 drift:
-    assert.deepEqual(looseGroupPivotPose(['c1', 'c2', 'c3'], id => h.scene.find(id).object.position.toArray()).position, [1, 0, 0]);
+    h.scene.put(makeObject('c2', [2, 0, 0], 'Cube 2'));
+    h.scene.put(makeObject('c3', [4, 0, 0], 'Cube 3'));
+    // Verify exact 3-item mean (7 / 3) distinguishing single final division from repeated 1/3 addition:
+    const threePose = looseGroupPivotPose(['c1', 'c2', 'c3'], id => h.scene.find(id).object.position.toArray());
+    assert.equal(threePose.position[0], 7 / 3);
+    assert.notEqual(threePose.position[0], 1 / 3 + 2 / 3 + 4 / 3);
 
     h.scene.select(['c1', 'c2'], 'c1');
     const created = h.grouping.group({ id: 'group-first-active' });
@@ -191,8 +202,131 @@ test('refuses non-loose targets and cancels active edit cleanly on writer failur
   assert.throws(() => h.grouping.group({ ids: ['c1'] }), /Choose ungrouped objects first/);
 });
 
-test('worker scene.group command and worker page inspector share exact Group -> Undo -> Redo semantics', async () => {
-  const scene = createWorkingScene();
+test('partial writer failures during initial Group, Undo, and Redo roll back topology, selection, and refused-choice state cleanly', () => {
+  const h = buildEditorHarness();
+  h.scene.put(makeObject('u1', [10, 0, 0], 'Unrelated'));
+  h.scene.put(makeObject('c1', [-2, 0, 0], 'Cube 1'));
+  h.scene.put(makeObject('c2', [4, 0, 0], 'Cube 2'));
+  h.scene.setGroups([
+    {
+      id: 'g-existing',
+      type: 'group',
+      label: 'Existing',
+      objectIds: ['u1'],
+      transform: { position: [10, 0, 0], rotation: [0, 0, 0], scale: [1, 1, 1] },
+      createdAt: '2027-01-02T00:00:00.000Z',
+    },
+  ]);
+  h.selectionHistory.set(['c1', 'c2'], 'c1');
+  assert.deepEqual([h.edits.state().undoCount, h.edits.state().redoCount], [1, 0]);
+
+  // 1. Partial failure after setGroups during initial Group rolls back to [g-existing] and ['c1', 'c2'] active 'c1':
+  h.armWriteFailure('after-groups');
+  assert.throws(() => h.grouping.group({ id: 'group-partial-init' }), /partial group write failure/);
+  assert.equal(h.edits.state().active, null);
+  assert.deepEqual([h.edits.state().undoCount, h.edits.state().redoCount], [1, 0]);
+  assert.deepEqual(h.scene.groups.map(g => g.id), ['g-existing']);
+  assert.equal(h.scene.find('u1').groupId, 'g-existing');
+  assert.equal(h.scene.find('c1').groupId, null);
+  assert.equal(h.scene.find('c2').groupId, null);
+  assert.deepEqual(h.scene.selection, { ids: ['c1', 'c2'], activeId: 'c1' });
+
+  // Initial Group now succeeds:
+  h.grouping.group({ id: 'group-replay' });
+  assert.deepEqual([h.edits.state().undoCount, h.edits.state().redoCount], [2, 0]);
+  assert.deepEqual(h.scene.groups.map(g => g.id), ['g-existing', 'group-replay']);
+  assert.deepEqual(h.scene.selection, { ids: ['@group:group-replay'], activeId: '@group:group-replay' });
+
+  // 2. Partial failure during Undo restores [g-existing, group-replay], member groupIds, @group selection, history, and refused state:
+  h.selectionHistory.refuse();
+  assert.equal(h.selectionHistory.refused, true);
+  h.armWriteFailure('after-groups');
+  assert.throws(() => h.edits.undo(), /partial group write failure/);
+  assert.equal(h.edits.state().active, null);
+  assert.deepEqual([h.edits.state().undoCount, h.edits.state().redoCount], [2, 0]);
+  assert.deepEqual(h.scene.groups.map(g => g.id), ['g-existing', 'group-replay']);
+  assert.equal(h.scene.find('u1').groupId, 'g-existing');
+  assert.equal(h.scene.find('c1').groupId, 'group-replay');
+  assert.equal(h.scene.find('c2').groupId, 'group-replay');
+  assert.deepEqual(h.scene.selection, { ids: ['@group:group-replay'], activeId: '@group:group-replay' });
+  assert.equal(h.selectionHistory.refused, true);
+
+  // Retry Undo succeeds and clears refused choice because selection changed:
+  assert.equal(h.edits.undo(), true);
+  assert.deepEqual([h.edits.state().undoCount, h.edits.state().redoCount], [1, 1]);
+  assert.deepEqual(h.scene.groups.map(g => g.id), ['g-existing']);
+  assert.equal(h.scene.find('c1').groupId, null);
+  assert.equal(h.scene.find('c2').groupId, null);
+  assert.deepEqual(h.scene.selection, { ids: ['c1', 'c2'], activeId: 'c1' });
+  assert.equal(h.selectionHistory.refused, false);
+
+  // 3. Partial failure during Redo restores [g-existing], ungrouped members, ['c1', 'c2'] active 'c1', history, and refused state:
+  h.selectionHistory.refuse();
+  assert.equal(h.selectionHistory.refused, true);
+  h.armWriteFailure('after-groups');
+  assert.throws(() => h.edits.redo(), /partial group write failure/);
+  assert.equal(h.edits.state().active, null);
+  assert.deepEqual([h.edits.state().undoCount, h.edits.state().redoCount], [1, 1]);
+  assert.deepEqual(h.scene.groups.map(g => g.id), ['g-existing']);
+  assert.equal(h.scene.find('u1').groupId, 'g-existing');
+  assert.equal(h.scene.find('c1').groupId, null);
+  assert.equal(h.scene.find('c2').groupId, null);
+  assert.deepEqual(h.scene.selection, { ids: ['c1', 'c2'], activeId: 'c1' });
+  assert.equal(h.selectionHistory.refused, true);
+
+  // Retry Redo succeeds:
+  assert.equal(h.edits.redo(), true);
+  assert.deepEqual([h.edits.state().undoCount, h.edits.state().redoCount], [2, 0]);
+  assert.deepEqual(h.scene.groups.map(g => g.id), ['g-existing', 'group-replay']);
+  assert.equal(h.scene.find('c1').groupId, 'group-replay');
+  assert.equal(h.scene.find('c2').groupId, 'group-replay');
+  assert.deepEqual(h.scene.selection, { ids: ['@group:group-replay'], activeId: '@group:group-replay' });
+  assert.equal(h.selectionHistory.refused, false);
+});
+
+test('corrected-splat live root pivot agrees with moveGroupMembers transform basis', () => {
+  const h = buildEditorHarness();
+  const splatPlacement = { position: [0, 0, 0], rotation: [0, 0, 0], scale: [1, 1, 1] };
+  const splatCorrection = { centroidOffset: [2, 0, 0] };
+  const liveSplatPose = composeSplatObjectPivotTransform(splatPlacement, splatCorrection);
+  const splatObject = new THREE.Group();
+  applySceneObjectTransformState(splatObject, liveSplatPose);
+  h.scene.put({
+    id: 'splat-1',
+    type: 'splat',
+    label: 'Splat',
+    sceneTransform: splatPlacement,
+    splat: { correction: splatCorrection },
+    object: splatObject,
+  });
+  h.scene.put(makeObject('mesh-1', [4, 0, 0], 'Mesh'));
+  h.scene.select(['splat-1', 'mesh-1'], 'splat-1');
+
+  const plan = h.grouping.group({ id: 'group-splat' });
+  assert.deepEqual(plan.group.transform.position, [3, 0, 0]);
+
+  const members = {
+    'splat-1': sceneObjectTransformState(h.scene.find('splat-1').object),
+    'mesh-1': sceneObjectTransformState(h.scene.find('mesh-1').object),
+  };
+  const scaled = moveGroupMembers(plan.group.transform, { ...plan.group.transform, scale: [2, 2, 2] }, members);
+  assert.equal(scaled['mesh-1'].position[0], 5);
+  assert.equal(scaled['splat-1'].position[0], 1);
+});
+
+test('worker scene.group command and worker page inspector share exact Group -> Undo -> Redo semantics and replay failure contracts', async () => {
+  const rawScene = createWorkingScene();
+  let failWorkerSelectableOnce = false;
+  const scene = new Proxy({}, {
+    get(_target, prop) {
+      if (prop === 'selectableIds' && failWorkerSelectableOnce) {
+        failWorkerSelectableOnce = false;
+        throw new Error('simulated worker partial replay failure');
+      }
+      const value = rawScene[prop];
+      return typeof value === 'function' ? value.bind(rawScene) : value;
+    },
+  });
   scene.put(makeObject('a', [-1, 0, 0], 'Cube A'));
   scene.put(makeObject('b', [3, 0, 0], 'Cube B'));
   scene.select(['a', 'b'], 'a');
@@ -249,14 +383,15 @@ test('worker scene.group command and worker page inspector share exact Group -> 
     ['transform-inspector-fields', fieldsNode],
     ['transform-inspector-empty', emptyNode],
   ]);
-  let ui = {
+  const projectUi = () => ({
     objects: scene.objects.map(({ id, type, label, groupId: gid }) => ({ id, type, label, groupId: gid })),
     groups: structuredClone(scene.groups),
     fields: [],
     selection: structuredClone(scene.selection),
     history: edits.state(),
     sceneGeneration: scene.generation,
-  };
+  });
+  let ui = projectUi();
   const workerEditor = mountSceneWorkerEditor({
     document: { getElementById: id => nodes.get(id) ?? null, querySelectorAll: () => [] },
     window: { addEventListener() {}, removeEventListener() {} },
@@ -269,22 +404,79 @@ test('worker scene.group command and worker page inspector share exact Group -> 
   assert.equal(inspectorNode.dataset.selectionCount, '1');
   assert.equal(emptyNode.hidden, false);
   assert.equal(emptyNode.textContent, 'Group selected: Group');
+  assert.deepEqual(ui.objects.map(o => o.groupId), [groupId, groupId]);
 
-  await editing.commands['scene.undo']({}, ctx);
-  assert.deepEqual(scene.groups, []);
-  assert.deepEqual(scene.selection, { ids: ['a', 'b'], activeId: 'a' });
-
-  await editing.commands['scene.redo']({}, ctx);
+  // 1. Simulate a failed worker foreground mutation partway through Undo (after setGroups, before select):
+  const foregroundCtx = {
+    assertCurrent() {},
+    withFrames: fn => fn(),
+    commitForeground: async fn => {
+      let applied = false;
+      try {
+        const value = fn();
+        applied = true;
+        return { mutationApplied: true, value, ui: {} };
+      } catch (err) {
+        if (!Object.hasOwn(err, 'mutationApplied')) err.mutationApplied = applied ? true : null;
+        throw err;
+      }
+    },
+    report() {},
+  };
+  failWorkerSelectableOnce = true;
+  await assert.rejects(
+    () => editing.commands['scene.undo']({}, foregroundCtx),
+    err => err.message === 'simulated worker partial replay failure' && err.mutationApplied === false,
+  );
+  assert.equal(scene.groups.length, 1);
   assert.equal(scene.groups[0].id, groupId);
   assert.deepEqual(scene.selection, { ids: [`@group:${groupId}`], activeId: `@group:${groupId}` });
-  ui = {
-    ...ui,
-    groups: structuredClone(scene.groups),
-    selection: structuredClone(scene.selection),
-    history: edits.state(),
+  assert.deepEqual([edits.state().undoCount, edits.state().redoCount], [1, 0]);
+
+  // 2. Test post-mutation draw failure (mutationApplied: true) advances history chronology without rolling back applied Undo:
+  const drawFailCtx = {
+    assertCurrent() {},
+    withFrames: fn => fn(),
+    commitForeground: async fn => {
+      const value = fn();
+      throw Object.assign(new Error('simulated post-commit draw failure'), { mutationApplied: true, value });
+    },
+    report() {},
   };
+  await assert.rejects(
+    () => editing.commands['scene.undo']({}, drawFailCtx),
+    err => err.message === 'simulated post-commit draw failure' && err.mutationApplied === true,
+  );
+  assert.deepEqual(scene.groups, []);
+  assert.deepEqual(scene.selection, { ids: ['a', 'b'], activeId: 'a' });
+  assert.deepEqual([edits.state().undoCount, edits.state().redoCount], [0, 1]);
+
+  ui = projectUi();
+  workerEditor.render(ui);
+  assert.equal(inspectorNode.dataset.selectedGroupId, '');
+  assert.equal(inspectorNode.dataset.selectionCount, '2');
+  assert.equal(emptyNode.textContent, 'Choose one source or mesh to edit its transform');
+  assert.deepEqual(ui.objects.map(o => o.groupId), [null, null]);
+
+  // 3. Simulate a failed worker foreground mutation partway through Redo (after setGroups, before select):
+  failWorkerSelectableOnce = true;
+  await assert.rejects(
+    () => editing.commands['scene.redo']({}, foregroundCtx),
+    err => err.message === 'simulated worker partial replay failure' && err.mutationApplied === false,
+  );
+  assert.deepEqual(scene.groups, []);
+  assert.deepEqual(scene.selection, { ids: ['a', 'b'], activeId: 'a' });
+  assert.deepEqual([edits.state().undoCount, edits.state().redoCount], [0, 1]);
+
+  // 4. Retry Redo succeeds:
+  await editing.commands['scene.redo']({}, foregroundCtx);
+  assert.equal(scene.groups[0].id, groupId);
+  assert.deepEqual(scene.selection, { ids: [`@group:${groupId}`], activeId: `@group:${groupId}` });
+  ui = projectUi();
   workerEditor.render(ui);
   assert.equal(inspectorNode.dataset.selectedGroupId, groupId);
+  assert.equal(inspectorNode.dataset.selectionCount, '1');
   assert.equal(emptyNode.textContent, 'Group selected: Group');
+  assert.deepEqual(ui.objects.map(o => o.groupId), [groupId, groupId]);
   workerEditor.dispose();
 });

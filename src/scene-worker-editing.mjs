@@ -201,11 +201,12 @@ export function createSceneWorkerEditing({ordinary,edits,projection,beginPlaceme
   scene,
   readGroups:()=>structuredClone(scene.groups),
   checkGroups:groups=>structuredClone(groups),
-  writeState:value=>write(()=>{
+  runWrite:write,
+  writeState:value=>{
    scene.setGroups(value.groups);
    const next=survivingSelection(value.selection,scene.selectableIds(['flame-field','water-field']));
    scene.select(next.ids,next.activeId,['flame-field','water-field']);
-  }),
+  },
  });
  const commands={
   'scene.group':(input,ctx)=>operation(ctx,()=>commit(()=>{

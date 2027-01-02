@@ -14953,8 +14953,7 @@ function disposeSceneSpotLight(id) {
   sceneLightingPreparation?.request();
 }
 
-const sceneMemberPosition=entry=>(entry.type==='splat'?splatSceneTransformState(entry):sceneObjectTransformState(entry.object)).position;
-function groupPivotPose(ids){return looseGroupPivotPose(ids.filter(id=>workingScene.find(id)),id=>sceneMemberPosition(workingScene.find(id)));}
+function groupPivotPose(ids){return looseGroupPivotPose(ids.filter(id=>workingScene.find(id)),id=>sceneObjectTransformState(workingScene.find(id).object).position);}
 function checkedSceneGroups(groups) {
   if(!Array.isArray(groups))throw Error('Groups must be an array');
   const ids=new Set(workingScene.objects.map(o=>o.id)),assigned=new Set(),names=new Set();
@@ -15495,7 +15494,7 @@ function installSceneConstruction() {
   installAuthoredAsh();
   sceneRepetitionController=createSceneRepetitionController({objects:()=>workingScene.objects,groups:()=>workingScene.groups,readPose:sceneObjectTransformState});
   edits.register('@scene-groups',{read:()=>({groups:serializeSceneGroups()}),check:value=>({groups:checkedSceneGroups(value.groups)}),write:value=>writeSceneGroups(value.groups)});
-  looseObjectGrouping=createLooseObjectGrouping({edits,scene:workingScene,readGroups:()=>serializeSceneGroups(),checkGroups:groups=>checkedSceneGroups(groups),readPosition:id=>sceneMemberPosition(workingScene.find(id)),writeState:value=>writeSceneGroups(value.groups,value.selection)});
+  looseObjectGrouping=createLooseObjectGrouping({edits,scene:workingScene,readGroups:()=>serializeSceneGroups(),checkGroups:groups=>checkedSceneGroups(groups),readPosition:id=>sceneObjectTransformState(workingScene.find(id).object).position,writeState:value=>writeSceneGroups(value.groups,value.selection)});
   const host=document.getElementById('authoring-type-anchor')||document.getElementById('selected-flame-properties');
   const panel=document.createElement('section');panel.id='selected-mesh-properties';panel.hidden=true;
   panel.innerHTML='<h3>Geometry · <span id="geometry-kind"></span></h3><div id="mesh-shape-fields"></div><button type="button" class="btn" id="mesh-open-material">Edit material</button>';

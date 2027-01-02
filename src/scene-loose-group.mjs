@@ -86,19 +86,51 @@ export function createLooseObjectGrouping({
   checkGroups = groups => structuredClone(groups),
   readPosition,
   writeState,
+  runWrite = fn => fn(),
   target = LOOSE_GROUP_TARGET,
   historyLabel = 'Group objects',
 }) {
+  const snapshot = () => ({
+    groups: readGroups(),
+    selection: checkedSelection(scene.selection.ids, scene.selection.activeId),
+  });
+  function atomicWrite(next) {
+    return runWrite(() => {
+      const prior = snapshot();
+      let result;
+      try {
+        result = writeState(next);
+      } catch (error) {
+        if (error?.mutationApplied !== true) {
+          writeState(prior);
+          if (error && typeof error === 'object' && !Object.hasOwn(error, 'mutationApplied')) {
+            error.mutationApplied = false;
+          }
+        }
+        throw error;
+      }
+      if (result && typeof result.then === 'function') {
+        return result.catch(async error => {
+          if (error?.mutationApplied !== true) {
+            await writeState(prior);
+            if (error && typeof error === 'object' && !Object.hasOwn(error, 'mutationApplied')) {
+              error.mutationApplied = false;
+            }
+          }
+          throw error;
+        });
+      }
+      return result;
+    });
+  }
+
   edits.register(target, {
-    read: () => ({
-      groups: readGroups(),
-      selection: checkedSelection(scene.selection.ids, scene.selection.activeId),
-    }),
+    read: snapshot,
     check: value => ({
       groups: checkGroups(value.groups),
       selection: checkedSelection(value.selection?.ids, value.selection?.activeId),
     }),
-    write: value => writeState(value),
+    write: atomicWrite,
   });
 
   return Object.freeze({
