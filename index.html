@@ -11491,11 +11491,11 @@ async function loadAuthoredFlameBasin(id,options={}) {
   const [artifactResponse,schema]=await Promise.all([fetch(`/api/volume-settings-preset?runtime=1&id=${encodeURIComponent(id)}`,{cache:'no-store'}),loadAuthoredFlameBasin.schemaPromise]);
   const artifact=await artifactResponse.json();
   if(!artifactResponse.ok)throw Error(artifact.error||'Basin lookup failed');
-  const receipt=validateVolumeSettingsPresetDocument(artifact,id,schema);
-  const preview=Boolean(receipt.runtimeFallback);
-  if(options.expectPreview!==undefined&&(preview!==options.expectPreview||(!preview&&receipt.presetId!==id)))
-    throw Error('Basin availability changed. Reopen Add Flame or refresh Basins to check the current choices.');
-  if(receipt.preset.domControls['emitter-assay-family'].value==='cluster')throw Error('Cluster basins have no placeable flame source; use Workbench for that route');
+  const receipt=validateVolumeSettingsPresetDocument(artifact,id,schema),wantsPreview=id==='@reactant-preview',fb=receipt.runtimeFallback;
+  if(options.expectPreview!==undefined&&Boolean(options.expectPreview)!==wantsPreview)throw Error('Basin availability changed. Reopen Add Flame or refresh Basins to check the current choices.');
+  if(wantsPreview&&(!fb||fb.requestedPresetRef!=='@reactant-preview'||(fb.effectivePresetId&&fb.effectivePresetId!==receipt.presetId)))throw Error('Could not load the built-in Reactant preview');
+  if(!wantsPreview&&(fb||(id.startsWith('vsp-')&&receipt.presetId!==id)))throw Error(options.expectPreview===false?'Basin availability changed. Reopen Add Flame or refresh Basins to check the current choices.':'Could not use the selected fire basin. '+(fb?.warning||'Basin identity changed'));
+  if((receipt.preset.domControls['emitter-assay-family'].rawValue??receipt.preset.domControls['emitter-assay-family'].value)==='cluster')throw Error('Cluster basins have no placeable flame source; use Workbench for that route');
   // Operator, 2026-10-18: values outside a control's range do not ban a basin;
   // they are clamped before the write and the page says which.
   if(receipt.runtimeFallback){console.warn(receipt.runtimeFallback.warning);setInfo(receipt.runtimeFallback.warning);}

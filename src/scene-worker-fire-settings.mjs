@@ -77,7 +77,7 @@ export function createSceneWorkerFireSettingsLoader({definitions,mappingOptions,
    })();receipts.set(presetRef,pending);pending.catch(()=>{if(receipts.get(presetRef)===pending)receipts.delete(presetRef);});
   }
   const receipt=await pending;context.assertCurrent();
-  if(receipt.preset.domControls['emitter-assay-family']?.value==='cluster')throw Error('Cluster basins have no placeable flame source; use Workbench for that route');
+  if((receipt.preset.domControls['emitter-assay-family']?.rawValue??receipt.preset.domControls['emitter-assay-family']?.value)==='cluster')throw Error('Cluster basins have no placeable flame source; use Workbench for that route');
   return receipt;
  }
  return Object.freeze({mapEdit(saved,plan){
@@ -87,7 +87,7 @@ export function createSceneWorkerFireSettingsLoader({definitions,mappingOptions,
  },async prepare(plan,context){
   context.assertCurrent();if(!plan.composition&&!plan.fireSettings)return null;
   const canonical=await schema();context.assertCurrent();
-  let receipt=null;const presetId=plan.composition?.flame?.presetId;
+  let receipt=null;const presetId=plan.presetRef??plan.composition?.flame?.presetId;
   if(presetId)receipt=await readReceipt(presetId,canonical,context);
   const primary=plan.flameSources?.find(record=>record.id==='flame-emitter')??plan.flameSources?.[0];
   const localScale=primary?flamePoseToDomain(primary.transform,plan.flameDomainTranslation??[0,0,0],plan.flameDomainScale??1).scale[0]:1;

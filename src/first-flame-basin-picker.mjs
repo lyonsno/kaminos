@@ -1,16 +1,29 @@
 export const REACTANT_PREVIEW_ID = '@reactant-preview';
 
-// Collapse retired-combustion entries out of the placement dropdown so both
+function describeHiddenPreviewBasins(previewCount, retiredCombustionCount) {
+  if (!previewCount) return '';
+  if (retiredCombustionCount === previewCount) {
+    return `${previewCount} retired-combustion basin${previewCount === 1 ? '' : 's'}`;
+  }
+  if (retiredCombustionCount === 0) {
+    return `${previewCount} incompatible saved basin${previewCount === 1 ? '' : 's'}`;
+  }
+  return `${previewCount} incompatible/retired basins`;
+}
+
+// Collapse runtime-replaced entries out of the placement dropdown so both
 // editors offer placeable saved basins first plus one explicit Reactant preview.
 export function installFirstFlameChoices({ document, entries, select, add, status, unit = false, allowPreview = true }) {
   const savedChoices = [];
   const unavailableChoices = [];
-  let retiredCount = 0;
+  let previewCount = 0;
+  let retiredCombustionCount = 0;
 
   for (const { presetId, label, sceneFlame } of entries) {
     const { mode = 'saved', reason = '' } = sceneFlame ?? {};
     if (mode === 'preview') {
-      retiredCount += 1;
+      previewCount += 1;
+      if (/retired combustion/i.test(reason)) retiredCombustionCount += 1;
       continue;
     }
     const blocked = mode === 'unavailable';
@@ -36,8 +49,9 @@ export function installFirstFlameChoices({ document, entries, select, add, statu
 
   for (const { option } of choices) select.append(option);
 
-  const retiredSummary = retiredCount > 0
-    ? `${retiredCount} retired-combustion basin${retiredCount === 1 ? '' : 's'} hidden${allowPreview ? ' (use Reactant preview).' : '.'}`
+  const hiddenLabel = describeHiddenPreviewBasins(previewCount, retiredCombustionCount);
+  const hiddenSummary = hiddenLabel
+    ? `${hiddenLabel} hidden${allowPreview ? ' (use Reactant preview).' : '.'}`
     : '';
 
   const selected = () => choices.find(choice => choice.option.value === select.value);
@@ -47,15 +61,15 @@ export function installFirstFlameChoices({ document, entries, select, add, statu
     add.disabled = !choice || choice.blocked;
     add.textContent = choice?.preview ? 'Add Reactant preview' : 'Add Flame';
     if (!choices.length) {
-      status.textContent = retiredSummary ? `${retiredSummary} Save a current fire basin before adding a flame.` : 'Save a fire basin before adding a flame.';
+      status.textContent = hiddenSummary ? `${hiddenSummary} Save a current fire basin before adding a flame.` : 'Save a fire basin before adding a flame.';
     } else if (choice?.blocked) {
       status.textContent = `${choice.reason} Choose another basin${allowPreview ? ' or Reactant preview' : ''}.`;
     } else if (choice?.preview) {
-      status.textContent = retiredCount > 0
-        ? `${choice.reason} Replaces ${retiredCount} retired-combustion basin${retiredCount === 1 ? '' : 's'}.`
+      status.textContent = hiddenLabel
+        ? `Built-in cheap Reactant preview (no saved basin selected; ${hiddenLabel} hidden).`
         : choice.reason;
     } else if (!choice) {
-      status.textContent = retiredSummary;
+      status.textContent = hiddenSummary;
     } else {
       status.textContent = '';
     }
@@ -133,6 +147,10 @@ export async function loadFireUnitRuntimeBasin(id, {
   projectFireSettingsToSchema,
   flamePresetForLocalControls,
 }) {
+  const wantsPreview = id === REACTANT_PREVIEW_ID;
+  if (expectPreview !== undefined && Boolean(expectPreview) !== wantsPreview) {
+    throw Error(`Basin availability changed. ${reopenPrompt} to check the current choices.`);
+  }
   const [artifactResponse, schemaResponse] = await Promise.all([
     fetch('/api/volume-settings-preset?runtime=1&id=' + encodeURIComponent(id), { cache: 'no-store' }),
     fetch('./schemas/volume-settings-preset-schema-v2.json'),
@@ -140,19 +158,25 @@ export async function loadFireUnitRuntimeBasin(id, {
   if (!artifactResponse.ok || !schemaResponse.ok) throw Error('Basin unavailable');
   const schema = await schemaResponse.json();
   const receipt = validateVolumeSettingsPresetDocument(await artifactResponse.json(), id, schema);
-  const preview = Boolean(receipt.runtimeFallback);
-  if (expectPreview !== undefined && (preview !== expectPreview || (!preview && receipt.presetId !== id))) {
+  const fb = receipt.runtimeFallback;
+  if (wantsPreview) {
+    if (!fb || typeof fb !== 'object' || fb.requestedPresetRef !== REACTANT_PREVIEW_ID || !receipt.presetId || (fb.effectivePresetId && fb.effectivePresetId !== receipt.presetId)) {
+      throw Error('Could not load the built-in Reactant preview');
+    }
+  } else if (fb) {
+    if (expectPreview === false) {
+      throw Error(`Basin availability changed. ${reopenPrompt} to check the current choices.`);
+    }
+    throw Error('Could not use the selected fire basin. ' + (fb.warning || 'Runtime fallback is only admitted for @reactant-preview.'));
+  } else if ((id.startsWith('vsp-') && receipt.presetId !== id) || (!id.startsWith('vsp-') && receipt.alias && receipt.alias !== id)) {
     throw Error(`Basin availability changed. ${reopenPrompt} to check the current choices.`);
-  }
-  if (preview && id !== REACTANT_PREVIEW_ID && expectPreview !== true) {
-    throw Error('Could not use the selected fire basin. ' + receipt.runtimeFallback.warning);
   }
   const settings = {
     ...projectFireSettingsToSchema(flamePresetForLocalControls(receipt.preset, localScale), schema),
     source: {
       presetId: receipt.presetId,
       label: receipt.label,
-      ...(receipt.runtimeFallback ? { runtimeFallback: receipt.runtimeFallback } : {}),
+      ...(fb ? { runtimeFallback: fb } : {}),
     },
   };
   return { receipt, settings };

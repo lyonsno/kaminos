@@ -110,3 +110,29 @@ for key in ("volume-emitter-source-law", "volume-advection-scheme", "volume-time
     raw_val = str(descriptor.pop("value"))
     descriptor["rawValue"] = raw_val
 assert serve._scene_flame_choice(raw_only_doc) == {"mode": "saved"}
+
+# Reopening a scene authored with @reactant-preview looks up the preview's
+# immutable content hash (vsp-...). When that hash is not saved as a user file,
+# runtime read must return the matching built-in preview cleanly without a
+# false "BASIN REPLACED ... not found in any basin store" fallback alarm,
+# while deliberate corruption of a stored copy still surfaces runtimeFallback.
+with tempfile.TemporaryDirectory() as directory:
+    layers = [("local", Path(directory))]
+    explicit = serve.read_runtime_volume_settings_preset(layers, "@reactant-preview", schema)
+    preview_id = explicit["presetId"]
+    assert explicit["runtimeFallback"]["requestedPresetRef"] == "@reactant-preview"
+    assert explicit["runtimeFallback"]["effectivePresetId"] == preview_id
+    reopened = serve.read_runtime_volume_settings_preset(layers, preview_id, schema)
+    assert reopened["presetId"] == preview_id
+    assert reopened["label"] == "Reactant preview"
+    assert "runtimeFallback" not in reopened, "reopening a scene pinned to the built-in preview hash must not raise a false BASIN REPLACED warning"
+    assert list(Path(directory).iterdir()) == []
+    # If a file at preview_id DOES exist on disk and is corrupt, corruption still triggers fallback.
+    presets_dir = Path(directory) / "presets"
+    presets_dir.mkdir(parents=True, exist_ok=True)
+    corrupt_path = presets_dir / f"{preview_id}.json"
+    corrupt_path.write_text("{corrupt")
+    corrupt_read = serve.read_runtime_volume_settings_preset(layers, preview_id, schema)
+    assert "runtimeFallback" in corrupt_read
+    assert "BASIN REPLACED" in corrupt_read["runtimeFallback"]["warning"]
+

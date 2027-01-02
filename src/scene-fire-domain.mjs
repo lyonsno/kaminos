@@ -27,8 +27,12 @@ export function fireControlOwner(id){
 }
 function controls(value,name){
  if(!value||typeof value!=='object'||Array.isArray(value))throw Error(`Missing fire ${name}`);
- for(const [id,entry] of Object.entries(value))if(!entry||typeof entry!=='object'||!Object.hasOwn(entry,'value'))throw Error(`Invalid fire ${name} control ${id}`);
- return clone(value);
+ const copy=clone(value);
+ for(const [id,entry] of Object.entries(copy)){
+  if(!entry||typeof entry!=='object'||(!Object.hasOwn(entry,'value')&&!Object.hasOwn(entry,'rawValue')))throw Error(`Invalid fire ${name} control ${id}`);
+  if(!Object.hasOwn(entry,'value'))entry.value=entry.type==='checkbox'?(entry.rawValue===true||entry.rawValue==='true'||entry.rawValue==='1'):['range','number'].includes(entry.type)?Number(entry.rawValue):entry.rawValue;
+ }
+ return copy;
 }
 export function fireRenderingSettings(settings){
  return {domControls:Object.fromEntries(Object.entries(controls(settings.domControls,'settings')).filter(([id])=>fireControlOwner(id)==='scene')),
@@ -160,7 +164,7 @@ export function projectFireSettingsToSchema(settings,rawSchema){
 // for source validation and editing without silently repairing authored state.
 export function runtimeFireSettings(settings,schema,{pressureIterations}={}){
  try{
-  if(settings?.domControls?.['volume-reaction-law']?.value!=='reactant-v0')throw Error('Saved scene uses pre-Reactant combustion');
+  if((settings?.domControls?.['volume-reaction-law']?.rawValue??settings?.domControls?.['volume-reaction-law']?.value)!=='reactant-v0')throw Error('Saved scene uses pre-Reactant combustion');
   const projected=projectFireSettingsToSchema(settings,schema);
   const value=id=>projected.domControls[id]?.rawValue??projected.domControls[id]?.value;
   if(!['inflow-boundary','immersed-source'].includes(value('volume-emitter-source-law'))||value('emitter-assay-family')==='cluster')throw Error('Saved source cannot feed Reactant combustion');

@@ -2123,12 +2123,14 @@ def read_volume_settings_preset_layered(layers, preset_ref, schema=None):
 def read_runtime_volume_settings_preset(layers, preset_ref, schema=None):
     """Substitute an explicit, ephemeral preview; never rewrite historical work."""
     schema = _load_volume_settings_preset_schema(schema)
+    load_error = None
     try:
         document = read_volume_settings_preset_layered(layers, preset_ref, schema)
         reason = _runtime_basin_replacement_reason(document)
         if reason is None:
             return document
     except (OSError, ValueError, json.JSONDecodeError) as error:
+        load_error = error
         reason = str(error)
     source = json.loads((ROOT / "artifacts/default-basin/reactant-preview-source.json").read_text())
     payload, projection = normalize_volume_settings_preset_payload(source["preset"], schema, tolerate_foreign_controls=True)
@@ -2153,6 +2155,14 @@ def read_runtime_volume_settings_preset(layers, preset_ref, schema=None):
     validate_volume_settings_preset_payload(payload, schema)
     content_hash = _volume_settings_content_hash(payload, schema)
     effective = f"vsp-{content_hash}"
+    if preset_ref == effective and isinstance(load_error, FileNotFoundError):
+        return {
+            "identity": VOLUME_SETTINGS_PRESET_ARTIFACT_IDENTITY,
+            "schemaIdentity": schema["identity"], "presetId": effective,
+            "contentHash": f"sha256:{content_hash}", "controlCount": payload["controlCount"],
+            "preset": payload, "label": "Reactant preview",
+            "requestedPresetRef": str(preset_ref), "schemaProjection": projection,
+        }
     builtin = preset_ref == "@reactant-preview"
     if builtin:
         reason = "No saved basin selected"

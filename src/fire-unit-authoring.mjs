@@ -53,9 +53,21 @@ export function mountFireUnitAuthoring({document,root,owner,edits,target,seedSet
  const facade=new Proxy(document,{get(object,key){if(key==='getElementById')return byId;const v=Reflect.get(object,key,object);return typeof v==='function'?v.bind(object):v;}});
  project(settings());seedControls(copy,owner.capture().controls);
  for(const node of copy.querySelectorAll('input,select'))for(const event of ['input','change'])node.addEventListener(event,()=>{try{write();}catch(error){onError(error);}});
+ let loadingBasin=false;
  inspector=createFlameInspector({document:facade,host:sourceHost,sharedHost:simulationHost,scopeDescription:'These controls edit this flame only.',onError,listBasins,
   readSourceRuntime:()=>owner.runtime.debugState().immersedSources?.sources?.[0]?.config??null,
-  applyBasin:async id=>{const preset=await loadBasin(id);project(preset);write('Apply fire basin',snapshot(preset));return preset;},
+  applyBasin:async(id,options={})=>{
+   if(loadingBasin)throw Error('A basin is already loading');
+   if(edits.state().active||edits.state().replaying)throw Error('Finish the current edit before applying a basin');
+   const before=JSON.stringify(owner.capture().settings??null),history=JSON.stringify(edits.state());
+   loadingBasin=true;
+   try{
+    const preset=await loadBasin(id,options);
+    if(JSON.stringify(owner.capture().settings??null)!==before||JSON.stringify(edits.state())!==history)
+     throw Error('The flame changed while the basin loaded; apply it again');
+    project(preset);write(`Apply basin: ${preset.source?.label||id}`,snapshot(preset));return preset;
+   }finally{loadingBasin=false;}
+  },
   saveBasin:({label})=>saveBasin(snapshot(),label),readSource:()=>settings().source??null,
   readPressureRuntime:()=>owner.runtime.debugState().pressureResolution,
   readWorldRuntime:()=>owner.runtime.debugState().worldSmoke,

@@ -241,6 +241,9 @@ export function flameSettingsState(preset=readVolumeSettingsValues(),source=acti
   // The applied controls may be remapped below; the immutable source receipt
   // must remain separate even when its preset shares the input control graph.
   state.source=source ? structuredClone({presetId:source.presetId,label:source.label,preset:source.preset,...(source.runtimeFallback?{runtimeFallback:source.runtimeFallback}:{}),...(source.serverProjection?{serverProjection:source.serverProjection}:{}),...(source.sourceSizeRecovery?{sourceSizeRecovery:source.sourceSizeRecovery}:{})}) : null;
+  for(const axis of ['domControls','rendererControls','presentationControls'])for(const d of Object.values(state[axis]??{}))
+    if(d&&typeof d==='object'&&!Object.hasOwn(d,'value')&&Object.hasOwn(d,'rawValue'))
+      d.value=d.type==='checkbox'?(d.rawValue===true||d.rawValue==='true'||d.rawValue==='1'):['range','number'].includes(d.type)?Number(d.rawValue):d.rawValue;
   state.volumeSceneRequested=source?.serverProjection?.sceneMigration?.requested
     ?? (arguments.length ? DEFAULT_VOLUME_SCENE : document.getElementById('volume-scene').dataset.volumeSceneRequest || DEFAULT_VOLUME_SCENE);
   // Applying a look preset keeps the source where the author put it. Its feed
