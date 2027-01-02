@@ -1,3 +1,8 @@
+export const mixingSplits={
+ label:'Mixing splits per cell edge',
+ help:'Split each mixing cell along all three axes, across the volume or near the emitter. 1 keeps the base size. 2 makes eight smaller cells. With air entrainment, each full air particle then represents one eighth as much volume. Changing the air grid resets particles and stored smoke.'
+};
+
 export const airControls=[
  ['airEnabled','Entrain ambient air','Emitter births with Fine exchange over whole sheet. Starts one moving air sample per exchange cell. Fuel contact promotes it to a separate pool of cold oxygen carriers. Inflow at the domain faces supplies replacements. Requires Accept new particles and active species exchange. Switching this, air slots or field resolution resets particles, transferred smoke and air supply.',{}],
  ['airCapacity','Extra air slots','Slots reserved for air in addition to the normal particle budget. If full, unclaimed air continues moving. It can still leave or lose oxygen. Changing this resets the population.',{min:1,step:256,digits:0}],

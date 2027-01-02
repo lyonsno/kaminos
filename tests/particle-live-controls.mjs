@@ -106,6 +106,16 @@ test('grid transfer curve edits persist and undo without losing the threshold se
 test('persistent smoke controls preserve the transfer thresholds and expose a stop-new-transfers switch',async()=>{
  const x=await mounted({inputs:{particles:{acquisitionMode:2,capacity:16,depthMode:1,smokeGridWidth:12,smokeHandoffAge:40}}});
  try{
+  const density=x.field('parcelDensity');
+  assert.ok(density,'choose the represented parcel volume for live and stored material');
+  assert.ok(density.parentNode.parentNode===x.field('emitterDepthScale').parentNode.parentNode,
+   'live flame and smoke weighting belongs alongside the emitter optical depth control');
+  assert.match(density.getAttribute('aria-label'),/flame.*smoke/i);
+  assert.equal(density.type,'checkbox');
+  assert.equal(density.checked,false);
+  density.checked=true;density.fire('change');await Promise.resolve();
+  assert.equal(x.accepted().parcelDensity,1);
+  assert.equal(x.accepted().smokeHandoff,0);
   assert.equal(x.field('smokeHandoff').type,'checkbox');
   assert.equal(Number(x.field('smokeGridWidth').value),12);
   assert.equal(Number(x.field('smokeHandoffAge').value),40);
@@ -183,6 +193,7 @@ test('three independent particle axes, visible scale and emitter optical weight 
   try{assert.deepEqual(restored.accepted(),saved);}finally{await restored.dispose();}
   x.owner.operations.setOptions({acquisitionMode:1});
   assert.ok(x.field('emitterDepthScale').disabled&&!x.field('depthSupport').disabled);
+  assert.equal(x.field('parcelDensity').parentNode.style.display,'none');
   for(const patch of [{thicknessRadius:0},{particleScale:0},{particleScale:1e-35},{emitterDepthScale:-1},{emitterDepthScale:Infinity}])
    assert.throws(()=>opticalParticleSettings(patch));
  }finally{await x.dispose();}

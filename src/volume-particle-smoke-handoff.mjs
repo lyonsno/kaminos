@@ -1,6 +1,7 @@
 import {airSlots,AIR_MATERIAL_WGSL} from './volume-particle-air.mjs';
-export const SMOKE_HANDOFF_DEFAULTS=Object.freeze({smokeHandoff:0,smokeGridWidth:16,smokeHandoffAge:20,smokeHandoffHeat:.4,smokeHandoffFuel:.01,smokeHandoffGlow:.001,smokeHandoffSteps:4,smokeHandoffSupport:0});
+export const SMOKE_HANDOFF_DEFAULTS=Object.freeze({parcelDensity:0,smokeHandoff:0,smokeGridWidth:16,smokeHandoffAge:20,smokeHandoffHeat:.4,smokeHandoffFuel:.01,smokeHandoffGlow:.001,smokeHandoffSteps:4,smokeHandoffSupport:0});
 export function validateSmokeHandoff(s){
+ if(![0,1].includes(s.parcelDensity))throw Error('Invalid parcel density mode');
  if(![0,1].includes(s.smokeHandoff)||!Number.isSafeInteger(s.smokeGridWidth)||s.smokeGridWidth<1)throw Error('Invalid persistent smoke handoff mode or grid width');
  for(const k of ['smokeHandoffAge','smokeHandoffHeat','smokeHandoffFuel','smokeHandoffGlow','smokeHandoffSteps','smokeHandoffSupport'])if(!Number.isFinite(s[k])||s[k]<0||!Number.isFinite(Math.fround(s[k])))throw Error('Invalid '+k);
  if(s.smokeHandoffFuel>1)throw Error('Smoke handoff fuel fraction exceeds one');
@@ -70,7 +71,8 @@ fn smokeVelocity(p:vec3<f32>)->vec3<f32>{
  let p=-vec3<f32>(1)+(vec3<f32>(c)+.5)*smoke.extent.xyz/vec3<f32>(smoke.dims.xyz);
  let v=smokeVelocity(p);let mid=p-v*smoke.time.y*.5;
  var state=smokeSample(p-smokeVelocity(mid)*smoke.time.y);
- state.x*=exp(-smoke.time.x/u.time.w);state.y*=exp(-smoke.time.x/u.reaction.y);nextSmoke[i]=state;
+ let decay=exp(-smoke.time.x/u.time.w);
+ nextSmoke[i]=state*vec4<f32>(decay,exp(-smoke.time.x/u.reaction.y),decay,decay);
 }
 fn addSmoke(at:u32,value:f32){
  if(value<=0.0){return;}var old=atomicLoad(&additions[at]);
@@ -124,16 +126,22 @@ fn addSmoke(at:u32,value:f32){
   remaining=max(0.0,p.shape.w-interval);
  }
  let fade=select(1.0,particleLifeFade(p.motion.w,u.lifeControl.y),u.lifeControl.x>0);
- // Same reference XY optical-area measure as the fixed extinction grid.
- // This is represented optical volume, not validated physical gas mass.
- let volume=6.1281*radius.x*radius.y*interval*fade*style.y;
- let value=vec2<f32>(max(0.0,p.state.z)*volume,max(0.0,p.state.y)*volume)/smoke.extent.w;
+ // The emitter and mixed air carry the same volume used by exchange.
+ // Camera observations have no parcel volume. Keep their optical measure.
+ let reference=6.1281*radius.x*radius.y*interval*fade*style.y;
+ let represented=p.shape.x*p.shape.x*interval;
+ let volume=select(reference,represented,u.acquisition.x==2u);
+ let value=max(vec2<f32>(0),p.state.zy)*volume/smoke.extent.w;
+ // Keep both optical weights separate from material. A paused comparison
+ // can redisplay old deposits without reweighing them with today's radius.
+ let visible=max(0.0,p.state.z)*vec2<f32>(reference,represented*fade*style.y)/smoke.extent.w;
  let q=(p.anchor.xyz+vec3<f32>(1))/smoke.extent.xyz*vec3<f32>(smoke.dims.xyz)-.5;
  let base=vec3<i32>(floor(q));let f=fract(q);
  for(var z=0;z<2;z++){for(var y=0;y<2;y++){for(var x=0;x<2;x++){
   let c=clamp(base+vec3<i32>(x,y,z),vec3<i32>(0),vec3<i32>(smoke.dims.xyz)-1);
   let w=select(vec3<f32>(1)-f,f,vec3<bool>(x==1,y==1,z==1));let weight=w.x*w.y*w.z;let at=4u*smokeId(vec3<u32>(c));
   addSmoke(at,value.x*weight);addSmoke(at+1u,value.y*weight);
+  if(u.acquisition.x==2u){addSmoke(at+2u,visible.x*weight);addSmoke(at+3u,visible.y*weight);}
  }}}
  // The grid owns this contribution now. Reuse cannot deposit it twice.
  carriers[i].shape.w=remaining;progress[i]=transfer;
@@ -141,7 +149,8 @@ fn addSmoke(at:u32,value:f32){
 }
 @compute @workgroup_size(64) fn mergeSmoke(@builtin(global_invocation_id) id:vec3<u32>){
  let i=id.x;if(i>=smoke.dims.w){return;}let at=4u*i;
- nextSmoke[i]+=vec4<f32>(bitcast<f32>(atomicLoad(&additions[at])),bitcast<f32>(atomicLoad(&additions[at+1u])),0,0);
+ nextSmoke[i]+=vec4<f32>(bitcast<f32>(atomicLoad(&additions[at])),bitcast<f32>(atomicLoad(&additions[at+1u])),
+  bitcast<f32>(atomicLoad(&additions[at+2u])),bitcast<f32>(atomicLoad(&additions[at+3u])));
 }
 `;
 
@@ -164,7 +173,7 @@ export function createSmokeHandoff(device,declarations){
    const previous=shape?.some((n,i)=>n!==planned[i])?{cells,spare,additions,params}:null;
    if(!cells||previous){
     shape=planned;const make=label=>device.createBuffer({label,size:bytes,usage:GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_SRC|GPUBufferUsage.COPY_DST});
-    cells=make('persistent surrendered soot');spare=make('advected surrendered soot');additions=make('newly surrendered optical-volume moments');
+    cells=make('persistent surrendered soot');spare=make('advected surrendered soot');additions=make('newly surrendered soot, heat and optical weights');
     params=device.createBuffer({size:80,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST});
     // A grid edit leaves the carrier pool and its per-birth ledger intact.
     if(!progress){
@@ -196,7 +205,7 @@ export function createSmokeHandoff(device,declarations){
     if(s.smokeHandoff){encoder.clearBuffer(additions);run('transferSmoke',[0,1,5,6,7,8,10],slots,'smokeTransfer');run('mergeSmoke',[4,5,6],count,'smokeMerge');}
     [cells,spare]=[spare,cells];
    }
-   last={shape:[...shape],count,cellVolume:volume,bytes:bytes*3+80+progress.size,buffer:cells,params,additions,transferring:!!s.smokeHandoff,measure:'reference XY optical-area volume',advection:'passive midpoint backtrace; open boundary; no solver feedback'};return last;
+   last={shape:[...shape],count,cellVolume:volume,bytes:bytes*3+80+progress.size,buffer:cells,params,additions,transferring:!!s.smokeHandoff,measure:s.acquisitionMode===2?'represented parcel volume':'reference XY optical-area volume',optics:s.acquisitionMode===2&&s.parcelDensity?'parcel density':'reference XY optical area',advection:'passive midpoint backtrace; open boundary; no solver feedback'};return last;
   },
   async snapshot(){
    if(!last)return {active:false,soot:0,heat:0};

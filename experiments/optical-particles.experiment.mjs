@@ -1,4 +1,4 @@
-import {airControls,airKeys,airInactive} from './particle-air-controls.mjs';
+import {airControls,airKeys,airInactive,mixingSplits} from './particle-air-controls.mjs';
 import {velocityControls,velocityKeys,velocityInactive} from './particle-velocity-controls.mjs';
 import {reactingFadeControls,reactingFadeStatus,reactingFadeStatusHelp} from './particle-reacting-fade-controls.mjs';
 import {createLiveCohortCockpit} from './particle-live-cohort-cockpit.mjs';
@@ -33,7 +33,7 @@ function inactiveControls(settings,inspectingNeighbors,cohortActive=false,render
     ...(!focused?['acquisitionSamples','filmJitter','fineCoverage','coarseCoverage','sourceBias','sourceHistory','sourceMargin']:[]),
     ...(mode!==0?['fineAcquisition']:[]),
     ...(!following?['followFraction','followJitter','followFuel','followHeat','followSmoke']:!settings.followFraction?['followJitter','followFuel','followHeat','followSmoke']:[]),
-    ...(!emitter?['emitterDepthScale','emitterBirthsPerStep','exchangeWholeSheet']:[]),
+    ...(!emitter?['emitterDepthScale','emitterBirthsPerStep','exchangeWholeSheet','parcelDensity']:[]),
     ...(settings.coverage.gridTransfer?.enabled?['smokeHandoffAge','smokeHandoffSteps','smokeHandoffSupport','smokeHandoffHeat','smokeHandoffFuel','smokeHandoffGlow']:[]),
     ...airKeys.filter(key=>airInactive(settings,key)),
     ...velocityKeys.filter(key=>velocityInactive(settings,key)),
@@ -256,9 +256,9 @@ export default {
    const renderedShutter=e.shutter?.active;
    if(controlPolicy!==settings||!!e.opticalView?.manual!==manualPolicy||e.seedNeighborhood!==neighborhoodPolicy||cohortActive!==cohortPolicy||renderedShutter!==shutterPolicy){
     neighborhoodPolicy=e.seedNeighborhood;cohortPolicy=cohortActive;controlPolicy=settings;manualPolicy=!!e.opticalView?.manual;shutterPolicy=renderedShutter;
-    for(const key of ['depthSupport','emitterDepthScale']){
+    for(const key of ['depthSupport','emitterDepthScale','parcelDensity']){
      const input=fields.get(key)?.input;
-     if(input)input.parentNode.style.display=(key==='emitterDepthScale')===(settings.acquisitionMode===2)?'grid':'none';
+     if(input)input.parentNode.style.display=(key!=='depthSupport')===(settings.acquisitionMode===2)?'grid':'none';
     }
     if(transferNote)text(transferNote,settings.coverage.gridTransfer?.enabled?
      'Carried heat sets the grid share. The limits below are inactive.':
@@ -491,11 +491,11 @@ export default {
     const el=document.createElement('div');el.dataset.particleStat=key;el.style.cssText='font-size:12px;opacity:.8;margin:0 0 8px';
     stats.set(key,el);controlRoot.append(el);
    }
-   function control(label,key,tooltip,{step=.1,digits=3,min=0,max,operation='setOptions'}={}){const row=document.createElement('label'),grip=document.createElement('span'),input=document.createElement('input');grip.textContent=label;input.className='transform-input';input.dataset.particle=key;input.setAttribute('aria-label',label);input.type=['airEnabled','fitShape','precomputeVisibility','autoCull','smokeHandoff','showSeedNeighbors','enabled','showParticles','showRaymarch','renewalDiagnostics',...PARTICLE_WORK_FLAGS].includes(key)?'checkbox':'number';
+   function control(label,key,tooltip,{step=.1,digits=3,min=0,max,operation='setOptions'}={}){const row=document.createElement('label'),grip=document.createElement('span'),input=document.createElement('input');grip.textContent=label;input.className='transform-input';input.dataset.particle=key;input.setAttribute('aria-label',label);input.type=['airEnabled','fitShape','precomputeVisibility','autoCull','smokeHandoff','parcelDensity','showSeedNeighbors','enabled','showParticles','showRaymarch','renewalDiagnostics',...PARTICLE_WORK_FLAGS].includes(key)?'checkbox':'number';
     const fractions=['refresh','filmJitter','fineCoverage','coarseCoverage','sourceBias','fineAcquisition','flowAlignment','referenceEmission','fillExtinction','exchangeStrength','stateLife','lifeFade','followFraction','emissionEdgeSoftness','extinctionEdgeSoftness','largeSupportFade','detailStrength','detailCoreShift','detailSmokeCarve','detailBurialFade','overdrawThinStrength','overdrawMinKeep'];
     if(input.type==='number'){input.step='any';input.min=String(min);if(max!==undefined||fractions.includes(key))input.max=String(max??1);drags.push(host.controls.installNumberDrag({input,grip,step}));}input.title=input.type==='number'?tooltip+' · Drag to adjust; click to type; Shift for fine; Esc to cancel.':tooltip;grip.title=tooltip;row.title=tooltip;
     fields.set(key,{input,digits});
-    const apply=v=>invoke(operation,operation==='setAmbientBoundary'?{[BOUNDARY_FIELDS[key]]:v}:operation==='setSource'?{[key==='sourceRenderScale'?'renderScale':'raySteps']:v}:operation==='setRadius'?{axis:key==='verticalRadius'?'vertical':key==='thicknessRadius'?'thickness':'horizontal',value:v}:{[key]:key==='smokeHandoff'?Number(v):v});
+    const apply=v=>invoke(operation,operation==='setAmbientBoundary'?{[BOUNDARY_FIELDS[key]]:v}:operation==='setSource'?{[key==='sourceRenderScale'?'renderScale':'raySteps']:v}:operation==='setRadius'?{axis:key==='verticalRadius'?'vertical':key==='thicknessRadius'?'thickness':'horizontal',value:v}:{[key]:key==='smokeHandoff'||key==='parcelDensity'?Number(v):v});
     const accepted=()=>{error=null;sync();},failed=e=>{error=e.message;sync();};
     if(input.type==='number')drags.push(bindParticleNumber({input,read:()=>value(key,read().effective),apply,onAccepted:accepted,onError:failed,...(key==='smokeGridWidth'?{scrubCommit:'release',typedCommit:'release'}:{})}));
     else input.addEventListener('change',()=>apply(input.checked).then(accepted).catch(e=>{input.checked=!!value(key,read().effective);failed(e);}));
@@ -599,7 +599,7 @@ export default {
    control('Fine exchange over whole sheet','exchangeWholeSheet','Emitter births only. Divide the field spacing throughout the volume and skip empty reductions. Overrides local refinement and padding. Finer spacing uses more storage everywhere. Changes on the next exchange.');
    control('Refine exchange near emitter','exchangeRefineEmitter','Use finer material exchange around the source. The outer transition spans one coarse cell. Edits take effect on the next exchange update.');
    control('Emitter extent (padding in coarse cells)','exchangeEmitterPadding','Extra distance from every face of the source to the edge of full refinement. Zero ends the core at the source bounds.',{step:.25});
-   control('Exchange granularity (subdivisions per cell)','exchangeEmitterSubdivisions','Fine spacing equals field spacing divided by this whole number. Applies across the sheet or inside the emitter region. 1 keeps the base spacing.',{step:1,digits:0,min:1});
+   control(mixingSplits.label,'exchangeEmitterSubdivisions',mixingSplits.help,{step:1,digits:0,min:1});
    for(const [key,label,tip,step] of reactingFadeControls)control(label,key,tip,{step:step??1,digits:5,...(key==='reactingFadeStrength'?{max:1}:{})});
    fadeStatus=document.createElement('output');fadeStatus.dataset.reactingFadeStatus='';fadeStatus.title=reactingFadeStatusHelp;controlRoot.append(fadeStatus);
    const inspectSupport=document.createElement('button'),supportResult=document.createElement('output');
@@ -636,7 +636,8 @@ export default {
    control('Particle scale','particleScale','Scale all drawn dimensions after the 1× floor and ceiling. Twice the size covers four times the area. Redistributes the same optical weight without resizing the material used for exchange.',{step:.01,min:.00001});
    control('Fit shape at ceiling','fitShape','Shrink both projected axes together so a thin particle keeps its proportions. Off clips each axis separately, as in earlier saves.');
    opticalStatus('shapeLimit');
-   control('Emitter optical depth ×','emitterDepthScale','Camera weight of each emitter particle, including its glow, scattered light and extinction. This leaves the birth and exchange amounts unchanged.',{step:.01});
+   control('Flame and smoke by volume','parcelDensity','Weight the live flame, mixed air and stored smoke by the volume carried. With this on, turning or resizing a particle spreads the same amount of light and extinction over its footprint. Small footprints can look much brighter. Pause to compare without advancing the simulation.');
+   control('Emitter optical depth ×','emitterDepthScale','Scales particle glow, scattered light and extinction. Also scales stored smoke when Flame and smoke by volume is on. Leaves birth and mixing amounts unchanged.',{step:.01});
    control('Source depth support (cells)','depthSupport','Ray interval represented by a source observation in material cells. This is independent of particle shape.',{step:.25});
    control('Flow alignment','flowAlignment','0 keeps the vertical axis. 1 uses the last nonzero direction sampled during transport, including carried slip averaged over the step and excluding additional rise. Use Length to elongate along it.',{step:.05});
    control('Minimum support width (domain units)','supportFloor','Floor on the birth-cell width used for spatial radius, in the Fine-normalized domain coordinate where the Fine width is 2. 0 keeps source-cell scaling. This can enlarge Fine particles toward coarse support without changing their represented ray length.',{step:.01});

@@ -1,5 +1,5 @@
 import {AIR_DEFAULTS} from '../src/volume-particle-air.mjs';
-import {airControls,airKeys,airInactive} from './particle-air-controls.mjs';
+import {airControls,airKeys,airInactive,mixingSplits} from './particle-air-controls.mjs';
 import {velocityControls,velocityKeys,velocityInactive} from './particle-velocity-controls.mjs';
 import {reactingFadeControls,reactingFadeKeys,reactingFadeStatus,reactingFadeStatusHelp} from './particle-reacting-fade-controls.mjs';
 import {PARTICLE_WORK_DEFAULTS} from '../src/volume-particle-work.mjs';
@@ -96,7 +96,7 @@ export async function createWorkerParticleExperiment({host,inputs={},updateInput
     ['exchangeWholeSheet','Fine exchange over whole sheet',0,null,'Emitter births only. Divide the field spacing throughout the volume and skip empty reductions. Overrides local refinement and padding. Finer spacing uses more storage everywhere. Changes on the next exchange.'],
     ['exchangeSpacing','Base field spacing',0,.01,'Domain width is 2. Zero uses the saved cell-scaled spacing.'],
     ['exchangeEmitterPadding','Emitter extent (padding in coarse cells)',0,.25,'Padding around the source. Ignored with whole sheet on.'],
-    ['exchangeEmitterSubdivisions','Exchange granularity (subdivisions per cell)',1,1,'Divide base spacing by this number over the whole sheet or the emitter region.'],
+    ['exchangeEmitterSubdivisions',mixingSplits.label,1,1,mixingSplits.help],
     ...airControls.map(([key,title,tip,{step=null,min=0,max}])=>[key,title,min,step,tip,max]),
     ...velocityControls.map(([key,title,tip,step,max])=>[key,title,0,step,tip,max]),
     ...reactingFadeControls.map(([key,title,tip,step])=>[key,title,0,step,tip])
