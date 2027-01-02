@@ -197,6 +197,8 @@ export function mountDistributedSceneRadiance({renderer,scene,prototype,device,d
       native:sceneValues(),widthStep:prototype.sceneLightGridWidthStep?.()??sceneLightGridWidthStep(...sourceDomain.dimensions)};
   }
   function prepareLive(field){
+    syncParticleDistributedSurfaces();
+    if(pyramidSupersedesLegacy()||rebuildPending())return;
     if(!lightingRequested)return prepare(field,sceneValues(),appearanceEdit||null);
     const edit=cadence.begin(performance.now());
     if(!edit)return;
@@ -204,7 +206,7 @@ export function mountDistributedSceneRadiance({renderer,scene,prototype,device,d
     try{
       prepare(field,edit,appearanceEdit);
       lightingApplied=frameSettings;lightingError=null;submitted=true;
-    }catch(error){lightingError=String(error.message);rejectedPlan=field.domainIdentity??null;}
+    }catch(error){lightingError=String(error.message);if(!rebuildPending())rejectedPlan=field.domainIdentity??null;}
     finally{
       void device.queue.onSubmittedWorkDone().then(()=>{if(submitted)completedSolves++;},error=>{
         if(disposed)return;
@@ -214,7 +216,10 @@ export function mountDistributedSceneRadiance({renderer,scene,prototype,device,d
   }
   const liveSourcePolicy={
     mode:()=>!lightingRequested?'strict':lightingRequested.enabled?'paced':'off',
-    due:domain=>!pyramidSupersedesLegacy()&&cadence.due(performance.now())&&!rebuildPending()&&status.status!=='lighting-compile-failed'&&rejectedPlan!==domain,
+    due:domain=>{
+      syncParticleDistributedSurfaces();
+      return !pyramidSupersedesLegacy()&&cadence.due(performance.now())&&!rebuildPending()&&status.status!=='lighting-compile-failed'&&rejectedPlan!==domain;
+    },
     sourceWidth:()=>lightingRequested.sourceGrid,
     validateSource:()=>validateLightPlan(lightingRequested),
     rejectSource(error,domain){lightingError=String(error.message);rejectedPlan=domain;},
@@ -323,7 +328,7 @@ export function mountDistributedSceneRadiance({renderer,scene,prototype,device,d
         }
         // Surfaces may also have been re-enabled after apply ran unlit.
       } while(!disposed&&(rejectedSurfaces||compiled!==rebuildRevision||(!surfacesInstalled&&wantsSurfaces())));
-      if(!disposed){rebuilding=false;status.status='awaiting-source';rebuild.hold(false);onStatus({...status});}
+      if(!disposed){rebuilding=false;if(lightingError==='lighting compilation pending')lightingError=null;status.status='awaiting-source';rebuild.hold(false);onStatus({...status});}
     }).catch(error=>{
       if(!disposed){status.status='lighting-compile-failed';status.error=String(error.message);onStatus({...status});}
       throw error;

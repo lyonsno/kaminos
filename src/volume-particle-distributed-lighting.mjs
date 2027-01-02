@@ -836,6 +836,10 @@ async function readRgba16Float2D(device, texture, dims) {
   return readRgba16Float3D(device, texture, [w, h, 1], 0);
 }
 
+function hasActiveSolidTexture(tex) {
+  return Boolean(tex && ((tex.width ?? 1) > 1 || (tex.height ?? 1) > 1 || (tex.depthOrArrayLayers ?? 1) > 1));
+}
+
 export function createParticleDistributedLighting(device, particleDeclarations = '', retireCallback = null) {
   const sampler = device.createSampler({
     label: 'distributed lighting linear clamp sampler',
@@ -1145,8 +1149,8 @@ export function createParticleDistributedLighting(device, particleDeclarations =
         { binding: 5, resource: fluenceAtlas.createView() },
         { binding: 6, resource: fluxDirAtlas.createView() },
         { binding: 7, resource: { buffer: gatherUniform } },
-        { binding: 8, resource: (solidTexture ?? emptySolid).createView() },
-        { binding: 9, resource: (solidTexture && solidPyramid ? solidPyramid : emptySolidPyramid).createView() },
+        { binding: 8, resource: (hasActiveSolidTexture(solidTexture) ? solidTexture : emptySolid).createView() },
+        { binding: 9, resource: (hasActiveSolidTexture(solidTexture) && solidPyramid ? solidPyramid : emptySolidPyramid).createView() },
       ],
     }));
     gatPass.dispatchWorkgroups(
@@ -1159,7 +1163,19 @@ export function createParticleDistributedLighting(device, particleDeclarations =
   }
 
   function ensureSolidPyramid(encoder, solidTexture, solidGeneration = 0) {
-    if (!solidTexture) return false;
+    if (!hasActiveSolidTexture(solidTexture)) {
+      if (solidPyramid) {
+        scheduleDestroy([solidPyramid]);
+        solidPyramid = null;
+        solidMipReadViews = [];
+        solidMipStorageViews = [];
+        solidBuiltTexture = null;
+        solidBuiltGeneration = -1;
+        solidBuiltShapeKey = null;
+        solidPyramidBytes = 0;
+      }
+      return false;
+    }
     if (!solidMip0Pipeline) {
       const mod = device.createShaderModule({ label: 'distributed lighting solid occupancy pyramid', code: SOLID_PYRAMID_WGSL });
       solidMip0Pipeline = device.createComputePipeline({ label: 'build solid occupancy mip 0', layout: 'auto', compute: { module: mod, entryPoint: 'buildSolidMip0' } });
@@ -1420,6 +1436,7 @@ export function createParticleDistributedLighting(device, particleDeclarations =
       // Camera-independent world-space lighting: on paused/held frames (when not actively profiling passes),
       // reuse the settled pyramid + light volume across camera orbits instead of re-depositing millions of slots
       // or letting frame-recursive multi-scatter drift while paused.
+      const activeSolid = hasActiveSolidTexture(solidTexture) ? solidTexture : null;
       const heldSig = held ? JSON.stringify([
         step,
         pyramidWidth,
@@ -1474,14 +1491,14 @@ export function createParticleDistributedLighting(device, particleDeclarations =
         s.distributedConstantFluence,
         Boolean(envTexture),
         envTexture ? envGeneration : 0,
-        Boolean(solidTexture),
-        solidTexture ? solidGeneration : 0,
+        Boolean(activeSolid),
+        activeSolid ? solidGeneration : 0,
         Boolean(smokeState),
         smokeState?.shape ?? null,
       ]) : null;
 
       const targetBounces = s.distributedMultiScatter ? 2 : 1;
-      if (held && !reset && !hasProfileWrites && hasPreviousLight && heldSig === lastHeldSignature && envTexture === lastHeldEnvTexture && solidTexture === lastHeldSolidTexture && heldBounceCount >= targetBounces) {
+      if (held && !reset && !hasProfileWrites && hasPreviousLight && heldSig === lastHeldSignature && envTexture === lastHeldEnvTexture && activeSolid === lastHeldSolidTexture && heldBounceCount >= targetBounces) {
         return writeLookupAndState({
           phaseAsymmetry: s.phaseAsymmetry,
           lightGain: s.distributedLightGain,
@@ -1540,15 +1557,15 @@ export function createParticleDistributedLighting(device, particleDeclarations =
         skyRadiance: s.distributedSkyRadiance,
         coneScale: s.distributedConeScale,
         constantFluence: s.distributedConstantFluence,
-        solidTexture,
+        solidTexture: activeSolid,
         solidGeneration,
         worldBounds,
         frameCount,
         profileWrites,
       });
       if (held) {
-        if (heldSig === lastHeldSignature && envTexture === lastHeldEnvTexture && solidTexture === lastHeldSolidTexture) heldBounceCount++;
-        else { lastHeldSignature = heldSig; lastHeldEnvTexture = envTexture; lastHeldSolidTexture = solidTexture; heldBounceCount = 1; }
+        if (heldSig === lastHeldSignature && envTexture === lastHeldEnvTexture && activeSolid === lastHeldSolidTexture) heldBounceCount++;
+        else { lastHeldSignature = heldSig; lastHeldEnvTexture = envTexture; lastHeldSolidTexture = activeSolid; heldBounceCount = 1; }
       } else {
         lastHeldSignature = null;
         lastHeldEnvTexture = null;

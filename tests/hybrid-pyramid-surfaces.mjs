@@ -483,9 +483,102 @@ test('hybrid surface route activates standalone pyramid surface irradiance when 
       abPolicy.retain('domain-1');
       assert.equal(abMount.debugState().surfaceOn, false, 'pyramid mode with Light scene surfaces unchecked keeps legacy surfaceOn muted');
       assert.equal(abPolicy.due('domain-1'), false, 'pyramid mode supersedes legacy 240ms/500ms due() solve');
+
+      // 5. R5-F1 (paced mode): Re-enable Pyramid surfaces ON, then toggle Pyramid OFF completely WITHOUT calling configureLiveLighting!
+      // Calling policy.due('domain-1') on the next frame (as prepareSharedSceneConsumers does in paced mode) must start the legacy
+      // graph rebuild cleanly without poisoning rejectedPlan or sticking liveLightingState().error at 'lighting compilation pending'!
+      abMount.configureLiveLighting({ enabled: true, lightSurfaces: true, intervalMs: 1 });
+      abParticleField = sampleField(12);
+      abPolicy.retain('domain-1');
+      if (holdGate) { release = holdGate; holdGate = null; release(); }
+      await abMount.whenRebuilt();
+      assert.equal(abMount.debugState().surfaceOn, true);
+      await new Promise((r) => setTimeout(r, 10)); // let 1ms legacy cadence elapse while Pyramid is active
+
+      pyramidModeActive = false;
+      abParticleField = null;
+      // Exact prepareSharedSceneConsumers paced sequence WITHOUT configureLiveLighting:
+      const dueDuringTransition = abPolicy.due('domain-1');
+      if (dueDuringTransition) abConsumer({ domainIdentity: 'domain-1', source: { worldTransform: { translate: [0, 0, 0], scale: 1 }, dimensions: [8, 8, 8] } });
+      else abPolicy.retain('domain-1');
+      assert.equal(dueDuringTransition, false, 'R5-F1: due() must start legacy graph rebuild and defer solve instead of entering prepareLive while particleGraphMode is true');
+      assert.equal(abMount.debugState().status, 'compiling-lighting');
+      if (holdGate) { release = holdGate; holdGate = null; release(); }
+      await abMount.whenRebuilt();
+      await new Promise((r) => setTimeout(r, 10));
+      assert.equal(abMount.liveLightingState().error, null, 'R5-F1: switching Pyramid OFF must not leave liveLightingState().error poisoned');
+      assert.equal(abPolicy.due('domain-1'), true, 'R5-F1: paced legacy lighting must remain due after Pyramid OFF rebuild completes without touching configureLiveLighting');
     } finally {
       if (holdGate) holdGate();
       await abMount.dispose();
+    }
+
+    // 6. R5-F1 (strict mode, lightingRequested === null): Pyramid Surfaces ON -> Pyramid OFF -> strict consumer(field) must not throw uncaught!
+    let strictHold = null;
+    let strictPyramidActive = true;
+    let strictParticleField = {
+      status: 'effective',
+      fluxVolumeIdentity: 'particle-distributed-fluence-flux-v1',
+      device,
+      fluenceAtlas,
+      fluxDirAtlas,
+      grid: 16,
+      gridY: 16,
+      gridZ: 16,
+      tilesX: 8,
+      tilesY: 2,
+      atlasWidth: 128,
+      atlasHeight: 32,
+      worldMin: [-80, -80, -80],
+      worldMax: [80, 80, 80],
+      generation: 20,
+    };
+    let strictConsumer = null;
+    let strictPolicy = null;
+    const strictMount = mountDistributedSceneRadiance({
+      renderer,
+      scene: abScene,
+      device,
+      volumeGrid: 2,
+      smokeRefinement: 1,
+      pointCount: 2,
+      surfaceLighting: { ...surfaceLighting, camera },
+      surfaceEnabled: true,
+      createShadow: () => ({ visibility: THREE.TSL.float(1), render() {}, debugState: () => ({}), dispose() {} }),
+      rebuild: {
+        hold(active) {
+          if (!active) return Promise.resolve();
+          return new Promise((resolve) => { strictHold = resolve; });
+        },
+        async prepare(apply) { apply(); },
+      },
+      prototype: {
+        ...prototype,
+        setSceneDistributedLightFrame() {},
+        setSceneSourceFrameConsumer(consumer, policy) { strictConsumer = consumer; strictPolicy = policy; },
+        wantsSceneEnvironmentTexture: () => strictPyramidActive,
+        isPyramidDistributedLightingActive: () => strictPyramidActive,
+        setSceneEnvironmentTexture() {},
+        particleDistributedLightField: () => strictParticleField,
+      },
+    });
+    try {
+      assert.equal(strictPolicy.mode(), 'strict');
+      strictPolicy.retain('domain-1');
+      if (strictHold) { const r = strictHold; strictHold = null; r(); }
+      await strictMount.whenRebuilt();
+      assert.equal(strictMount.debugState().surfaceOn, true);
+
+      strictPyramidActive = false;
+      strictParticleField = null;
+      assert.doesNotThrow(() => {
+        strictConsumer({ domainIdentity: 'domain-1', source: { worldTransform: { translate: [0, 0, 0], scale: 1 }, dimensions: [8, 8, 8] } });
+      }, 'R5-F1: strict mode consumer(field) must defer cleanly during Pyramid OFF graph rebuild instead of throwing uncaught');
+      if (strictHold) { const r = strictHold; strictHold = null; r(); }
+      await strictMount.whenRebuilt();
+    } finally {
+      if (strictHold) strictHold();
+      await strictMount.dispose();
     }
   } finally {
     await mount.dispose();

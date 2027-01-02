@@ -9765,15 +9765,20 @@ export function createKaminosVolumePrototype({
           sceneSolidGpuSupportKey=supportKey;
         }
         const maskKey=JSON.stringify([geometry.key,backWall.maskKey,supportKey]);
+        let swappedGpuTexture=false;
         if(sceneSolidTexture!==sceneSolidGpu.texture){
           sceneSolidTexture?.destroy();sceneSolidTexture=sceneSolidGpu.texture;sceneSolidTextureView=sceneSolidGpu.view;
           sceneSolidTextureSizeKey=[gridSize,gridHeight,gridSize].join('x');sceneSolidTextureDevice=device;
-          sceneSolidCellsCpu=null;rebuildSceneSolidBindingViews();
+          sceneSolidCellsCpu=null;rebuildSceneSolidBindingViews();swappedGpuTexture=true;
         }
-        if(sceneSolidRevisionKey===maskKey)return;
+        if(sceneSolidRevisionKey===maskKey){
+          if(swappedGpuTexture)state.sceneSolidMaskUploads=(state.sceneSolidMaskUploads||0)+1;
+          return;
+        }
         const encoder=device.createCommandEncoder({label:'scene solid GPU rebuild'});
         sceneSolidGpu.encode(encoder);submitVolumeCommands([finishVolumeEncoder(encoder)]);
         sceneSolidRevisionKey=maskKey;
+        state.sceneSolidMaskUploads=(state.sceneSolidMaskUploads||0)+1;
         state.sceneSolidGeometryBuilds=(state.sceneSolidGeometryBuilds||0)+geometry.builds;
         state.sceneCollision={requested:true,effective:'mesh-voxel-solid',backend:'gpu',sourceId,reason:null,
           geometryRevision:geometry.revision,grid:gridSize,triangleCount:geometry.triangleCount,members:geometry.members,

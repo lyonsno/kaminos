@@ -95,8 +95,16 @@ test('lighting folds above spent smoke without interrupting edits or resetting p
   const inlineToggle=allNodes(qualityRoot).find(n=>n.dataset?.pyramidInline==='distributedLightEnabled');
   assert.ok(inlineToggle,'Authoring/Cockpit Fire & smoke -> Quality tab mounts inline Pyramid distributed lighting controls');
   assert.equal(inlineToggle.checked,true,'inline Cockpit Quality tab reflects live distributedLightEnabled state');
-  const supersededNote=allNodes(x.document.body).find(n=>n.textContent==='Superseded while Pyramid distributed lighting is active.');
-  assert.ok(supersededNote,'Alt-F popup reports legacy Distributed lighting as superseded while Pyramid distributed lighting is active');
+  const supersededNote=allNodes(x.document.body).find(n=>n.textContent==='Superseded while Pyramid distributed lighting is active (fire + HDRI only; punctual scene lamps do not light smoke).');
+  assert.ok(supersededNote,'Alt-F popup reports legacy Distributed lighting as superseded and discloses punctual scene lamp scope');
+  const inlineGain=allNodes(qualityRoot).find(n=>n.dataset?.pyramidInline==='distributedLightGain');
+  inlineGain.value='-2';inlineGain.fire('input');inlineGain.fire('change');
+  await new Promise(r=>setTimeout(r,0));
+  const inlineAlert=allNodes(qualityRoot).find(n=>n.getAttribute?.('role')==='alert'&&!n.hidden&&n.textContent?.length>0);
+  assert.ok(inlineAlert,'Inline Cockpit Quality tab displays validation alert directly inside #flame-properties-quality when Alt-F is closed');
+  inlineGain.value='1.5';inlineGain.fire('input');inlineGain.fire('change');
+  await new Promise(r=>setTimeout(r,0));
+  assert.equal(inlineAlert.hidden,true,'Valid inline edit clears inline validation alert');
   const phase=x.field('phaseAsymmetry');phase.value='-0.45';phase.fire('input');phase.fire('change');
   await Promise.resolve();
   assert.equal(x.accepted().phaseAsymmetry,-0.45);

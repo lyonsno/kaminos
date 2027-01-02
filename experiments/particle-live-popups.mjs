@@ -96,7 +96,10 @@ export function mountParticleLivePopups({document,root,lightingHost=root,particl
   finally{pendingPyramid--;sync(true);}
  }
  function buildPyramidSection(container,attrName){
-  const fields=[],statusEl=create('p');
+  const fields=[],statusEl=create('p'),errorEl=create('p');
+  errorEl.setAttribute('role','alert');errorEl.style.cssText='color:#ffc181;margin:4px 0 0;font-size:12px';errorEl.hidden=true;
+  const showSectionError=e=>{errorEl.hidden=false;errorEl.textContent=e.message;lightFailed(e);};
+  const clearSectionError=()=>{errorEl.hidden=true;lightError.hidden=true;};
   for(const [key,name,tip,{min=0,max,step=.05}] of distributedLightControls){
    const isFlag=DISTRIBUTED_PARTICLE_LIGHT_FLAGS.includes(key);
    const input=create('input');input.type=isFlag?'checkbox':'number';
@@ -105,18 +108,18 @@ export function mountParticleLivePopups({document,root,lightingHost=root,particl
    if(tip){label.title=tip;input.title=tip;}
    container.append(label);fields.push({key,input});
    if(isFlag){
-    input.addEventListener('change',()=>{void Promise.resolve().then(()=>doPyramidLight({[key]:input.checked})).catch(e=>{sync(true);lightFailed(e);});});
+    input.addEventListener('change',()=>{void Promise.resolve().then(()=>doPyramidLight({[key]:input.checked})).then(clearSectionError,e=>{sync(true);showSectionError(e);});});
    }else{
     input.min=String(min);input.step=key==='distributedPyramidWidth'?'1':'any';if(max!==undefined)input.max=String(max);
     const snapInt=key==='distributedPyramidWidth';
-    const binding=bindParticleNumber({input,read:()=>readPyramidLight()?.settings?.[key]??0,apply:v=>doPyramidLight({[key]:v}),onError:lightFailed,onAccepted:()=>{lightError.hidden=true;},scrubCommit:snapInt?'release':'live'});
+    const binding=bindParticleNumber({input,read:()=>readPyramidLight()?.settings?.[key]??0,apply:v=>doPyramidLight({[key]:v}),onError:showSectionError,onAccepted:clearSectionError,scrubCommit:snapInt?'release':'live'});
     const drag=controls.installNumberDrag?.({input,grip:caption,step,...(snapInt?{snap:v=>Math.max(0,Math.round(v))}:{})});
     cleanups.push(()=>{binding.dispose();drag?.dispose?.();});
    }
   }
   statusEl.setAttribute('role','status');statusEl.style.cssText='color:#b4cddd;margin:6px 0 0;font:12px monospace';
-  container.append(statusEl);
-  pyramidFieldGroups.push({fields,statusEl});
+  container.append(statusEl,errorEl);
+  pyramidFieldGroups.push({fields,statusEl,errorEl});
  }
  let inlinePyramid=null;
  if(readPyramidLight&&setPyramidLight){
@@ -494,7 +497,7 @@ export function mountParticleLivePopups({document,root,lightingHost=root,particl
   const quality=effective?'Field · '+effective.directions+' directions · receiver '+effective.volumeGrid+' · transport '+(effective.sourceDimensions?.join('×')??effective.sourceGrid):'';
   lightQuality.hidden=!quality;
   if(lightQuality.textContent!==quality)lightQuality.textContent=quality;
-  const status=pyramidSupersedes?'Superseded while Pyramid distributed lighting is active.':
+  const status=pyramidSupersedes?'Superseded while Pyramid distributed lighting is active (fire + HDRI only; punctual scene lamps do not light smoke).':
     !s?'This scene does not have the shared hybrid lighting route.':
     s.restoreError?'Saved lighting settings were not applied to this scene: '+s.restoreError:s.error?'Lighting edit unavailable: '+s.error+(s.applied?' · holding the previous field.':''):s.requested?.enabled===false?'Distributed lighting is off. Turn it on to adjust light gain and refresh settings.':
     !s.requested?'Using scene defaults · edits enable paced refresh.':

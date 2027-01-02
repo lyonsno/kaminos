@@ -1078,6 +1078,33 @@ test('R2 regressions: fire-only surface atlas & un-gained ambient sky (WO #1), c
       const outsideBoxIdx = (0 + 8 * (0 + 8 * 0)) * 4; // (0..1)^3 outside box exposed to sky
       assert.ok(boxVol.fluence[outsideBoxIdx] > 4.0, `exterior receives ambient skyRadiance: ${boxVol.fluence[outsideBoxIdx]}`);
       assert.equal(boxVol.fluence[insideBoxIdx], 0, `interior of sealed solid box receives 0 sky leak: ${boxVol.fluence[insideBoxIdx]}`);
+      const activeSolidBytes = solidLighting.bytes;
+
+      // R5 Note #1: Passing a 1x1x1 disabled solidTexture (as volume-core does when volume_collision=off on open scenes like JET)
+      // must NOT allocate or charge solidPyramid bytes!
+      const disabledSolid1x1 = device.createTexture({
+        size: [1, 1, 1],
+        dimension: '3d',
+        format: 'r8uint',
+        usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST,
+      });
+      try {
+        const encOpen = device.createCommandEncoder();
+        solidLighting.encodeFromSourceGrid(encOpen, {
+          dims: [16, 16, 16],
+          smokeGridWidth: 16,
+          sourceData: emptySrc,
+          kappaRgb: [1, 1, 1],
+          albedo: 0.5,
+          skyRadiance: 1.0,
+          solidTexture: disabledSolid1x1,
+          solidGeneration: 3,
+        });
+        device.queue.submit([encOpen.finish()]);
+        assert.ok(solidLighting.bytes < activeSolidBytes, `1x1x1 disabled solidTexture releases/skips solidPyramid VRAM (${solidLighting.bytes} < ${activeSolidBytes})`);
+      } finally {
+        disabledSolid1x1.destroy();
+      }
     } finally {
       solidTex.destroy();
       solidLighting.dispose();

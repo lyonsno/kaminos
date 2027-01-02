@@ -93,3 +93,48 @@ test('a subcell wall move that leaves occupancy identical does not upload anothe
  const {ctx,counts,refresh}=collision();refresh({immersedCentreY:.03,immersedThickness:1});const first=ctx.sceneSolidCellsCpu.slice();
  refresh({immersedCentreY:.03001});assert.deepEqual(ctx.sceneSolidCellsCpu,first);assert.equal(counts.uploads,1,'GPU mask key follows actual occupied cells, not pose metadata');
 });
+
+test('R5-F2: WebGPU sceneSolidGpu collider builds and in-place re-encodes increment state.sceneSolidMaskUploads',()=>{
+ const {ctx,mesh,refresh}=collision();
+ const gpuTexture={width:32,height:64,depthOrArrayLayers:32,destroy(){}};
+ let gpuEncodes=0,gpuKey='rev-1';
+ ctx.device={
+  createComputePipeline:()=>({}),
+  createCommandEncoder:()=>({}),
+ };
+ ctx.state.joinedBoundary=null;
+ ctx.sceneSolidTexture=null;
+ ctx.sceneSolidTextureView=null;
+ ctx.sceneSolidTextureSizeKey=null;
+ ctx.sceneSolidTextureDevice=null;
+ ctx.sceneSolidGpuSupportKey=null;
+ ctx.analyticSourceSupportPipeline=null;
+ ctx.gpuThermalConsumer=null;
+ ctx.analyticEmitterInjectionShader='';
+ ctx.createAnalyticSourceSupportPipeline=()=>({});
+ ctx.writeAnalyticEmitterInjectionUniform=()=>{};
+ ctx.analyticSourceSupportFloats=new Float32Array(64);
+ ctx.analyticSourceSupportWords=new Uint32Array(64);
+ ctx.analyticSourceSupportUniformData=new Uint8Array(256);
+ ctx.finishVolumeEncoder=e=>e;
+ ctx.submitVolumeCommands=()=>{};
+ ctx.createGpuSceneSolidProducer=()=>({
+  texture:gpuTexture,
+  view:{},
+  update:()=>({key:gpuKey,builds:1,revision:1,triangleCount:12,members:[]}),
+  setAnalyticSourceSupport(){},
+  encode(){gpuEncodes++;},
+  destroy(){},
+ });
+ refresh({immersedBackWall:0});
+ assert.equal(gpuEncodes,1);
+ assert.ok((ctx.state.sceneSolidMaskUploads??0)>=1,'initial GPU solid build increments sceneSolidMaskUploads');
+ const afterFirst=ctx.state.sceneSolidMaskUploads;
+ refresh({immersedBackWall:0});
+ assert.equal(ctx.state.sceneSolidMaskUploads,afterFirst,'unchanged GPU solid key keeps sceneSolidMaskUploads stable');
+ mesh.position.x+=0.1;
+ gpuKey='rev-2';
+ refresh({immersedBackWall:0});
+ assert.equal(gpuEncodes,2);
+ assert.equal(ctx.state.sceneSolidMaskUploads,afterFirst+1,'in-place GPU solid re-encode on same GPUTexture increments sceneSolidMaskUploads so solidPyramid and heldReused invalidate');
+});
