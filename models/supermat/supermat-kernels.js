@@ -18,8 +18,8 @@ const uniform = (index, type) => `@group(0) @binding(${index}) var<uniform> p:${
 // GEMM / implicit-GEMM conv shaders live in the inference kit (extracted from
 // this file byte-identically); re-exported under SuperMat's names.
 export { TILED_GEMM_PARAMS_WORDS as GEMM_PARAMS_WORDS, tiledGemmTileShape as gemmTileShape,
-  createWebGpuTiledGemmShader as gemmShader } from '../../webgpu-inference-kit/src/tiled-gemm-kernel.js';
-import { tiledGemmParts as gemmParts } from '../../webgpu-inference-kit/src/tiled-gemm-kernel.js';
+  createWebGpuTiledGemmShader as gemmShader } from '../../webgpu-inference-kit/src/core.js';
+import { tiledGemmParts as gemmParts } from '../../webgpu-inference-kit/src/core.js';
 
 // Subgroup-matrix GEMM (chromium-experimental-subgroup-matrix, Apple
 // simdgroup matrices). One 32-lane subgroup per workgroup so every matrix

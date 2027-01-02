@@ -1,5 +1,10 @@
 export { createWebGpuAllocationScope, createWebGpuBufferGroup } from './buffer-group.js';
-export { captureQueuePrefix as captureWebGpuQueuePrefix } from './queue-prefix.js';
+export {
+  captureQueuePrefix as captureWebGpuQueuePrefix, observeQueuePrefix, readQueueTime, submitQueuePrefix,
+} from './queue-prefix.js';
+export {
+  chooseTiledGemmTile, createWebGpuTiledGemmShader, tiledGemmParts, tiledGemmTileShape, TILED_GEMM_PARAMS_WORDS,
+} from './tiled-gemm-kernel.js';
 export { createWebGpuApplicationRunner } from './application-runner.js';
 export { createWebGpuLinearShader } from './linear-kernel.js';
 export {

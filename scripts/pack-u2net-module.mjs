@@ -4,18 +4,20 @@ import os from 'node:os';
 import path from 'node:path';
 import {parseArgs,promisify} from 'node:util';
 import {pathToFileURL} from 'node:url';
-import {build} from 'esbuild';
+import {buildU2NetModule} from './build-u2net-module.mjs';
+import {installedKit,kitDependencies} from './installed-kit.mjs';
 const exec=promisify(execFile);
-export async function packU2NetModule({out,version='0.1.0'}={}) {
+export async function packU2NetModule({out,version='0.1.1'}={}) {
   if(typeof out!=='string'||!out.trim())throw Error('U2Net package output directory required');
   const destination=path.resolve(out);await fs.mkdir(destination,{recursive:true});
   const stage=await fs.mkdtemp(path.join(os.tmpdir(),'u2net-pack-'));
   try {
-    await build({entryPoints:[new URL('../models/u2net/index.js',import.meta.url).pathname],outfile:path.join(stage,'u2net-inference.js'),bundle:true,format:'esm',platform:'browser',target:'esnext'});
+    await buildU2NetModule(stage,[installedKit]);
     await fs.copyFile(new URL('../models/u2net/README.md',import.meta.url),path.join(stage,'README.md'));
     await fs.copyFile(new URL('../webgpu-inference-kit/LICENSE',import.meta.url),path.join(stage,'LICENSE'));
     await fs.copyFile(new URL('../webgpu-inference-kit/THIRD_PARTY_NOTICES.txt',import.meta.url),path.join(stage,'THIRD_PARTY_NOTICES.txt'));
     const manifest={name:'@kaminos/u2net',version,private:false,publishConfig:{access:'public'},type:'module',license:'MIT',
+      dependencies:kitDependencies,
       description:'U2Net background removal on a shared WebGPU device.',main:'./u2net-inference.js',
       exports:{'.':'./u2net-inference.js','./package.json':'./package.json'},
       files:['u2net-inference.js','README.md','LICENSE','THIRD_PARTY_NOTICES.txt'],

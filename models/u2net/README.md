@@ -8,7 +8,9 @@ Install the browser application package:
 npm install @kaminos/u2net@^0.1.0
 ```
 
-The package contains browser code and the kit runtime. Weights download separately from the pinned BasinShapers U2Net package. To build the same package from a Kaminos checkout, run `node scripts/pack-u2net-module.mjs --out /absolute/path/to/artifacts` and install the printed tarball in your application.
+Weights download separately from the pinned BasinShapers U2Net package. The package built from this checkout uses the installed WebGPU Inference Kit. For local tarballs, [install the matching Kit and model together](https://github.com/lyonsno/kaminos/blob/main/webgpu-inference-kit/docs/model-applications.md#install-the-source-packages).
+
+For a standalone browser module, run `node scripts/build-u2net-module.mjs --out /absolute/path/to/artifacts` after `npm ci` in the checkout. Import `./u2net-inference.js` instead of the package name. This file includes the runtime; rebuild it to pick up Kit updates.
 
 ```js
 import { createU2NetApp } from '@kaminos/u2net';

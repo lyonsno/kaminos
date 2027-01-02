@@ -3,9 +3,9 @@
 // a registered route; each run maps one RGBA image to albedo, roughness and
 // metallic maps at 512x512, following the pinned source pipeline.
 import {
-  createWebGpuAllocationScope, defineWebGpuModelResourceChunkPlan, defineWebGpuModelResourceManifest, runWebGpuWorkerPhase,
+  captureWebGpuQueuePrefix as captureQueuePrefix, createWebGpuAllocationScope, defineWebGpuModelResourceChunkPlan,
+  defineWebGpuModelResourceManifest, runWebGpuWorkerPhase,
 } from '../../webgpu-inference-kit/src/core.js';
-import { captureQueuePrefix } from '../../webgpu-inference-kit/src/queue-prefix.js';
 import { createSuperMatOps } from './supermat-ops.js';
 import { createWeightAccessor, decodeLatent, encodeImage, runUnet, timeEmbedding } from './supermat-model.js';
 import { preprocessForSuperMat, resizeRgbaBilinear } from './supermat-preprocess.js';

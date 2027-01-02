@@ -7,6 +7,7 @@ import path from 'node:path';
 import {createRequire} from 'node:module';
 import {pathToFileURL} from 'node:url';
 import {packU2NetModule} from '../scripts/pack-u2net-module.mjs';
+import { installWithKit, checkRunnerBinding } from './helpers/installed-model-kit.mjs';
 
 const scratch = await fs.mkdtemp(path.join(os.tmpdir(), 'u2net-package-'));
 try {
@@ -15,14 +16,18 @@ try {
   assert.equal(manifest.private, false, 'the U2Net release archive must be publishable');
   assert.deepEqual(manifest.publishConfig, {access: 'public'});
   assert.equal(manifest.version, '0.2.3');
-  assert.equal(manifest.dependencies, undefined, 'U2Net includes its runtime');
   const app = path.join(scratch, 'app');
   await fs.mkdir(app);
   await fs.writeFile(path.join(app, 'package.json'), JSON.stringify({private: true, type: 'module'}));
-  execFileSync('npm', ['install', '--offline', '--ignore-scripts', '--no-audit', '--no-fund', packed.tarball], {cwd: app, stdio: 'pipe'});
+  installWithKit(app, packed.tarball);
   const require = createRequire(path.join(app, 'package.json'));
   const entry = require.resolve('@kaminos/u2net');
+  await checkRunnerBinding(entry, 'createU2NetApp');
   const api = await import(pathToFileURL(entry).href);
+  const direct = path.join(scratch, 'direct');
+  execFileSync(process.execPath, [path.resolve(import.meta.dirname, '../scripts/build-u2net-module.mjs'), '--out', direct]);
+  const standalone = await import(pathToFileURL(path.join(direct, 'u2net-inference.js')).href);
+  assert.deepEqual(Object.keys(standalone), Object.keys(api));
   for (const name of ['createU2NetApp', 'loadU2NetPackage', 'createU2NetRunner', 'removeForegroundU2Net']) {
     assert.equal(typeof api[name], 'function', `installed package exposes ${name}`);
   }
