@@ -7,6 +7,7 @@ struct EmitterBirth {
  immersed_source_a:vec4<f32>, immersed_source_b:vec4<f32>, immersed_source_c:vec4<f32>,
  immersed_source_d:vec4<f32>, immersed_source_e:vec4<f32>, immersed_source_f:vec4<f32>,
  lo:vec4<i32>, span:vec4<u32>, schedule:vec4<u32>, stepScale:vec4<f32>,
+ surface:vec4<u32>, surfaceStep:vec4<f32>,
 }
 @group(0) @binding(9) var<uniform> emitter:EmitterBirth;
 @group(0) @binding(10) var<storage,read_write> sourceCdf:array<f32>;
@@ -14,6 +15,22 @@ struct EmitterBirth {
 @group(0) @binding(12) var inflowCoverage:texture_2d<f32>;
 @group(0) @binding(13) var inflowPerturbation:texture_2d<f32>;
 @group(0) @binding(14) var sourceSolids:texture_3d<u32>;
+// Gas that burning surfaces released into the fluid this step, on the Fine grid.
+@group(0) @binding(18) var surfaceGas:texture_3d<f32>;
+// The share of a cell that gas replaces in one step: the fluid's own entry law.
+fn surfaceEntry(c:vec3<i32>)->f32{
+ return 1.0-exp(-max(0.0,textureLoad(surfaceGas,c,0).x)*emitter.surfaceStep.x);
+}
+// The supply measure continues past the burner's cells with one interval per
+// row of the grid, so no bound on where a surface burns is needed: every row
+// is summed here in parallel and the ordered scan only adds the row totals.
+@compute @workgroup_size(64) fn measureSurfaceRows(@builtin(global_invocation_id) id:vec3<u32>){
+ if(id.x>=emitter.surface.x){return;}
+ let d=textureDimensions(surfaceGas);
+ var row=0.0;
+ for(var x=0u;x<d.x;x++){row+=surfaceEntry(vec3<i32>(i32(x),i32(id.x%d.y),i32(id.x/d.y)));}
+ sourceCdf[emitter.span.w+id.x]=row;
+}
 ${IMMERSED_SINGLE_SOURCE_WGSL.replaceAll('u.immersed_source_','emitter.immersed_source_').replaceAll('f32(GRID)','f32(emitter.schedule.z)')}
 ${IMMERSED_COLLECTION_WGSL.replace('@binding(33)','@binding(15)').replaceAll('u.immersed_source_','emitter.immersed_source_').replaceAll('f32(GRID)','f32(emitter.schedule.z)')}
 fn emitterCell(i:u32)->vec3<i32>{
@@ -31,6 +48,7 @@ fn emitterCell(i:u32)->vec3<i32>{
   }
   sourceCdf[i]=total;
  }
+ for(var r=emitter.span.w;r<emitter.span.w+emitter.surface.x;r++){total+=sourceCdf[r];sourceCdf[r]=total;}
 }
 @compute @workgroup_size(64) fn findFreeEmitterSlots(@builtin(global_invocation_id) id:vec3<u32>){
  let i=id.x;
@@ -90,7 +108,8 @@ fn nozzleExit(position:vec3<f32>,pitch:f32)->NozzleExit{
 @compute @workgroup_size(64) fn birthFromEmitter(@builtin(global_invocation_id) id:vec3<u32>){
  let i=id.x;let count=emitter.schedule.x;
  if(i>=count){return;}
- let total=sourceCdf[emitter.span.w-1u];
+ let intervals=emitter.span.w+emitter.surface.x;
+ let total=sourceCdf[intervals-1u];
  if(total<=0.0){return;}
  let free=atomicLoad(&freeSlots[0]);
  if(i==0u){atomicStore(&pool.legacyBirths,count-min(count,free));}
@@ -100,37 +119,62 @@ fn nozzleExit(position:vec3<f32>,pitch:f32)->NozzleExit{
  // Stratify the supply CDF over the births actually placed. Dropped slots
  // still drop their share of volume rather than strengthening survivors.
  let at=min(total*(1.0-1e-7),total*(f32(i)+emitterRandom(seed))/f32(min(free,count)));
- var lo=0u;var hi=emitter.span.w-1u;
+ var lo=0u;var hi=intervals-1u;
  while(lo<hi){let mid=lo+(hi-lo)/2u;if(sourceCdf[mid]>at){hi=mid;}else{lo=mid+1u;}}
  let pitch=2.0/f32(emitter.schedule.z);
  let jitter=vec3<f32>(emitterRandom(seed+1u),emitterRandom(seed+2u),emitterRandom(seed+3u));
- let position=(vec3<f32>(emitterCell(lo))+vec3<f32>(.05)+.9*jitter)*pitch-1.0;
+ let fromSurface=lo>=emitter.span.w;
+ var cell=vec3<i32>(0);
+ if(fromSurface){
+  // Walk the chosen row in the order it was summed. The last cell holding
+  // gas takes any remainder that rounding leaves past the row's total.
+  let d=textureDimensions(surfaceGas);let row=lo-emitter.span.w;
+  var within=at;if(lo>0u){within-=sourceCdf[lo-1u];}
+  cell=vec3<i32>(0,i32(row%d.y),i32(row/d.y));
+  var sum=0.0;
+  for(var x=0;x<i32(d.x);x++){
+   let entry=surfaceEntry(vec3<i32>(x,cell.y,cell.z));
+   if(entry>0.0){cell.x=x;sum+=entry;if(sum>within){break;}}
+  }
+ }else{cell=emitterCell(lo);}
+ let position=(vec3<f32>(cell)+vec3<f32>(.05)+.9*jitter)*pitch-1.0;
  let material=particleGridState(position);
  let intrinsic=particleIntrinsic(material,0.0);
  // pitch² × thickness = physical share in Fine-local volume units.
  let thickness=total*pitch/f32(count);
  let slot=atomicLoad(&freeSlots[i+1u]);
  var exit=NozzleExit(position,vec3<f32>(0));
- if(u.carryVelocity!=0u||emitter.schedule.w!=0u){exit=nozzleExit(position,pitch);}
+ // The throat and its jet belong to the burner. Gas leaving a surface
+ // starts with the flow around it.
+ if(!fromSurface&&(u.carryVelocity!=0u||emitter.schedule.w!=0u)){exit=nozzleExit(position,pitch);}
  particles[slot]=Particle(vec4<f32>(exit.position,1),vec4<f32>(0),vec4<f32>(intrinsic,material.x),
    vec4<f32>(0),vec4<f32>(pitch,0,1,thickness),material);
  if(u.carryVelocity!=0u){
   let grid=particleFineVelocity(exit.position);
-  velocities[slot]=vec4<f32>((exit.velocity-grid)*emitter.stepScale.w,0);
+  var slip=vec3<f32>(0);
+  if(!fromSurface){slip=(exit.velocity-grid)*emitter.stepScale.w;}
+  velocities[slot]=vec4<f32>(slip,0);
   velocities[u.size.z+slot]=vec4<f32>(grid,1);
  }
  recordParticleBirth(slot);
 }
 `;
 
-export function emitterBirthDispatch(device,settings,emitter,dims,step,delta,backtrace){
+// emitter.resident, when present, is the texture of gas that burning surfaces
+// released into the fluid this step. surfaceStep is the fluid's time-step scale.
+export function emitterBirthDispatch(device,settings,emitter,dims,step,delta,backtrace,surfaceStep=1){
  if(!emitter||!settings.birthsEnabled||!settings.emitterBirthsPerStep||delta<=0||emitter.sourceStep!==step-1)return null;
  const cells=emitter.span.reduce((a,b)=>a*b,1);
- if(!cells)return null;
+ const gas=emitter.resident??null;
+ if(gas&&[gas.width,gas.height,gas.depthOrArrayLayers].some((n,axis)=>n!==dims[axis]))throw Error('Burning-surface gas must be on the same grid as the carriers');
+ const rows=gas?dims[1]*dims[2]:0,intervals=cells+rows;
+ if(!intervals)return null;
  const count=settings.emitterBirthsPerStep;
- if(!Number.isSafeInteger(cells)||cells>0xffffffff||cells*4>Math.min(device.limits.maxBufferSize,device.limits.maxStorageBufferBindingSize))throw Error('Emitter support exceeds device storage capacity');
- const data=new ArrayBuffer(160),f=new Float32Array(data),u=new Uint32Array(data),i=new Int32Array(data);
+ if(!Number.isSafeInteger(intervals)||intervals>0xffffffff||intervals*4>Math.min(device.limits.maxBufferSize,device.limits.maxStorageBufferBindingSize))throw Error('Emitter support exceeds device storage capacity');
+ if(Math.ceil(rows/64)>device.limits.maxComputeWorkgroupsPerDimension)throw Error('Burning-surface gas grid exceeds device compute dispatch capacity');
+ const data=new ArrayBuffer(192),f=new Float32Array(data),u=new Uint32Array(data),i=new Int32Array(data);
  f.set(emitter.uniformValues);i.set(emitter.lo,24);u.set([...emitter.span,cells],28);
  u.set([count,step,dims[0],Number(!!settings.apertureBirth)],32);f.set([backtrace,settings.nozzleLength??0,settings.nozzleRoughness??0,settings.nozzleBlend??0],36);
- return {data,count,cells,sourceStep:emitter.sourceStep};
+ u.set([rows,0,0,0],40);f.set([surfaceStep,0,0,0],44);
+ return {data,count,cells,rows,intervals,sourceStep:emitter.sourceStep};
 }

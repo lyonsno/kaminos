@@ -8306,12 +8306,16 @@ export function createKaminosVolumePrototype({
     lastParticleEmitter=null;
     if(!particleSettings.enabled||particleSettings.acquisitionMode!==2||!immersedCollectionTexture||!sceneSolidTexture)return;
     const collection=immersedCollectionRecords!==null?immersedCollectionPrepared?.sources?.filter(x=>x.config.effective.admitted):null;
-    if(immersedCollectionRecords!==null&&(collection?.length!==1||immersedCollectionGPU?.encodedStep!==state.simStepCount))return;
-    const config=collection?.[0]?.config??state.immersedSource;
-    if(!config?.effective?.admitted)return;
-    const bounds=immersedSourceIntegerBounds(config.effective,{grid:gridSize,gridHeight});
-    lastParticleEmitter={...bounds,sourceStep:state.simStepCount,sourceId:collection?.[0]?.id??'immersed-emitter',
-      allocation:state.thermalFluidAllocationId,uniformValues:immersedSourceUniformValues(config),
+    const burnerCurrent=immersedCollectionRecords===null||(collection?.length===1&&immersedCollectionGPU?.encodedStep===state.simStepCount);
+    const candidate=collection?.[0]?.config??state.immersedSource;
+    const config=burnerCurrent&&candidate?.effective?.admitted?candidate:null;
+    // Gas that burning objects released into this step's fluid. Carriers are
+    // born where it entered, with or without a burner in the scene.
+    const resident=state.residentGasSource?.admitted?gpuThermalConsumer?.gasSource?.texture??null:null;
+    if(!config&&!resident)return;
+    const bounds=config?immersedSourceIntegerBounds(config.effective,{grid:gridSize,gridHeight}):{lo:[0,0,0],span:[0,0,0]};
+    lastParticleEmitter={...bounds,sourceStep:state.simStepCount,sourceId:config?collection?.[0]?.id??'immersed-emitter':'burning-surfaces',
+      allocation:state.thermalFluidAllocationId,uniformValues:config?immersedSourceUniformValues(config):new Array(24).fill(0),resident,
       aperture:inflowCoverageTexture,noise:inflowPerturbationTexture,solid:sceneSolidTexture,collection:immersedCollectionTexture};
   }
   let integralReconstruction=null, reconstructionSample=0;
@@ -13890,7 +13894,7 @@ export function createKaminosVolumePrototype({
         backtrace:resolveTimeStepConfig(controlsSnapshot).effective.backtraceScale,fineScale:2/gridSize,
         staggered:resolveVelocityStaggeringConfig(controlsSnapshot).effective.mode==='staggered',sourcesOnly:particleCaptureRequested,capture:!particleCaptureRequested||captureFresh});
       splitGroup=prepared.group;state.splitIntegral=emitterParticles&&particleCaptureRequested?{...prepared.state,effective:'carrier-transport-bindings',freshEvaluations:0,recordAllocation:'no-camera-source-batch'}:prepared.state;particleSourceFrame=prepared.sourceFrame;
-      if(particleSourceFrame){Object.assign(particleSourceFrame,{...(emitterParticles?{pixels:0,emitterUnavailable:'requires-one-current-admitted-immersed-emitter'}:{}),samples:captureFresh?batch.samples:0,configuredSamples:batch.samples,outputWidth:state.width,outputHeight:state.height,displayWidth:state.displayWidth,displayHeight:state.displayHeight,reactionStepScale:resolveTimeStepConfig(controlsSnapshot).effective.dtScale});
+      if(particleSourceFrame){Object.assign(particleSourceFrame,{...(emitterParticles?{pixels:0,emitterUnavailable:'requires-one-current-admitted-immersed-emitter-or-burning-surface-gas'}:{}),samples:captureFresh?batch.samples:0,configuredSamples:batch.samples,outputWidth:state.width,outputHeight:state.height,displayWidth:state.displayWidth,displayHeight:state.displayHeight,reactionStepScale:resolveTimeStepConfig(controlsSnapshot).effective.dtScale});
         if(focusedAcquisition&&captureFresh)opticalParticles?.prepareAcquisition(encoder,{source:particleSourceFrame,fine:fluidBuffers[currentFluid],dims:[gridSize,gridHeight,gridSize],settings:{...particleSettings,...particleReactionFromSimulation(state.reactantCombustion)},model:state.reactantCombustion.effective.model,staggered:resolveVelocityStaggeringConfig(controlsSnapshot).effective.mode==='staggered',profileWrites:activeParticleProfileWrites??(()=>({})),identity:JSON.stringify([worldSmokeKey,intermediateKey,productTransform,state.particleSourceGeneration])});
       }
     }else if(!options.particleReference){state.splitIntegral=splitIntegral.disable(effectiveSplitSettings.mode==='off'?'off':device.limits.maxStorageBuffersPerShaderStage<10?'requires-10-fragment-storage-buffers':'requires-Fixed-evaluations-ordinary-joined-emissive-beauty');state.splitIntegral.requested=effectiveSplitSettings.mode;}
