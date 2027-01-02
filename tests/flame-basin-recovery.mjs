@@ -788,29 +788,54 @@ test('mountFireUnitAuthoring forwards expectPreview, blocks overlapping/stale ba
   const { flamePresetForLocalControls, portableFlamePreset } = await import('../src/flame-authoring.mjs');
   const { buildVolumeAgentCaptureRoute } = await import('../src/page/volume.mjs');
   const fullSchema = JSON.parse(readFileSync(new URL('../schemas/volume-settings-preset-schema-v2.json', import.meta.url), 'utf8'));
-  const rawOnlyArtifact = JSON.parse(execFileSync('python3', ['-c', `
-import json, sys
+  const storeFixtures = JSON.parse(execFileSync('python3', ['-c', `
+import copy, io, json, pathlib, sys, tempfile
+from urllib.parse import urlparse, parse_qsl, urlencode, urlunparse
 sys.path.insert(0, ${JSON.stringify(new URL('..', import.meta.url).pathname)})
 import serve
-schema = json.loads(serve.VOLUME_SETTINGS_PRESET_SCHEMA_PATH.read_text())
-src = json.loads((serve.ROOT / 'artifacts/default-basin/reactant-preview-source.json').read_text())
-payload, proj = serve.normalize_volume_settings_preset_payload(src['preset'], schema, tolerate_foreign_controls=True)
-for k in ('volume-reaction-law', 'volume-emitter-source-law', 'volume-pressure-solver', 'volume-advection-scheme', 'volume-time-step', 'emitter-assay-family'):
-    d = payload['domControls'][k]
-    rv = str(d.pop('value'))
-    d['rawValue'] = rv
-h = serve._volume_settings_content_hash(payload, schema)
-print(json.dumps({
-    'identity': serve.VOLUME_SETTINGS_PRESET_ARTIFACT_IDENTITY,
-    'schemaIdentity': schema['identity'],
-    'presetId': f'vsp-{h}',
-    'contentHash': f'sha256:{h}',
-    'controlCount': payload['controlCount'],
-    'label': 'Raw select kiln',
-    'preset': payload,
-    'schemaProjection': proj,
-}))
+with tempfile.TemporaryDirectory() as local_td, tempfile.TemporaryDirectory() as shared_td:
+    old_l, old_s = serve.VOLUME_SETTINGS_STORE, serve.SHARED_BASIN_STORE
+    serve.VOLUME_SETTINGS_STORE, serve.SHARED_BASIN_STORE = pathlib.Path(local_td), pathlib.Path(shared_td)
+    try:
+        layers = [('shared', pathlib.Path(shared_td)), ('local', pathlib.Path(local_td))]
+        preview = serve.read_runtime_volume_settings_preset(layers, '@reactant-preview')
+        payload = copy.deepcopy(preview['preset'])
+        payload['domControls']['volume-density']['value'] = 2.5
+        u = urlparse(payload['route'])
+        q = dict(parse_qsl(u.query, keep_blank_values=True))
+        q['volume_density'] = '2.5'
+        payload['route'] = urlunparse(u._replace(query=urlencode(q)))
+        for k in ('volume-reaction-law', 'volume-emitter-source-law', 'volume-pressure-solver', 'volume-advection-scheme', 'volume-time-step', 'emitter-assay-family'):
+            d = copy.deepcopy(payload['domControls'][k])
+            rv = str(d.pop('value'))
+            d['rawValue'] = rv
+            payload['domControls'][k] = d
+        body = json.dumps({'label': 'Raw select kiln', 'preset': payload}).encode('utf-8')
+        h = serve.KaminosHandler.__new__(serve.KaminosHandler)
+        h.headers = {'Content-Length': str(len(body))}
+        h.rfile = io.BytesIO(body)
+        out = {}
+        h.send_json = lambda p, s=200: out.update({'status': s, 'payload': p})
+        h.handle_volume_settings_presets_post()
+        assert out['status'] == 200, out
+        pid = out['payload']['effective']['presetId']
+        raw_doc = serve.read_runtime_volume_settings_preset(layers, pid)
+        print(json.dumps({'preview': preview, 'raw': raw_doc}))
+    finally:
+        serve.VOLUME_SETTINGS_STORE, serve.SHARED_BASIN_STORE = old_l, old_s
 `], { encoding: 'utf8' }));
+  const rawOnlyArtifact = storeFixtures.raw;
+  const initialPreviewUnit = await loadFireUnitRuntimeBasin('@reactant-preview', {
+    expectPreview: true,
+    localScale: 0.2,
+    fetch: async url => ({
+      ok: true,
+      json: async () => String(url).includes('schema') ? fullSchema : storeFixtures.preview,
+    }),
+    validateVolumeSettingsPresetDocument,
+    projectFireSettingsToSchema,
+    flamePresetForLocalControls,
+  });
 
   const loadedRawUnit = await loadFireUnitRuntimeBasin(rawOnlyArtifact.presetId, {
     expectPreview: false,
@@ -890,7 +915,7 @@ print(json.dumps({
     rtNodes.set(id, makeNode(id === 'flame-basin-select' ? 'select' : 'input', id));
   }
 
-  let rtState = { settings: structuredClone(loadedRawUnit.settings), controls: { emitterSourceLaw: 'immersed-source' } };
+  let rtState = { settings: structuredClone(initialPreviewUnit.settings), controls: { emitterSourceLaw: 'immersed-source', density: 1 } };
   const rtEdits = createSceneEdits({ read: () => null, write: () => {} });
   rtEdits.register('@unit:rt', {
     read: () => structuredClone(rtState),
@@ -918,9 +943,16 @@ print(json.dumps({
       },
       edits: rtEdits,
       target: '@unit:rt',
-      seedSettings: loadedRawUnit.settings,
-      compile: () => ({ emitterSourceLaw: 'immersed-source' }),
-      seedControls() {},
+      seedSettings: initialPreviewUnit.settings,
+      compile: copy => ({
+        emitterSourceLaw: copy.getElementById('volume-emitter-source-law')?.value,
+        density: Number(copy.getElementById('volume-density')?.value),
+        raySteps: Number(copy.getElementById('volume-steps')?.value),
+      }),
+      seedControls(copy, vals) {
+        if (vals.density !== undefined && copy.getElementById('volume-density')) copy.getElementById('volume-density').value = String(vals.density);
+        if (vals.raySteps !== undefined && copy.getElementById('volume-steps')) copy.getElementById('volume-steps').value = String(vals.raySteps);
+      },
       listBasins: async () => ({ entries: [{ presetId: rawOnlyArtifact.presetId, label: 'Raw select kiln', sceneFlame: { mode: 'saved' } }] }),
       loadBasin: async () => structuredClone(loadedRawUnit.settings),
       saveBasin: async (snap, label) => {
@@ -994,6 +1026,14 @@ with tempfile.TemporaryDirectory() as local_td, tempfile.TemporaryDirectory() as
     }
   }
   const readbackReceipt = validateVolumeSettingsPresetDocument(serverReply.readback, serverReply.post.payload.effective.presetId, fullSchema);
+  assert.equal(rtState.controls.density, 2.5, 'Apply transitioned independent unit controls from preview density to rawOnlyArtifact density 2.5');
+  assert.equal(rtState.controls.raySteps, 14);
   assert.equal(readbackReceipt.preset.domControls['volume-steps'].value, 14);
+  assert.equal(readbackReceipt.preset.domControls['volume-density'].value, 2.5);
+  const expectedOriginalWithStepEdit = portableFlamePreset(structuredClone(rawOnlyArtifact.preset), 0.2);
+  expectedOriginalWithStepEdit.domControls['volume-steps'] = { ...expectedOriginalWithStepEdit.domControls['volume-steps'], value: 14 };
+  delete expectedOriginalWithStepEdit.domControls['volume-steps'].rawValue;
+  assert.equal(readbackReceipt.preset.domControls['volume-immersed-radius'].value, 0.1);
+  assert.equal(volumeSettingsPresetControlValuesEqual(expectedOriginalWithStepEdit, readbackReceipt.preset), true);
   assert.equal(volumeSettingsPresetControlValuesEqual(savedOutgoingPreset, readbackReceipt.preset), true);
 });

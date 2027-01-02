@@ -346,6 +346,426 @@ with tempfile.TemporaryDirectory() as td:
       assert.equal(ordImmersed.immersedSourceEnabled, true, `explicit @reactant-preview must enable source injection even from startingRadius=${startingRadius}`);
       assert.equal(Number(recoveryOrdinary.domControls['volume-immersed-radius'].value), startingRadius, 'scene-reopen fallback with sourceSize:current preserves current emitter radius');
     }
+
+    // r3 P2-02 & P2-03: independent Add, Apply, Undo, and Save basin must:
+    // (a) compile adaptive-material settings from the detached unit document rather than leaking main-page controls in either direction (including non-default budget/weights),
+    // (b) retain retired aperture pattern requests ('spiral' and 'concentric') across detached projection, seeding, editing, POST readback, and worker placement until explicitly changed by the author.
+    const { readVolumeControls, buildVolumeAgentCaptureRoute, volumeSceneControlId, setVolumeControlValue: setMainControl } = await import('../src/page/volume.mjs');
+    const { createFireUnitControlDocument, mountFireUnitAuthoring, setFireUnitControlValue } = await import('../src/fire-unit-authoring.mjs');
+    const { persistedFlamePreset } = await import('../src/first-flame-basin-picker.mjs');
+    const { GRID_TUNING_FIELDS } = await import('../src/volume-grid-tuning.mjs');
+    const { ADAPTIVE_MATERIAL_FIELDS } = await import('../src/volume-adaptive-material-controls.mjs');
+    const { createSceneWorkerFireSettingsLoader } = await import('../src/scene-worker-fire-settings.mjs');
+    const { prepareFirstFlame } = await import('../src/scene-worker-sources.mjs');
+    const { volumeSettingsPresetControlValuesEqual } = await import('../src/volume-settings-preset-contract.mjs');
+
+    const definitions = JSON.parse(execFileSync('python3', [
+      new URL('../tools/scene-worker-control-definitions.py', import.meta.url).pathname,
+      '--page',
+      new URL('../index.html', import.meta.url).pathname,
+    ], { encoding: 'utf8' })).controls;
+
+    // Extract actual seedControls and addFireUnitFromBasin from index.html
+    const seedMatch = source.match(/seedControls\(copy,values\)\{[^\n]+\}/)?.[0];
+    const addUnitFn = source.match(/async function addFireUnitFromBasin\([^]*?\n\}/)?.[0];
+    assert.ok(seedMatch && addUnitFn, 'seedControls and addFireUnitFromBasin must be present in index.html');
+
+    const makeRealDomNode = (id, def) => {
+      const isSelect = def?.type === 'select-one';
+      const el = {
+        id,
+        tagName: isSelect ? 'SELECT' : 'INPUT',
+        type: def?.type ?? 'range',
+        min: def?.min ?? '-100000',
+        max: def?.max ?? '100000',
+        step: def?.step || 'any',
+        checked: Boolean(def?.checked),
+        _selected: isSelect ? String(def?.value ?? def?.options?.[0] ?? '') : '',
+        _val: String(def?.value ?? '0'),
+        options: [],
+        children: [],
+        dataset: {
+          volumeSettingsRole: 'basin',
+          ...(id === 'volume-scene' ? { volumeSceneRequest: 'flame' } : {}),
+          ...(id === 'raymarch-smoke-presentation-control' ? { requestedMode: 'on' } : {}),
+        },
+        style: {},
+        validity: { valid: true },
+        classList: { add() {}, toggle() {}, contains: () => false },
+        listeners: new Map(),
+        attributes: new Map(),
+        closest: () => null,
+        focus() {},
+        setAttribute(k, v) { this.attributes.set(k, String(v)); },
+        getAttribute(k) { return this.attributes.get(k) ?? null; },
+        addEventListener(type, fn) {
+          const list = this.listeners.get(type) ?? [];
+          list.push(fn);
+          this.listeners.set(type, list);
+        },
+        removeEventListener() {},
+        dispatchEvent(ev) { for (const fn of this.listeners.get(ev.type) ?? []) fn(ev); },
+        append(...nodes) {
+          this.children.push(...nodes);
+          if (this.tagName === 'SELECT') {
+            for (const n of nodes) this.options.push(n);
+            if (!this._selected && this.options.length) this._selected = this.options[0].value;
+          }
+        },
+        prepend(...nodes) { this.children.unshift(...nodes); },
+        replaceChildren() { this.children = []; this.options = []; this._selected = ''; },
+        insertBefore(node) { this.children.push(node); },
+        querySelector() { return null; },
+        querySelectorAll() { return []; },
+        cloneNode() {
+          const clone = makeRealDomNode(this.id, {
+            type: this.type,
+            min: this.min,
+            max: this.max,
+            step: this.step,
+            checked: this.checked,
+            value: this.value,
+            options: this.options.map(o => o.value),
+          });
+          clone.dataset = { ...this.dataset };
+          return clone;
+        },
+      };
+      if (isSelect) {
+        for (const optVal of def?.options ?? []) {
+          el.options.push({ tagName: 'OPTION', value: String(optVal), textContent: String(optVal), cloneNode() { return { ...this }; } });
+        }
+        Object.defineProperty(el, 'value', {
+          get() { return this._selected; },
+          set(v) {
+            const s = String(v);
+            this._selected = this.options.some(o => o.value === s) ? s : '';
+          },
+        });
+      } else {
+        Object.defineProperty(el, 'value', {
+          get() { return this._val; },
+          set(v) { this._val = String(v); },
+        });
+      }
+      return el;
+    };
+
+    const buildMainDocument = () => {
+      const nodes = new Map();
+      for (const [id, def] of Object.entries(definitions)) {
+        nodes.set(id, makeRealDomNode(id, def));
+      }
+      nodes.set('raymarch-smoke-presentation-control', makeRealDomNode('raymarch-smoke-presentation-control', { type: 'hidden', value: 'on' }));
+      for (const id of ['flame-basin-current', 'flame-basin-label', 'flame-basin-save', 'flame-basin-search', 'flame-basin-select', 'flame-basin-apply', 'flame-basin-refresh', 'flame-basin-status']) {
+        nodes.set(id, makeRealDomNode(id, { type: id === 'flame-basin-select' ? 'select-one' : 'text', value: '', options: [] }));
+      }
+      let lastDetachedNodes = null;
+      const doc = {
+        activeElement: null,
+        body: { append() {} },
+        addEventListener() {},
+        removeEventListener() {},
+        createElement: tag => makeRealDomNode('', { type: tag === 'select' ? 'select-one' : 'text', value: '', options: [] }),
+        getElementById(id) {
+          if (id === 'volume-controls') {
+            return {
+              closest: () => null,
+              querySelectorAll: () => [...nodes.values()].filter(n => definitions[n.id]),
+            };
+          }
+          if (!nodes.has(id)) nodes.set(id, makeRealDomNode(id, { type: 'range', value: '0' }));
+          return nodes.get(id);
+        },
+        querySelector: () => ({ dataset: { requestedMode: 'on' } }),
+        querySelectorAll: () => [...nodes.values()].filter(n => definitions[n.id]),
+        get lastDetachedNodes() { return lastDetachedNodes; },
+        implementation: {
+          createHTMLDocument() {
+            const p = new Map();
+            lastDetachedNodes = p;
+            return {
+              body: { append(node) { node.ownerDocument = this; p.set(node.id, node); } },
+              getElementById: id => p.get(id) ?? null,
+              createElement: tag => makeRealDomNode('', { type: tag === 'select' ? 'select-one' : 'text', value: '', options: [] }),
+              querySelectorAll: () => [...p.values()],
+            };
+          },
+        },
+      };
+      return doc;
+    };
+
+    const storeSavedVariants = JSON.parse(execFileSync('python3', ['-c', `
+import copy, io, json, pathlib, sys, tempfile
+from urllib.parse import urlparse, parse_qsl, urlencode, urlunparse
+sys.path.insert(0, ${JSON.stringify(new URL('..', import.meta.url).pathname)})
+import serve
+
+def store_doc(preset_payload, label):
+    body = json.dumps({'label': label, 'preset': preset_payload}).encode('utf-8')
+    with tempfile.TemporaryDirectory() as local_td, tempfile.TemporaryDirectory() as shared_td:
+        old_l, old_s = serve.VOLUME_SETTINGS_STORE, serve.SHARED_BASIN_STORE
+        serve.VOLUME_SETTINGS_STORE, serve.SHARED_BASIN_STORE = pathlib.Path(local_td), pathlib.Path(shared_td)
+        try:
+            h = serve.KaminosHandler.__new__(serve.KaminosHandler)
+            h.headers = {'Content-Length': str(len(body))}
+            h.rfile = io.BytesIO(body)
+            out = {}
+            h.send_json = lambda p, s=200: out.update({'status': s, 'payload': p})
+            h.handle_volume_settings_presets_post()
+            assert out['status'] == 200, out
+            pid = out['payload']['effective']['presetId']
+            return serve.read_runtime_volume_settings_preset([('shared', pathlib.Path(shared_td)), ('local', pathlib.Path(local_td))], pid)
+        finally:
+            serve.VOLUME_SETTINGS_STORE, serve.SHARED_BASIN_STORE = old_l, old_s
+
+with tempfile.TemporaryDirectory() as td:
+    base = serve.read_runtime_volume_settings_preset([('local', pathlib.Path(td))], '@reactant-preview')['preset']
+
+# 1. Adaptive-enabled saved basin with non-default budget=2.25 and reaction-weight=1.6
+adap = copy.deepcopy(base)
+adap['domControls']['volume-world-smoke']['value'] = 'on'
+adap['domControls']['volume-adaptive-material']['value'] = True
+adap['domControls']['volume-adaptive-budget']['value'] = 2.25
+adap['domControls']['volume-adaptive-reaction-weight']['value'] = 1.6
+u = urlparse(adap['route'])
+q = dict(parse_qsl(u.query, keep_blank_values=True))
+q.update({'volume_world_smoke': 'on', 'volume_adaptive_material': 'true', 'volume_adaptive_budget': '2.25', 'volume_adaptive_reaction_weight': '1.6'})
+adap['route'] = urlunparse(u._replace(query=urlencode(q)))
+adap_doc = store_doc(adap, 'Adaptive Custom Basin')
+
+# 2. Retired aperture 'spiral' and 'concentric' basins stored with rawValue-only descriptor
+retired_docs = {}
+for pat in ('spiral', 'concentric'):
+    rp = copy.deepcopy(base)
+    d = copy.deepcopy(rp['domControls']['volume-emitter-aperture-pattern'])
+    d.pop('value', None)
+    d['rawValue'] = pat
+    rp['domControls']['volume-emitter-aperture-pattern'] = d
+    u2 = urlparse(rp['route'])
+    q2 = dict(parse_qsl(u2.query, keep_blank_values=True))
+    q2['volume_emitter_aperture_pattern'] = pat
+    rp['route'] = urlunparse(u2._replace(query=urlencode(q2)))
+    retired_docs[pat] = store_doc(rp, f'Retired {pat}')
+
+print(json.dumps({'adaptive': adap_doc, 'spiral': retired_docs['spiral'], 'concentric': retired_docs['concentric']}))
+`], { encoding: 'utf8' }));
+
+    const postPresetToServer = (preset, label) => JSON.parse(execFileSync('python3', ['-c', `
+import io, json, pathlib, sys, tempfile
+sys.path.insert(0, ${JSON.stringify(new URL('..', import.meta.url).pathname)})
+import serve
+body = json.dumps({'label': ${JSON.stringify(label)}, 'preset': json.loads(sys.stdin.read())}).encode('utf-8')
+with tempfile.TemporaryDirectory() as local_td, tempfile.TemporaryDirectory() as shared_td:
+    old_l, old_s = serve.VOLUME_SETTINGS_STORE, serve.SHARED_BASIN_STORE
+    serve.VOLUME_SETTINGS_STORE, serve.SHARED_BASIN_STORE = pathlib.Path(local_td), pathlib.Path(shared_td)
+    try:
+        h = serve.KaminosHandler.__new__(serve.KaminosHandler)
+        h.headers = {'Content-Length': str(len(body))}
+        h.rfile = io.BytesIO(body)
+        out = {}
+        h.send_json = lambda p, s=200: out.update({'status': s, 'payload': p})
+        h.handle_volume_settings_presets_post()
+        assert out['status'] == 200, out
+        pid = out['payload']['effective']['presetId']
+        layers = [('shared', pathlib.Path(shared_td)), ('local', pathlib.Path(local_td))]
+        print(json.dumps({'receipt': out['payload'], 'doc': serve.read_runtime_volume_settings_preset(layers, pid)}))
+    finally:
+        serve.VOLUME_SETTINGS_STORE, serve.SHARED_BASIN_STORE = old_l, old_s
+`], { input: JSON.stringify(preset), encoding: 'utf8' }));
+
+    const mainDoc = buildMainDocument();
+    globalThis.document = mainDoc;
+    globalThis.window = { location: { href: 'http://localhost/' }, addEventListener() {}, removeEventListener() {} };
+
+    const docsById = new Map([
+      ['@reactant-preview', previewDoc],
+      [storeSavedVariants.adaptive.presetId, storeSavedVariants.adaptive],
+      [storeSavedVariants.spiral.presetId, storeSavedVariants.spiral],
+      [storeSavedVariants.concentric.presetId, storeSavedVariants.concentric],
+    ]);
+    const unitFetch = async url => {
+      const s = String(url);
+      if (s.includes('schema')) return { ok: true, json: async () => schema };
+      for (const [k, v] of docsById) {
+        if (s.includes(encodeURIComponent(k))) return { ok: true, json: async () => v };
+      }
+      throw Error('Unexpected URL ' + s);
+    };
+
+    const seedControlsFn = runInContext(`({ ${seedMatch} }).seedControls`, sceneContext({
+      volumeSceneControlId,
+      setFireUnitControlValue,
+      GRID_TUNING_FIELDS,
+      ADAPTIVE_MATERIAL_FIELDS,
+    }));
+    const compileFn = (copy, settings) => readVolumeControls({
+      quality: 'full',
+      document: copy,
+      routeParams: new URLSearchParams(new URL(settings.route, 'http://localhost/').search),
+    });
+
+    // Direction 1 (r3 P2-02): Main page adaptive material ON (budget=2.4), selected basin is @reactant-preview (adaptive OFF).
+    mainDoc.getElementById('volume-adaptive-material').checked = true;
+    setMainControl('volume-adaptive-budget', 2.4);
+    let capturedAddUnitArgs = null;
+    const addUnitCtx = sceneContext({
+      document: mainDoc,
+      location: { href: 'http://localhost/' },
+      URL,
+      URLSearchParams,
+      fetch: unitFetch,
+      currentFireUnitTemplate: () => null,
+      activeSceneComposition: null,
+      flameEmitterPose: { position: [0, 0, 0], rotation: [0, 0, 0], scale: [1, 1, 1] },
+      flameDomainScale: 1,
+      loadFireUnitRuntimeBasin,
+      validateVolumeSettingsPresetDocument,
+      projectFireSettingsToSchema,
+      flamePresetForLocalControls,
+      createFireUnitControlDocument,
+      readVolumeControls,
+      addAuthoredFireUnit: async args => { capturedAddUnitArgs = args; return 'fire:1'; },
+    });
+    await runInContext(`${addUnitFn}\naddFireUnitFromBasin('@reactant-preview', { expectPreview: true })`, addUnitCtx);
+    assert.equal(capturedAddUnitArgs.controls.adaptiveMaterial, null, 'independent Add of @reactant-preview must not inherit main-page adaptiveMaterial ON');
+
+    // Direction 2 (r3 P2-02): Now turn main page adaptive material OFF, mount independent unit starting from @reactant-preview,
+    // Apply saved adaptive basin (ON, budget=2.25, reactionWeight=1.6), verify Undo/Redo and Save basin readback!
+    mainDoc.getElementById('volume-adaptive-material').checked = false;
+    setMainControl('volume-adaptive-budget', 1);
+
+    let unitLive = {
+      settings: structuredClone(capturedAddUnitArgs.settings),
+      controls: structuredClone(capturedAddUnitArgs.controls),
+      emitter: { scale: [1, 1, 1] },
+    };
+    const unitEdits = createSceneEdits({ read: () => null, write: () => {} });
+    unitEdits.register('@unit:p202', {
+      read: () => structuredClone(unitLive),
+      check: v => v,
+      write: v => { unitLive = structuredClone(v); },
+    });
+    const unitRoot = makeRealDomNode('unit-root', { type: 'text', value: '' });
+    unitRoot.querySelector = sel => {
+      const m = /^\[data-fire-control-id="([^"]+)"\]$/.exec(sel);
+      return m ? (mainDoc.lastDetachedNodes?.get(m[1]) ?? null) : null;
+    };
+    let lastSavedServer = null;
+    const mountedUnit = mountFireUnitAuthoring({
+      document: mainDoc,
+      root: unitRoot,
+      owner: {
+        root: { scale: { x: 1 } },
+        capture: () => structuredClone(unitLive),
+        runtime: { debugState: () => ({}), validateGridControls: c => c },
+        worldOverlay: () => ({ mode: 'off', summary: '' }),
+        setWorldOverlay() {},
+      },
+      edits: unitEdits,
+      target: '@unit:p202',
+      seedSettings: capturedAddUnitArgs.settings,
+      compile: compileFn,
+      seedControls: seedControlsFn,
+      listBasins: async () => ({
+        entries: [
+          { presetId: storeSavedVariants.adaptive.presetId, label: 'Adaptive Custom Basin', sceneFlame: { mode: 'saved' } },
+          { presetId: storeSavedVariants.spiral.presetId, label: 'Retired spiral', sceneFlame: { mode: 'saved' } },
+          { presetId: storeSavedVariants.concentric.presetId, label: 'Retired concentric', sceneFlame: { mode: 'saved' } },
+        ],
+      }),
+      loadBasin: async (id, opts) => (await loadFireUnitRuntimeBasin(id, {
+        ...opts,
+        localScale: 1,
+        fetch: unitFetch,
+        validateVolumeSettingsPresetDocument,
+        projectFireSettingsToSchema,
+        flamePresetForLocalControls,
+      })).settings,
+      saveBasin: async (snap, label) => {
+        const outgoing = persistedFlamePreset(snap, 1, buildVolumeAgentCaptureRoute);
+        lastSavedServer = postPresetToServer(outgoing, label);
+        return lastSavedServer.receipt;
+      },
+      onError: err => { throw err; },
+    });
+    await new Promise(setImmediate);
+    const detached = mainDoc.lastDetachedNodes;
+
+    // Apply Adaptive Custom Basin while main page adaptiveMaterial is OFF
+    detached.get('flame-basin-select').value = storeSavedVariants.adaptive.presetId;
+    detached.get('flame-basin-select').onchange();
+    await detached.get('flame-basin-apply').onclick();
+    assert.equal(unitLive.controls.adaptiveMaterial?.budget, 2.25, 'independent Apply must compile unit adaptive budget 2.25 even when main page is OFF');
+    assert.equal(unitLive.controls.adaptiveMaterial?.weights?.reaction, 1.6);
+    assert.equal(unitLive.settings.domControls['volume-adaptive-material'].value, true);
+
+    // Undo restores @reactant-preview (adaptive OFF), Redo restores Adaptive Custom Basin (adaptive ON, budget 2.25)
+    unitEdits.undo();
+    mountedUnit.sync();
+    assert.equal(unitLive.controls.adaptiveMaterial, null);
+    unitEdits.redo();
+    mountedUnit.sync();
+    assert.equal(unitLive.controls.adaptiveMaterial?.budget, 2.25);
+
+    detached.get('flame-basin-label').value = 'Saved Adaptive Roundtrip';
+    await detached.get('flame-basin-save').onclick();
+    assert.equal(lastSavedServer.doc.preset.domControls['volume-adaptive-material'].value, true);
+    assert.equal(lastSavedServer.doc.preset.domControls['volume-adaptive-budget'].value, 2.25);
+    assert.equal(lastSavedServer.doc.preset.domControls['volume-adaptive-reaction-weight'].value, 1.6);
+
+    // r3 P2-03: Apply 'spiral' and 'concentric' retired-aperture basins, edit volume-steps=14, Save basin,
+    // verify non-edited controls match original accepted settings AND worker prepareFirstFlame reopens the saved basin with 'spiral'/'concentric'!
+    for (const pat of ['spiral', 'concentric']) {
+      const origDoc = storeSavedVariants[pat];
+      detached.get('flame-basin-select').value = origDoc.presetId;
+      detached.get('flame-basin-select').onchange();
+      await detached.get('flame-basin-apply').onclick();
+
+      assert.equal(unitLive.controls.emitterAperturePattern, pat, `compiled unit controls must retain retired aperture ${pat}`);
+      assert.equal(unitLive.settings.domControls['volume-emitter-aperture-pattern'].value, pat);
+
+      const stepsInput = detached.get('volume-steps');
+      stepsInput.value = '14';
+      stepsInput.dispatchEvent({ type: 'change' });
+
+      detached.get('flame-basin-label').value = `Saved Retired ${pat}`;
+      await detached.get('flame-basin-save').onclick();
+
+      const savedDoc = lastSavedServer.doc;
+      assert.equal(savedDoc.preset.domControls['volume-emitter-aperture-pattern'].value, pat, `stored readback must retain ${pat}`);
+      assert.equal(savedDoc.preset.domControls['volume-steps'].value, 14);
+
+      const expectedPreset = structuredClone(origDoc.preset);
+      expectedPreset.domControls['volume-steps'] = { ...expectedPreset.domControls['volume-steps'], value: 14 };
+      delete expectedPreset.domControls['volume-steps'].rawValue;
+      assert.equal(volumeSettingsPresetControlValuesEqual(savedDoc.preset, expectedPreset), true, `all unedited controls must match original ${pat} basin`);
+
+      const workerLoader = createSceneWorkerFireSettingsLoader({
+        definitions,
+        mappingOptions: () => ({
+          route: { activeVolumeRayBudgetPreset: '', routedVolumeRayBudgetPreset: '', activeCanonicalVolumeMacroPreset: '' },
+          params: new URLSearchParams(),
+          lightFieldParams: resolveFlameLightingRoute(new URLSearchParams('volume_light_field=1')),
+        }),
+        fetch: async url => ({ ok: true, json: async () => String(url).includes('schema') ? schema : savedDoc }),
+      });
+      const workerPlaced = await prepareFirstFlame(savedDoc.presetId, workerLoader, { signal: new AbortController().signal, assertCurrent() {} });
+      assert.equal(workerPlaced.field.values.controls.emitterAperturePattern, pat, `worker must reopen independent-saved ${pat} basin`);
+    }
+
+    // Explicit author change on the detached aperture select (including choosing 'shape' itself, then 'jets') replaces the retired pattern request
+    const apSelect = detached.get('volume-emitter-aperture-pattern');
+    apSelect.value = 'shape';
+    apSelect.dispatchEvent({ type: 'change' });
+    assert.equal(unitLive.controls.emitterAperturePattern, 'shape');
+    assert.equal(unitLive.settings.domControls['volume-emitter-aperture-pattern'].value, 'shape');
+    apSelect.value = 'jets';
+    apSelect.dispatchEvent({ type: 'change' });
+    assert.equal(unitLive.controls.emitterAperturePattern, 'jets');
+    assert.equal(unitLive.settings.domControls['volume-emitter-aperture-pattern'].value, 'jets');
+    mountedUnit.dispose();
   } finally {
     globalThis.document = prevDoc;
     globalThis.window = prevWin;

@@ -246,7 +246,7 @@ export function createSceneWorkerFireResources(input,{definitions,fetch:request=
    shell.authoring.capture(); // Preserve the existing guard against unowned runtime writes.
    const saved=structuredClone(prepared.settings),local=source&&fireControlOwner(key)==='source';
    const descriptor={...settings[key],value};
-   if(Object.hasOwn(descriptor,'rawValue'))descriptor.rawValue=String(value);
+   if(Object.hasOwn(descriptor,'rawValue'))descriptor.rawValue=type==='checkbox'?value:String(value);
    saved.domControls[key]=descriptor;
    const mapped=loader.mapEdit(saved,plan);
    if(mapped.clamps.some(entry=>entry.id===key))throw Error('Fire setting would be clamped: '+key);

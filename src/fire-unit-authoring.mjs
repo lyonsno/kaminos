@@ -1,5 +1,6 @@
 import {createFlameInspector,normalizePersistedFlamePresetControls} from './flame-authoring.mjs';
 import {GRID_TUNING_FIELDS} from './volume-grid-tuning.mjs';
+import {volumeAperturePatternValue} from './volume-runtime-control-values.mjs';
 import {WORLD_CALIBRATION_FIELDS,SIMULATION_LEVER_FIELDS,captureWorldCalibration} from './volume-world-calibration.mjs';
 import {installSceneControlHistory,installRelativeNumberDrag} from './scene-control-history.mjs';
 // Dynamic inspectors use the same field interaction and transaction owners as
@@ -17,6 +18,7 @@ export function installFireUnitFieldEditing({root,edits,target,onError,numberDra
 }
 export function setFireUnitControlValue(node,value){
  if(node.id==='volume-ambient-boundary-width' && value===null){node.value='';return;}
+ if(node.id==='volume-emitter-aperture-pattern'){if(['concentric','spiral'].includes(String(value))){node.value='shape';node.dataset.volumeRetiredPatternRequest=String(value);}else{node.value=String(value);delete node.dataset.volumeRetiredPatternRequest;}return;}
  if(node.type==='checkbox'){node.checked=value;return;}
  if(GRID_TUNING_FIELDS.some(([,id])=>id===node.id)&&node.tagName==='SELECT'&&String(value).trim()!==''&&Number.isFinite(Number(value))&&!Array.from(node.options).some(o=>o.value===String(value))){const option=node.ownerDocument.createElement('option');option.value=String(value);option.textContent=String(value);node.append(option);}
  if(node.type==='range'){node.min=String(Math.min(Number(node.min),Number(value)));node.max=String(Math.max(Number(node.max),Number(value)));node.step='any';}node.value=String(value);
@@ -40,7 +42,8 @@ export function mountFireUnitAuthoring({document,root,owner,edits,target,seedSet
   setFireUnitControlValue(node,node.type==='checkbox'?d.value:(d.rawValue??d.value));
  }}
  function snapshot(base=settings()){const value=structuredClone(base);for(const axis of ['domControls','rendererControls','presentationControls'])for(const d of Object.values(value[axis]??{})){
-  const node=copy.getElementById(d.id);if(!node)continue;d.value=node.type==='checkbox'?node.checked:['range','number'].includes(node.type)?Number(node.value):node.value;if('rawValue'in d)d.rawValue=node.type==='checkbox'?node.checked:node.value;
+  const node=copy.getElementById(d.id);if(!node)continue;const raw=d.id==='volume-emitter-aperture-pattern'?volumeAperturePatternValue({value:node.value,requestedValue:node.dataset?.volumeRetiredPatternRequest}):node.value;
+  d.value=node.type==='checkbox'?node.checked:['range','number'].includes(node.type)?Number(raw):raw;if('rawValue'in d)d.rawValue=node.type==='checkbox'?node.checked:raw;
  }return value;}
  let applying=false,inspector;
  function write(label='Tune fire simulation',nextSettings=snapshot()){
@@ -52,9 +55,9 @@ export function mountFireUnitAuthoring({document,root,owner,edits,target,seedSet
   if(!node){const source=document.getElementById(id);if(source){node=source.cloneNode(true);copy.body.append(node);}}return node;};
  const facade=new Proxy(document,{get(object,key){if(key==='getElementById')return byId;const v=Reflect.get(object,key,object);return typeof v==='function'?v.bind(object):v;}});
  project(settings());seedControls(copy,owner.capture().controls);
- for(const node of copy.querySelectorAll('input,select'))for(const event of ['input','change'])node.addEventListener(event,()=>{try{write();}catch(error){onError(error);}});
+ for(const node of copy.querySelectorAll('input,select'))for(const event of ['input','change'])node.addEventListener(event,()=>{try{if(node.id==='volume-emitter-aperture-pattern')delete node.dataset.volumeRetiredPatternRequest;write();}catch(error){onError(error);}});
  let loadingBasin=false;
- inspector=createFlameInspector({document:facade,host:sourceHost,sharedHost:simulationHost,scopeDescription:'These controls edit this flame only.',onError,listBasins,
+ inspector=createFlameInspector({document:facade,host:sourceHost,sharedHost:simulationHost,scopeDescription:'These controls edit this flame only.',onError,listBasins,writeValue:setFireUnitControlValue,
   readSourceRuntime:()=>owner.runtime.debugState().immersedSources?.sources?.[0]?.config??null,
   applyBasin:async(id,options={})=>{
    if(loadingBasin)throw Error('A basin is already loading');

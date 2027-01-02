@@ -1295,7 +1295,7 @@ export function applyRayBudgetPreset(name, options = {}) {
 
 export function readVolumeControls({quality=viewportDisplay.quality,document=globalThis.document,routeParams=null}={}) {
   return readVolumeRuntimeControlValues({quality,params:routeParams??new URLSearchParams(window.location.search),
-    lightFieldParams:routeParams??fireLightFieldRouteParams(),adaptiveMaterial:adaptiveMaterialRuntimeControls(),
+    lightFieldParams:routeParams??fireLightFieldRouteParams(),adaptiveMaterial:adaptiveMaterialRuntimeControls(document),
     readControl:id=>{const control=document.getElementById(id);if(!control)return undefined;
       return {value:id==='volume-emitter-aperture-pattern'?volumeAperturePatternValue(control):id==='volume-grid-height-ratio'&&document===globalThis.document?volumeRebuildControlValue(id):control.value,
         checked:control.checked,requestedValue:id==='volume-scene'?control.dataset.volumeSceneRequest:undefined};},

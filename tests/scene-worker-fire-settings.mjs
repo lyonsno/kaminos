@@ -196,4 +196,94 @@ print(json.dumps(doc))
  const rawPrepared=await prepareFirstFlame(rawOnlyDoc.presetId,rawLoader,context());
  assert.equal(rawPrepared.field.composition.flame.presetId,rawOnlyDoc.presetId);
  assert.equal(rawPrepared.field.values.controls.emitterSourceLaw,'immersed-source');
+
+ // r3 P2-01: valid persisted rawValue-only boolean checkbox descriptors ({rawValue:false} and {rawValue:true})
+ // share identical content-addressed vsp-* IDs with {value:false}/{value:true} and must prepare & mapEdit cleanly in the worker.
+ const checkboxArtifacts=JSON.parse(execFileSync('python3',['-c',`
+import copy, io, json, pathlib, sys, tempfile
+sys.path.insert(0, ${JSON.stringify(new URL('..',import.meta.url).pathname)})
+import serve
+
+def post_and_get(preset_payload, label):
+    body = json.dumps({'label': label, 'preset': preset_payload}).encode('utf-8')
+    with tempfile.TemporaryDirectory() as local_td, tempfile.TemporaryDirectory() as shared_td:
+        old_l, old_s = serve.VOLUME_SETTINGS_STORE, serve.SHARED_BASIN_STORE
+        serve.VOLUME_SETTINGS_STORE, serve.SHARED_BASIN_STORE = pathlib.Path(local_td), pathlib.Path(shared_td)
+        try:
+            h = serve.KaminosHandler.__new__(serve.KaminosHandler)
+            h.headers = {'Content-Length': str(len(body))}
+            h.rfile = io.BytesIO(body)
+            out = {}
+            h.send_json = lambda p, s=200: out.update({'status': s, 'payload': p})
+            h.handle_volume_settings_presets_post()
+            assert out['status'] == 200, out
+            pid = out['payload']['effective']['presetId']
+            layers = [('shared', pathlib.Path(shared_td)), ('local', pathlib.Path(local_td))]
+            listing = serve.list_volume_settings_presets_layered(layers)
+            assert listing['entries'][0]['sceneFlame'] == {'mode': 'saved'}, listing['entries'][0]
+            doc = serve.read_runtime_volume_settings_preset(layers, pid)
+            return doc
+        finally:
+            serve.VOLUME_SETTINGS_STORE, serve.SHARED_BASIN_STORE = old_l, old_s
+
+with tempfile.TemporaryDirectory() as td:
+    base_doc = serve.read_runtime_volume_settings_preset([('local', pathlib.Path(td))], '@reactant-preview')
+
+def variant(enabled, use_raw):
+    p = copy.deepcopy(base_doc['preset'])
+    if enabled:
+        p['domControls']['volume-world-smoke'] = {**p['domControls']['volume-world-smoke'], 'value': 'on'}
+        p['domControls']['volume-world-smoke'].pop('rawValue', None)
+    d = copy.deepcopy(p['domControls']['volume-adaptive-material'])
+    d.pop('value', None)
+    d.pop('rawValue', None)
+    d['rawValue' if use_raw else 'value'] = bool(enabled)
+    p['domControls']['volume-adaptive-material'] = d
+    from urllib.parse import urlparse, parse_qsl, urlencode, urlunparse
+    u = urlparse(p['route'])
+    q = dict(parse_qsl(u.query, keep_blank_values=True))
+    if enabled:
+        q['volume_world_smoke'] = 'on'
+    q['volume_adaptive_material'] = 'true' if enabled else 'false'
+    p['route'] = urlunparse(u._replace(query=urlencode(q)))
+    return post_and_get(p, f'cb-{enabled}-{use_raw}')
+
+print(json.dumps({
+    'valFalse': variant(False, False),
+    'rawFalse': variant(False, True),
+    'valTrue': variant(True, False),
+    'rawTrue': variant(True, True),
+}))
+`],{encoding:'utf8'}));
+
+ assert.equal(checkboxArtifacts.valFalse.presetId,checkboxArtifacts.rawFalse.presetId,'false checkbox representations share identical vsp-* ID');
+ assert.equal(checkboxArtifacts.valTrue.presetId,checkboxArtifacts.rawTrue.presetId,'true checkbox representations share identical vsp-* ID');
+
+ for(const [pairName,valDoc,rawDoc,expectEnabled] of [
+  ['disabled',checkboxArtifacts.valFalse,checkboxArtifacts.rawFalse,false],
+  ['enabled',checkboxArtifacts.valTrue,checkboxArtifacts.rawTrue,true],
+ ]){
+  const valLoader=makeLoader(async url=>({ok:true,json:async()=>url.includes('schema')?schema:valDoc}));
+  const rawLoaderCb=makeLoader(async url=>({ok:true,json:async()=>url.includes('schema')?schema:rawDoc}));
+  const fromVal=await prepareFirstFlame(valDoc.presetId,valLoader,context());
+  const fromRaw=await prepareFirstFlame(rawDoc.presetId,rawLoaderCb,context());
+  assert.deepEqual(fromRaw.field.values.controls,fromVal.field.values.controls,`${pairName} rawValue boolean must map to identical worker runtime controls`);
+  if(expectEnabled)assert.equal(fromRaw.field.values.controls.adaptiveMaterial?.budget,1);
+  else assert.equal(fromRaw.field.values.controls.adaptiveMaterial,null);
+  assert.equal(Object.hasOwn(rawDoc.preset.domControls['volume-adaptive-material'],'value'),false,'input rawDoc remains immutable');
+  assert.equal(Object.hasOwn(fromRaw.field.values.settings.domControls['volume-adaptive-material'],'rawValue')?typeof fromRaw.field.values.settings.domControls['volume-adaptive-material'].rawValue:'boolean','boolean');
+  const edited=structuredClone(fromRaw.field.values.settings);
+  edited.domControls['volume-steps'].value=12;
+  edited.domControls['volume-steps'].rawValue='12';
+  const remapped=rawLoaderCb.mapEdit(edited,{composition:fromRaw.field.composition});
+  assert.equal(remapped.controls.raySteps,12);
+  assert.deepEqual(remapped.controls.adaptiveMaterial,fromVal.field.values.controls.adaptiveMaterial);
+  const {patchAdaptiveMaterialControls}=await import('../src/volume-adaptive-material-controls.mjs');
+  const toggled=structuredClone(fromRaw.field.values.settings);
+  toggled.domControls['volume-world-smoke']={...toggled.domControls['volume-world-smoke'],value:'on'};
+  delete toggled.domControls['volume-world-smoke'].rawValue;
+  toggled.domControls=patchAdaptiveMaterialControls(toggled.domControls,{enabled:!expectEnabled});
+  const remappedToggle=rawLoaderCb.mapEdit(toggled,{composition:fromRaw.field.composition});
+  assert.equal(Boolean(remappedToggle.controls.adaptiveMaterial),!expectEnabled);
+ }
 });
