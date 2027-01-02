@@ -11,6 +11,8 @@ import {createSceneMembershipOperations} from '../src/scene-membership-operation
 import {createSceneMembershipBatch} from '../src/scene-membership-batch.mjs';
 import {normalizeFlameDomainTranslation,normalizeFlameDomainScale} from '../src/scene-flame-emitter.mjs';
 import {checkedRepetition} from '../src/scene-repetition.mjs';
+// The page writes this state through the flame module's setters; in this context they write the context's own.
+const flameSetters='function setFlameDomainFollowSource(value){flameDomainFollowSource=value;}';
 const html=fs.readFileSync(new URL('../index.html',import.meta.url),'utf8'),pose={position:[0,0,0],rotation:[0,0,0],scale:[1,1,1]};
 test('production batch removal and source reconstruction restore the recipe and rendered material',async()=>{
  const state=createWorkingScene(),scene=new THREE.Scene(),edits=createSceneEdits({read:()=>null,write(){}});
@@ -24,7 +26,7 @@ test('production batch removal and source reconstruction restore the recipe and 
   canDuplicateObject:()=>true,serializeSceneGroups:()=>[],primaryAuthoredFlameSource:()=>null,sceneObjectTransformState:()=>pose,
   setFlameDomainTranslation(){},syncAuthoredFlameSources(){},createSceneGroupForObjects(){},ensureGroupTarget(){},
  });
- for(const name of ['createPageSceneMembershipOperations','createPageSceneMembershipBatch','applyCompoundSceneRecord','restoreCompoundSceneContext','detachSelectionMember']){const a=html.indexOf('function '+name+'('),b=html.indexOf('\n}',a)+2;vm.runInContext(html.slice(a,b),h);}
+ vm.runInContext(flameSetters,h);for(const name of ['createPageSceneMembershipOperations','createPageSceneMembershipBatch','applyCompoundSceneRecord','restoreCompoundSceneContext','detachSelectionMember']){const a=html.indexOf('function '+name+'('),b=html.indexOf('\n}',a)+2;vm.runInContext(html.slice(a,b),h);}
  h.sceneMembership=h.createPageSceneMembershipOperations();h.sceneMembership.attachHistory(edits);h.removeSceneObjectInternal=h.sceneMembership.remove;
  h.sceneMembershipBatch=h.createPageSceneMembershipBatch();h.sceneMembershipBatch.attachHistory(edits);
  const mount=record=>{const object=new THREE.Mesh(new THREE.BoxGeometry(),new THREE.MeshStandardMaterial());h.sceneMembership.admit({...record,object});scene.add(object);return object;};

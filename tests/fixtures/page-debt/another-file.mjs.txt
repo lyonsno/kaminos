@@ -1,0 +1,7 @@
+// Sample for tests/page-debt-contracts.mjs: extracts and runs code from a module, not from the page.
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import vm from 'node:vm';
+const source = fs.readFileSync(new URL('../src/units.mjs', import.meta.url), 'utf8');
+const body = source.slice(source.indexOf('function clampUnit('));
+assert.equal(vm.runInNewContext(`${body.replace(/^export /gm, '')}; clampUnit(2)`), 1);

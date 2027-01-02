@@ -5,6 +5,8 @@ import { readFile } from 'node:fs/promises';
 import vm from 'node:vm';
 import { collectVolumeCockpitControlElements, VOLUME_COCKPIT_CONTROL_ROOT_IDS } from '../src/volume-cockpit-layout.mjs';
 import { DEFAULT_VOLUME_SCENE, normalizeVolumeScene, volumeSceneReceipt } from '../src/volume-scene-ontology.mjs';
+import { setVolumeControlValue } from '../src/page/volume.mjs';
+import { describeFlameSettingsProblems } from '../src/page/flame.mjs';
 
 assert.equal(DEFAULT_VOLUME_SCENE, 'flame');
 for (const previous of ['tall_plume', 'compact_plume', 'canonical_plume', 'bonfire_plume']) {
@@ -45,31 +47,24 @@ for (const scenario of [...scenarios.COMPACT_MATRIX_SCENARIOS, ...scenarios.PERF
 }
 
 const html = await readFile(new URL('../index.html', import.meta.url), 'utf8');
-const setter = html.slice(html.indexOf('function setVolumeControlValue('), html.indexOf('function normalizeVolumeHexColor('));
 const select = { value: 'flame', dataset: {} };
-const context = { document: { getElementById: () => select }, normalizeVolumeScene };
-vm.createContext(context);
-vm.runInContext(setter, context);
-context.setVolumeControlValue('volume-scene', 'bonfire_plume');
+globalThis.document = { getElementById: () => select };
+globalThis.window = {};
+setVolumeControlValue('volume-scene', 'bonfire_plume');
 assert.equal(select.value, 'flame', 'legacy programmatic assignment retains the effective simulator');
 assert.equal(select.dataset.volumeSceneRequest, 'bonfire_plume', 'legacy assignment preserves its requested identity');
 const core = await readFile(new URL('../src/volume-core.js', import.meta.url), 'utf8');
-const controlsStart = html.indexOf('function readVolumeControls(');
-assert.ok(controlsStart > 0, 'production controls reader must exist');
 const definitions=JSON.parse((await import('node:child_process')).execFileSync('python3',[new URL('../tools/scene-worker-control-definitions.py',import.meta.url).pathname,'--page',new URL('../index.html',import.meta.url).pathname])).controls;
 const mappingFixture=JSON.parse(await readFile(new URL('./fixtures/volume-runtime-controls/page-b99.json',import.meta.url),'utf8'))[0];
 const receiptExpression = core.match(/state.volumeSceneAuthority = ([^;]+);/)[1];
-const describe = html.match(/function describeFlameSettingsProblems\([^]*?\n\}/)[0];
-Object.assign(context,{window:{},viewportDisplay:{quality:'scene'},volumeSceneReceipt,volumePressureConfigForMode:()=>({})});
-vm.runInContext(describe,context);
 for(const requested of ['canonical_plume','bonfire_plume','tall_plume','flame']){
- context.setVolumeControlValue('volume-scene',requested);
+ setVolumeControlValue('volume-scene',requested);
  const controlsSnapshot=readVolumeRuntimeControlValues({readControl:id=>id==='volume-scene'?{value:select.value,requestedValue:select.dataset.volumeSceneRequest}:mappingFixture.controls[id]??definitions[id],route:mappingFixture.route});
  const receipt=vm.runInNewContext(receiptExpression,{controlsSnapshot,volumeSceneReceipt});
  assert.equal(receipt.requested,requested,'controls-to-core receipt retains the legacy request');
  assert.equal(receipt.effective,'flame');
  assert.equal(controlsSnapshot.volumeScene,'flame','pressure admission stays on the effective simulator');
- const status=context.describeFlameSettingsProblems();
+ const status=describeFlameSettingsProblems();
  if(requested==='flame')assert.equal(status.text,'','native Flame clears stale migration');
  else assert.ok(status.text.includes(requested)&&status.text.includes('Flame'),'legacy route explains migration without a basin');
 }

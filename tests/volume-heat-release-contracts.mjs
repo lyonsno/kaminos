@@ -3,6 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import * as core from '../src/volume-core.js';
+import { volumeControlLabels } from './fixtures/volume-runtime-controls/cockpit.mjs';
 
 const source = readFileSync(new URL('../src/volume-core.js', import.meta.url), 'utf8');
 const index = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
@@ -40,7 +41,7 @@ test('the heat-release uniform follows the inflow block and packs the gain only 
 test('cockpit: the expansion gain is a control with help, restored from routes, receipted, additive 234', () => {
   assert.match(index, /<input type="range" id="volume-heat-release-expansion" data-volume-settings-param="volume_heat_release_expansion" min="0" max="3" step="any" value="0">/);
   assert.equal(mapVolumeControlValues({'volume-heat-release-expansion': 0.375}).heatReleaseExpansion, 0.375);
-  assert.match(index, /getElementById\('volume-heat-release-expansion-val'\)\.textContent = /);
+  assert.equal(volumeControlLabels({ 'volume-heat-release-expansion': 1.375 })('volume-heat-release-expansion'), '1.38');
   const listenerList = index.slice(index.indexOf("'volume-emitter-source-law',"), index.indexOf("'volume-wind-gust-veer',") + 400);
   assert.ok(listenerList.includes("'volume-heat-release-expansion',"), 'change listener');
   const init = index.slice(index.indexOf('async function initKaminosVolumeRoute()'), index.indexOf('\n}\n', index.indexOf('async function initKaminosVolumeRoute()')));

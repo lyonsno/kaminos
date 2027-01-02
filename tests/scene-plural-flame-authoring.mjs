@@ -86,7 +86,8 @@ test('compatibility state follows the remaining source after deleting the origin
  const remaining={...record('other',.35),emissionEnabled:false};
  const h={window:{},structuredClone,sceneObjects:[remaining],FLAME_EMITTER_ID:'flame-emitter',primaryAuthoredFlameSource:()=>remaining,authoredFlamePresent:true,
  flameEmitterPose:remaining.transform,authoredFlameSourceRecords:()=>[remaining],flameDomainTranslation:[0,0,0],flameDomainScale:1,flameDomainFollowSource:true,flameEmitterInjectionSuspended:false};
- sceneContext(h);vm.runInContext(html.slice(html.indexOf('window.kaminosFlameEmitterState ='),html.indexOf('function cloneTransformState(')),h);
+ const stateStart=html.indexOf('window.kaminosFlameEmitterState =');assert.ok(stateStart>=0);
+ sceneContext(h);vm.runInContext(html.slice(stateStart,html.indexOf('\n});',stateStart)+4),h);
  assert.equal(h.window.kaminosFlameEmitterState().registered,true);
  assert.equal(h.window.kaminosFlameEmitterState().emissionEnabled,false);
 });
@@ -114,7 +115,7 @@ for(const follow of [true,false])for(const toolbar of [false,true])test('ordinar
   readVolumeControls:()=>({emitterSourceLaw:'immersed-source'}),volumePrototype:{setImmersedSources:rows=>{supply=rows.map(row=>row.id);}},
  });
  h.window.kaminosBurnerAuthoring={remove:()=>assert.fail('rollback submitted a new burner edit')};
- vm.runInContext(block('createPageSceneMembershipOperations','shouldIgnoreSceneObjectDeleteShortcut')
+ vm.runInContext('function setFlameDomainFollowSource(value){flameDomainFollowSource=value;}\n'+block('createPageSceneMembershipOperations','shouldIgnoreSceneObjectDeleteShortcut')
   +html.slice(html.indexOf('function canDuplicateObject('),html.indexOf('const sceneMembershipBatch=createPageSceneMembershipBatch()'))
   +html.slice(html.indexOf('function duplicateSceneSelection('),html.indexOf('async function importSceneMesh('))
   +block('duplicateSelectedSceneObjects','groupSelectedObjects')

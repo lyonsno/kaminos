@@ -26,14 +26,17 @@ for(const fixture of fixtures)test(`plain saved descriptors preserve surviving b
  assert.equal(result.physicalThermalStrength,.7);assert.equal(result.waveletStrength,.7);assert.equal(result.legacyPyroBackedOff,true);
 });
 
-test('the actual page wrapper consumes the shared mapper and preserves pending grid dimensions',async()=>{
- const vm=await import('node:vm');const page=fs.readFileSync(new URL('../index.html',import.meta.url),'utf8');
- const start=page.indexOf('function readVolumeControls('),end=page.indexOf('\n}',start)+2;
- const f=fixtures[0],document={getElementById:id=>f.controls[id]},context={routedVolumePressureIterations:undefined,...f.route,document,window:{location:{search:f.params}},URLSearchParams,
-  volumeAperturePatternValue:control=>api.volumeAperturePatternValue({value:control.value,requestedValue:control.dataset.volumeRetiredPatternRequest}),viewportDisplay:{quality:'full'},readVolumeRuntimeControlValues:api.readVolumeRuntimeControlValues,
-  adaptiveMaterialRuntimeControls:()=>null,fireLightFieldRouteParams:()=>new URLSearchParams(f.lightFieldParams),volumeRebuildControlValue:()=>1.25};
- vm.createContext(context);vm.runInContext(page.slice(start,end),context);
- const actual=context.readVolumeControls();assert.equal(actual.gridHeightRatio,1.25);
+test('the actual page wrapper consumes the shared mapper and preserves pending grid dimensions',async t=>{
+ const volume=await import('../src/page/volume.mjs'),{setViewportDisplay}=await import('../src/workbench-state/stage.mjs');
+ const f=fixtures[0],height='volume-grid-height-ratio',controls=Object.fromEntries(Object.entries(f.controls).map(([id,control])=>[id,{dataset:{},...structuredClone(control),type:definitions[id]?.type}]));
+ const own={document:{getElementById:id=>controls[id]},window:{location:{search:'?'+f.lightFieldParams,hash:''},dispatchEvent(){}}};
+ const before=Object.keys(own).map(name=>[name,Object.getOwnPropertyDescriptor(globalThis,name)]);
+ for(const [name,value]of Object.entries(own))Object.defineProperty(globalThis,name,{value,configurable:true,writable:true});
+ t.after(()=>{for(const [name,was]of before)if(was)Object.defineProperty(globalThis,name,was);else delete globalThis[name];});
+ setViewportDisplay({quality:'full'});
+ for(const [name,value]of Object.entries(f.route))volume[`set${name[0].toUpperCase()}${name.slice(1)}`](value);
+ controls[height].value='1.25';volume.holdVolumeRebuildControl(height);controls[height].value='3';
+ const actual=volume.readVolumeControls();assert.equal(actual.gridHeightRatio,1.25);
  const expected={...f.expected,gridHeightRatio:1.25};assert.deepEqual(JSON.parse(JSON.stringify(actual)),expected);
 });
 

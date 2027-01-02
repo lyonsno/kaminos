@@ -1,11 +1,13 @@
 // kaminos-test: node
 // Names that the authoring page's inline scripts and handler attributes use
-// without declaring them anywhere the browser would find them. A deleted
-// function whose call stays behind throws a ReferenceError only when that code
-// runs; tools/index-html-unresolved-names.mjs finds it from the source.
+// without declaring them anywhere the browser would find them, and names that
+// they import and then assign. A deleted function whose call stays behind
+// throws a ReferenceError, and an assigned import a TypeError, only when that
+// code runs; tools/index-html-unresolved-names.mjs finds both from the source.
 //
 // This is a warning flow: each finding in index.html prints one line,
 //   kaminos-test-warning: index.html unresolved name <name> at <line>:<col>; <remedy>
+//   kaminos-test-warning: index.html assigns <name> at <line>:<col>; <module and setter>
 // and the test passes. A checker that cannot run (Node's bundled parser is
 // unavailable) prints a warning naming why and passes. KAMINOS_STRICT_UNRESOLVED=1
 // turns findings, and a checker that cannot run, into failures.
@@ -15,7 +17,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const tool = path.join(root, 'tools', 'index-html-unresolved-names.mjs');
@@ -40,16 +42,20 @@ function scan(file, { label = 'index.html', strict = false, env = process.env } 
   } else {
     for (const e of result.report.parseErrors) warnings.push(`${WARNING}${label} parse error in ${e.context} at ${e.line}:${e.column}: ${e.message}; fix the script so it parses`);
     for (const u of result.report.unresolved) warnings.push(`${WARNING}${label} unresolved name ${u.name} at ${u.line}:${u.column}; check the name is defined in ${label} or in a script it loads`);
+    for (const a of result.report.importAssignments) warnings.push(`${WARNING}${label} assigns ${a.name} at ${a.places.map(p => `${p.line}:${p.column}`).join(', ')}; ${a.why}`);
   }
   return { warnings, failed: strict && warnings.length > 0, result };
 }
 
-function scratch(t, name, html) {
+// Writes one page, and the modules it imports, to a folder of their own.
+function scratch(t, name, html, modules = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'kaminos-unresolved-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
-  const file = path.join(dir, name);
-  fs.writeFileSync(file, html);
-  return file;
+  for (const [file, text] of Object.entries({ ...modules, [name]: html })) {
+    fs.mkdirSync(path.dirname(path.join(dir, file)), { recursive: true });
+    fs.writeFileSync(path.join(dir, file), text);
+  }
+  return path.join(dir, name);
 }
 
 const strict = process.env.KAMINOS_STRICT_UNRESOLVED === '1';
@@ -125,6 +131,122 @@ function classicFn(e) { var local = e; return local && moduleOnly; }
   const { result } = scan(scratch(t, 'scoping.html', html));
   assert.deepEqual(result.report.unresolved.map(u => [u.name, u.line]),
     [['moduleOnly', 2], ['arguments_like', 9], ['moduleOnly', 14]]);
+});
+
+// A module exports a variable and a function that sets it. In the page the variable is a read-only import.
+const MODULES = {
+  'src/page/flame.mjs': `export let pose = null, lonely = 1;
+export function setPose(value) { pose = value; }
+export { near, nearSetter as setNear } from './near.mjs';
+export * from './far.mjs';
+export default {};
+`,
+  'src/page/near.mjs': 'export let near = 0;\nexport const nearSetter = value => { near = value; };\n',
+  'src/page/far.mjs': "export * from './flame.mjs';\nexport let far = 0;\nexport const { setFar } = { setFar(value) { far = value; } };\n",
+  'src/page/broken.mjs': 'let = ;\n',
+};
+const modulePage = body => `<!doctype html>\n<script type="module">\n${body}\n</script>\n`;
+function scanModule(t, body, options = {}) { return scan(scratch(t, 'page.html', modulePage(body), MODULES), { label: 'page.html', ...options }); }
+
+test('an assignment to an imported name is a finding in every form it can take; strict mode fails on it', t => {
+  if (!requireParser(t)) return;
+  const body = `import {a, b, c, d, e, f, g, h, i, j, k} from './src/page/flame.mjs';
+const make = () => [], use = make;
+function forms() {
+  a = 1; b += 1; c ??= make(); d++; --e;
+  ({f} = make()); ({x: {y: g = 1}} = make()); [h] = make(); [...i] = make();
+  for (j of make()) use();
+}
+const state = {set k(value) { k = value; }};
+use(forms, state);`;
+  const { result, warnings, failed } = scanModule(t, body, { strict: true });
+  assert.deepEqual(result.report.importAssignments.map(({ name, places }) => [name, places.map(({ line }) => line)]),
+    [['a', [6]], ['b', [6]], ['c', [6]], ['d', [6]], ['e', [6]], ['f', [7]], ['g', [7]], ['h', [7]], ['i', [7]], ['j', [8]], ['k', [10]]]);
+  assert.deepEqual([result.report.unresolved, result.report.ok, result.status, warnings.length, failed], [[], false, 1, 11, true]);
+});
+
+test('the finding gives every place, the module, and the setter to call when the module exports one', t => {
+  if (!requireParser(t)) return;
+  const { warnings } = scanModule(t, `import {pose, lonely, near, far} from '/src/page/flame.mjs?v=1';
+function one() { pose = 1; }
+function two() { pose = 2; near = 1; far = 1; lonely = 1; }
+window.both = [one, two];`);
+  const from = 'the page imports it from src/page/flame.mjs, so the line throws when it runs;';
+  assert.deepEqual(warnings, [
+    `${WARNING}page.html assigns pose at 4:18, 5:18; ${from} call setPose(value) instead, imported from the same module`,
+    `${WARNING}page.html assigns near at 5:28; ${from} call setNear(value) instead, imported from the same module`,
+    `${WARNING}page.html assigns far at 5:38; ${from} call setFar(value) instead, imported from the same module`,
+    `${WARNING}page.html assigns lonely at 5:47; ${from} it exports no setLonely: export one there and call it`]);
+});
+
+test('a renamed import is reported under the page\'s name for it, with the setter of the name the module exports', t => {
+  if (!requireParser(t)) return;
+  const { warnings } = scanModule(t, "import {pose as flamePose} from './src/page/flame.mjs';\nflamePose = 1;");
+  assert.deepEqual(warnings, [`${WARNING}page.html assigns flamePose at 4:1; the page imports pose as flamePose from src/page/flame.mjs, so the line throws when it runs; call setPose(value) instead, imported from the same module`]);
+});
+
+test('a default import, a whole module and a package have no setter to call', t => {
+  if (!requireParser(t)) return;
+  const { result } = scanModule(t, `import plain, {default as named} from './src/page/flame.mjs';
+import * as whole from './src/page/flame.mjs';
+import * as THREE from 'three';
+import {Vector3} from 'three';
+plain = 1; named = 1; whole = 1; THREE = 1; Vector3 = 1;`);
+  assert.deepEqual(result.report.importAssignments.map(({ name, from, setter }) => [name, from, setter]),
+    [['plain', 'src/page/flame.mjs', null], ['named', 'src/page/flame.mjs', null], ['whole', 'src/page/flame.mjs', null], ['THREE', 'three', null], ['Vector3', 'three', null]]);
+  for (const { why } of result.report.importAssignments) assert.match(why, /; give the value to a variable of the page's own$/);
+});
+
+test('a module that is missing or does not parse leaves the setter unknown, and the assignment is still a finding', t => {
+  if (!requireParser(t)) return;
+  const { result: { report } } = scanModule(t, `import {pose} from './src/page/none.mjs';
+import {pose as other} from './src/page/broken.mjs';
+pose = 1; other = 1;`);
+  assert.deepEqual(report.importAssignments.map(({ setter }) => setter), [null, null]);
+  const [none, broken] = report.importAssignments.map(({ why }) => why);
+  assert.match(none, /; whether it exports setPose is not known, because src\/page\/none\.mjs could not be read: ENOENT$/);
+  assert.match(broken, /; whether it exports setPose is not known, because src\/page\/broken\.mjs does not parse: /);
+});
+
+test('without the page\'s folder the modules are not read, and the finding says what to look for', t => {
+  if (!requireParser(t)) return;
+  const program = `import {analyzeHtml} from ${JSON.stringify(pathToFileURL(tool).href)};
+console.log(JSON.stringify(analyzeHtml(${JSON.stringify(modulePage("import {pose} from './src/page/flame.mjs';\npose = 1;"))}).importAssignments));`;
+  const run = spawnSync(process.execPath, ['--expose-internals', '--input-type=module', '-e', program], { encoding: 'utf8' });
+  const [{ setter, why }] = JSON.parse(run.stdout);
+  assert.equal(setter, null);
+  assert.match(why, /; call setPose\(value\) instead if src\/page\/flame\.mjs exports it$/);
+});
+
+test('reading an import, calling its setter, changing what it holds and a local of its name are no finding', t => {
+  if (!requireParser(t)) return;
+  const { result: { report }, warnings } = scanModule(t, `import {pose, setPose, near, far} from './src/page/flame.mjs';
+const make = () => [], view = {};
+setPose(1); pose.x = 1; pose.y++; view.pose = pose; ({a: pose.z} = make());
+function f(pose) { pose = 1; }
+function g() { let far; far = 1; for (const near of make()) view.near = near; }
+// pose = 1;
+const text = 'pose = 1;';
+window.all = [f, g, near, far, text];`);
+  assert.deepEqual([report.importAssignments, warnings, report.ok], [[], [], true]);
+});
+
+test('a module script does not see the imports of another: assigning one there is an unresolved name', t => {
+  if (!requireParser(t)) return;
+  const html = `${modulePage("import {pose} from './src/page/flame.mjs';\nwindow.read = () => pose;")}${modulePage('pose++;')}`;
+  const { result: { report } } = scan(scratch(t, 'two.html', html, MODULES), { label: 'two.html' });
+  assert.deepEqual([report.importAssignments, report.unresolved.map(({ name, line, write }) => [name, line, write])], [[], [['pose', 8, true]]]);
+});
+
+test('read by a person, the command prints the same finding with each place on a line, and exits 1', t => {
+  if (!requireParser(t)) return;
+  const file = scratch(t, 'page.html', modulePage("import {pose} from './src/page/flame.mjs';\npose = 1;"), MODULES);
+  const run = spawnSync(process.execPath, [tool, path.basename(file)], { encoding: 'utf8', cwd: path.dirname(file) });
+  const lines = run.stdout.split('\n');
+  assert.deepEqual([run.status, ...lines.slice(0, 2)], [1,
+    'pose: 1 assignment to an import; the page imports it from src/page/flame.mjs, so the line throws when it runs; call setPose(value) instead, imported from the same module',
+    '  page.html:4:1  in module script #1']);
+  assert.match(lines[2], /^FAILED  0 unresolved, 1 assigned imports, /);
 });
 
 test('a parser that cannot be loaded is a warning naming why, and a failure only in strict mode', t => {

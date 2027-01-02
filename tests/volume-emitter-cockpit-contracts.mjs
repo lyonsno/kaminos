@@ -1,3 +1,4 @@
+import { renderVolumeEmitterReceipt } from '../src/page/volume.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
@@ -45,11 +46,21 @@ assert.match(
 assert.match(cockpit, /id="volume-emitter-requested"/, 'requested family is human-visible');
 assert.match(cockpit, /id="volume-emitter-effective"/, 'effective family is human-visible');
 assert.match(cockpit, /id="volume-emitter-carrier"/, 'effective carrier mode/count are human-visible');
-assert.match(cockpit, /receipt\.effective\.sourceMode}[\s\S]*receipt\.effective\.sourceCount}/, 'the human-visible source receipt names analytic morphology without pretending it is an external carrier');
+const receiptRows = {};
+globalThis.document = { getElementById: id => (receiptRows[id] ??= {}) };
+const shownReceipt = fallbackUsed => {
+  renderVolumeEmitterReceipt({
+    requested: { family: 'wick', sourceLaw: 'analytic', inletProfile: 'plug', momentumLinked: false, inletVelocity: 0.2 },
+    effective: { family: 'wick', sourceLaw: 'analytic', inletProfile: 'plug', momentumLinked: false, effectiveInletVelocity: 0.2, sourceMode: 'analytic-morphology', sourceCount: 3, coordinateSpace: 'domain' },
+    fallbackUsed,
+  });
+  return { carrier: receiptRows['volume-emitter-carrier'].textContent, fallback: receiptRows['volume-emitter-fallback'].textContent };
+};
+assert.match(shownReceipt(false).carrier, /^analytic-morphology \/ 3\b/, 'the human-visible source receipt names analytic morphology without pretending it is an external carrier');
 assert.match(cockpit, /id="volume-emitter-fallback"/, 'fallback status is human-visible');
-assert.match(
-  cockpit,
-  /document\.getElementById\('volume-emitter-fallback'\)\.textContent = receipt\.fallbackUsed \? 'yes' : 'no'/,
+assert.deepEqual(
+  [shownReceipt(true).fallback, shownReceipt(false).fallback],
+  ['yes', 'no'],
   'visible fallback status derives from the durable runtime receipt',
 );
 assert.match(

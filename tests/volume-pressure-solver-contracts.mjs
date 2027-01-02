@@ -5,6 +5,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import * as core from '../src/volume-core.js';
+import { volumeControlLabels } from './fixtures/volume-runtime-controls/cockpit.mjs';
+import { VOLUME_BASIN_ROUTE_FIELDS } from '../src/page/volume.mjs';
 
 // Converged pressure solver: an opt-in red-black SOR projection that replaces the
 // legacy 1-3 pass damped Jacobi with material-weighted partial projection. These
@@ -219,11 +221,14 @@ test('cockpit plumbing carries the solver selection through DOM, route, controls
   assert.match(index, /id="volume-pressure-solver-iterations"[^>]*data-volume-settings-param="volume_pressure_solver_iterations"/, 'sweep count is a settings control');
   assert.match(index, /<option value="legacy" selected>/, 'legacy remains the default so saved basins do not change');
   assert.match(index, /<option value="converged-open-top">/, 'open-top converged solve is selectable');
-  assert.match(index, /\['pressureSolver', 'volume_pressure_solver'\]/, 'route field carries the solver');
-  assert.match(index, /\['pressureSolverIterations', 'volume_pressure_solver_iterations'\]/, 'route field carries the sweep count');
+  const routeFields = new Map(VOLUME_BASIN_ROUTE_FIELDS);
+  assert.equal(routeFields.get('pressureSolver'), 'volume_pressure_solver', 'route field carries the solver');
+  assert.equal(routeFields.get('pressureSolverIterations'), 'volume_pressure_solver_iterations', 'route field carries the sweep count');
   assert.equal(mapVolumeControlValues({'volume-pressure-solver': 'converged-open-top'}).pressureSolver, 'converged-open-top', 'controls read the solver');
   assert.equal(mapVolumeControlValues({'volume-pressure-solver-iterations': 16}).pressureSolverIterations, 16, 'controls read the sweep count');
-  assert.match(index, /volume-pressure-solver-val'\)\.textContent/, 'solver label renders the effective solver');
+  const solverLabel = values => volumeControlLabels(values)('volume-pressure-solver');
+  assert.equal(solverLabel({ 'volume-pressure-solver': 'legacy' }), 'legacy', 'solver label renders the effective solver');
+  assert.equal(solverLabel({ 'volume-pressure-solver': 'converged-open-top', 'volume-pressure-solver-iterations': 16, 'volume-projection': 1 }), 'converged, open top · 16 sweeps · full projection', 'solver label renders the effective solver');
   for (const id of ['volume-pressure-solver', 'volume-pressure-solver-iterations']) {
     assert.ok(index.includes(`    '${id}',\n`), `${id} registers a live listener independently of adjacent controls`);
   }
@@ -274,7 +279,7 @@ test('converged mode reports partial versus full projection and ignores retired 
   assert.equal(tallIgnoresAblation.effective.projectionGain, 1, 'old Tall input preserves the same projection gain');
   const legacy = core.resolvePressureSolverConfig({ projection: 0.65 });
   assert.equal(legacy.effective.projection, null);
-  assert.match(index, /partial/, 'cockpit label vocabulary names partial projection');
+  assert.equal(volumeControlLabels({ 'volume-pressure-solver': 'converged', 'volume-projection': 0.65 })('volume-pressure-solver'), 'converged · 60 sweeps · partial projection, gain 0.65', 'cockpit label names partial projection');
   assert.doesNotMatch(index, /Converged runs red-black SOR to a small divergence residual/, 'cockpit help must not claim a divergence-free result independent of gain');
   assert.match(index, /leaves \(1 − gain\) of the divergence/, 'cockpit help states the partial-projection consequence in terms of the effective gain');
   assert.doesNotMatch(index, /leaves \(1 − Projection\) of the divergence/, 'cockpit help must not use raw Projection where Bonfire uses the effective gain');
@@ -384,7 +389,7 @@ test('the receipt reports disabled dispatch and the dispatch gate uses the same 
   assert.ok(encode.length > 0, 'encodePressureProjection must exist');
   assert.match(encode, /const solverConfig = resolvePressureSolverConfig\(controlsSnapshot\);[^]*?if \(solverConfig\.effective\.dispatch === 'disabled'\)/, 'the dispatch gate is the resolver decision');
   assert.doesNotMatch(encode, /projection <= 0\.001 \|\| pressureIterationCount <= 0/, 'no second hand-rolled gate that can drift from the receipt');
-  assert.match(index, /solverConfig\.effective\.dispatch === 'disabled'/, 'cockpit label renders the disabled regime');
+  assert.equal(volumeControlLabels({ 'volume-pressure-solver': 'converged', 'volume-projection': 0 })('volume-pressure-solver'), 'converged · off (gain 0)', 'cockpit label renders the disabled regime');
 });
 
 test('an unresolved residual map is bounded in time and the freshness check advances without a pressure pass', () => {

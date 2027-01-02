@@ -21,7 +21,7 @@ function source(start, end) {
 function context() {
   const scene = new THREE.Scene();
   const state = sceneContext({
-    activeSceneComposition:null,THREE, checkedSceneLightRecord, structuredClone,viewportHelpersVisible:true,sceneSelection:{ids:[],activeId:null},
+    activeSceneComposition:null,setActiveSceneComposition:value=>{state.activeSceneComposition=value;},THREE, checkedSceneLightRecord, structuredClone,viewportHelpersVisible:true,sceneSelection:{ids:[],activeId:null},
     scene, sceneObjects: [], sceneGroups: [], rimLight: new THREE.SpotLight(), RIM_LIGHT_ID: '@rim-light',
     window: { _kaminosDirty() {} }, document: { getElementById: () => ({ checked: false, classList: { remove() {} } }) },
     sceneMutationToken: 0, greenroomPreviewGeneration: 0, greenroomPreviewState: null,
@@ -62,9 +62,9 @@ function context() {
   vm.runInContext(source('const sceneSpotLights=new Map();', 'function groupPivotPose('), state);
   vm.runInContext(source('function greenroomPreviewIsActive()', 'function greenroomPreviewDebugState('), state);
   vm.runInContext(source('function nextGreenroomPreviewGeneration(', 'function updateGreenroomPreviewControls('), state);
-  vm.runInContext(source('function removeGreenroomPreviewObject(', 'function sceneObjectTransformState('), state);
+  vm.runInContext(source('function removeGreenroomPreviewObject(', '\n}')+'\n}', state);
   vm.runInContext(source('async function restoreAuthoredSceneFromPreview(', 'function sceneObjectReloadabilityLabel('), state);
-  vm.runInContext(source('async function greenroomViewMesh(', 'function createSplatSceneObjectPlaceholder('), state);
+  vm.runInContext(source('async function greenroomViewMesh(', 'async function greenroomImportSplat('), state);
   vm.runInContext(source('async function importGreenroomPreviewToScene(', 'function addGreenroomMeshActions('), state);
   vm.runInContext(source('function restoreLoadedSceneRecord(', 'async function loadSceneObjects('),state);
   vm.runInContext(source('function createPageSceneLifecycle(', 'function loadTexture(').replace('const sceneLifecycle=createPageSceneLifecycle();',''),state);

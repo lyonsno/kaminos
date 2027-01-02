@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { loadFingerFluidBenchFeature } from '../src/finger-fluid-feature.mjs';
+import { fingerFluidBenchConfigFromRoute, receiveFingerFluidBenchFeature } from '../src/page/finger-fluid-bench.mjs';
+import { startBench } from './fixtures/finger-fluid-bench-runtime.mjs';
 
 const root = new URL('..', import.meta.url).pathname;
 const corePath = join(root, 'src/finger-fluid-webgpu-core.js');
@@ -8,6 +11,10 @@ const coreSource = readFileSync(corePath, 'utf8');
 const witnessSource = readFileSync(join(root, 'tools/finger-fluid-bench-witness.mjs'), 'utf8');
 const indexSource = readFileSync(join(root, 'index.html'), 'utf8');
 const core = await import(corePath);
+const benchModuleSource = readFileSync(join(root, 'src/page/finger-fluid-bench.mjs'), 'utf8');
+// The bench module takes the solver runtime the way the page hands it over, so its reading of the route runs here.
+receiveFingerFluidBenchFeature(await loadFingerFluidBenchFeature(new URLSearchParams('kaminos_finger_fluid_bench=1')));
+const benchRouteConfig = query => fingerFluidBenchConfigFromRoute(new URLSearchParams(query));
 
 assert.equal(core.KAMINOS_FINGER_FLUID_DEFAULT_PARTICLE_COUNT, 49_152);
 assert.equal(core.KAMINOS_FINGER_FLUID_FIXED_STEP_SECONDS, 1 / 60);
@@ -413,26 +420,26 @@ assert.match(witnessSource, /waterfall image continuity escaped/);
 assert.match(indexSource, /kaminosFingerFluidBenchSetSimulationPausedForWitness/);
 assert.match(witnessSource, /finger_fluid_witness_target_step/);
 assert.match(witnessSource, /capturedTargetStep/);
-assert.match(indexSource, /finger_fluid_particle_count/);
-assert.match(indexSource, /requestedParticleCount/);
-assert.match(indexSource, /effectiveParticleCount/);
-assert.match(
-  indexSource,
-  /particleCount:\s*fingerFluidBenchConfig\.effectiveParticleCount/,
-  'the route-selected population reaches the actual GPU solver allocation',
-);
-assert.match(
-  indexSource,
-  /fingerFluidBenchSolver\.step\(KAMINOS_FINGER_FLUID_FIXED_STEP_SECONDS\)/,
-  'bench simulation horizons advance at a deterministic physical timestep',
-);
-assert.doesNotMatch(
-  indexSource,
+assert.equal(benchRouteConfig('finger_fluid_particle_count=98304').requestedParticleCount, 98_304);
+{
+  // A solver that allocated fewer particles than the route asked for.
+  const { bench, solver, draw, restore } = await startBench('finger_fluid_particle_count=98304', { solverState: { particleCount: 65_536 } });
+  assert.equal(solver.options.particleCount, 98_304, 'the route-selected population reaches the actual GPU solver allocation');
+  assert.equal(bench.fingerFluidBenchState.runtime.requestedParticleCount, 98_304);
+  assert.equal(bench.fingerFluidBenchState.runtime.effectiveParticleCount, 65_536);
+  await new Promise(resolve => setTimeout(resolve, 40));
+  draw();
+  assert.deepEqual(solver.steps, [core.KAMINOS_FINGER_FLUID_FIXED_STEP_SECONDS, core.KAMINOS_FINGER_FLUID_FIXED_STEP_SECONDS],
+    'bench simulation horizons advance at a deterministic physical timestep');
+  restore();
+}
+for (const benchSource of [indexSource, benchModuleSource]) assert.doesNotMatch(
+  benchSource,
   /fingerFluidBenchSolver\.step\(Math\.min\([\s\S]*?drawFingerFluidBenchFrame\.lastNow/,
   'browser scheduling jitter cannot change physical time per witness step',
 );
-assert.match(indexSource, /timeIntegrationContract:\s*KAMINOS_FINGER_FLUID_BENCH_TIME_INTEGRATION_CONTRACT/);
-assert.match(indexSource, /fixedTimeStepSeconds:\s*KAMINOS_FINGER_FLUID_FIXED_STEP_SECONDS/);
+assert.equal(benchRouteConfig('').timeIntegrationContract, core.KAMINOS_FINGER_FLUID_BENCH_TIME_INTEGRATION_CONTRACT);
+assert.equal(benchRouteConfig('').fixedTimeStepSeconds, core.KAMINOS_FINGER_FLUID_FIXED_STEP_SECONDS);
 assert.match(witnessSource, /requestedParticleCount/);
 assert.match(witnessSource, /effectiveParticleCount/);
 assert.match(witnessSource, /particle-count disagreement rejected/);

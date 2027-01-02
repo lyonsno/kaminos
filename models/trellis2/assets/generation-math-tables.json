@@ -1,0 +1,51 @@
+{
+  "schema": "trellis2.generation-math-tables.v1",
+  "purpose": "Deterministic GELU/SiLU domain and sparse-grid RoPE tables; contains no learned model weights",
+  "file": "generation-math-tables.npz",
+  "sha256": "c0fc42729e1d62f74e87fb5171bf1effd25ebb39ac99434b37b1601c00c537ad",
+  "tables": {
+    "gelu": {
+      "shape": [
+        65536
+      ],
+      "dtype": "float32",
+      "byteLength": 262144,
+      "sha256": "81d7951cbcd651432be7cda8faec20eb7b4fb47d0a5b8884b11fbb3d1a484057"
+    },
+    "silu": {
+      "shape": [
+        65536
+      ],
+      "dtype": "float32",
+      "byteLength": 262144,
+      "sha256": "12a6a7419ad10265d3aa50bfa489df6884e14e494f600edff49909fd980ae079"
+    },
+    "phases": {
+      "shape": [
+        4096,
+        64,
+        2
+      ],
+      "dtype": "float32",
+      "byteLength": 2097152,
+      "sha256": "31013e7578606202815c47e036371d3a53d5dc218deb3a3a1cd4ffd779864ff4"
+    }
+  },
+  "source": {
+    "repository": "https://github.com/lyonsno/trellis2mlx",
+    "commit": "55c2a63e5e5666127fb1aaba9ec84eb55d5c1590",
+    "files": {
+      "trellmlx/models/dinov3.py": "9b53b0c2d53c69660c3c1b582563aca5133bd60500b94cd129b79e96e14b8b7e",
+      "trellmlx/sparse_flow_rope.py": "3edc5d36af725b219fdbdbed52a0ce623612df8aa3c5af05c0b657913e5153b5",
+      "trellmlx/modules/rope.py": "002a4bb345ae67bbcc3c977356a8407373b11c4388dd916e341279fc7403b54c",
+      "trellmlx/decoder_turing_silu.py": "46fcd463ac9cc2f1c4df673ac4e734bd34b762cf1c371958b10d1553b517be52",
+      "trellmlx/models/source_cuda_bf16_gelu_tanh_table.npy": "98792b767820290eb62f03e848dc8ac1bd936ffd52f17478967a5a61468ae4a0"
+    }
+  },
+  "observation": "Byte-identical to the accepted WebGPU package tables; original-checkpoint preparation witness 2026-12-31, Kaminos9fd6ebbc463d76714f3fe1c1353985a48e6ac7bf",
+  "generation": {
+    "gelu": "source CUDA BF16 exhaustive 65536 input bit patterns",
+    "silu": "mlx-native FP16 exhaustive 65536 input bit patterns",
+    "phases": "default build_sparse_flow_rope_phases(16,128)"
+  }
+}

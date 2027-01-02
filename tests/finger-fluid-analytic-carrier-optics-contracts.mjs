@@ -7,6 +7,13 @@ import {
   createFingerFluidAnalyticJetDescriptor,
   measureFingerFluidAnalyticJetFirstImpact,
 } from '../src/finger-fluid-analytic-impact-handoff.js';
+import { loadFingerFluidBenchFeature } from '../src/finger-fluid-feature.mjs';
+import {
+  applyFingerFluidAnalyticCarrierRuntimeEvidence,
+  fingerFluidBenchConfigFromRoute,
+  receiveFingerFluidBenchFeature,
+} from '../src/page/finger-fluid-bench.mjs';
+import { startBench } from './fixtures/finger-fluid-bench-runtime.mjs';
 
 function assertVectorClose(actual, expected, message) {
   assert.equal(actual.length, expected.length, message);
@@ -405,10 +412,13 @@ const rendererSource = await readFile(
   new URL('../src/finger-fluid-webgpu-core.js', import.meta.url),
   'utf8',
 );
-const browserSource = await readFile(
-  new URL('../index.html', import.meta.url),
+const benchModuleSource = await readFile(
+  new URL('../src/page/finger-fluid-bench.mjs', import.meta.url),
   'utf8',
 );
+// The bench module takes the solver runtime the way the page hands it over, so its reading of the route runs here.
+receiveFingerFluidBenchFeature(await loadFingerFluidBenchFeature(new URLSearchParams('kaminos_finger_fluid_bench=1')));
+const benchRouteConfig = query => fingerFluidBenchConfigFromRoute(new URLSearchParams(query));
 assert.match(
   rendererSource,
   /struct RenderParams \{[\s\S]*analyticCarrierControls: vec4<f32>,[\s\S]*fn vs_accumulate/,
@@ -455,39 +465,57 @@ assert.match(
   /analyticCarrierAccumulationBindGroup[\s\S]*accumulationPass\.draw\(6, analyticCarrierSampleCount\)/,
   'the analytic carrier must accumulate into the same optical slab before the shared composite',
 );
-assert.match(
-  browserSource,
-  /FINGER_FLUID_ANALYTIC_CARRIER_MODES[\s\S]*particle_only[\s\S]*analytic_carrier_only[\s\S]*hybrid_analytic_carrier/,
-  'the browser route must resolve exact particle-only, analytic-only, and hybrid modes',
-);
+for (const mode of ['particle_only', 'analytic_carrier_only', 'hybrid_analytic_carrier']) {
+  assert.equal(
+    benchRouteConfig(`finger_fluid_truth_scene=live_hand_inlets&finger_fluid_analytic_carrier=${mode}`).effectiveAnalyticCarrierMode,
+    mode,
+    'the browser route must resolve exact particle-only, analytic-only, and hybrid modes',
+  );
+}
 assert.match(
   rendererSource,
   /canonicalParticleVisibility !== 'hidden'[\s\S]*accumulationPass\.draw\(6, safeParticleCount\)/,
   'analytic-only mode must omit the canonical particle draw instead of pretending shader suppression is isolation',
 );
 assert.match(
-  browserSource,
+  benchModuleSource,
   /createFingerFluidAnalyticJetDescriptor[\s\S]*measureFingerFluidAnalyticJetFirstImpact[\s\S]*createFingerFluidAnalyticImpactHandoffReceipt[\s\S]*createFingerFluidAnalyticCarrierOpticalGeometry/,
   'the browser smoke must construct the canonical source, first-hit, handoff, and optical geometry chain',
 );
 assert.match(
-  browserSource,
+  benchModuleSource,
   /fingerFluidBenchSolver\.setAnalyticCarrierOpticalGeometry\(geometry,\s*\{\s*canonicalParticleVisibility/,
   'the live bench must explicitly admit the source-derived carrier after solver creation',
 );
-assert.match(
-  browserSource,
-  /analyticCarrierOptics[\s\S]*requestedMode[\s\S]*effectiveMode[\s\S]*fallbackRoute/,
+const carrierWitnessRuntime = {};
+applyFingerFluidAnalyticCarrierRuntimeEvidence(carrierWitnessRuntime);
+assert.deepEqual(
+  [
+    carrierWitnessRuntime.analyticCarrierOptics.requestedMode,
+    carrierWitnessRuntime.analyticCarrierOptics.effectiveMode,
+    carrierWitnessRuntime.analyticCarrierOptics.fallbackRoute,
+  ],
+  ['not_requested', 'not_requested', null],
   'the browser-visible witness state must expose exact requested/effective carrier identity with null fallback',
 );
 assert.match(
-  browserSource,
+  benchModuleSource,
   /function advanceFingerFluidBenchToStepForWitness\([\s\S]*fingerFluidBenchSimulationPaused[\s\S]*fingerFluidBenchSolver\.step\(KAMINOS_FINGER_FLUID_FIXED_STEP_SECONDS\)[\s\S]*endStep === targetStep/,
   'the visual witness must advance the canonical solver to an exact fixed-step boundary without relying on browser animation scheduling',
 );
-assert.match(
-  browserSource,
-  /requestedWitnessStartStep[\s\S]*effectiveWitnessStartStep[\s\S]*autoPauseStep[\s\S]*fingerFluidBenchSimulationPaused = true/,
+const dynamicStartConfig = benchRouteConfig('finger_fluid_witness_target_step=240&finger_fluid_witness_start_step=120');
+assert.deepEqual(
+  [
+    dynamicStartConfig.requestedWitnessStartStep,
+    dynamicStartConfig.effectiveWitnessStartStep,
+    dynamicStartConfig.effectiveWitnessTargetStep,
+  ],
+  [120, 120, 240],
+  'the browser must route an explicit deterministic dynamic-start pause separately from the final witness target',
+);
+assert.equal(
+  (await startBench('finger_fluid_witness_target_step=4&finger_fluid_witness_start_step=2', { frames: 6 })).solver.steps.length,
+  2,
   'the browser must route an explicit deterministic dynamic-start pause separately from the final witness target',
 );
 

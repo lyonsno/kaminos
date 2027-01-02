@@ -1,6 +1,12 @@
 // kaminos-test: node
 import {resolveBoundaryFieldExecutionPlan} from '../src/volume-core.js';
 import {normalizePressureIterationCount} from '../src/volume-pressure-solver-config.mjs';
+import { withVolumeCockpit } from './fixtures/volume-runtime-controls/cockpit.mjs';
+import * as volume from '../src/page/volume.mjs';
+import { CANONICAL_VOLUME_CONTENT_MODE_VALUES, LEGACY_PYRO_CONTROL_IDS, PYRO_CARRIER_WORKBENCH_PINNED_IDS, VOLUME_BASIN_ROUTE_FIELDS, applyCanonicalVolumeMacroPreset, applyTallPlumeOperatorPreset, buildVolumeSettingsPreset, captureVolumeReactionAtlas, createVolumeMainRendererBridge, effectivePressureModeLabel, formatVolumeBasinRouteValue, isKaminosVolumeSmokeRoute, normalizeBonfireAblationControls, normalizeCanonicalVolumeSourceMode, normalizeVolumePrimitive, readVolumeControls, readVolumeDomControlValue, readVolumeSettingsControls, selectedVolumeSettingsPresetUrl, setVolumeSettingsPresetIndex, volumePressureConfigForMode } from '../src/page/volume.mjs';
+import { isFireLightFieldTimingRoute } from '../src/page/flame.mjs';
+import { publishStage, setVolumePrototype } from '../src/workbench-state/stage.mjs';
+import { CANONICAL_VOLUME_MACRO_PRESETS, TALL_PLUME_OPERATOR_PRESETS } from '../src/volume-builtin-presets.mjs';
 import {assertCalibratedFireNumerics} from './helpers/calibrated-fire-native.mjs';
 import {balancedWgslBlock} from './helpers/wgsl-guard-ownership.mjs';
 import assert from 'node:assert/strict';
@@ -8,13 +14,23 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import vm from 'node:vm';
 import {createSceneRenderResources} from '../src/scene-render-resources.mjs';
+import {createVolumePrimitiveFixture,fireLightFieldRouteParams,isFireLightFieldRoute} from '../src/page/shared.mjs';
 
 const root = new URL('..', import.meta.url).pathname;
+const basinRoute = new Map(VOLUME_BASIN_ROUTE_FIELDS);
+// What the page reads from its cockpit: with these controls set, and with these route values in force.
+const readCockpit = (values = {}, read = () => readVolumeControls()) => withVolumeCockpit(values, read);
+function withRoute(route, values, read) {
+  const set = Object.entries(route).map(([name, value]) => [volume[`set${name[0].toUpperCase()}${name.slice(1)}`], volume[name], value]);
+  for (const [assign, , value] of set) assign(value);
+  try { return readCockpit(values, read); } finally { for (const [assign, before] of set) assign(before); }
+}
 const index = readFileSync(join(root, 'index.html'), 'utf8');
 const controlMapper = readFileSync(join(root, 'src/volume-runtime-control-values.mjs'), 'utf8');
 const receiver = readFileSync(join(root, 'src/scene-fire-light-receiver.mjs'), 'utf8');
 const volumeWitness = readFileSync(join(root, 'tools/volume-witness.mjs'), 'utf8');
 const serve = readFileSync(join(root, 'serve.py'), 'utf8');
+const builtinPresets = readFileSync(join(root, 'src/volume-builtin-presets.mjs'), 'utf8');
 const reactionFrontAtlasWitnessPath = join(root, 'tools/volume-reaction-front-atlas-witness.mjs');
 assert.ok(existsSync(reactionFrontAtlasWitnessPath), 'reaction-front atlas witness exists');
 const reactionFrontAtlasWitness = readFileSync(reactionFrontAtlasWitnessPath, 'utf8');
@@ -47,18 +63,12 @@ const topologyShellLabBlock = core.match(/let curlActivity = smoothstep[\s\S]*?l
 
 assert.match(index, /data-tab="volume"/, 'sidebar exposes a Volume tab');
 
-const formatVolumeBasinRouteValueSource = index.match(/function formatVolumeBasinRouteValue\(value\) \{[\s\S]*?\n\}/)?.[0];
-assert.ok(formatVolumeBasinRouteValueSource, 'volume capture exposes a named route-value serializer');
-const formatVolumeBasinRouteValue = Function(`return (${formatVolumeBasinRouteValueSource})`)();
 assert.equal(
   formatVolumeBasinRouteValue(0.550993236027056),
   '0.550993236027056',
   'basin recapture preserves exact high-precision slider values instead of rounding them',
 );
 
-const readVolumeDomControlValueSource = index.match(/function readVolumeDomControlValue\(el\) \{[\s\S]*?\n\}/)?.[0];
-assert.ok(readVolumeDomControlValueSource, 'volume capture exposes a named DOM-value reader');
-const readVolumeDomControlValue = Function(`return (${readVolumeDomControlValueSource})`)();
 assert.equal(
   readVolumeDomControlValue({ type: 'text', tagName: 'INPUT', value: '', checked: false }),
   '',
@@ -66,9 +76,15 @@ assert.equal(
 );
 assert.equal(readVolumeDomControlValue({id:'volume-ambient-boundary-width',type:'hidden',tagName:'INPUT',value:''}), '', 'automatic ambient contact survives preset readback');
 assert.equal(readVolumeDomControlValue({id:'volume-ambient-boundary-width',type:'hidden',tagName:'INPUT',value:'0'}), 0, 'explicit zero contact remains distinct from automatic');
-assert.match(
-  index,
-  /function readVolumeSettingsControls\(role = 'basin'\)[\s\S]*controls\[el\.id\]\s*=\s*\{[\s\S]*function readVolumeDomControls\(\)/,
+const cockpitControl = (id, dataset) => ({ id, dataset, type: 'range', tagName: 'INPUT', value: '2', closest: () => null });
+globalThis.document = { getElementById: id => ({ dataset: { requestedMode: 'on' }, querySelectorAll: () => id === 'volume-primary-control-root' ? [
+  cockpitControl('volume-density', {}), cockpitControl('volume-steps', { volumeSettingsRole: 'renderer' })] : [] }) };
+globalThis.window = { location: { href: 'http://localhost:9000/?volume_quality_reason=saved-basin' } };
+const capturedPreset = buildVolumeSettingsPreset(), capturedRoute = new URL(capturedPreset.route).searchParams;
+assert.deepEqual(
+  [readVolumeSettingsControls(), readVolumeSettingsControls('renderer')],
+  [{ 'volume-density': { id: 'volume-density', param: 'volume_density', tagName: 'INPUT', type: 'range', value: 2 } },
+    { 'volume-steps': { id: 'volume-steps', param: 'volume_steps', tagName: 'INPUT', type: 'range', value: 2 } }],
   'native settings presets key controls by stable DOM id to match the canonical inventory',
 );
 assert.match(
@@ -76,9 +92,9 @@ assert.match(
   /params\.get\('volume_shell_inspect_mode'\)/,
   'route loading reads the same shell-inspect parameter name emitted by capture',
 );
-assert.match(
-  index,
-  /sourceQualityReason[\s\S]*volume_quality_reason/,
+assert.equal(
+  capturedRoute.get('volume_quality_reason'),
+  'saved-basin',
   'recapture preserves the source settings provenance instead of overwriting it with a generic capture label',
 );
 assert.match(
@@ -107,15 +123,32 @@ assert.match(index, /id="tab-volume"/, 'Volume tab content is present');
 assert.match(index, /kaminos_volume_smoke/, 'URL route gate names the volume smoke prototype');
 assert.match(index, /volume_primitive_fixture/, 'URL route can seed a saved volume primitive fixture');
 assert.match(index, /createVolumeMainRendererBridge/, 'volume route composes into the main Three.js renderer');
-assert.match(index, /CanvasTexture\(volumePrototype\.canvasElement\(\)\)/, 'main renderer consumes the native volume canvas as a Three.js texture');
-assert.match(index, /volume-main-renderer-bridge-v0/, 'volume main-renderer bridge carries stable route identity');
+const volumeCanvas = { id: 'kaminos-volume-canvas', width: 1, height: 1 };
+const bridgeScene = { children: [], add(object) { this.children.push(object); }, remove(object) { this.children = this.children.filter(child => child !== object); } };
+publishStage({ scene: bridgeScene });
+setVolumePrototype({ canvasElement: () => volumeCanvas, debugState: () => ({ active: false }) });
+const volumeMainBridge = createVolumeMainRendererBridge();
+assert.equal(volumeMainBridge.texture.isCanvasTexture && volumeMainBridge.texture.image, volumeCanvas, 'main renderer consumes the native volume canvas as a Three.js texture');
+assert.deepEqual([volumeMainBridge.identity, volumeMainBridge.debugState().identity, bridgeScene.children[0]?.name], Array(3).fill('volume-main-renderer-bridge-v0'), 'volume main-renderer bridge carries stable route identity');
+volumeMainBridge.dispose();
+setVolumePrototype(null);
 assert.match(index, /volumeBridge\.update/, 'render loop refreshes the volume bridge before main renderer draw');
 assert.doesNotMatch(index, /#kaminos-volume-canvas\.active \{ display: block; \}/, 'volume canvas active route must not rely on the stale display-block overlay rule');
 assert.match(index, /#kaminos-volume-canvas\.active \{[^}]*opacity:\s*1;[^}]*z-index:\s*3;[^}]*\}/, 'volume route must make the native WebGPU canvas visible for landing smoke');
-assert.match(index, /createLamellarHookVolumePrimitiveFixture/, 'URL fixture can seed a Lamellar-derived volume primitive');
-assert.match(index, /couplingSource:\s*'lamellar'/, 'Lamellar volume primitives preserve coupling source identity');
-assert.match(index, /targetHookId:\s*'lamellar-0-0-selected'/, 'Lamellar volume primitives preserve target hook identity');
-assert.match(index, /temporary-aesthetic-composition-primitive-not-final-lamellar-topology/, 'Lamellar fixture preserves the placeholder topology contract');
+const lamellarPrimitive = createVolumePrimitiveFixture('lamellar_hook');
+assert.equal(lamellarPrimitive.kind, 'lamellar_hook_emitter', 'URL fixture can seed a Lamellar-derived volume primitive');
+assert.deepEqual([lamellarPrimitive.couplingSource, lamellarPrimitive.coupling.couplingSource], ['lamellar', 'lamellar'], 'Lamellar volume primitives preserve coupling source identity');
+assert.deepEqual([lamellarPrimitive.targetHookId, lamellarPrimitive.coupling.targetHookId], ['lamellar-0-0-selected', 'lamellar-0-0-selected'], 'Lamellar volume primitives preserve target hook identity');
+for (const part of [lamellarPrimitive, lamellarPrimitive.coupling, lamellarPrimitive.lamellarHook]) {
+  assert.equal(part.placeholderContract, 'temporary-aesthetic-composition-primitive-not-final-lamellar-topology', 'Lamellar fixture preserves the placeholder topology contract');
+}
+{
+  const fixture = createVolumePrimitiveFixture();
+  const loaded = normalizeVolumePrimitive({ id: 7, note: 'kept', transform: { position: ['1', 2, 3] }, simulation: { density: 4 } });
+  assert.deepEqual([loaded.id, loaded.note, loaded.kind, loaded.shape], ['7', 'kept', fixture.kind, fixture.shape], 'a loaded volume primitive keeps its own fields and takes the rest from the fixture');
+  assert.deepEqual(loaded.transform, { ...fixture.transform, position: [1, 2, 3] }, 'its transform is numbers');
+  assert.deepEqual(loaded.simulation, { ...fixture.simulation, density: 4 }, 'and its simulation settings replace only the ones it names');
+}
 assert.match(index, /VOLUME_PRIMITIVE_SCHEMA/, 'scene data names the volume primitive schema explicitly');
 assert.match(index, /volumePrimitives/, 'scene data persists authored volume primitives');
 assert.match(index, /setVolumePrimitivesState/, 'scene loading can restore authored volume primitives');
@@ -125,12 +158,13 @@ assert.match(index, /volume-core\.js/, 'index imports the volume prototype modul
 assert.match(index, /id="volume-render-source-orientation"/, 'Volume tab exposes render/source orientation identity for operator smoke');
 assert.match(index, /id="volume-canonical-render-mode-state"/, 'Volume tab exposes effective canonical render diagnostic mode for operator smoke');
 assert.match(index, /id="volume-canonical-motion-mode-state"/, 'Volume tab exposes effective canonical motion diagnostic mode for operator smoke');
-assert.match(index, /boundary_fire_bonfire_a_la_ruffles_0709:[\s\S]*reactionLiveView:\s*'boundary_fire'/, 'Boundary Fire Bonfire_a_la_ruffles basin activates boundary-fire as the default live fire view');
-assert.match(index, /boundary_fire_bonfire_a_la_ruffles_0709:[\s\S]*boundarySidecarSource:\s*'baked'[\s\S]*boundarySidecarBlur:\s*1\.00[\s\S]*boundarySidecarWidth:\s*2\.00[\s\S]*boundarySidecarRidge:\s*2\.00/, 'Boundary Fire Bonfire_a_la_ruffles basin uses the promoted baked sidecar reconstruction path');
-assert.match(index, /boundary_fire_bonfire_a_la_ruffles_0709:[\s\S]*reactionBoundaryFireRidge:\s*1\.28[\s\S]*reactionBoundaryFireRidgeCut:\s*0\.10[\s\S]*reactionBoundaryFireLuma:\s*5\.00/, 'Boundary Fire Bonfire_a_la_ruffles basin preserves the promoted ridge and luma values');
-assert.match(index, /boundary_fire_bonfire_a_la_ruffles_0709:[\s\S]*reactionBoundaryFireCleanBlue:\s*0\.64[\s\S]*reactionBoundaryFireSoot:\s*0\.64[\s\S]*reactionBoundaryFireYellow:\s*0\.40[\s\S]*reactionBoundaryFireWarmth:\s*0\.40/, 'Boundary Fire Bonfire_a_la_ruffles basin respects the reduced soot-yellowing and thermal-warmth ceilings');
-assert.match(index, /boundary_fire_bonfire_a_la_ruffles_0709:[\s\S]*density:\s*6\.00[\s\S]*fire:\s*3\.50[\s\S]*radiance:\s*0\.00[\s\S]*absorption:\s*0\.30[\s\S]*glow:\s*0\.00[\s\S]*smoke:\s*2\.80/, 'Boundary Fire Bonfire_a_la_ruffles basin preserves the promoted transport and smoke gains');
-assert.match(index, /boundary_fire_bonfire_a_la_ruffles_0709:[\s\S]*raySteps:\s*132[\s\S]*adaptiveRays:\s*1\.00[\s\S]*occupancySkip:\s*1\.00[\s\S]*renderScale:\s*0\.65[\s\S]*resolution:\s*128/, 'Boundary Fire Bonfire_a_la_ruffles basin preserves the promoted simulation and production ray budget');
+assert.equal(TALL_PLUME_OPERATOR_PRESETS.boundary_fire_bonfire_a_la_ruffles_0709.reactionLiveView, 'boundary_fire', 'Boundary Fire Bonfire_a_la_ruffles basin activates boundary-fire as the default live fire view');
+const presetValues = (preset, ...names) => names.map(name => preset[name]);
+assert.deepEqual(presetValues(TALL_PLUME_OPERATOR_PRESETS.boundary_fire_bonfire_a_la_ruffles_0709, 'boundarySidecarSource', 'boundarySidecarBlur', 'boundarySidecarWidth', 'boundarySidecarRidge'), ['baked', 1, 2, 2], 'Boundary Fire Bonfire_a_la_ruffles basin uses the promoted baked sidecar reconstruction path');
+assert.deepEqual(presetValues(TALL_PLUME_OPERATOR_PRESETS.boundary_fire_bonfire_a_la_ruffles_0709, 'reactionBoundaryFireRidge', 'reactionBoundaryFireRidgeCut', 'reactionBoundaryFireLuma'), [1.28, 0.1, 5], 'Boundary Fire Bonfire_a_la_ruffles basin preserves the promoted ridge and luma values');
+assert.deepEqual(presetValues(TALL_PLUME_OPERATOR_PRESETS.boundary_fire_bonfire_a_la_ruffles_0709, 'reactionBoundaryFireCleanBlue', 'reactionBoundaryFireSoot', 'reactionBoundaryFireYellow', 'reactionBoundaryFireWarmth'), [0.64, 0.64, 0.4, 0.4], 'Boundary Fire Bonfire_a_la_ruffles basin respects the reduced soot-yellowing and thermal-warmth ceilings');
+assert.deepEqual(presetValues(TALL_PLUME_OPERATOR_PRESETS.boundary_fire_bonfire_a_la_ruffles_0709, 'density', 'fire', 'radiance', 'absorption', 'glow', 'smoke'), [6, 3.5, 0, 0.3, 0, 2.8], 'Boundary Fire Bonfire_a_la_ruffles basin preserves the promoted transport and smoke gains');
+assert.deepEqual(presetValues(TALL_PLUME_OPERATOR_PRESETS.boundary_fire_bonfire_a_la_ruffles_0709, 'raySteps', 'adaptiveRays', 'occupancySkip', 'renderScale', 'resolution'), [132, 1, 1, 0.65, 128], 'Boundary Fire Bonfire_a_la_ruffles basin preserves the promoted simulation and production ray budget');
 for (const forbiddenId of [
   'volume-agent-camera-save', 'volume-agent-view-save', 'volume-basin-copy', 'volume-basin-restore',
   'volume-basin-slot', 'volume-basin-slot-save', 'volume-basin-slot-load', 'volume-look-library-kind',
@@ -149,21 +183,21 @@ assert.match(index, /id="volume-scene-authority"/, 'Volume cockpit exposes curre
 assert.match(index, /saveVolumeSettingsPreset/, 'Shared settings persistence uses a named durable orchestration path');
 assert.match(index, /refreshVolumeSettingsPresetList/, 'Shared settings persistence refreshes a server-backed index');
 const settingsLoadBlock = index.match(/function navigateToSelectedVolumeSettingsPreset[\s\S]*?\n\}/)?.[0] || '';
-assert.match(index, /function selectedVolumeSettingsPresetUrl\(\)[\s\S]*?volume-settings-preset\.html\?preset=/, 'Cockpit loading uses the visible exact-preset loader without a renderer view');
+setVolumeSettingsPresetIndex({ entries: [{ presetId: 'vsp-chosen' }] });
+globalThis.document = { getElementById: id => id === 'settings-preset-select' ? { value: 'vsp-chosen' } : null };
+assert.equal(selectedVolumeSettingsPresetUrl(), '/volume-settings-preset.html?preset=vsp-chosen', 'Cockpit loading uses the visible exact-preset loader without a renderer view');
 assert.doesNotMatch(settingsLoadBlock, /\basync\b|\bawait\b|\bfetch\(/, 'Cockpit load navigation is synchronous so stale fetch completion cannot supersede later operator intent');
 assert.match(settingsLoadBlock, /window\.open\(target, '_blank'\)[\s\S]*location\.assign\(target\)/, 'Current and fresh cockpit loads give the exact loader page ownership immediately');
 assert.match(settingsPresetPage, /buildVolumeSettingsPresetTarget/, 'The viewless exact-preset loader builds the canonical ordinary cockpit target');
 assert.match(settingsPresetPage, /if \(!view\)[\s\S]*buildVolumeSettingsPresetTarget[\s\S]*location\.replace\((?:target|forwardCompositionHash\(target, location\.hash, location\.search\))\)/, 'The viewless loader validates then redirects into the ordinary steerable cockpit, carrying any authored composition hash');
 assert.match(index, /validateVolumeSettingsPresetDocument[\s\S]*validateVolumeSettingsPresetTarget/, 'The ordinary live target imports exact preset admission');
 assert.match(index, /async function admitVolumeSettingsPresetRoute[\s\S]*validateVolumeSettingsPresetTarget\(receipt, params\)/, 'The ordinary live target re-reads and validates preset authority instead of trusting route text');
-assert.match(index, /async function initKaminosVolumeRoute\(\) \{[\s\S]*?await admitVolumeSettingsPresetRoute\(params\);[\s\S]*?routedBonfireAblationControls/, 'Preset admission completes before any route settings are applied');
-assert.match(index, /stateExclusions:[\s\S]*fluidField:\s*true[\s\S]*replayState:\s*true/, 'Settings preset records that runtime fields and replay state are excluded');
+assert.match(index, /async function initKaminosVolumeRoute\(\) \{[\s\S]*?await admitVolumeSettingsPresetRoute\(params\);[\s\S]*?setRoutedBonfireAblationControls\(/, 'Preset admission completes before any route settings are applied');
+assert.deepEqual([capturedPreset.stateExclusions.fluidField, capturedPreset.stateExclusions.replayState], [true, true], 'Settings preset records that runtime fields and replay state are excluded');
 assert.doesNotMatch(index, /const runtimeContext = settingsPreset/, 'Settings presets no longer share a replay/runtime capture builder');
-const settingsSaveBlock = index.match(/async function saveVolumeSettingsPreset\(\) \{[\s\S]*?\n\}/)?.[0] || '';
-assert.doesNotMatch(settingsSaveBlock, /sceneReceipt|boundarySplatMode|resolution/, 'Settings persistence has no scene, renderer, or grid admission gate');
 assert.match(index, /\/api\/volume-settings-presets/, 'Volume cockpit uses the branch-independent settings store API');
-assert.match(index, /readVolumeDomControls/, 'Volume capture reads all live DOM volume controls, not only curated look fields');
-assert.match(index, /buildVolumeAgentCaptureRoute/, 'Volume capture serializes all live DOM controls into the replay route');
+assert.deepEqual(Object.keys(capturedPreset.domControls), ['volume-density'], 'Volume capture reads all live DOM volume controls, not only curated look fields');
+assert.deepEqual([capturedRoute.get('volume_density'), capturedRoute.get('volume_steps')], ['2', '2'], 'Volume capture serializes all live DOM controls into the replay route');
 assert.match(serve, /--volume-settings-store/, 'Server accepts an explicit branch-independent preset-store path');
 assert.match(serve, /KAMINOS_VOLUME_SETTINGS_STORE/, 'Server has a configurable shared-store default');
 assert.match(serve, /\/api\/volume-settings-presets/, 'Local server exposes shared preset list and write endpoints');
@@ -231,50 +265,50 @@ assert.match(captureReplayEvidenceBody, /gpu-frame-texture-rgba8-readback/, 'Cap
 assert.doesNotMatch(index, /BUILT_IN_VOLUME_LOOK_LIBRARY/, 'Retired partial look-library aliases are removed from the operator runtime');
 assert.match(index, /kaminos_volume_smoke'\)\s*===\s*'1'[\s\S]*!params\.has\('settings_preset'\)[\s\S]*await applyDefaultVolumeSmokeBasin\(params\)/, 'bare smoke routes apply the default basin when no explicit scene, tall preset, or settings preset is routed');
 assert.match(index, /id="volume-boundary-sidecar-source"/, 'Boundary Fire tuning exposes a live/baked sidecar source selector');
-assert.match(index, /volume_boundary_sidecar_source/, 'Basin URLs preserve the boundary sidecar source control');
+assert.equal(basinRoute.get('boundarySidecarSource'), 'volume_boundary_sidecar_source', 'Basin URLs preserve the boundary sidecar source control');
 assert.match(index, /id="volume-boundary-sidecar-view"/, 'Boundary Fire tuning exposes a primary-view sidecar channel selector');
-assert.match(index, /volume_boundary_sidecar_view/, 'Basin URLs preserve the sidecar channel debug selector');
+assert.equal(basinRoute.get('boundarySidecarView'), 'volume_boundary_sidecar_view', 'Basin URLs preserve the sidecar channel debug selector');
 assert.match(index, /value="coverage"[\s\S]*value="ridge"[\s\S]*value="proximity"[\s\S]*value="footprint"/, 'Sidecar channel selector exposes coverage, ridge, proximity, and footprint views');
 assert.match(index, /id="volume-boundary-sidecar-blur"/, 'Boundary Fire tuning exposes a sidecar blur/sample-efficiency control');
 assert.match(index, /id="volume-boundary-sidecar-width"/, 'Boundary Fire tuning exposes a sidecar step-footprint width control');
 assert.match(index, /id="volume-boundary-sidecar-ridge"/, 'Boundary Fire tuning exposes a baked ridge gain control');
-assert.match(index, /boundarySidecarSource/, 'Volume controls carry the boundary sidecar source into the renderer');
-assert.match(index, /boundarySidecarView/, 'Volume controls carry the sidecar channel debug view into the renderer');
+assert.equal(readCockpit({ 'volume-boundary-sidecar-source': 'baked' }).boundarySidecarSource, 'baked', 'Volume controls carry the boundary sidecar source into the renderer');
+assert.equal(readCockpit({ 'volume-boundary-sidecar-view': 'ridge' }).boundarySidecarView, 'ridge', 'Volume controls carry the sidecar channel debug view into the renderer');
 assert.ok(index.includes("['flame', 'tall_plume'].includes(params.get('volume_scene'))"), 'both simulator names preserve the default basin');
 assert.match(index, /routeVolumeScene && !shouldApplyDefaultVolumeSmokeTallPreset/, 'a scene alias must not overwrite the loaded default basin');
-assert.match(index, /pyro_material_bonfire_family_0702:[\s\S]*resolution:\s*96/, 'Pyro material bonfire basin keeps a conservative default grid while preserving the look controls');
-assert.match(index, /pyro_material_bonfire_family_0702:[\s\S]*fire:\s*0\.00/, 'Pyro material bonfire basin lets Pyro own the visible flame instead of stacking old stock fire');
-assert.match(index, /pyro_material_bonfire_family_0702:[\s\S]*pyroMaterialGain:\s*0\.65/, 'Pyro material bonfire basin preserves the recovered material gain');
-assert.match(index, /pyro_material_bonfire_family_0702:[\s\S]*pyroBiteCore:\s*0\.15/, 'Pyro material bonfire basin preserves the carved core bite field');
-assert.match(index, /pyro_material_bonfire_family_0702:[\s\S]*pyroBiteRim:\s*1\.00/, 'Pyro material bonfire basin preserves the rim bite field');
-assert.match(index, /pyro_material_bonfire_family_0702:[\s\S]*pyroBiteAfter:\s*1\.00/, 'Pyro material bonfire basin preserves the after-bite wake field');
-assert.match(index, /pyro_material_bonfire_family_0702:[\s\S]*pyroFireMode:\s*'pyro-owned'/, 'Pyro material bonfire basin keeps the Pyro-owned flame display mode');
-assert.match(index, /pyro_material_bonfire_family_0702:[\s\S]*pyroRadianceSource:\s*'fire'/, 'Pyro material bonfire basin pins the rebuilt radiance source to fire');
-assert.match(index, /pyro_material_bonfire_family_0702:[\s\S]*pyroRadianceFireLock:\s*0\.00/, 'Pyro material bonfire basin preserves the recovered radiance fire-lock state');
-assert.match(index, /pyro_material_bonfire_family_0702:[\s\S]*pressureMode:\s*'global-p3'/, 'Pyro material bonfire basin preserves the Full P3 pressure solve');
-assert.match(index, /exploding_jellow_fireball_motherfucker_0706:[\s\S]*fire:\s*0\.00/, 'Exploding jellow fireball basin keeps Pyro-owned visible flame authority');
-assert.match(index, /exploding_jellow_fireball_motherfucker_0706:[\s\S]*pyroMaterialGain:\s*1\.50/, 'Exploding jellow fireball basin preserves the operator-tuned high material gain');
-assert.match(index, /exploding_jellow_fireball_motherfucker_0706:[\s\S]*pyroBiteHotColor:\s*'#ff4000'/, 'Exploding jellow fireball basin preserves the operator-tuned bite hot color');
-assert.match(index, /exploding_jellow_fireball_motherfucker_0706:[\s\S]*pyroRadianceCoolColor:\s*'#ff6b6b'/, 'Exploding jellow fireball basin preserves the operator-tuned radiance cool color');
-assert.match(index, /exploding_jellow_fireball_motherfucker_0706:[\s\S]*pyroFireMode:\s*'pyro-owned'/, 'Exploding jellow fireball basin preserves Pyro-owned flame display mode');
-assert.match(index, /exploding_jellow_fireball_motherfucker_0706:[\s\S]*pressureMode:\s*'global-p3'/, 'Exploding jellow fireball basin preserves the Full P3 pressure solve for training pickup');
-assert.match(index, /pyro_flow_small_bonfire_gamut_0707:[\s\S]*density:\s*6\.00/, 'Pyro Flow small-bonfire gamut basin preserves the high-density live basin');
-assert.match(index, /pyro_flow_small_bonfire_gamut_0707:[\s\S]*fire:\s*0\.00/, 'Pyro Flow small-bonfire gamut basin lets Pyro own the visible flame');
-assert.match(index, /pyro_flow_small_bonfire_gamut_0707:[\s\S]*inputRadius:\s*0\.19/, 'Pyro Flow small-bonfire gamut basin preserves the operator-tuned input radius');
-assert.match(index, /pyro_flow_small_bonfire_gamut_0707:[\s\S]*flowRate:\s*0\.85/, 'Pyro Flow small-bonfire gamut basin preserves the operator-tuned flow rate');
-assert.match(index, /pyro_flow_small_bonfire_gamut_0707:[\s\S]*pyroFlowBite:\s*3\.00/, 'Pyro Flow small-bonfire gamut basin preserves the loud Flow carrier gain');
-assert.match(index, /pyro_flow_small_bonfire_gamut_0707:[\s\S]*pyroFlowRadiance:\s*4\.00/, 'Pyro Flow small-bonfire gamut basin preserves the Flow radiance gain');
-assert.match(index, /pyro_flow_small_bonfire_gamut_0707:[\s\S]*pyroFlowSpikes:\s*1\.00/, 'Pyro Flow small-bonfire gamut basin preserves the Flow spike gain');
-assert.match(index, /pyro_flow_small_bonfire_gamut_0707:[\s\S]*pyroFlowCoolColor:\s*'#ff6400'/, 'Pyro Flow small-bonfire gamut basin preserves the operator-tuned Flow cool color');
-assert.match(index, /pyro_flow_small_bonfire_gamut_0707:[\s\S]*pyroFlowHotColor:\s*'#ff320f'/, 'Pyro Flow small-bonfire gamut basin preserves the operator-tuned Flow hot color');
-assert.match(index, /pyro_flow_small_bonfire_gamut_0707:[\s\S]*pressureMode:\s*'global-p3'/, 'Pyro Flow small-bonfire gamut basin preserves the Full P3 pressure solve for training pickup');
+assert.equal(TALL_PLUME_OPERATOR_PRESETS.pyro_material_bonfire_family_0702.resolution, 96, 'Pyro material bonfire basin keeps a conservative default grid while preserving the look controls');
+assert.equal(TALL_PLUME_OPERATOR_PRESETS.pyro_material_bonfire_family_0702.fire, 0, 'Pyro material bonfire basin lets Pyro own the visible flame instead of stacking old stock fire');
+assert.equal(TALL_PLUME_OPERATOR_PRESETS.pyro_material_bonfire_family_0702.pyroMaterialGain, 0.65, 'Pyro material bonfire basin preserves the recovered material gain');
+assert.equal(TALL_PLUME_OPERATOR_PRESETS.pyro_material_bonfire_family_0702.pyroBiteCore, 0.15, 'Pyro material bonfire basin preserves the carved core bite field');
+assert.equal(TALL_PLUME_OPERATOR_PRESETS.pyro_material_bonfire_family_0702.pyroBiteRim, 1, 'Pyro material bonfire basin preserves the rim bite field');
+assert.equal(TALL_PLUME_OPERATOR_PRESETS.pyro_material_bonfire_family_0702.pyroBiteAfter, 1, 'Pyro material bonfire basin preserves the after-bite wake field');
+assert.equal(TALL_PLUME_OPERATOR_PRESETS.pyro_material_bonfire_family_0702.pyroFireMode, 'pyro-owned', 'Pyro material bonfire basin keeps the Pyro-owned flame display mode');
+assert.equal(TALL_PLUME_OPERATOR_PRESETS.pyro_material_bonfire_family_0702.pyroRadianceSource, 'fire', 'Pyro material bonfire basin pins the rebuilt radiance source to fire');
+assert.equal(TALL_PLUME_OPERATOR_PRESETS.pyro_material_bonfire_family_0702.pyroRadianceFireLock, 0, 'Pyro material bonfire basin preserves the recovered radiance fire-lock state');
+assert.equal(TALL_PLUME_OPERATOR_PRESETS.pyro_material_bonfire_family_0702.pressureMode, 'global-p3', 'Pyro material bonfire basin preserves the Full P3 pressure solve');
+assert.equal(TALL_PLUME_OPERATOR_PRESETS.exploding_jellow_fireball_motherfucker_0706.fire, 0, 'Exploding jellow fireball basin keeps Pyro-owned visible flame authority');
+assert.equal(TALL_PLUME_OPERATOR_PRESETS.exploding_jellow_fireball_motherfucker_0706.pyroMaterialGain, 1.5, 'Exploding jellow fireball basin preserves the operator-tuned high material gain');
+assert.equal(TALL_PLUME_OPERATOR_PRESETS.exploding_jellow_fireball_motherfucker_0706.pyroBiteHotColor, '#ff4000', 'Exploding jellow fireball basin preserves the operator-tuned bite hot color');
+assert.equal(TALL_PLUME_OPERATOR_PRESETS.exploding_jellow_fireball_motherfucker_0706.pyroRadianceCoolColor, '#ff6b6b', 'Exploding jellow fireball basin preserves the operator-tuned radiance cool color');
+assert.equal(TALL_PLUME_OPERATOR_PRESETS.exploding_jellow_fireball_motherfucker_0706.pyroFireMode, 'pyro-owned', 'Exploding jellow fireball basin preserves Pyro-owned flame display mode');
+assert.equal(TALL_PLUME_OPERATOR_PRESETS.exploding_jellow_fireball_motherfucker_0706.pressureMode, 'global-p3', 'Exploding jellow fireball basin preserves the Full P3 pressure solve for training pickup');
+assert.equal(TALL_PLUME_OPERATOR_PRESETS.pyro_flow_small_bonfire_gamut_0707.density, 6, 'Pyro Flow small-bonfire gamut basin preserves the high-density live basin');
+assert.equal(TALL_PLUME_OPERATOR_PRESETS.pyro_flow_small_bonfire_gamut_0707.fire, 0, 'Pyro Flow small-bonfire gamut basin lets Pyro own the visible flame');
+assert.equal(TALL_PLUME_OPERATOR_PRESETS.pyro_flow_small_bonfire_gamut_0707.inputRadius, 0.19, 'Pyro Flow small-bonfire gamut basin preserves the operator-tuned input radius');
+assert.equal(TALL_PLUME_OPERATOR_PRESETS.pyro_flow_small_bonfire_gamut_0707.flowRate, 0.85, 'Pyro Flow small-bonfire gamut basin preserves the operator-tuned flow rate');
+assert.equal(TALL_PLUME_OPERATOR_PRESETS.pyro_flow_small_bonfire_gamut_0707.pyroFlowBite, 3, 'Pyro Flow small-bonfire gamut basin preserves the loud Flow carrier gain');
+assert.equal(TALL_PLUME_OPERATOR_PRESETS.pyro_flow_small_bonfire_gamut_0707.pyroFlowRadiance, 4, 'Pyro Flow small-bonfire gamut basin preserves the Flow radiance gain');
+assert.equal(TALL_PLUME_OPERATOR_PRESETS.pyro_flow_small_bonfire_gamut_0707.pyroFlowSpikes, 1, 'Pyro Flow small-bonfire gamut basin preserves the Flow spike gain');
+assert.equal(TALL_PLUME_OPERATOR_PRESETS.pyro_flow_small_bonfire_gamut_0707.pyroFlowCoolColor, '#ff6400', 'Pyro Flow small-bonfire gamut basin preserves the operator-tuned Flow cool color');
+assert.equal(TALL_PLUME_OPERATOR_PRESETS.pyro_flow_small_bonfire_gamut_0707.pyroFlowHotColor, '#ff320f', 'Pyro Flow small-bonfire gamut basin preserves the operator-tuned Flow hot color');
+assert.equal(TALL_PLUME_OPERATOR_PRESETS.pyro_flow_small_bonfire_gamut_0707.pressureMode, 'global-p3', 'Pyro Flow small-bonfire gamut basin preserves the Full P3 pressure solve for training pickup');
 assert.match(index, /id="volume-basin-bonfire-family"/, 'Volume cockpit exposes a one-click Pyro material bonfire family basin action');
 assert.doesNotMatch(index, /KAMINOS_VOLUME_BASIN_STORAGE_KEY|KAMINOS_VOLUME_BASIN_SLOT_STORAGE_PREFIX/, 'Browser-local basin authority is removed');
 assert.doesNotMatch(index, /saveVolumeBasinSnapshot|restoreVolumeBasinSnapshot|copyVolumeBasinUrl/, 'Legacy basin persistence implementation is removed rather than hidden');
 assert.doesNotMatch(index, /KAMINOS_VOLUME_LOOK_LIBRARY_STORAGE_KEY|saveVolumeLookLibraryEntry|loadVolumeLookLibraryEntry/, 'Partial browser-local look persistence is removed');
 assert.match(index, /id="volume-look-freeze"/, 'Volume look lab exposes a freeze control');
 assert.match(index, /pixel-stable pin for simulation steps and shader time/i, 'Volume freeze control explains the active deterministic pinning contract');
-assert.match(index, /volume_look_freeze/, 'Basin URLs preserve look-lab freeze state');
+assert.equal(basinRoute.get('lookFreeze'), 'volume_look_freeze', 'Basin URLs preserve look-lab freeze state');
 assert.match(index, /volume_pyro_compare/, 'Basin URLs preserve Pyro compare mode');
 assert.match(index, /id="volume-look-lab-state"/, 'Volume readout exposes effective look-lab freeze/compare state');
 assert.match(index, /Volume route controls loaded; renderer failed/, 'Volume route still hydrates basin controls when renderer activation fails');
@@ -343,10 +377,10 @@ const volumeSyncControlLoop = index.match(/for \(const id of \[([\s\S]*?'volume-
 assert.ok(volumeSyncControlLoop, 'Volume cockpit has one explicit syncControls listener list for slider/select controls');
 assert.match(index, /moveVolumePyroRadianceControlsBelowFlow/, 'Pyro cockpit keeps old Radiance directly below Flow instead of burying it under demoted Bite/Fold/Wake controls');
 assert.match(index, /moveVolumePyroLegacyControlsBelowRadiance/, 'Pyro cockpit explicitly demotes legacy Bite/Fold/Wake controls below the still-useful Radiance surface');
-const legacyPyroControlIds = index.match(/const LEGACY_PYRO_CONTROL_IDS = \[([\s\S]*?)\];/)?.[1] || '';
+const legacyPyroControlIds = LEGACY_PYRO_CONTROL_IDS.join('\n');
 assert.doesNotMatch(legacyPyroControlIds, /volume-pyro-radiance/, 'Demoted Bite/Fold/Wake controls must not bury the still-useful Radiance controls');
 assert.match(index, /moveVolumePyroFreezeIntoCarrierWorkbench/, 'Pyro cockpit explicitly moves Look Freeze into the carrier-tuning workbench');
-assert.match(index, /PYRO_CARRIER_WORKBENCH_PINNED_IDS[\s\S]*volume-look-freeze/, 'Pyro Freeze is pinned near the carrier controls instead of stranded in the generic route controls');
+assert.ok(PYRO_CARRIER_WORKBENCH_PINNED_IDS.includes('volume-look-freeze'), 'Pyro Freeze is pinned near the carrier controls instead of stranded in the generic route controls');
 assert.match(core, /pyroFlowSignal[\s\S]*combustionFrontTopology[\s\S]*fireLick/, 'Pyro shader derives Flow carrier from combustion-front topology and live fire-lick breakup');
 assert.match(core, /pyroFlowRadianceBoost[\s\S]*pyroFlowSignal/, 'Pyro shader exposes Flow radiance as a sparse additive term derived from the live Flow carrier');
 assert.match(core, /pyroFlowSpikeSignal[\s\S]*pyroFlowSignal/, 'Pyro shader exposes Flow spikes as a separate topology/filament term derived from the live Flow carrier');
@@ -475,8 +509,9 @@ assert.match(
   'the empty-space acceleration control explains that supported ridge samples cannot be skipped',
 );
 assert.match(index, /volume_occupancy_skip/, 'URL route can override occupancy/importance skipping');
-assert.match(index, /occupancySkip/, 'Volume controls carry occupancy/importance skip strength into the renderer');
+assert.equal(readCockpit({ 'volume-occupancy-skip': 0.25 }).occupancySkip, 0.25, 'Volume controls carry occupancy/importance skip strength into the renderer');
 assert.doesNotMatch(index, /volume_(?:majorant|temporal)|volume_history_clamp/, 'Volume routes do not retain retired raymarch controls');
+assert.deepEqual([...basinRoute.values()].filter(param => /volume_(?:majorant|temporal)|volume_history_clamp/.test(param)), [], 'Volume routes do not retain retired raymarch controls');
 assert.match(core, /stripRetiredRaymarchControls/, 'historical controls cross one explicit retirement boundary');
 assert.match(core, /retiredRaymarchControls/, 'runtime state receipts every stripped historical control');
 assert.match(core, /uniforms\[19\]\s*=\s*0\s*;/, 'ordinary product shaders receive explicit zero render-time authority');
@@ -485,22 +520,23 @@ assert.doesNotMatch(core, /uniforms\[47\]\s*=.*(?:frameCount|now|renderPhase)/, 
 assert.match(core, /writeAnalyticEmitterInjectionUniform\([\s\S]*?renderPhaseTimeMs\s*\*\s*0\.001/, 'look freeze pins time only for explicit analytic-emitter temporal descriptors');
 assert.match(core, /if \(advanceSim && !sampleLookFreeze && !simulationPaused\) \{[\s\S]*encodeSim\(encoder\)/, 'sampleFrame does not advance simulation while look freeze is active');
 
-assert.match(index, /volume_fire_scale/, 'URL route can override emitter scale');
-assert.match(index, /fireScale/, 'Volume controls carry emitter scale into the renderer');
-assert.match(index, /detailScale/, 'Volume controls carry fine-detail scale into the renderer');
+assert.equal(basinRoute.get('fireScale'), 'volume_fire_scale', 'URL route can override emitter scale');
+assert.equal(readCockpit().fireScale, 1, 'Volume controls carry emitter scale into the renderer');
+assert.match(builtinPresets, /detailScale/, 'Volume controls carry fine-detail scale into the renderer');
 assert.match(index, /id="volume-plume-height"/, 'Volume tab exposes plume height/world-rise scale control');
 assert.match(index, /volume_plume_height/, 'URL route can override plume height/world-rise scale');
-assert.match(index, /plumeHeight/, 'Volume controls carry plume height/world-rise scale into the renderer');
+assert.equal(readCockpit({ 'volume-plume-height': 2.5 }).plumeHeight, 2.5, 'Volume controls carry plume height/world-rise scale into the renderer');
 assert.doesNotMatch(index, /id="volume-flame-life"|volume_flame_life|flameLife|Flame Life/, 'withdrawn Flame Life control must not ship as a misleading flame-height control');
+assert.equal(basinRoute.has('flameLife'), false, 'withdrawn Flame Life control must not ship as a misleading flame-height control');
 assert.match(index, /id="volume-wind-strength"/, 'Volume tab exposes explicit volume wind strength control');
 assert.match(index, /id="volume-wind-angle"/, 'Volume tab exposes explicit volume wind direction control');
 assert.match(index, /id="volume-wind-height"/, 'Volume tab exposes explicit volume wind height/ramp control');
 assert.match(index, /volume_wind_strength/, 'URL route can override explicit volume wind strength');
 assert.match(index, /volume_wind_angle/, 'URL route can override explicit volume wind direction');
 assert.match(index, /volume_wind_height/, 'URL route can override explicit volume wind height/ramp');
-assert.match(index, /windStrength/, 'Volume controls carry explicit wind strength into the renderer');
-assert.match(index, /windAngle/, 'Volume controls carry explicit wind direction into the renderer');
-assert.match(index, /windHeight/, 'Volume controls carry explicit wind height/ramp into the renderer');
+assert.equal(readCockpit({ 'volume-wind-strength': 0.5 }).windStrength, 0.5, 'Volume controls carry explicit wind strength into the renderer');
+assert.equal(readCockpit({ 'volume-wind-angle': 90 }).windAngle, 90, 'Volume controls carry explicit wind direction into the renderer');
+assert.equal(readCockpit({ 'volume-wind-height': 0.25 }).windHeight, 0.25, 'Volume controls carry explicit wind height/ramp into the renderer');
 assert.match(index, /id="volume-render-scale"/, 'Volume tab exposes internal render-scale control');
 assert.match(index, /id="volume-render-scale" min="0\.1" max="1" step="any"/, 'Volume tab gives the operator exact numeric control over the requested 10–100% raymarch range');
 assert.match(controlMapper, /renderScale: readVolumeRenderScaleControlValue\(readControl\('volume-render-scale'\)\)/, 'runtime uses the exact full-range render resolution');
@@ -512,18 +548,20 @@ assert.match(index, /data-volume-visual-cost-knob="occupied-volume"[\s\S]*id="vo
 assert.match(index, /volume_pressure_iterations/, 'URL route can override staged pressure iteration count for sim-throughput probes');
 assert.match(index, /pressureIterations/, 'Volume controls carry staged pressure iteration override into the renderer');
 assert.match(index, /volume_pressure_strategy/, 'URL route can select staged pressure strategy for spatial-quality probes');
-assert.match(index, /routedVolumePressureStrategy/, 'Volume controls carry routed pressure strategy identity into the renderer');
+assert.equal(withRoute({ routedVolumePressureStrategy: 'spatial_tiers' }).pressureStrategy, 'spatial_tiers', 'Volume controls carry routed pressure strategy identity into the renderer');
+assert.equal(withRoute({ routedVolumePressureStrategy: 'spatial_tiers' }, {}, () => volumePressureConfigForMode('auto')).pressureStrategy, 'spatial_tiers', 'Volume controls carry routed pressure strategy identity into the renderer');
 assert.match(index, /pressureStrategy/, 'Volume controls expose effective pressure strategy to the renderer');
 assert.match(index, /volume-pressure-mode/, 'Volume cockpit exposes a live pressure mode selector for tier/global comparison');
-assert.match(index, /global-p3/, 'Volume pressure mode selector can switch to full global pressure3');
-assert.match(index, /routed-global/, 'Volume pressure mode preserves non-selector routed global counts such as pressure4');
-assert.match(index, /pressureMode/, 'Volume controls derive pressure strategy and iterations from the live pressure mode selector');
+assert.equal(volumePressureConfigForMode('global-p3').pressureIterations, 3, 'Volume pressure mode selector can switch to full global pressure3');
+assert.equal(withRoute({ routedVolumePressureIterations: 4 }, { 'volume-pressure-mode': 'routed-global' }).pressureIterations, 4, 'Volume pressure mode preserves non-selector routed global counts such as pressure4');
+assert.equal(withRoute({ routedVolumePressureIterations: 4 }, {}, () => volumePressureConfigForMode('routed-global')).pressureEffectiveLabel, 'Route P4', 'Volume pressure mode preserves non-selector routed global counts such as pressure4');
+assert.deepEqual([readCockpit({ 'volume-pressure-mode': 'spatial-tiers' })].map(c => [c.pressureMode, c.pressureStrategy, c.pressureIterations]), [['spatial-tiers', 'spatial_tiers', 3]], 'Volume controls derive pressure strategy and iterations from the live pressure mode selector');
 assert.match(index, /params\.get\('volume_pressure_mode'\)/, 'URL route replays the visible pressure mode selector instead of dropping saved P3/Tiered state');
 assert.match(index, /hasExplicitPressureRoute/, 'named tall-plume presets keep their pressure mode unless the URL explicitly overrides pressure');
-assert.match(index, /effectivePressureModeLabel/, 'Pressure selector has an effective label path that exposes resolved default pressure count');
-assert.match(index, /pressureEffectiveLabel/, 'Volume controls carry the visible effective pressure label into renderer debug state');
-assert.match(index, /Default P\$\{effectiveIterations\}/, 'Default pressure mode label prints the resolved pressure iteration count');
-assert.match(index, /Route P\$\{effectiveIterations\}/, 'Routed global pressure mode label prints the exact routed pressure iteration count');
+assert.equal(volumePressureConfigForMode('auto').pressureEffectiveLabel, 'Default P2', 'Pressure selector has an effective label path that exposes resolved default pressure count');
+assert.equal(readCockpit({ 'volume-pressure-mode': 'global-p1' }).pressureEffectiveLabel, 'Full P1', 'Volume controls carry the visible effective pressure label into renderer debug state');
+assert.equal(effectivePressureModeLabel('auto', 3), 'Default P3', 'Default pressure mode label prints the resolved pressure iteration count');
+assert.equal(effectivePressureModeLabel('routed-global', 4), 'Route P4', 'Routed global pressure mode label prints the exact routed pressure iteration count');
 assert.match(index, /volume-pressure-tier-overlay/, 'Volume cockpit exposes a pressure-tier overlay opacity slider');
 assert.match(index, /volume-pressure-tier-lower-max/, 'Volume cockpit exposes the pressure2 lower-slab max threshold');
 assert.match(index, /volume-pressure-tier-hero-min/, 'Volume cockpit exposes the pressure3 hero-band min threshold');
@@ -535,12 +573,12 @@ assert.match(index, /volume_pressure_tier_overlay/, 'URL route can seed the pres
 assert.match(index, /volume_pressure_tier_lower_max/, 'URL route can seed the pressure2 lower-slab max threshold');
 assert.match(index, /volume_pressure_tier_hero_min/, 'URL route can seed the pressure3 hero-band min threshold');
 assert.match(index, /volume_pressure_tier_hero_max/, 'URL route can seed the pressure3 hero-band max threshold');
-assert.match(index, /pressureTierOverlay/, 'Volume controls expose pressure-tier overlay opacity to the renderer');
-assert.match(index, /pressureTierLowerMax/, 'Volume controls expose pressure2 lower-slab max threshold to the renderer');
-assert.match(index, /pressureTierHeroMin/, 'Volume controls expose pressure3 hero-band min threshold to the renderer');
-assert.match(index, /pressureTierHeroMax/, 'Volume controls expose pressure3 hero-band max threshold to the renderer');
+assert.equal(readCockpit({ 'volume-pressure-tier-overlay': 0.5 }).pressureTierOverlay, 0.5, 'Volume controls expose pressure-tier overlay opacity to the renderer');
+assert.equal(readCockpit({ 'volume-pressure-tier-lower-max': 0.25 }).pressureTierLowerMax, 0.25, 'Volume controls expose pressure2 lower-slab max threshold to the renderer');
+assert.equal(readCockpit({ 'volume-pressure-tier-hero-min': 0.125 }).pressureTierHeroMin, 0.125, 'Volume controls expose pressure3 hero-band min threshold to the renderer');
+assert.equal(readCockpit({ 'volume-pressure-tier-hero-max': 0.75 }).pressureTierHeroMax, 0.75, 'Volume controls expose pressure3 hero-band max threshold to the renderer');
 assert.match(index, /volume_sim_profile/, 'URL route can request sim-cost profiling without changing the render contract');
-assert.match(index, /simProfile/, 'Volume controls carry sim profile request identity into the renderer');
+assert.match(builtinPresets, /simProfile/, 'Volume controls carry sim profile request identity into the renderer');
 assert.match(index, /<option value="128">128<\/option>/, 'Volume grid selector exposes the 128-cell width independently of height');
 assert.match(index, /<option value="160">160<\/option>/, 'Volume grid selector exposes the 160-cell width independently of height');
 assert.match(index, /<option value="96" selected>96<\/option>/, 'smoke route defaults to the 96-cell width independently of height');
@@ -549,12 +587,12 @@ assert.match(index, /id="volume-flow-rate"/, 'Volume tab exposes an input flow-r
 assert.match(index, /id="volume-scene"/, 'Volume tab exposes an explicit volume scene selector');
 assert.match(index, /canonical_plume/, 'Volume tab exposes a minimal canonical plume proof scene');
 assert.match(index, /value="flame"[^>]*>Flame/, 'the legacy select admits only the single simulator');
-assert.match(index, /TALL_PLUME_OPERATOR_PRESETS/, 'tall plume operator-found regimes have stable named route presets');
-assert.match(index, /operator_fire_0622/, 'tall plume preserves the 2026-06-22 operator-found fire/smoke wind foothold by stable route identity');
-assert.match(index, /operator_fire_0622[\s\S]*detailScale:\s*1\.00/, 'operator fire foothold parks detail scale at a neutral value while legacy detail overlay is quarantined');
+assert.deepEqual(withVolumeCockpit({}, () => [...Object.keys(TALL_PLUME_OPERATOR_PRESETS), 'unknown'].map(name => applyTallPlumeOperatorPreset(name))), [...Object.keys(TALL_PLUME_OPERATOR_PRESETS).map(() => true), false], 'tall plume operator-found regimes have stable named route presets');
+assert.ok(TALL_PLUME_OPERATOR_PRESETS.operator_fire_0622, 'tall plume preserves the 2026-06-22 operator-found fire/smoke wind foothold by stable route identity');
+assert.equal(TALL_PLUME_OPERATOR_PRESETS.operator_fire_0622.detailScale, 1, 'operator fire foothold parks detail scale at a neutral value while legacy detail overlay is quarantined');
 assert.match(index, /volume_tall_preset/, 'URL route can select a named tall-plume operator preset');
 assert.match(index, /applyTallPlumeOperatorPreset/, 'tall-plume operator preset application is a named control path before wind route overrides');
-assert.match(index, /function isKaminosVolumeSmokeRoute/, 'volume smoke routes have a named isolation predicate for optional app-surface startup');
+assert.deepEqual([isKaminosVolumeSmokeRoute(new URLSearchParams('kaminos_volume_smoke=1')), isKaminosVolumeSmokeRoute(new URLSearchParams(''))], [true, false], 'volume smoke routes have a named isolation predicate for optional app-surface startup');
 assert.match(index, /<link rel="icon" href="data:,">/, 'static volume smoke routes do not emit a favicon 404 before visual evidence');
 assert.match(index, /isKaminosVolumeSmokeRoute\(\)[\s\S]*\/api\/runtime-config/, 'volume smoke routes skip optional runtime-config fetches on static smoke servers');
 assert.match(index, /id="finger-juice-viewport-frame"[\s\S]*data-src="lerms-finger-juice\.html\?lerms_world_finger_juice=1"[\s\S]*loading="lazy"/, 'volume smoke startup does not eager-load the hidden Finger Juice child route');
@@ -565,18 +603,18 @@ for(const active of [false,true]) {
  assert.equal(draw,!active,'ordinary scene reclaims presentation when the smoke runtime is inactive');
 }
 assert.match(index, /volume_reaction_fuel/, 'URL route can starve tall-plume reaction fuel without rewriting visual controls');
-assert.match(index, /routedVolumeReactionFuelScale/, 'route-only reaction fuel scale is preserved outside the visible cockpit sliders');
-assert.match(index, /reactionFuelScale/, 'Volume controls carry tall-plume reaction fuel scale into renderer debug state');
+assert.equal(withRoute({ routedVolumeReactionFuelScale: 0.5 }).reactionFuelScale, 0.5, 'route-only reaction fuel scale is preserved outside the visible cockpit sliders');
+assert.match(builtinPresets, /reactionFuelScale/, 'Volume controls carry tall-plume reaction fuel scale into renderer debug state');
 assert.match(index, /volume_lifecycle_effect/, 'URL route can request a lifecycle visual effect without rewriting cockpit fire controls');
 assert.match(index, /volume_lifecycle_t/, 'URL route can pin lifecycle effect phase for deterministic visual witnesses');
 assert.match(index, /volume_quench_vapor/, 'URL route can set cheap quench-vapor strength for failure snuff visuals');
 assert.match(index, /volume_runtime_quality/, 'URL route can request a pressure-aware volume runtime quality mode');
 assert.match(index, /volume_gpu_pressure/, 'URL route can pass host GPU pressure into the volume runtime ladder');
 assert.match(index, /volume_quality_reason/, 'URL route can preserve the host reason for a quality fallback');
-assert.match(index, /routedVolumeLifecycleEffect/, 'route-only lifecycle effect is preserved outside visible cockpit sliders');
-assert.match(index, /routedVolumeLifecycleT/, 'route-only lifecycle phase is preserved outside visible cockpit sliders');
-assert.match(index, /routedVolumeQuenchVapor/, 'route-only quench-vapor strength is preserved outside visible cockpit sliders');
-assert.match(index, /routedVolumeRuntimeQuality/, 'route-only runtime quality is preserved outside visible cockpit sliders');
+assert.equal(withRoute({ routedVolumeLifecycleEffect: 'quench' }).lifecycleEffect, 'quench', 'route-only lifecycle effect is preserved outside visible cockpit sliders');
+assert.equal(withRoute({ routedVolumeLifecycleT: 0.5 }).lifecycleT, 0.5, 'route-only lifecycle phase is preserved outside visible cockpit sliders');
+assert.equal(withRoute({ routedVolumeQuenchVapor: 0.5 }).quenchVapor, 0.5, 'route-only quench-vapor strength is preserved outside visible cockpit sliders');
+assert.equal(withRoute({ routedVolumeRuntimeQuality: 'live_low' }).runtimeQualityRequested, 'live_low', 'route-only runtime quality is preserved outside visible cockpit sliders');
 assert.match(index, /applyVolumeRuntimeQualityLadder/, 'runtime quality ladder applies explicit effective control downgrades');
 assert.match(index, /canonicalPlumeReadoutActive/, 'volume readout distinguishes canonical labels from ordinary scene truth');
 assert.match(index, /sceneContentLabel/, 'non-canonical volume readout derives content from live scene controls instead of canonical defaults');
@@ -591,10 +629,10 @@ assert.match(index, /id="volume-oracle-activity-display"/, 'Volume tab exposes a
 assert.match(index, /id="volume-oracle-activity-curl-noise"/, 'Volume tab exposes a scalar activity curl-noise receiver gain');
 assert.match(index, /id="volume-oracle-activity-vorticity"/, 'Volume tab exposes a scalar activity vorticity receiver gain');
 assert.match(index, /id="volume-oracle-activity-material"/, 'Volume tab exposes a scalar activity material/interface receiver gain');
-assert.match(index, /volume_oracle_activity_cue/, 'Basin URLs preserve scalar activity receiver master toggle');
-assert.match(index, /volume_oracle_activity_curl_noise/, 'Basin URLs preserve scalar activity curl-noise receiver gain');
-assert.match(index, /volume_oracle_activity_vorticity/, 'Basin URLs preserve scalar activity vorticity receiver gain');
-assert.match(index, /volume_oracle_activity_material/, 'Basin URLs preserve scalar activity material receiver gain');
+assert.equal(basinRoute.get('oracleActivityCue'), 'volume_oracle_activity_cue', 'Basin URLs preserve scalar activity receiver master toggle');
+assert.equal(basinRoute.get('oracleActivityCurlNoise'), 'volume_oracle_activity_curl_noise', 'Basin URLs preserve scalar activity curl-noise receiver gain');
+assert.equal(basinRoute.get('oracleActivityVorticity'), 'volume_oracle_activity_vorticity', 'Basin URLs preserve scalar activity vorticity receiver gain');
+assert.equal(basinRoute.get('oracleActivityMaterial'), 'volume_oracle_activity_material', 'Basin URLs preserve scalar activity material receiver gain');
 assert.match(core, /TRUTH_ORACLE_ACTIVITY_RECEIVER_IDENTITY\s*=\s*'truth-oracle-scalar-activity-receiver-v0'/, 'volume core names the truth-oracle scalar activity receiver route');
 assert.match(core, /TRUTH_ORACLE_ACTIVITY_CUE_AUTHORITY\s*=\s*'truth-high-diagnostic-activity-projected-to-receiver-grid-v0'/, 'volume core preserves truth-derived cue authority separately from learned/product inputs');
 assert.match(core, /oracle_activity_controls:\s*vec4<f32>/, 'fluid uniforms carry scalar activity receiver hook controls');
@@ -664,32 +702,32 @@ assert.match(index, /volume_canonical_source_mode/, 'URL route can select canoni
 assert.match(index, /volume_canonical_render_mode/, 'URL route can select canonical smoke-only render diagnostic mode');
 assert.match(index, /volume_canonical_motion_mode/, 'URL route retains compatibility custody for legacy canonical motion requests');
 assert.match(index, /volume_canonical_content/, 'URL route can select canonical smoke/fire content mode');
-assert.match(index, /CANONICAL_VOLUME_CONTENT_MODE_VALUES/, 'canonical plume has stable content-mode identities for smoke/fire separation');
-assert.match(index, /honest_smoke_0622/, 'canonical plume preserves the operator-accepted honest smoke route by stable preset identity');
+assert.equal(new Set(['smoke', 'fire', 'fire_smoke'].map(mode => CANONICAL_VOLUME_CONTENT_MODE_VALUES[mode])).size, 3, 'canonical plume has stable content-mode identities for smoke/fire separation');
+assert.ok(CANONICAL_VOLUME_MACRO_PRESETS.honest_smoke_0622, 'canonical plume preserves the operator-accepted honest smoke route by stable preset identity');
 assert.match(index, /fire_smoke/, 'canonical content route supports a combined fire and smoke proof mode');
-assert.match(index, /passive_bottom/, 'canonical source route supports a passive bottom-source scalar proof mode');
-assert.match(index, /buoyant_bottom/, 'canonical source route supports an explicit buoyant bottom-source proof mode');
+assert.equal(normalizeCanonicalVolumeSourceMode('passive_bottom'), 'passive_bottom', 'canonical source route supports a passive bottom-source scalar proof mode');
+assert.equal(normalizeCanonicalVolumeSourceMode('buoyant_bottom'), 'buoyant_bottom', 'canonical source route supports an explicit buoyant bottom-source proof mode');
 assert.match(index, /volume_canonical_source_y/, 'URL route can override canonical source height for bottom-source physics proofs');
 assert.match(index, /volume_canonical_injection/, 'URL route can isolate canonical source injection momentum from flow rate');
 assert.match(index, /volume_canonical_buoyancy/, 'URL route can isolate canonical buoyant lift from source injection');
-assert.match(index, /CANONICAL_VOLUME_MACRO_PRESETS/, 'canonical plume has named macro presets for operator-accepted regimes');
-assert.match(index, /macro_foothold_0621/, 'canonical plume preserves the 2026-06-21 operator-accepted macro foothold by stable route identity');
+assert.deepEqual(withVolumeCockpit({}, () => [...Object.keys(CANONICAL_VOLUME_MACRO_PRESETS), 'unknown'].map(name => [applyCanonicalVolumeMacroPreset(name), volume.activeCanonicalVolumeMacroPreset === name])), [...Object.keys(CANONICAL_VOLUME_MACRO_PRESETS).map(() => [true, true]), [false, false]], 'canonical plume has named macro presets for operator-accepted regimes');
+assert.ok(CANONICAL_VOLUME_MACRO_PRESETS.macro_foothold_0621, 'canonical plume preserves the 2026-06-21 operator-accepted macro foothold by stable route identity');
 assert.match(index, /volume_canonical_preset/, 'URL route can select a named canonical plume macro preset');
 assert.match(index, /applyCanonicalVolumeMacroPreset/, 'canonical macro preset application is a named control path before route overrides');
-assert.match(index, /canonicalMacroPreset/, 'volume controls carry effective canonical macro preset identity into renderer debug state');
-assert.match(index, /canonicalRenderMode/, 'volume controls carry effective canonical render diagnostic mode into renderer debug state');
-assert.match(index, /canonicalMotionRetirementIdentity/, 'volume controls carry canonical analytic motion retirement identity into renderer debug state');
-assert.match(index, /canonicalContentMode/, 'volume controls carry effective canonical content mode into renderer debug state');
+assert.match(builtinPresets, /canonicalMacroPreset/, 'volume controls carry effective canonical macro preset identity into renderer debug state');
+assert.match(builtinPresets, /canonicalRenderMode/, 'volume controls carry effective canonical render diagnostic mode into renderer debug state');
+assert.match(builtinPresets, /canonicalMotionRetirementIdentity/, 'volume controls carry canonical analytic motion retirement identity into renderer debug state');
+assert.match(builtinPresets, /canonicalContentMode/, 'volume controls carry effective canonical content mode into renderer debug state');
 assert.match(index, /volume-canonical-render-mode-state'\)\.textContent/, 'volume readout prints effective canonical render diagnostic mode');
 assert.match(index, /volume-canonical-motion-mode-state'\)\.textContent/, 'volume readout prints the canonical analytic motion retirement state');
 assert.match(index, /volume-canonical-content-mode-state'\)\.textContent/, 'volume readout prints effective canonical content mode');
-assert.match(index, /density:\s*0\.45/, 'canonical macro foothold preserves the operator-tuned low density control');
-assert.match(index, /smoke:\s*2\.80/, 'canonical macro foothold preserves the operator-tuned smoke visibility control');
-assert.match(index, /flowRate:\s*1\.90/, 'canonical macro foothold preserves the operator-tuned flow-rate control');
-assert.match(index, /volume_microdetail/, 'URL route can override transported microdetail strength');
+assert.equal(CANONICAL_VOLUME_MACRO_PRESETS.macro_foothold_0621.density, 0.45, 'canonical macro foothold preserves the operator-tuned low density control');
+assert.equal(CANONICAL_VOLUME_MACRO_PRESETS.macro_foothold_0621.smoke, 2.8, 'canonical macro foothold preserves the operator-tuned smoke visibility control');
+assert.equal(CANONICAL_VOLUME_MACRO_PRESETS.macro_foothold_0621.flowRate, 1.9, 'canonical macro foothold preserves the operator-tuned flow-rate control');
+assert.equal(basinRoute.get('microdetail'), 'volume_microdetail', 'URL route can override transported microdetail strength');
 assert.match(index, /volume_curl/, 'URL route can override curl strength for force-isolation witnesses');
 assert.match(index, /volume_interface_shred/, 'URL route can override interface shredding strength');
-assert.match(index, /volume_fire_licks/, 'URL route can override fire-lick breakup strength');
+assert.equal(basinRoute.get('fireLicks'), 'volume_fire_licks', 'URL route can override fire-lick breakup strength');
 assert.match(index, /Math\.min\(10, routeInterfaceShred\)/, 'Shred route override clamps to the widened operator tuning ceiling');
 
 assert.match(index, /volume_radiance/, 'URL route can override fire radiance strength');
@@ -697,7 +735,7 @@ assert.match(index, /volume_glow/, 'URL route can override emissive glow strengt
 assert.match(index, /params\.has\('volume_input_radius'\)/, 'missing input-radius route param must not clamp the default to zero');
 assert.match(index, /params\.has\('volume_flow_rate'\)/, 'missing flow-rate route param must not clamp the default to zero');
 assert.match(index, /params\.has\('volume_projection'\)/, 'missing projection route param must not clamp the default to zero');
-assert.match(index, /normalizeBonfireAblationControls/, 'bonfire ablation controls are normalized before reaching renderer/debug state');
+assert.deepEqual([normalizeBonfireAblationControls({ bonfireRecenter: 9, bonfireInstabilityProbe: 9, bonfireShear: -1, bonfireDepinch: 'x' })].map(c => [c.bonfireRecenter, c.bonfireInstabilityProbe, c.bonfireShear, c.bonfireDepinch]), [[1.5, 1, 0, 1]], 'bonfire ablation controls are normalized before reaching renderer/debug state');
 assert.match(index, /volume_bonfire_recenter/, 'URL route can disable bonfire recentering/scalar symmetry for ablation');
 assert.match(index, /volume_bonfire_lateral_damping/, 'URL route can disable bonfire non-wind lateral damping for ablation');
 assert.match(index, /volume_bonfire_shear/, 'URL route can disable bonfire layer shear for ablation');
@@ -732,7 +770,7 @@ assert.match(index, /data-volume-control-section="reaction-front-extractor"/, 'r
 assert.match(index, /id="volume-reaction-live-view"/, 'reaction-front extractor exposes a primary-viewer live inspect selector');
 assert.match(index, /<option value="boundary">boundary<\/option>/, 'reaction-front live inspect selector exposes the derived boundary candidate in the primary viewer');
 assert.match(index, /<option value="boundary_fire">boundary-fire<\/option>/, 'reaction-front live inspect selector exposes the boundary-fire sheet radiance mode separately from scalar boundary inspect');
-assert.match(index, /volume_reaction_live_view/, 'reaction-front live inspect selector is routeable through basin URLs');
+assert.equal(basinRoute.get('reactionLiveView'), 'volume_reaction_live_view', 'reaction-front live inspect selector is routeable through basin URLs');
 assert.match(controlMapper, /reactionLiveView[\s\S]*fireRenderMode:\s*reactionLiveView !== 'off' \? 'inspect'/, 'reaction-front live inspect selector overrides the primary renderer into inspect mode');
 assert.match(index, /reaction-live-view-shader-inspect-v0/, 'reaction-front live inspect labels its shader-side approximation boundary');
 assert.match(controlMapper, /reaction-boundary-live-controls-v0/, 'reaction-front live boundary controls declare a stable route/debug identity');
@@ -750,7 +788,27 @@ assert.match(core, /reactionBoundaryControls/, 'renderer debug state exposes eff
 assert.match(core, /reactionBoundaryFireControls/, 'renderer debug state exposes effective boundary-fire controls for witness reports');
 assert.match(controlMapper, /reactionHeatMin:\s*parseFloat\(readControl\('volume-reaction-heat-min'\)\.value\)/, 'reaction-front heat threshold reaches the runtime controls object');
 assert.match(index, /volume-reaction-atlas-canvas/, 'reaction-front atlas has an in-page visual capture surface for operator smoke');
-assert.match(index, /captureVolumeReactionAtlas/, 'reaction-front atlas capture path can draw sampleFrame output without rewiring the renderer');
+{
+  const pageGlobals = { window: globalThis.window, document: globalThis.document, ImageData: globalThis.ImageData };
+  const drawn = [], state = { textContent: '' }, info = { textContent: '' };
+  const canvas = { width: 0, height: 0, getContext: () => ({ putImageData: (image, x, y) => drawn.push([[...image.data], image.width, image.height, x, y]) }) };
+  const atlas = { width: 2, height: 1, rgba: [1, 2, 3, 4, 5, 6, 7, 8], stageStats: { shellCandidate: { max: 0.5 } } };
+  Object.assign(globalThis, {
+    window: {}, ImageData: class { constructor(data, width, height) { Object.assign(this, { data, width, height }); } },
+    document: { getElementById: id => ({ 'volume-reaction-atlas-canvas': canvas, 'volume-reaction-atlas-state': state, 'info-bar': info })[id] ?? null },
+  });
+  try {
+    setVolumePrototype({ sampleFrame: async () => ({ ok: true, frameCount: 7, simStepCount: 9, effectiveRoute: 'live', simReadback: { reactionFrontAtlas: atlas } }) });
+    assert.equal(await captureVolumeReactionAtlas(), atlas, 'reaction-front atlas capture returns the atlas from one sampled frame');
+    assert.deepEqual([canvas.width, canvas.height, drawn], [2, 1, [[atlas.rgba, 2, 1, 0, 0]]], 'and draws it in the capture canvas at its own size');
+    const { capturedAt, ...last } = globalThis.window.__kaminosVolumeReactionFrontAtlasLast;
+    assert.deepEqual(last, { sampleFrame: 7, simStepCount: 9, effectiveRoute: 'live', atlas }, 'and keeps the frame it came from for the witness');
+    assert.equal(state.textContent, 'captured frame 7 / shell max 0.500');
+    setVolumePrototype({ sampleFrame: async () => ({ ok: false, reason: 'device lost' }) });
+    assert.equal(await captureVolumeReactionAtlas(), null, 'a failed sample captures nothing');
+    assert.deepEqual([state.textContent, info.textContent, drawn.length], ['capture failed: device lost', 'Reaction front atlas capture failed: device lost', 1], 'and says why');
+  } finally { Object.assign(globalThis, pageGlobals); setVolumePrototype(null); }
+}
 assert.match(core, /normalizeReactionFrontAtlasControls/, 'reaction-front atlas has a normalized controls contract independent of legacy pyro controls');
 assert.match(core, /reactionFrontAtlasControls/, 'reaction-front atlas readback returns effective extractor controls');
 assert.match(core, /stretchErode[\s\S]*divergenceGain[\s\S]*curlWarp[\s\S]*shellContrast/, 'reaction-front atlas supports stretch erosion, divergence gating, curl warp, and contrast shaping knobs');
@@ -1791,7 +1849,7 @@ class RecordedRenderer{
   constructor(options){this.options=options;this.backend={device:options.device};this.shadowMap={};this.domElement={};}
   setSize(){} setPixelRatio(){} async init(){} dispose(){}
 }
-const recordedBootstrap=await vm.runInNewContext(`(async()=>{let renderer;${index.slice(rendererStart,rendererEnd)};return {renderer,sceneRenderBootstrap};})()`,{
+const recordedBootstrap=await vm.runInNewContext(`(async()=>{let renderer;const setRenderer=value=>{renderer=value;};${index.slice(rendererStart,rendererEnd)};return {renderer,sceneRenderBootstrap};})()`,{
   createSceneRenderResources,THREE:{WebGPURenderer:RecordedRenderer,PMREMGenerator:class{}},scene:{},camera:{},
   sharedGpu:{device:sharedRendererDevice,queue:sharedRendererDevice.queue},samHostContext:null,
   readSceneViewport:()=>({width:100,height:100,pixelRatio:1}),sceneEnvironment:{read:()=>({exposure:1})},
@@ -1887,8 +1945,21 @@ assert.match(receiver, /baseStrength \* Math\.pow\(2, passState\.gainStops \|\| 
 // mirroring the composition-module seam: those routes reject unexpected
 // volume_* query parameters, so query-only reading would make the light field
 // unreachable on exactly the composed routes that need it.
-assert.match(index, /function fireLightFieldRouteParams\(\)[\s\S]*?window\.location\.hash/, 'light-field route params merge the URL hash');
-assert.match(index, /function isFireLightFieldRoute\(params = fireLightFieldRouteParams\(\)\)/, 'light-field route detection reads the merged params');
+const pageWindow = globalThis.window;
+try {
+  globalThis.window = { location: { search: '?volume_light_field=0&kept=1', hash: '#volume_light_field=1&volume_other=1' } };
+  const merged = fireLightFieldRouteParams();
+  assert.equal(merged.get('volume_light_field'), '1', 'light-field route params merge the URL hash');
+  assert.equal(isFireLightFieldTimingRoute(), false, 'light-field GPU timing is off unless the address asks for it');
+  assert.deepEqual([merged.get('kept'), merged.has('volume_other')], ['1', false], 'and take only light-field entries from it');
+  assert.equal(isFireLightFieldRoute(), true, 'light-field route detection reads the merged params');
+  globalThis.window.location.hash = '#volume_light_field_timing=1';
+  assert.equal(isFireLightFieldTimingRoute(), true, 'light-field GPU timing reads the merged params');
+  globalThis.window.location.hash = '';
+  assert.equal(isFireLightFieldRoute(), false, 'and the query alone when the hash says nothing');
+} finally {
+  if (pageWindow === undefined) delete globalThis.window; else globalThis.window = pageWindow;
+}
 assert.doesNotMatch(index, /isFireLightFieldIsolateRoute\(params = new URLSearchParams\(window\.location\.search\)\)/, 'no light-field helper reads the query alone');
 
 // On emissive-transport basins the legacy radiance/glow gains are zero and

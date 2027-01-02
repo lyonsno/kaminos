@@ -16,12 +16,17 @@ import {
   resolveFingerFluidWaterfallOraclePreset,
   sampleFingerFluidWaterfallOracleParticle,
 } from '../src/finger-fluid-webgpu-core.js';
+import { loadFingerFluidBenchFeature } from '../src/finger-fluid-feature.mjs';
+import { fingerFluidBenchConfigFromRoute, receiveFingerFluidBenchFeature } from '../src/page/finger-fluid-bench.mjs';
+import { startBench } from './fixtures/finger-fluid-bench-runtime.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, '..');
 const coreSource = fs.readFileSync(path.join(root, 'src/finger-fluid-webgpu-core.js'), 'utf8');
 const witnessSource = fs.readFileSync(path.join(root, 'tools/finger-fluid-waterfall-oracle-witness.mjs'), 'utf8');
-const indexSource = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
+// The bench module takes the solver runtime the way the page hands it over, so its reading of the route runs here.
+receiveFingerFluidBenchFeature(await loadFingerFluidBenchFeature(new URLSearchParams('kaminos_finger_fluid_bench=1')));
+const benchRouteConfig = query => fingerFluidBenchConfigFromRoute(new URLSearchParams(query));
 
 assert.equal(
   KAMINOS_FINGER_FLUID_WATERFALL_ORACLE_CONTRACT,
@@ -220,12 +225,22 @@ assert.match(witnessSource, /finger_fluid_density_iterations/);
 assert.match(witnessSource, /runtime\.densityIterationsPerStep !== densityIterations/);
 assert.doesNotMatch(witnessSource, /url\.searchParams\.set\('finger_fluid_oracle_pressure_iterations'/);
 assert.doesNotMatch(witnessSource, /finger-fluid-bench-witness\.mjs/);
-assert.match(indexSource, /requestedWitnessTargetStep/);
-assert.match(indexSource, /effectiveWitnessTargetStep/);
-assert.match(indexSource, /finger_fluid_witness_target_step/);
-assert.match(indexSource, /finger_fluid_max_speed/);
-assert.match(indexSource, /const autoPauseStep =\s*[\s\S]*effectiveWitnessStartStep\s*\?\?\s*[\s\S]*effectiveWitnessTargetStep/);
-assert.match(indexSource, /submittedState\.stepCount >= autoPauseStep/);
-assert.match(indexSource, /witnessTargetAutoPaused/);
+assert.equal(benchRouteConfig('finger_fluid_witness_target_step=240').requestedWitnessTargetStep, 240);
+assert.equal(benchRouteConfig('finger_fluid_max_speed=9').requestedMaxFluidSpeed, 9);
+{
+  // The bench stops its solver on the target step by itself and keeps drawing the stopped state.
+  const { bench, solver, restore } = await startBench('finger_fluid_witness_target_step=3', { frames: 5 });
+  const { requestedWitnessTargetStep, effectiveWitnessTargetStep, witnessTargetAutoPaused, witnessStartAutoPaused } = bench.fingerFluidBenchState.runtime;
+  assert.deepEqual([requestedWitnessTargetStep, effectiveWitnessTargetStep], [3, 3]);
+  assert.deepEqual([solver.steps.length, solver.renders.length], [3, 5]);
+  assert.deepEqual([witnessTargetAutoPaused, witnessStartAutoPaused], [true, false]);
+  restore();
+}
+{
+  const { bench, solver } = await startBench('finger_fluid_witness_target_step=5&finger_fluid_witness_start_step=2', { frames: 5 });
+  const { witnessTargetAutoPaused, witnessStartAutoPaused } = bench.fingerFluidBenchState.runtime;
+  assert.equal(solver.steps.length, 2, 'a start step pauses the bench before its target step');
+  assert.deepEqual([witnessTargetAutoPaused, witnessStartAutoPaused], [false, true]);
+}
 
 console.log('finger fluid waterfall resolution oracle contracts passed');

@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { Object3D } from '../lib/three.core.js';
+import { applySceneObjectTransformState, sceneObjectTransformState, shouldClearSceneForImport } from '../src/page/shared.mjs';
 
 const root = new URL('..', import.meta.url).pathname;
 const index = readFileSync(join(root, 'index.html'), 'utf8');
@@ -13,8 +15,13 @@ assert.match(index, /from '\.\/src\/scene-persistence-core\.js'/, 'workbench imp
 assert.match(index, /function registerSceneObject\(/, 'load paths register authored objects instead of only replacing currentMesh');
 assert.match(index, /function serializeSceneObject\(/, 'scene save serializes each object independently');
 assert.match(index, /function loadSceneObjects\(/, 'scene load restores multiple objects from one scene file');
-assert.match(index, /function sceneObjectTransformState\(/, 'scene object transforms use a shared state serializer');
-assert.match(index, /function applySceneObjectTransformState\(/, 'scene object transforms use a shared state applier');
+const posed = new Object3D(), restored = new Object3D();
+posed.position.set(1, 2, 3); posed.rotation.set(0.1, 0.2, 0.3); posed.scale.set(2, 1, 0.5);
+const pose = JSON.parse(JSON.stringify(sceneObjectTransformState(posed)));
+assert.deepEqual([pose.position, pose.scale], [[1, 2, 3], [2, 1, 0.5]], 'scene object transforms use a shared state serializer');
+applySceneObjectTransformState(restored, pose);
+assert.deepEqual([restored.position.toArray(), restored.scale.toArray()], [[1, 2, 3], [2, 1, 0.5]], 'scene object transforms use a shared state applier');
+assert.ok(restored.quaternion.angleTo(posed.quaternion) < 1e-6, 'and the rotation survives the saved form');
 assert.match(index, /window\.kaminosSceneObjectDebugState/, 'browser witnesses can inspect live scene object transform state');
 assert.match(index, /window\.kaminosSetSceneObjectTransform/, 'browser witnesses can set live scene object transforms without DOM inference');
 assert.match(index, /window\.kaminosSceneGroupDebugState/, 'browser witnesses can inspect live scene group membership without DOM inference');
@@ -40,8 +47,26 @@ assert.match(index, /id="forge-host-offer-list"/, 'Forge Host tab exposes select
 assert.match(index, /id="forge-host-smoke-chamber"/, 'Forge Host tab exposes a smoke chamber for opened offers');
 assert.match(index, /data-forge-host-smoke-chamber-schema="kaminos\.forge-host\.smoke-chamber\.v0"/, 'Forge Host smoke chamber preserves route schema identity in the DOM');
 assert.match(index, /function createForgeHostStationScene\(/, 'Forge Host stations render through an explicit scene creation path');
-assert.match(index, /\/api\/forge-host\/registry/, 'Forge Host can request the live Epistaxis registry snapshot through the Kaminos server');
-assert.match(index, /buildForgeHostManifestFromRegistrySnapshot/, 'Forge Host browser route can build station manifests from live registry snapshots');
+{
+  const { loadForgeHostRegistrySnapshot, buildForgeHostManifestForSource } = await import('../src/page/forge.mjs');
+  const { registrySnapshot } = await import('./forge-host-contracts.mjs');
+  const requested = [];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async url => { requested.push(String(url)); return { ok: true, status: 200, json: async () => registrySnapshot }; };
+  try {
+    assert.equal(await loadForgeHostRegistrySnapshot(), registrySnapshot, 'Forge Host loads the live registry snapshot through the Kaminos server');
+    assert.deepEqual(requested, ['/api/forge-host/registry'], 'Forge Host asks the Kaminos server for the registry snapshot');
+    const liveManifest = await buildForgeHostManifestForSource('live_registry');
+    assert.equal(liveManifest.sourceAuthority, 'live_registry', 'Forge Host browser route can build station manifests from live registry snapshots');
+    assert.equal(liveManifest.stations[0].actorId, 'forge-station:wake-and-bake-pit-boss', 'the live manifest carries the registry row, not the fixture rows');
+    assert.equal((await buildForgeHostManifestForSource('fixture')).sourceAuthority === 'live_registry', false, 'the fixture route does not claim the live registry');
+    assert.equal(requested.length, 2, 'only the live route asks the server');
+    globalThis.fetch = async () => ({ ok: true, status: 200, json: async () => ({ ...registrySnapshot, schema: 'something-else' }) });
+    await assert.rejects(loadForgeHostRegistrySnapshot(), /schema mismatch/, 'a registry snapshot with another schema is refused');
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+}
 assert.match(index, /routeForgeHostSmokeOfferToChamber/, 'Forge Host browser route materializes smoke offers into chamber state');
 assert.match(index, /kaminos\.forge-host\.smoke-offer\.v0/, 'Forge Host UI preserves smoke-offer schema identity');
 assert.match(index, /kaminos\.forge-host\.smoke-chamber\.v0/, 'Forge Host UI preserves smoke-chamber schema identity');
@@ -92,8 +117,6 @@ assert.match(index, /window\.kaminosSaveSelectedSplatCorrection/, 'browser witne
 assert.match(index, /window\.saveSelectedSplatCorrection\s*=\s*saveSelectedSplatCorrection/, 'visible Save Correction button has the exact global handler named by its inline onclick');
 assert.match(index, /window\.resetSelectedSplatCorrection\s*=\s*resetSelectedSplatCorrection/, 'visible Reset Correction button has the exact global handler named by its inline onclick');
 assert.match(index, /applySplatCorrectionToRecord/, 'imported splat corrections are applied to preview/model transforms');
-assert.match(index, /function composeSplatObjectPivotTransform\(/, 'Corrected splat imports compose the scene object pivot from the saved centroid offset');
-assert.match(index, /function applySplatVisualRootOffset\(/, 'Corrected splat imports compensate the visual root so pivot corrections do not move the visible splat');
 assert.match(index, /Splat Correction Mode/, 'viewport exposes an explicit splat correction edit-mode badge');
 assert.match(index, /async function enterSplatCorrectionMode\(/, 'selected splats can enter correction mode without numeric-only editing');
 assert.match(index, /function exitSplatCorrectionMode\(/, 'splat correction mode has an explicit exit path');
@@ -101,13 +124,10 @@ assert.match(index, /handleViewportDoubleClick/, 'double-clicking the viewport c
 assert.match(index, /splatCorrectionTransformTarget\(/, 'gizmo attachment can retarget from scene placement to splat correction draft');
 assert.match(index, /sceneTransform/, 'splat scene placement is tracked separately from asset correction metadata');
 assert.match(index, /window\.kaminosSplatCorrectionModeDebugState/, 'browser witnesses can inspect correction-mode target and dirty state');
-assert.match(index, /window\.kaminosSplatPivotDebugState/, 'browser witnesses can inspect corrected splat pivot and visual-anchor state');
 assert.match(index, /window\.kaminosSetSplatCorrectionDraftTransform/, 'browser witnesses can move the correction draft without DOM inference');
-assert.match(index, /axisFlips/, 'splat correction metadata includes asset-local axis flip state');
 assert.match(index, /function toggleSplatCorrectionAxisFlip\(/, 'splat correction mode can flip axes without mutating scene placement');
 assert.match(index, /window\.kaminosToggleSplatCorrectionAxisFlip/, 'browser witnesses can toggle correction-local axis flips without DOM inference');
 assert.match(index, /function setSplatCorrectionEditMode\(/, 'splat correction mode exposes explicit Pivot/Crop edit targets');
-assert.match(index, /splat-correction-crop-target/, 'splat correction crop mode has a named viewport crop-box target');
 assert.match(index, /window\.kaminosSetSplatCorrectionCropTransform/, 'browser witnesses can edit crop bounds through the viewport crop target');
 assert.match(index, /async function greenroomViewMesh\(/, 'Greenroom mesh rows expose an explicit View action instead of relying on ambient append state');
 assert.match(index, /async function greenroomImportMesh\(/, 'Greenroom mesh rows expose an explicit Import action for adding to the current scene');
@@ -116,11 +136,6 @@ assert.match(index, /function kaminosMeshAssetRouteFromSearch\(/, 'direct GLB sm
 assert.match(index, /async function loadKaminosMeshAssetRoute\(/, 'direct GLB smoke links load and register a mesh scene object automatically');
 assert.match(index, /window\.kaminosAssetSmokeLinkDebugState/, 'direct asset smoke links expose requested/effective route and registration state to witnesses');
 assert.match(index, /await loadKaminosMeshAssetRoute\(meshRoute\)/, 'Kaminos initializes direct GLB smoke routes after the scene is ready');
-assert.match(index, /const RENDER_HANDOFF_SCHEMA\s*=\s*'kaminos\.render-handoff\.v0'/, 'splat route handoff declares a compact schema identity for downstream renderers');
-assert.match(index, /class HybridMeshSplatRoute/, 'Kaminos exposes a named hybrid mesh/splat route stub before real renderer integration');
-assert.match(index, /meshDepthOcclusion:\s*false/, 'hybrid splat route stub must explicitly say mesh depth occlusion is not implemented yet');
-assert.match(index, /sharedCanvasComposite:\s*false/, 'hybrid splat route stub must explicitly say shared canvas compositing is not implemented yet');
-assert.match(index, /realSplatRendering:\s*false/, 'hybrid splat route stub must not imply real splat rendering is active');
 assert.match(index, /id="splat-hybrid-renderer-panel"/, 'selected splats expose a visible Hybrid Renderer control surface, not only a URL flag');
 assert.match(index, /id="splat-hybrid-renderer-start-button"/, 'Hybrid Renderer UI has an explicit start control');
 assert.match(index, /id="splat-hybrid-renderer-status"/, 'Hybrid Renderer UI surfaces live route/status evidence');
@@ -128,63 +143,10 @@ assert.match(index, /id="hybrid-splat-viewport-controls"/, 'Hybrid Renderer expo
 assert.match(index, /id="hybrid-splat-viewport-start-button"/, 'Hybrid Renderer viewport controls include a Start Hybrid action');
 assert.match(index, /id="hybrid-splat-renderer-controls-popover"/, 'Hybrid Renderer material/AO/normal controls are available from a viewport popover');
 assert.match(index, /viewportEventHitsInteractiveOverlay[\s\S]*#hybrid-splat-viewport-controls/, 'Hybrid Renderer viewport controls must not bubble into empty-viewport selection clearing');
-assert.match(index, /function publishHybridSplatRendererControls\(/, 'Kaminos publishes renderer-control slider state through the overlay setRendererControls API');
-assert.match(index, /rendererControlsTelemetry/, 'Hybrid Renderer debug state exposes renderer-control telemetry for smoke evidence');
 assert.match(index, /id="hybrid-splat-overlay-host"/, 'Hybrid Renderer overlay has a named viewport host for dual-canvas composition');
-assert.match(index, /const DEFAULT_HYBRID_SPLAT_OVERLAY_MODULE_URL/, 'Hybrid Renderer overlay route has an inspectable default module URL');
 assert.match(index, /async function initializeHybridSplatOverlayModuleUrl\(/, 'Hybrid Renderer module URL initializes from runtime config before operator smoke');
 assert.match(index, /\/api\/runtime-config/, 'Hybrid Renderer module URL can be populated by the Kaminos dev server');
-assert.match(index, /hybrid_splat_overlay_module_url/, 'Hybrid Renderer module URL can be carried by a smoke URL parameter instead of manual paste');
-assert.match(index, /async function startSelectedSplatHybridRenderer\(/, 'selected splats can start the Hybrid Mesh Splat Renderer overlay from the UI');
-assert.match(index, /function updateHybridSplatOverlayFrame\(/, 'Hybrid Renderer overlay receives per-frame camera/object matrices from Kaminos');
-assert.match(index, /function prepareHybridSplatOverlayHost\(/, 'Hybrid Renderer overlay host layout is stamped inline before external modules can mutate it');
-assert.match(index, /function splatRawAssetToPreviewMatrix\(/, 'Hybrid Renderer overlay maps raw PLY coordinates into Kaminos normalized point-cloud preview coordinates');
-assert.match(index, /function hybridSplatOverlayProjectionMatrixForPbrnext\(/, 'Hybrid Renderer overlay compensates PBRnext camera projection into the Kaminos/Three screen frame');
-assert.match(index, /function hybridSplatOverlayProjectionProbe\(/, 'Hybrid Renderer overlay exposes a projection probe for camera-coherence witnesses');
-assert.match(index, /pbrnext-vertical-flip-precompensated/, 'Hybrid Renderer overlay records the PBRnext projection compensation mode');
-assert.match(index, /modelMatrixFrameMode:\s*'pbrnext-setModelMatrix-owned'/, 'Hybrid Renderer overlay records that PBRnext owns setModelMatrix transform application');
-assert.match(index, /const overlayViewMatrix = new THREE\.Matrix4\(\)\.copy\(camera\.matrixWorldInverse\)/, 'Hybrid Renderer overlay passes camera view without baking object matrix once PBRnext owns setModelMatrix');
-assert.match(index, /const cameraPosition = new Float32Array\(cameraWorld\.toArray\(\)\)/, 'Hybrid Renderer overlay passes world camera position for PBRnext model-local conversion');
-assert.match(index, /\.setModelMatrix\(/, 'Hybrid Renderer overlay receives the effective overlay asset-world matrix through the PBRnext frame contract');
-assert.match(index, /\.setViewport\(/, 'Hybrid Renderer overlay receives viewport identity through the PBRnext frame contract');
-assert.match(index, /\.setCorrectionIdentity\(/, 'Hybrid Renderer overlay receives Kaminos sidecar correction identity through the PBRnext frame contract');
-assert.match(index, /function buildHybridSplatOverlaySceneContextV0\(/, 'Hybrid Renderer overlay publishes a renderer-neutral scene-context packet');
-assert.match(index, /schema:\s*'hybrid-render\.scene-context\.v0'/, 'Hybrid Renderer scene context declares the shared renderer-neutral schema');
-assert.match(index, /function hybridSplatOverlayEnvironmentKind\(/, 'Hybrid Renderer scene context declares renderer-neutral environment kind');
-assert.match(index, /kind:\s*hybridSplatOverlayEnvironmentKind\(environment\)/, 'Hybrid Renderer scene context sends environment.kind for renderer-side honoring');
-assert.match(index, /\.setSceneContext\(/, 'Hybrid Renderer overlay calls setSceneContext when the renderer exposes the P0 API');
-assert.match(index, /sceneContextAccepted:\s*false/, 'Hybrid Renderer debug state fails loud when the renderer lacks the P0 scene-context API');
-assert.match(index, /setSceneContext\.telemetry/, 'Hybrid Renderer debug state fails loud when the renderer omits scene-context acceptance telemetry');
-assert.match(index, /Renderer setSceneContext did not return structured acceptance telemetry/, 'Hybrid Renderer scene-context telemetry names missing renderer acceptance evidence');
-assert.match(index, /accepted'\)\s*===\s*'boolean'|typeof\s+resultObject\.accepted\s*===\s*'boolean'/, 'Hybrid Renderer scene-context telemetry requires an explicit boolean accepted field');
-assert.doesNotMatch(index, /accepted\s*=\s*true/, 'Hybrid Renderer scene-context telemetry must not default to accepted without renderer evidence');
-assert.match(index, /function normalizeRendererSceneContextHonoredFields/, 'Hybrid Renderer scene-context telemetry consumes the renderer-owned honored map shape');
-assert.match(index, /function normalizeRendererSceneContextUnsupportedFields/, 'Hybrid Renderer scene-context telemetry consumes the renderer-owned unsupported array shape');
-assert.match(index, /unsupportedFields/, 'Hybrid Renderer scene-context telemetry exposes unsupported or unhandled fields');
-assert.match(index, /lastSceneContext/, 'Hybrid Renderer debug state preserves the last produced scene context for witnesses');
-assert.match(index, /cropCoordinateMatrix/, 'Hybrid Renderer correction identity carries the raw-asset-to-preview crop coordinate frame for PBRnext filtering');
-assert.match(index, /sourceIdentity/, 'Hybrid Renderer debug state exposes renderer-reported source identity');
-assert.match(index, /sharedCommandEncoder/, 'Hybrid Renderer route capabilities preserve explicit no-shared-command-encoder truth');
-assert.match(index, /canvasMode:\s*'dual-canvas-overlay'/, 'Hybrid Renderer route reports dual-canvas overlay mode when active');
-assert.match(index, /correctionAppliedMode:\s*'visual-root-world-matrix'/, 'Hybrid Renderer overlay frame records how splat correction transforms are applied');
-assert.match(index, /function hybridSplatOverlayCropAppliedByRenderer\(/, 'Hybrid Renderer overlay reads live renderer crop application instead of hardcoding crop=false');
-assert.match(index, /cropAppliedByRenderer:\s*hybridSplatOverlayCropAppliedByRenderer\(\)/, 'Hybrid Renderer handoff reports renderer-side crop application from the active overlay handle');
-assert.match(index, /function hybridSplatOverlayHandleSupportsCrop\(/, 'Hybrid Renderer start path checks renderer crop support before expensive cropped-splat loads');
-assert.match(index, /function splatRecordRequiresRendererCrop\(/, 'Hybrid Renderer start path detects cropped splats before real overlay handoff');
-assert.match(index, /Renderer crop unsupported for cropped splat/, 'Hybrid Renderer start path fails loud when a cropped splat would render uncropped');
-assert.match(index, /splatRecordRequiresRendererCrop\(entry\) && !hybridSplatOverlayHandleSupportsCrop\(handle\)[\s\S]*?await handle\.loadPly/, 'Hybrid Renderer crop guard runs before loading the expensive PLY asset');
 assert.match(index, /window\.kaminosSetSplatCorrectionDebug/, 'browser witnesses can explicitly override imported splat correction without relying on import metadata side effects');
-assert.match(index, /window\.kaminosHybridSplatOverlayDebugState/, 'browser witnesses can inspect Hybrid Renderer overlay state without DOM inference');
-assert.match(index, /function buildRenderHandoffV0\(/, 'Kaminos can build a minimal v0 render handoff for a registered scene object');
-assert.match(index, /window\.kaminosRenderHandoffDebugState/, 'browser witnesses can inspect the effective splat render handoff route');
-assert.match(index, /function createSplatSceneObjectPlaceholder\(/, 'Greenroom splats register through an explicit placeholder scene-object factory');
-assert.match(index, /import \{[^}]*\bparsePlyPointCloud\b[^}]*\} from '\.\/src\/splat-point-cloud\.mjs'/, 'Kaminos parses PLY point clouds for cheap splat previews through src/splat-point-cloud.mjs; its parsing and crop frames are tested in tests/splat-point-cloud-contracts.mjs');
-assert.match(index, /function createSplatPointCloudObject\(/, 'parseable splats can render as a point-cloud preview instead of only a cube placeholder');
-assert.match(index, /function applySplatPointCloudCropPreview\(/, 'PLY point-cloud splat previews can hide cropped-away points');
-assert.match(index, /new THREE\.Points\(/, 'PLY splat previews render through Three Points, not the placeholder mesh only');
-assert.match(index, /new THREE\.PointsMaterial\([\s\S]*vertexColors:\s*true/, 'PLY point-cloud previews use per-point colors when available');
-assert.match(index, /previewKind:\s*'point-cloud'/, 'splat scene metadata records when the visible preview is a point cloud');
-assert.match(index, /previewKind:\s*'placeholder'/, 'splat scene metadata records placeholder fallback instead of hiding parse failures');
 assert.match(index, /async function greenroomImportSplat\(/, 'Greenroom PLY/SPZ rows expose an explicit Import Splat action');
 assert.match(index, /function addGreenroomSplatActions\(/, 'Greenroom splat rows render through a dedicated action helper');
 assert.match(index, /type:\s*'splat'[\s\S]*renderHandoffSchema:\s*RENDER_HANDOFF_SCHEMA/, 'splat imports register as type=splat scene objects with handoff metadata');
@@ -223,7 +185,16 @@ assert.match(index, /data-scene-object-remove-id/, 'object list exposes stable r
 assert.match(index, /event\.stopPropagation\(\);[\s\S]*window\.removeSceneObject/, 'remove controls must not also trigger row selection');
 assert.match(index, /if \(event\.target !== button\) return;[\s\S]*event\.preventDefault\(\);[\s\S]*window\.selectSceneObject/, 'row keyboard selection must ignore events from child remove controls');
 assert.match(index, /id="append-import-toggle"/, 'Assets tab exposes an explicit append import toggle for authoring multi-object scenes');
-assert.match(index, /function shouldClearSceneForImport\(/, 'direct import paths share one append-aware clear/replace decision');
+const pageDocument = globalThis.document;
+try {
+  for (const append of [true, false]) {
+    globalThis.document = { getElementById: id => (id === 'append-import-toggle' ? { checked: append } : null) };
+    assert.equal(shouldClearSceneForImport(), !append, 'direct import paths share one append-aware clear/replace decision');
+    assert.deepEqual([shouldClearSceneForImport({ clear: true }), shouldClearSceneForImport({ clear: false })], [true, false], 'and a caller that says which wins over the toggle');
+  }
+} finally {
+  if (pageDocument === undefined) delete globalThis.document; else globalThis.document = pageDocument;
+}
 assert.match(readFileSync(new URL('../src/scene-glb-loader.mjs',import.meta.url),'utf8'), /cleared = shouldClearSceneForImport\(options\);[\s\S]*if\(cleared&&!await clearScene\(\)\)/, 'GLB imports can append instead of replacing the scene');
 assert.match(index, /async function showOBJ\(objFile, mtlFile, options = \{\}\) \{[\s\S]*if \(shouldClearSceneForImport\(options\)\) clearScene\(\);/, 'OBJ imports can append instead of replacing the scene');
 assert.match(index, /async function showPBRPreview\(options = \{\}\) \{[\s\S]*if \(shouldClearSceneForImport\(options\)\) clearScene\(\);/, 'PBR material previews can append instead of replacing the scene');

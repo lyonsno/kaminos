@@ -32,6 +32,7 @@ assert.throws(() => createFingerFluidSolverTimestampWrites(querySet, -1), /nonne
 assert.throws(() => createFingerFluidSolverTimestampWrites(querySet, 1.5), /nonnegative/);
 assert.throws(() => createFingerFluidSolverTimestampWrites(querySet, 7), /exceeds query set count/);
 const coreSource = readFileSync(new URL('../src/finger-fluid-webgpu-core.js', import.meta.url), 'utf8');
+import { startBench } from './fixtures/finger-fluid-bench-runtime.mjs';
 const benchSource = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
 assert.match(coreSource, /timestampWrites:\s*createFingerFluidSolverTimestampWrites\(/,
   'timestamp writes are attached to the solver compute pass itself');
@@ -64,8 +65,18 @@ assert.match(coreSource, /lastRenderCpuMs: Number\(lastRenderCpuMs\.toFixed\(3\)
   'debug state exposes JavaScript renderer submission time separately');
 assert.match(coreSource, /stageCapture\.querySet,[\s\S]{0,140}stageQueryBase \+ \(stageIndex \* 2\)/,
   'each dynamically planned solver dispatch group uses standard pass-begin/pass-end timestamp writes');
-assert.match(benchSource, /frameTimeMsEstimate: fingerFluidBenchLastFrameMs/,
-  'visible frame CPU estimate reports the complete synchronous bench-frame work');
+{
+  // Both halves of the frame cost the CPU 4 ms here, so an estimate that left one out would be under 8.
+  const { bench, solver, draw, restore } = await startBench('', { frames: 0 });
+  const spend = milliseconds => { const until = performance.now() + milliseconds; while (performance.now() < until); };
+  const { step, render } = solver;
+  solver.step = function (seconds) { spend(4); step.call(this, seconds); };
+  solver.render = function (view) { spend(4); render.call(this, view); };
+  draw();
+  assert.ok(bench.fingerFluidBenchState.solver.frameTimeMsEstimate >= 8,
+    'visible frame CPU estimate reports the complete synchronous bench-frame work');
+  restore();
+}
 assert.match(benchSource, /kaminosFingerFluidBenchBeginSolverStageTimestampCaptureForWitness[\s\S]*?armSolverStageGpuTimestampCaptureForWitness/,
   'bench witness exposes opt-in stage capture');
 assert.match(benchSource, /kaminosFingerFluidBenchBeginRendererTimestampCaptureForWitness[\s\S]*?armRendererGpuTimestampCaptureForWitness/,

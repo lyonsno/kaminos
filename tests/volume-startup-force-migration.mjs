@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
 import {migrateRetiredVolumeSettingsPresetDocument} from '../src/volume-retired-control-migration.mjs';
+import {setActiveCanonicalVolumeMacroPreset} from '../src/page/volume.mjs';
 const html=readFileSync(new URL('../index.html',import.meta.url),'utf8');
 const schema=JSON.parse(readFileSync(new URL('../schemas/volume-settings-preset-schema-v2.json',import.meta.url)));
 const start=html.indexOf('async function applyDefaultVolumeSmokeBasin(');
@@ -16,7 +17,7 @@ async function replay(name,query=''){
  const context=vm.createContext({URL,URLSearchParams,migrateRetiredVolumeSettingsPresetDocument,
   DEFAULT_VOLUME_SMOKE_BASIN_URL:'basin',fetch:async url=>({ok:true,status:200,json:async()=>url==='/schemas/volume-settings-preset-schema-v2.json'?schema:artifact}),
   document:{getElementById:id=>ids.has(id)?{}:null},
-  applyVolumeScenePreset(){},setVolumeControlValue:(id,value)=>values.set(id,value),activeCanonicalVolumeMacroPreset:'',window:{}});
+  applyVolumeScenePreset(){},setVolumeControlValue:(id,value)=>values.set(id,value),setActiveCanonicalVolumeMacroPreset,window:{}});
  vm.runInContext(loader+';this.load=applyDefaultVolumeSmokeBasin',context);
  const params=new URLSearchParams(query),receipt=await context.load(params);
  assert.equal(JSON.stringify(artifact),before,'the source artifact remains immutable');

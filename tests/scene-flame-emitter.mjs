@@ -4,9 +4,15 @@ import { test } from 'node:test';
 import { buildSceneDocument, planSceneRestore, isReloadableSceneObjectRecord } from '../src/scene-persistence-core.js';
 import { createSceneEdits } from '../src/scene-edit-session.mjs';
 import { flamePoseInDomain,effectiveFlameDomainControls } from '../src/scene-flame-emitter.mjs';
+import { primaryAuthoredFlameSource } from '../src/page/flame.mjs';
+import { publishStage } from '../src/workbench-state/stage.mjs';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
+// The flame module reads the scene from the stage; it follows whichever fixture is running.
+let page;publishStage({workingScene:{get objects(){return page.workingScene.objects;}}});
 
+// The page writes this state through the flame module's setters; in this context they write the context's own.
+const flameSetters='function setFlameEmitterPose(value){flameEmitterPose=value;}';
 test('a placed flame source is an authored, reloadable scene object', () => {
   const source = { id: 'flame-emitter', type: 'flame-emitter', source: 'kaminos:analytic-flame',
     label: 'Flame source', transform: {position:[.3,-.45,.1],rotation:[0,0,.2],scale:[1,1,1]} };
@@ -56,7 +62,7 @@ test('moving flame beyond analytic support keeps the authored pose and suspends 
     primaryAuthoredFlameSource:()=>null,projectAuthoredFlameSourceControls:()=>{},syncAuthoredFlameSources:()=>{},sceneObjects:[],ensureAuthoredFlameEmitter:()=>{},setInfo:()=>{},renderSceneObjectList:()=>{},
     get flameEmitterPose(){return pose;},set flameEmitterPose(next){pose=next;},
     get flameEmitterInjectionSuspended(){return suspended;},set flameEmitterInjectionSuspended(next){suspended=next;}};
-  runInSceneContext(html.slice(start,end)+'\nthis.writeFlame=writeAuthoredFlameEmitterPose;',context);
+  runInSceneContext(flameSetters+html.slice(start,end)+'\nthis.writeFlame=writeAuthoredFlameEmitterPose;',context);
   const far={...pose,position:[2,-.76,0]};
   assert.doesNotThrow(()=>context.writeFlame(far));
   assert.equal(pose.position[0],2);
@@ -75,7 +81,7 @@ test('moving flame beyond analytic support keeps the authored pose and suspends 
 
 test('a legacy cluster composition reopens without placing an analytic source', () => {
   const html=readFileSync(new URL('../index.html',import.meta.url),'utf8');
-  const start=html.indexOf('  activeSceneComposition = restorePlan.composition;', html.indexOf('async function loadSceneFile'));
+  const start=html.indexOf('  setActiveSceneComposition(restorePlan.composition);', html.indexOf('async function loadSceneFile'));
   const end=html.indexOf("  setInfo('Loading scene...');",start);
   assert.ok(start>0 && end>start);
   let sourceWrites=0;
@@ -83,8 +89,8 @@ test('a legacy cluster composition reopens without placing an analytic source', 
     window:{__kaminosVolumeEmitterReceipt:{effective:{family:'cluster',sourceMode:'cluster'}}},
     defaultFlameEmitterPose:()=>({position:[0,0,0]}),
     writeAuthoredFlameEmitterPose:()=>{sourceWrites++;throw Error('analytic source not mounted');},
-    setAnnularBurner:()=>{}};
-  assert.doesNotThrow(()=>runInSceneContext(html.slice(start,end),context));
+    setActiveSceneComposition:value=>{context.activeSceneComposition=value;},setAnnularBurner:()=>{}};
+  assert.doesNotThrow(()=>runInSceneContext(flameSetters+html.slice(start,end),context));
   assert.equal(sourceWrites,0);
 });
 
@@ -92,7 +98,7 @@ test('clearing a scene removes its old flame member before the next scene saves'
   const html=readFileSync(new URL('../index.html',import.meta.url),'utf8');
   const flame={id:'flame-emitter',type:'flame-emitter',object:{}};
   const removed=[];
-  const context={activeSceneComposition:{flame:{presetId:'old'}},authoredFlamePresent:true,volumePrimitives:{primitives:[{id:'old'}]},VOLUME_PRIMITIVE_SCHEMA:'kaminos.volume-primitives.v0',setVolumePrimitivesState(value){context.volumePrimitives=value;},isSceneItemVisible:()=>true,sceneCameras:null,colliderEditTargets:new Set(),burnableEditTargets:new Set(),sceneColliderCollection:{clear(){}},groupProxies:new Map(),flameSourceDataTargets:new Set(),meshDataTargets:new Set(),groupEditTargets:new Set(),proceduralMeshes:new Map(),compoundInsertionTargets:new Set(),compoundRetentionTargets:new Set(),sceneSpotLights:new Map(),sceneGiProxies:{clear(){},release(){},attach(){}},giProxyEditTargets:new Set(),applyGiProxySetting(){},giProxySettingFor:()=>null,rimLight:null,
+  const context={activeSceneComposition:{flame:{presetId:'old'}},setActiveSceneComposition:value=>{context.activeSceneComposition=value;},authoredFlamePresent:true,volumePrimitives:{primitives:[{id:'old'}]},VOLUME_PRIMITIVE_SCHEMA:'kaminos.volume-primitives.v0',setVolumePrimitivesState(value){context.volumePrimitives=value;},isSceneItemVisible:()=>true,sceneCameras:null,colliderEditTargets:new Set(),burnableEditTargets:new Set(),sceneColliderCollection:{clear(){}},groupProxies:new Map(),flameSourceDataTargets:new Set(),meshDataTargets:new Set(),groupEditTargets:new Set(),proceduralMeshes:new Map(),compoundInsertionTargets:new Set(),compoundRetentionTargets:new Set(),sceneSpotLights:new Map(),sceneGiProxies:{clear(){},release(){},attach(){}},giProxyEditTargets:new Set(),applyGiProxySetting(){},giProxySettingFor:()=>null,rimLight:null,
     authoringControlSessions:[],sceneControlHistory:null,assemblyProxies:new Map(),assemblyEditTargets:new Set(),authoredBurnerBeds:new Map(),FLAME_EMITTER_TYPE:'flame-emitter',scenePlacementTools:null,sceneMutationToken:0,sceneObjects:[flame],localLiquidDomainGuide:null,flameDomainGuide:null,
     sceneLoadRequests:(await import('../src/scene-load-generation.mjs')).createSceneLoadRequests(),sceneMembershipEditTargets:new Set(),localLiquidGeneration:0,localLiquidHost:null,
     scene:{remove:object=>removed.push(object)},disposeObjectTree:()=>{},
@@ -114,12 +120,12 @@ test('switching to cluster removes the analytic member from scene membership', (
   assert.ok(start>0 && end>start);
   const flame={id:'flame-emitter',type:'flame-emitter',object:{}};
   const removed=[];
-  const context={isSceneItemVisible:()=>true,activeSceneComposition:{},refreshFlameDomainPreview:()=>{},authoredFlamePresent:true,scene:{remove:object=>removed.push(object)},isFireLightFieldRoute:()=>true,
+  const context={primaryAuthoredFlameSource,isSceneItemVisible:()=>true,activeSceneComposition:{},refreshFlameDomainPreview:()=>{},authoredFlamePresent:true,scene:{remove:object=>removed.push(object)},isFireLightFieldRoute:()=>true,
     applyFlameEmitterPose:()=>{},window:{__kaminosVolumeEmitterReceipt:{effective:{family:'cluster',sourceMode:'cluster'}}},
     sceneObjects:[flame],FLAME_EMITTER_ID:'flame-emitter',activeSceneObjectId:null,localLiquidDomainGuide:null,flameDomainGuide:null,
     scenePlacementTools:{finish:()=>{},edits:{discard:()=>{}}},
     disposeObjectTree:()=>{},renderSceneObjectList:()=>{},pruneSceneGroups:()=>{},pruneSceneSelection:()=>{}};
-  runInSceneContext(html.slice(start,end)+'\nensureAuthoredFlameEmitter();',context);
+  page=sceneContext(context);runInSceneContext(html.slice(start,end)+'\nensureAuthoredFlameEmitter();',context);
   assert.equal(context.sceneObjects.length,0);
   assert.deepEqual(removed,[flame.object]);
 });
@@ -130,14 +136,14 @@ test('a source-free analytic family retains the flame handle for editing and sav
   const end=html.indexOf('function acceptedFlameDomainPose()',start);
   const flame={id:'flame-emitter',type:'flame-emitter',object:{}};
   let removed=0,updated=0;
-  const context={isSceneItemVisible:()=>true,activeSceneComposition:{},refreshFlameDomainPreview:()=>{},authoredFlamePresent:true,scene:{remove:()=>removed++},isFireLightFieldRoute:()=>true,
+  const context={primaryAuthoredFlameSource,isSceneItemVisible:()=>true,activeSceneComposition:{},refreshFlameDomainPreview:()=>{},authoredFlamePresent:true,scene:{remove:()=>removed++},isFireLightFieldRoute:()=>true,
     applyFlameEmitterPose:()=>{},window:{__kaminosVolumeEmitterReceipt:{effective:{family:'ring',sourceMode:'off'}}},
     sceneObjects:[flame],FLAME_EMITTER_ID:'flame-emitter',activeSceneObjectId:'flame-emitter',localLiquidDomainGuide:null,flameDomainGuide:{visible:false,box:{set:()=>{}}},
     flameDomainTranslation:[0,0,0],flameDomainScale:1,viewportDisplay:{domains:true,domainOpacity:.82,emitters:true,emitterWidth:1,emitterOpacity:.82},styleHelperLines(){},viewportHelpersVisible:true,selectionCaptureSuspended:false,sceneSelectionMembers:()=>['flame-emitter'],activeSceneFieldId:null,
     flameEmitterPose:{position:[2,0,0],rotation:[0,0,0],scale:[1,1,1]},
     applySceneObjectTransformState:()=>updated++,updateFlameEmitterSupportOutline:()=>{},
     THREE:{Vector3:class {add(){return this;}}}};
-  runInSceneContext(html.slice(start,end)+'\nensureAuthoredFlameEmitter();',context);
+  page=sceneContext(context);runInSceneContext(html.slice(start,end)+'\nensureAuthoredFlameEmitter();',context);
   assert.equal(removed,0);
   assert.equal(updated,1);
   assert.equal(context.flameDomainGuide.visible,true);

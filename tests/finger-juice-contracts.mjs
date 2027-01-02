@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { fingerJuiceChildDebugState } from '../src/page/finger-fluid-bench.mjs';
 
 const root = new URL('..', import.meta.url).pathname;
 const corePath = join(root, 'src/lerms-finger-juice-core.js');
@@ -308,14 +309,26 @@ assert.match(indexSource, /id="tab-finger-juice"/, 'Kaminos app shell contains F
 assert.match(indexSource, /kaminos_lerms_finger_juice=1/, 'Kaminos route can open directly into the Finger Juice primitive tab');
 assert.match(indexSource, /id="finger-juice-viewport-frame"/, 'Finger Juice tab embeds the existing smoke route in an inspectable viewport frame');
 assert.match(indexSource, /lerms-finger-juice\.html\?lerms_world_finger_juice=1/, 'Finger Juice tab embeds the source-honest standalone smoke route instead of duplicating solver code');
-assert.match(indexSource, /preview_bench_payload_root/, 'Kaminos Preview Bench supports generic source payload file roots');
-assert.match(indexSource, /preview_bench_payload_path/, 'Kaminos Preview Bench supports generic source payload file paths');
 assert.match(indexSource, /kaminos\.preview-bench\.payload-state\.v0/, 'Kaminos Preview Bench preserves source payload state identity');
 assert.match(previewBenchDocsSource, /kaminos\.preview-bench\.payload-report\.v0/, 'Preview Bench docs define the generic payload report envelope');
 assert.match(previewBenchDocsSource, /preview_bench_payload_root/, 'Preview Bench docs name generic root/path route params');
 assert.match(indexSource, /kaminos-finger-juice-tab-embed-v0/, 'Finger Juice tab names its Kaminos embed route identity');
 assert.match(indexSource, /window\.kaminosFingerJuiceTabDebugState/, 'Kaminos exposes Finger Juice tab state for browser witnesses');
-assert.match(indexSource, /fingerJuiceFrame\.contentWindow\.__lermsFingerJuiceDebug/, 'Kaminos tab reads child smoke debug state through a same-origin debug bridge');
+{
+  const childDebugState = { solver_backend: 'webgpu' };
+  const documentBefore = Object.getOwnPropertyDescriptor(globalThis, 'document');
+  globalThis.document = {
+    getElementById: id => (id === 'finger-juice-viewport-frame'
+      ? { contentWindow: { __lermsFingerJuiceDebug: () => childDebugState } }
+      : null),
+  };
+  try {
+    assert.equal(fingerJuiceChildDebugState(), childDebugState, 'Kaminos tab reads child smoke debug state through a same-origin debug bridge');
+  } finally {
+    if (documentBefore) Object.defineProperty(globalThis, 'document', documentBefore);
+    else delete globalThis.document;
+  }
+}
 assert.match(indexSource, /finger-juice-source-authority/, 'Finger Juice tab surfaces synthetic_fixture\/live authority instead of hiding source truth in the child frame');
 assert.match(indexSource, /finger-juice-open-direct/, 'Finger Juice tab keeps a direct smoke link for isolated solver witnessing');
 

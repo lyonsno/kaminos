@@ -1,0 +1,4 @@
+// Sample for tests/page-debt-contracts.mjs: names the page in a URL and never opens the file.
+import assert from 'node:assert/strict';
+import { pageUrl } from '../src/page-url.mjs';
+assert.equal(pageUrl({ port: 8080 }), 'http://127.0.0.1:8080/index.html');

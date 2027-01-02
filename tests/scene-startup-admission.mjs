@@ -6,6 +6,7 @@ import {readFileSync} from 'node:fs';
 import {fireAtBoot} from '../src/fire-boot.mjs';
 import {compositionRestoreUrl} from '../src/scene-authoring.mjs';
 import {readOwnerExperimentAddress} from '../src/owner-experiment-entry.mjs';
+import {reportKaminosVolumeRouteInitFailure} from '../src/page/volume.mjs';
 const html=readFileSync(process.env.KAMINOS_STARTUP_TEST_INDEX||new URL('../index.html',import.meta.url),'utf8');
 const start=html.indexOf('  const startupSceneRedirect =');
 const admissionEnd=html.indexOf('let startupSceneAdmitted',start);
@@ -17,17 +18,17 @@ const deferred=()=>{let resolve,reject;const promise=new Promise((r,j)=>{resolve
 const composition={schema:'kaminos.stationary-flame-composition.v1',flame:{presetId:'vsp-'+'a'.repeat(64),label:'Saved tuning',stationary:true},route:{volume_light_field:'1',volume_light_field_scene_depth:'1'},lightGainStops:0};
 function fixture({matching=false,failed=false,ordinary=false}={}){
  const environment=deferred(),volume=deferred(),events=[];
- const controls={disabled:false};const c={URL,URLSearchParams,Promise,Symbol,fireAtBoot,compositionRestoreUrl,readOwnerExperimentAddress,window:{location:{search:'?settings_preset=vsp-test'}},ownerVolumeReady:null,activeVolumeSettingsPresetReceipt:{},volumeSettingsPresetStatus:message=>events.push(['preset-failure',message]),console:{error(){}},
+ const controls={disabled:false},status={set textContent(message){events.push(['preset-failure',message]);},classList:{toggle(){}}};const c={URL,URLSearchParams,Promise,Symbol,fireAtBoot,compositionRestoreUrl,readOwnerExperimentAddress,window:{location:{search:'?settings_preset=vsp-test'}},ownerVolumeReady:null,console:{error(){}},
  location:{origin:'http://localhost',hash:ordinary?'':'#workspace=workbench&scene=chosen.kaminos.json',search:matching?'?settings_preset='+composition.flame.presetId:'',replace:url=>events.push(['redirect',url])},
- environmentLoaded:environment.promise,initKaminosVolumeRoute(){events.push(['boot']);return volume.promise;},reportKaminosVolumeRouteInitFailure(){},
+ environmentLoaded:environment.promise,initKaminosVolumeRoute(){events.push(['boot']);return volume.promise;},
+ reportKaminosVolumeRouteInitFailure(error){Object.assign(globalThis,{window:c.window,document:c.document});const print=console.error;console.error=()=>{};try{reportKaminosVolumeRouteInitFailure(error);}finally{console.error=print;}},
  fetch:async()=>{events.push(['fetch']);return {ok:!failed,json:async()=>({version:8}),text:async()=>'{"version":8}'};},
  planSceneRestore:()=>({composition}),sceneDocument:{holdRestore(){events.push(['hold']);},state:()=>({blocked:false})},
- File:class{},loadSceneFile:async()=>events.push(['apply']),setInfo(){},setActiveTab(){},document:{getElementById:()=>controls,body:{classList:{add(){}}}}
+ File:class{},loadSceneFile:async()=>events.push(['apply']),setInfo(){},setActiveTab(){},document:{getElementById:id=>id==='volume-settings-preset-state'?status:controls,body:{classList:{add(){}}}}
  };
  c.location.href=c.location.origin+'/'+c.location.search+c.location.hash;
  c.history={replaceState(_state,_title,url){Object.assign(c.location,{href:url.href,hash:url.hash,search:url.search});}};
- const handler=html.slice(html.indexOf('function reportKaminosVolumeRouteInitFailure('),html.indexOf('// The fluid boots once per page'));
- vm.runInNewContext(handler+'\n'+code,c);c.result.catch(()=>{});
+ vm.runInNewContext(code,c);c.result.catch(()=>{});
  return {c,events,environment,volume,controls};
 }
 test('recipe recovery navigates before environment or fire preparation and never boots discarded fire',async()=>{

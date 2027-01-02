@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
+import { startBench } from './fixtures/finger-fluid-bench-runtime.mjs';
 
 const root = new URL('..', import.meta.url);
 const moduleUrl = new URL('../src/finger-fluid-oracle-cockpit.js', import.meta.url);
@@ -10,6 +11,7 @@ assert.ok(existsSync(indexUrl), 'Kaminos app shell exists');
 
 const cockpit = await import(moduleUrl);
 const indexSource = readFileSync(indexUrl, 'utf8');
+const benchModuleSource = readFileSync(new URL('../src/page/finger-fluid-bench.mjs', import.meta.url), 'utf8');
 
 assert.equal(cockpit.FINGER_FLUID_ORACLE_COCKPIT_ADAPTER.schema, 'kaminos.finger-fluid.oracle-cockpit.adapter.v0');
 assert.equal(cockpit.FINGER_FLUID_ORACLE_COCKPIT_ADAPTER.routeGateKey, 'finger_fluid_waterfall_oracle_cockpit');
@@ -170,8 +172,18 @@ assert.match(replayUrls.high, /finger_fluid_oracle_replay=wet-sheet-0719-high/);
 assert.match(indexSource, /finger-fluid-oracle-cockpit\.js/, 'app shell imports the cockpit sidecar module');
 assert.match(indexSource, /finger-fluid-oracle-cockpit-panel/, 'app shell provides compact cockpit markup');
 assert.match(indexSource, /kaminosFingerFluidOracleCockpitDebugState/, 'app exposes cockpit route/config debug state');
-assert.match(indexSource, /restartFingerFluidBenchForOracleCockpit/, 'structural cockpit edits restart the bench explicitly');
-assert.doesNotMatch(indexSource, /FINGER_FLUID_ORACLE_COCKPIT_ADAPTER\.presets\.standard/, 'fixed-camera control must reference an actual oracle preset');
-assert.doesNotMatch(indexSource, /waterfall oracle accepted|physical acceptance|continuous sheet accepted/i, 'cockpit text must not claim physical acceptance');
+{
+  const { bench, solver, restore } = await startBench('finger_fluid_truth_scene=waterfall_resolution_oracle&finger_fluid_waterfall_oracle_cockpit=1&finger_fluid_oracle_resolution=baseline');
+  const running = solver.options;
+  bench.updateFingerFluidOracleControlValue('resolutionPreset', 'high');
+  assert.equal(solver.options, running, 'a structural cockpit edit leaves the running bench alone');
+  await bench.restartFingerFluidBenchForOracleCockpit();
+  assert.equal(solver.options.waterfallOraclePreset, 'high', 'structural cockpit edits restart the bench explicitly');
+  restore();
+}
+for (const cockpitSource of [indexSource, benchModuleSource]) {
+  assert.doesNotMatch(cockpitSource, /FINGER_FLUID_ORACLE_COCKPIT_ADAPTER\.presets\.standard/, 'fixed-camera control must reference an actual oracle preset');
+  assert.doesNotMatch(cockpitSource, /waterfall oracle accepted|physical acceptance|continuous sheet accepted/i, 'cockpit text must not claim physical acceptance');
+}
 
 console.log('finger fluid oracle cockpit contracts passed');

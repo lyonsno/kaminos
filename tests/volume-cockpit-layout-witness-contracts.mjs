@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { publishVolumeCockpitLayoutPhase } from '../src/page/volume.mjs';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -110,7 +111,13 @@ assert.ok(
 for (const phase of ['schema-fetch', 'source-layout-build', 'inventory-validation', 'editor-apply', 'store-index']) {
   assert.match(layout, new RegExp(`onPhase\\('${phase}'\\)`), `layout initialization must expose the ${phase} phase`);
 }
-assert.match(index, /publishVolumeCockpitLayoutPhase\s*=\s*phase\s*=>[\s\S]*status:\s*'initializing'[\s\S]*phase,/, 'the live cockpit publishes an initializing phase receipt');
+globalThis.window = {};
+publishVolumeCockpitLayoutPhase('scheduled');
+assert.deepEqual(
+  [globalThis.window.__kaminosVolumeCockpitLayoutReceipt.status, globalThis.window.__kaminosVolumeCockpitLayoutReceipt.phase],
+  ['initializing', 'scheduled'],
+  'the live cockpit publishes an initializing phase receipt',
+);
 assert.ok(
   index.indexOf("publishVolumeCockpitLayoutPhase('scheduled')") < index.indexOf('const volumeCockpitLayoutReady'),
   'the initializing receipt must exist before asynchronous layout work begins',

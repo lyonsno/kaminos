@@ -66,7 +66,8 @@ const idleAttention = deriveForgeStationAttention(manifest.stations[1], {
 });
 assert.ok(['bench', 'wander', 'offer'].includes(idleAttention.primaryLookTarget), 'idle stations look around instead of staring at the camera');
 
-const registrySnapshot = {
+// tests/scene-contracts.mjs serves this same snapshot to the page's forge module.
+export const registrySnapshot = {
   schema: FORGE_HOST_REGISTRY_SNAPSHOT_SCHEMA,
   sourceAuthority: 'live_registry',
   loadedAt: '2026-06-29T04:20:00Z',

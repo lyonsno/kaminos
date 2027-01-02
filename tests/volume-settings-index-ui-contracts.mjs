@@ -1,16 +1,11 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
-import { volumeSceneReceipt } from '../src/volume-scene-ontology.mjs';
-import { flamePresetForLocalControls } from '../src/flame-authoring.mjs';
-import { flamePoseToDomain } from '../src/scene-flame-emitter.mjs';
-import * as contract from '../src/volume-settings-preset-contract.mjs';
-import { describeVolumeSettingsPresetProjection, validateVolumeSettingsPresetIndex } from '../src/volume-settings-preset-contract.mjs';
+import { pageModules } from './helpers/page-modules.mjs';
+import { cockpitControl, cockpitDocument, statusLine } from './fixtures/cockpit-document.mjs';
+import { validateVolumeSettingsPresetIndex } from '../src/volume-settings-preset-contract.mjs';
 
 const source = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
-const refresh = source.match(/async function refreshVolumeSettingsPresetList\([^]*?\n\}/)?.[0];
-assert.ok(refresh);
-const showStatus = source.match(/function showVolumeSettingsPresetStatus\(\)[^]*?\n\}/)?.[0] || '';
 const available = { alias: 'live-kiln', label: 'Live kiln', presetId: `vsp-${'a'.repeat(64)}` };
 const unavailable = {
   alias: 'future-kiln', label: 'Future kiln', presetId: `vsp-${'b'.repeat(64)}`,
@@ -23,28 +18,32 @@ const mixed = {
   storePath: '/observed-store', entries: [available], unavailableEntries: [unavailable],
 };
 
-async function render(index, selected = '', active = null) {
+const fullIndex = { ...mixed, entries: [], unavailableEntries: [] };
+const json = (body, ok = true) => ({ ok, status: ok ? 200 : 500, json: async () => body });
+globalThis.Option = class { constructor(text, value) { this.text = text; this.value = value; this.disabled = false; } };
+
+// A page of its own for each case: its volume code, its preset picker and its status line.
+function page({ selected = '', controls = [], others = {} } = {}) {
   const select = {
     options: [], value: selected,
     replaceChildren(...options) { this.options = options; },
     add(option) { this.options.push(option); },
   };
-  const statuses = [];
-  const context = vm.createContext({
-    volumeSettingsPresetIndex: null,
-    document: { getElementById: () => select },
-    Option: class { constructor(text, value) { this.text = text; this.value = value; this.disabled = false; } },
-    fetch: async () => ({ ok: true, json: async () => index }),
-    validateVolumeSettingsPresetIndex,
-    describeVolumeSettingsPresetProjection,
-    activeVolumeSettingsPresetReceipt: active?.receipt || null,
-    activeVolumeSettingsPresetStatus: () => active?.status || { text: '', warning: false },
-    describeFlameSettingsProblems: () => ({ text: '', warning: false }),
-    volumeSettingsPresetStatus: (...args) => statuses.push(args),
-    volumeSettingsPresetIndexSummary: null,
-  });
-  await vm.runInContext(`${showStatus}\n${refresh}\nrefreshVolumeSettingsPresetList()`, context);
-  return { select, statuses, context };
+  const status = statusLine();
+  globalThis.window = { location: { href: 'http://localhost:9000/' } };
+  globalThis.document = cockpitDocument(controls, { others: { 'settings-preset-select': select, 'volume-settings-preset-state': status, ...others } });
+  return { select, statuses: status.shown, volume: pageModules().load('src/page/volume.mjs') };
+}
+const exactProjection = { defaultsApplied: [], retiredControlIds: [], carriedControls: [], unsupportedValuesDefaulted: [] };
+const loadedBasin = (entry, serverProjection = exactProjection, preset = { domControls: {} }) => ({ presetId: entry.presetId, label: entry.label,
+  requestedPresetRef: entry.alias, schemaIdentity: 's', storePath: '/store', serverProjection, preset });
+
+async function render(index, selected = '', receipt = null) {
+  const shown = page({ selected });
+  shown.volume.setActiveVolumeSettingsPresetReceipt(receipt);
+  globalThis.fetch = async () => json(index);
+  await shown.volume.refreshVolumeSettingsPresetList();
+  return shown;
 }
 
 const mixedView = await render(mixed, available.presetId);
@@ -61,12 +60,10 @@ assert.equal(mixedView.statuses.at(-1)[1], true, 'partial availability is visibl
 // selected and its report, including any cross-branch warning, survives.
 const carried = { alias: 'ridge-kiln', label: 'Ridge kiln', presetId: `vsp-${'c'.repeat(64)}`,
   carriedControls: [{ axis: 'basin', id: 'volume-ridge-radius-cells', param: 'volume_ridge_radius_cells', value: 2 }] };
-const loadedView = await render({ ...mixed, entries: [available, carried], unavailableEntries: [] }, '', {
-  receipt: { presetId: carried.presetId },
-  status: { text: 'Ridge kiln | carries 1 control from another branch: volume-ridge-radius-cells', warning: true },
-});
+const loadedView = await render({ ...mixed, entries: [available, carried], unavailableEntries: [] }, '',
+  loadedBasin(carried, { ...exactProjection, carriedControls: carried.carriedControls }));
 assert.equal(loadedView.select.value, carried.presetId, 'the picker selects the loaded basin');
-assert.match(loadedView.statuses.at(-1)[0], /^Ridge kiln \| carries 1 control from another branch[\s\S]*\|\| 2 presets/);
+assert.match(loadedView.statuses.at(-1)[0], /^Ridge kiln \| requested ridge-kiln \|[^]* \| carries 1 control from another branch: volume-ridge-radius-cells \|\| 2 presets/);
 assert.equal(loadedView.statuses.at(-1)[1], true, 'a cross-branch basin keeps the status in its warning state');
 const carriedOption = loadedView.select.options.find(option => option.value === carried.presetId);
 assert.match(carriedOption.text, /from another branch/);
@@ -89,19 +86,23 @@ assert.match(heldView.select.options.find(option => option.value === earlier.pre
 assert.equal((await render({ ...mixed, unavailableEntries: [] })).select.options.length, 1, 'indexes without versions are unchanged');
 
 // A listed earlier version opens through the picker's own commands.
-const pickerSource = ['function selectedVolumeSettingsPresetEntry(', 'function selectedVolumeSettingsPresetUrl(', 'function navigateToSelectedVolumeSettingsPreset(']
+const pickerSource = ['function navigateToSelectedVolumeSettingsPreset(']
   .map(head => source.match(new RegExp(`${head.replace(/[()]/g, '\\$&')}[^]*?\\n\\}`))?.[0]);
 assert.ok(pickerSource.every(Boolean), 'picker commands are present');
 const assigned = [];
-Object.assign(versionsView.context, {
+const { selectedVolumeSettingsPresetEntry, selectedVolumeSettingsPresetUrl, volumeSettingsPresetStatus } = versionsView.volume;
+const pickerStatus = statusLine();
+globalThis.document = cockpitDocument([], { others: { 'settings-preset-select': versionsView.select, 'volume-settings-preset-state': pickerStatus } });
+const picker = vm.createContext({
+  selectedVolumeSettingsPresetEntry, selectedVolumeSettingsPresetUrl, volumeSettingsPresetStatus,
   isCompositionAuthoring: () => false, authoringBusy: false, setInfo: () => {},
   location: { assign: target => assigned.push(target) }, window: { open: () => null },
 });
 versionsView.select.value = earlier.presetId;
-const opened = vm.runInContext(`${pickerSource.join('\n')}\nnavigateToSelectedVolumeSettingsPreset(false)`, versionsView.context);
+const opened = vm.runInContext(`${pickerSource.join('\n')}\nnavigateToSelectedVolumeSettingsPreset(false)`, picker);
 assert.equal(opened, `/volume-settings-preset.html?preset=${earlier.presetId}`, 'Load here opens the selected earlier version');
 assert.deepEqual(assigned, [opened]);
-assert.doesNotMatch(versionsView.statuses.at(-1)[0], /FAILED/);
+assert.deepEqual(pickerStatus.shown.filter(([text]) => /FAILED/.test(text)), []);
 
 // A corrupt artifact is not described as a version difference, and malformed
 // aliases are counted without failing the index.
@@ -118,33 +119,17 @@ assert.equal(reasonsView.statuses.at(-1)[1], true);
 
 // The readback at the end of route init and the index load race; whichever
 // lands last, the status keeps both the loaded basin's report and the index summary.
-{
-  const grab = head => source.match(new RegExp(`${head.replace(/[()]/g, '\\$&')}[^]*?\\n\\}`))?.[0];
-  const pageFns = [grab('function describeFlameSettingsProblems()'), grab('function activeVolumeSettingsPresetStatus()'), grab('function recordVolumeSettingsPresetApplied()'), showStatus, refresh]
-    .filter(Boolean).join('\n');
-  const receipt = { presetId: available.presetId, label: 'Live kiln', requestedPresetRef: 'live-kiln', schemaIdentity: 's', storePath: '/store',
-    serverProjection: { defaultsApplied: [], retiredControlIds: [], carriedControls: [], unsupportedValuesDefaulted: [] },
-    preset: { domControls: { 'volume-detail': { value: 0.44 } } } };
-  for (const order of [['index', 'readback'], ['readback', 'index']]) {
-    for (const applied of [0.44, 0.4]) {
-      let status = null;
-      const select = { options: [], value: '', dataset: {}, replaceChildren(...o) { this.options = o; }, add(o) { this.options.push(o); } };
-      const context = vm.createContext({ ...contract, volumeSceneReceipt, window: {}, console, flamePresetForLocalControls, flamePoseToDomain,
-        flameEmitterPose: {position:[0,0,0],rotation:[0,0,0],scale:[1,1,1]}, flameDomainTranslation:[0,0,0], flameDomainScale:1,
-        volumeSettingsPresetIndex: null, volumeSettingsPresetIndexSummary: null,
-        activeVolumeSettingsPresetReceipt: receipt, activeVolumeSettingsPresetApplied: Object.freeze([]),
-        document: { getElementById: () => select }, Option: class { constructor(text, value) { this.text = text; this.value = value; } },
-        fetch: async () => ({ ok: true, json: async () => mixed }),
-        buildVolumeSettingsPreset: () => ({ domControls: { 'volume-detail': { value: applied } } }),
-        volumeSettingsPresetStatus: (text, warning) => { status = { text, warning }; } });
-      vm.runInContext(pageFns, context);
-      for (const step of order) await vm.runInContext(step === 'index' ? 'refreshVolumeSettingsPresetList()' : 'recordVolumeSettingsPresetApplied()', context);
-      const label = `${order.join(' then ')}, ${applied === 0.44 ? 'exact' : 'clamped'} load`;
-      assert.match(status.text, /^Live kiln \| requested live-kiln/, `${label}: loaded basin report`);
-      assert.match(status.text, /\|\| 1 presets \| 1 unavailable on this version/, `${label}: index summary kept`);
-      assert.equal(/changed when loaded here: volume-detail 0\.44 -> 0\.4/.test(status.text), applied === 0.4, `${label}: readback`);
-      assert.equal(status.warning, true, `${label}: the unavailable basin keeps the warning`);
-    }
+for (const order of [['index', 'readback'], ['readback', 'index']]) {
+  for (const applied of [0.44, 0.4]) {
+    const { statuses, volume } = page({ controls: [cockpitControl('volume-detail', applied)] });
+    volume.setActiveVolumeSettingsPresetReceipt(loadedBasin(available, exactProjection, { domControls: { 'volume-detail': { value: 0.44 } } }));
+    globalThis.fetch = async () => json(mixed);
+    for (const step of order) await (step === 'index' ? volume.refreshVolumeSettingsPresetList() : volume.recordVolumeSettingsPresetApplied());
+    const label = `${order.join(' then ')}, ${applied === 0.44 ? 'exact' : 'clamped'} load`, [text, warning] = statuses.at(-1);
+    assert.match(text, /^Live kiln \| requested live-kiln/, `${label}: loaded basin report`);
+    assert.match(text, /\|\| 1 presets \| 1 unavailable on this version/, `${label}: index summary kept`);
+    assert.equal(/changed when loaded here: volume-detail 0\.44 -> 0\.4/.test(text), applied === 0.4, `${label}: readback`);
+    assert.equal(warning, true, `${label}: the unavailable basin keeps the warning`);
   }
 }
 
@@ -166,37 +151,25 @@ for (const broken of [null, {}, [null], [{ ...unavailable, error: '' }], [{ ...u
 {
   let indexFetches = 0;
   const pendingResolvers = [];
-  const select = {
-    options: [], value: '',
-    replaceChildren(...options) { this.options = options; },
-    add(option) { this.options.push(option); },
+  const { select, volume } = page();
+  globalThis.fetch = () => {
+    indexFetches += 1;
+    return new Promise(resolve => { pendingResolvers.push(() => resolve(json({ ...fullIndex, entries: [available, carried] }))); });
   };
-  const context = vm.createContext({
-    volumeSettingsPresetIndex: null,
-    volumeSettingsPresetIndexInFlight: null,
-    volumeSettingsPresetIndexSummary: null,
-    document: { getElementById: () => select },
-    Option: class { constructor(text, value) { this.text = text; this.value = value; this.disabled = false; } },
-    fetch: () => {
-      indexFetches += 1;
-      return new Promise(resolve => {
-        pendingResolvers.push(() => resolve({ ok: true, json: async () => ({ ...mixed, entries: [available, carried], unavailableEntries: [] }) }));
-      });
-    },
-    validateVolumeSettingsPresetIndex,
-    describeVolumeSettingsPresetProjection,
-    activeVolumeSettingsPresetReceipt: null,
-    activeVolumeSettingsPresetStatus: () => ({ text: '', warning: false }),
-    describeFlameSettingsProblems: () => ({ text: '', warning: false }),
-    volumeSettingsPresetStatus: () => {},
-  });
-  vm.runInContext(`${showStatus}\n${refresh}`, context);
-  const firstCall = vm.runInContext(`refreshVolumeSettingsPresetList('')`, context);
-  const secondCall = vm.runInContext(`refreshVolumeSettingsPresetList(${JSON.stringify(carried.presetId)})`, context);
+  const firstCall = volume.refreshVolumeSettingsPresetList('');
+  const secondCall = volume.refreshVolumeSettingsPresetList(carried.presetId);
   for (const resolve of pendingResolvers) resolve();
   await Promise.all([firstCall, secondCall]);
   assert.equal(indexFetches, 1, 'concurrent preset list refreshes must coalesce into one fetch');
   assert.equal(select.value, carried.presetId, 'coalesced refresh preserves the requested preset selection');
+}
+
+// An index that cannot be read says so in the picker and the status line.
+{
+  const { select, statuses, volume } = page();
+  globalThis.fetch = async () => json({ error: 'store offline' }, false);
+  await assert.rejects(volume.refreshVolumeSettingsPresetList(), /store offline/);
+  assert.deepEqual([select.options.map(option => option.text), statuses.at(-1), volume.volumeSettingsPresetIndex], [['Preset index failed'], ['PRESET INDEX FAILED | store offline', true], null]);
 }
 
 // Switching basins through loadAuthoredFlameBasin caches the preset schema
@@ -237,13 +210,6 @@ for (const broken of [null, {}, [null], [{ ...unavailable, error: '' }], [{ ...u
 // Saving a preset while an earlier preset-list GET is still in flight must
 // fetch a fresh post-save index rather than reusing the stale pre-save GET.
 {
-  const saveFn = source.match(/async function saveVolumeSettingsPreset\([^]*?\n\}/)?.[0];
-  assert.ok(saveFn, 'saveVolumeSettingsPreset is present');
-  const select = {
-    options: [], value: '',
-    replaceChildren(...options) { this.options = options; },
-    add(option) { this.options.push(option); },
-  };
   const labelInput = { value: 'Newly Saved Basin' };
   const preSaveEntry = {
     alias: 'kiln-hero',
@@ -259,97 +225,40 @@ for (const broken of [null, {}, [null], [{ ...unavailable, error: '' }], [{ ...u
     publishedAt: '2026-11-03T08:00:00Z',
     source: { branch: 'cc/speedy-basin-loading-1103' },
   };
-  const makeIndex = entries => ({
-    identity: 'kaminos-volume-settings-preset-index-v1',
-    schemaIdentity: 'kaminos-volume-settings-preset-schema-v2',
-    controlCount: 70,
-    rendererControlCount: 7,
-    presentationControlCount: 1,
-    storePath: '/tmp/presets',
-    entries,
-    unavailableEntries: [],
-  });
-  let getCalls = 0;
-  let resolvePreSaveGet;
-  const context = vm.createContext({
-    Option: class { constructor(text, value) { this.text = text; this.value = value; this.disabled = false; } },
-    document: {
-      getElementById: id => {
-        if (id === 'settings-preset-select') return select;
-        if (id === 'settings-preset-label') return labelInput;
-        return null;
-      },
-    },
-    fetch: async (url, init = {}) => {
-      if (init.method === 'POST') {
-        return {
-          ok: true,
-          status: 200,
-          json: async () => ({
-            ok: true,
-            identity: 'kaminos-volume-settings-preset-write-receipt-v1',
-            effective: {
-              schemaIdentity: 'kaminos-volume-settings-preset-schema-v2',
-              presetId: savedEntry.presetId,
-              label: savedEntry.label,
-              alias: savedEntry.alias,
-              publishAlias: true,
-              controlCount: 70,
-              rendererControlCount: 7,
-              presentationControlCount: 1,
-              storePath: '/tmp/presets',
-            },
-          }),
-        };
-      }
-      getCalls += 1;
-      if (getCalls === 1) {
-        return await new Promise(resolve => {
-          resolvePreSaveGet = () => resolve({
-            ok: true,
-            status: 200,
-            json: async () => makeIndex([preSaveEntry]),
-          });
-        });
-      }
-      return {
+  let getCalls = 0, posts = 0;
+  let resolvePreSaveGet, layoutReady;
+  const { select, volume } = page({ others: { 'settings-preset-label': labelInput } });
+  volume.receiveVolumeCockpitLayoutReady(new Promise(resolve => { layoutReady = resolve; }));
+  const counts = { controlCount: 70, rendererControlCount: 7, presentationControlCount: 1 };
+  globalThis.fetch = async (url, init = {}) => {
+    if (init.method === 'POST') {
+      posts += 1;
+      return json({
         ok: true,
-        status: 200,
-        json: async () => makeIndex([savedEntry, preSaveEntry]),
-      };
-    },
-    validateVolumeSettingsPresetIndex: () => {},
-    describeVolumeSettingsPresetProjection: () => ({ text: 'projected', warning: true }),
-    describeVolumeSettingsSaveOutcome: () => ({ text: 'saved', warning: false }),
-    describeVolumeSettingsPartialSave: () => 'partial',
-    volumeSettingsPresetLabelReuseBlock: () => null,
-    volumeCockpitLayoutReady: Promise.resolve(),
-    activeVolumeSettingsPresetReceipt: null,
-    activeVolumeSettingsPresetApplied: null,
-    volumeSettingsPresetIndex: null,
-    volumeSettingsPresetIndexSummary: null,
-    showVolumeSettingsPresetStatus: () => {},
-    volumeSettingsPresetStatus: () => {},
-    setInfo: () => {},
-    setTimeout,
-    resolvePreSaveGet: () => resolvePreSaveGet(),
-    console: { log: () => {} },
-  });
-  await vm.runInContext(
-    `${refresh}\n${saveFn}\n(async () => {
-      const staleRefresh = refreshVolumeSettingsPresetList();
-      const savePromise = saveVolumeSettingsPreset({
-        label: 'Newly Saved Basin',
-        preset: { controlCount: 70, rendererControlCount: 7, presentationControlCount: 1 },
+        identity: 'kaminos-volume-settings-preset-write-receipt-v1',
+        effective: { schemaIdentity: 'kaminos-volume-settings-preset-schema-v2', presetId: savedEntry.presetId, label: savedEntry.label,
+          alias: savedEntry.alias, publishAlias: true, ...counts, storePath: '/tmp/presets' },
       });
-      await new Promise(resolve => setTimeout(resolve, 0));
-      resolvePreSaveGet();
-      await Promise.all([staleRefresh, savePromise]);
-    })()`,
-    context,
-  );
+    }
+    getCalls += 1;
+    if (getCalls === 1) return await new Promise(resolve => { resolvePreSaveGet = () => resolve(json({ ...fullIndex, entries: [preSaveEntry] })); });
+    return json({ ...fullIndex, entries: [savedEntry, preSaveEntry] });
+  };
+  const { log } = console;
+  console.log = () => {};
+  try {
+    const staleRefresh = volume.refreshVolumeSettingsPresetList();
+    const savePromise = volume.saveVolumeSettingsPreset({ label: 'Newly Saved Basin', preset: counts });
+    await new Promise(resolve => setTimeout(resolve, 0));
+    assert.equal(posts, 0, 'a save waits for the cockpit layout');
+    layoutReady();
+    await new Promise(resolve => setTimeout(resolve, 0));
+    assert.equal(posts, 1);
+    resolvePreSaveGet();
+    await Promise.all([staleRefresh, savePromise]);
+  } finally { console.log = log; }
   assert.equal(getCalls, 2, 'post-save refresh must issue a fresh GET instead of joining a pre-save in-flight GET');
   assert.equal(select.value, savedEntry.presetId, 'select must point to the newly saved preset after both refreshes settle');
-  assert.equal(context.volumeSettingsPresetIndex.entries.length, 2, 'cached index must contain the post-save entry list');
+  assert.equal(volume.volumeSettingsPresetIndex.entries.length, 2, 'cached index must contain the post-save entry list');
 }
 console.log('volume settings index UI contracts passed');

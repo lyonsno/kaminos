@@ -3,6 +3,16 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { loadFingerFluidBenchFeature } from '../src/finger-fluid-feature.mjs';
+import {
+  ensureFingerFluidBenchCanvasSize,
+  fingerFluidBenchCamera,
+  fingerFluidBenchConfigFromRoute,
+  receiveFingerFluidBenchFeature,
+  requestFingerFluidBenchDiagnostics,
+  setFingerFluidBenchCameraForWitness,
+} from '../src/page/finger-fluid-bench.mjs';
+import { startBench } from './fixtures/finger-fluid-bench-runtime.mjs';
 
 const root = new URL('..', import.meta.url).pathname;
 const benchCorePath = join(root, 'src/finger-fluid-bench-core.js');
@@ -29,6 +39,11 @@ const webgpuCoreSource = readFileSync(webgpuCorePath, 'utf8');
 const benchWitnessSource = readFileSync(benchWitnessPath, 'utf8');
 const truthWitnessSource = readFileSync(truthWitnessPath, 'utf8');
 const indexSource = readFileSync(indexPath, 'utf8');
+const benchModuleSource = readFileSync(join(root, 'src/page/finger-fluid-bench.mjs'), 'utf8');
+// The bench module takes the solver runtime the way the page hands it over, so its reading of the route runs here.
+const benchFeature = await loadFingerFluidBenchFeature(new URLSearchParams('kaminos_finger_fluid_bench=1'));
+receiveFingerFluidBenchFeature(benchFeature);
+const benchRouteConfig = query => fingerFluidBenchConfigFromRoute(new URLSearchParams(query));
 const computeDensityLambdaSource = webgpuCoreSource.match(
   /fn compute_density_lambda[\s\S]*?(?=@compute @workgroup_size\([^\n]+\)\nfn solve_position_delta)/,
 )?.[0] ?? '';
@@ -452,46 +467,92 @@ assert.match(indexSource, /id="tab-finger-fluid-bench"/, 'Kaminos app shell cont
 assert.match(indexSource, /kaminos_finger_fluid_bench=1/, 'Kaminos route can open directly into the fluid bench');
 assert.match(indexSource, /id="finger-fluid-bench-canvas"/, 'fluid bench owns a native canvas');
 assert.match(indexSource, /window\.kaminosFingerFluidBenchDebugState/, 'fluid bench exposes browser witness state');
-assert.match(indexSource, /async function requestFingerFluidBenchDiagnostics\(\)/, 'full diagnostics remain available through an explicit operator/witness request');
+{
+  assert.equal(await requestFingerFluidBenchDiagnostics(), null, 'a diagnostics request before the solver exists reports nothing');
+  const runtime = { diagnosticsRequestCount: 0, diagnosticsCompletionCount: 0, diagnosticsLastDurationMs: 2.5 };
+  const { bench, restore } = await startBench('', {
+    solver: {
+      requestDiagnostics: async () => { runtime.diagnosticsRequestCount += 1; runtime.diagnosticsCompletionCount += 1; return { stepCount: 42 }; },
+      getDebugState: () => runtime,
+    },
+    frames: 0,
+  });
+  assert.deepEqual(
+    await bench.requestFingerFluidBenchDiagnostics(),
+    { diagnosticsStepCount: 42, diagnosticsRequestCount: 1, diagnosticsCompletionCount: 1, diagnosticsLastDurationMs: 2.5 },
+    'full diagnostics remain available through an explicit operator/witness request',
+  );
+  restore();
+  assert.equal(globalThis.window, undefined, 'the checks that follow run without the stand-in page');
+  await assert.rejects(startBench('', { solver: { step() { throw new Error('the solver broke'); } } }), /the solver broke/, 'a bench that fails while it starts says why');
+  assert.deepEqual(['window', 'document', 'requestAnimationFrame', 'cancelAnimationFrame'].filter(name => Object.hasOwn(globalThis, name)), [], 'and takes its stand-in page away as well');
+}
 assert.match(indexSource, /window\.kaminosFingerFluidBenchRequestDiagnostics = requestFingerFluidBenchDiagnostics/, 'the explicit full-diagnostics hook is addressable from the witness surface');
-assert.doesNotMatch(indexSource, /now - fingerFluidBenchDiagnosticsRequestedAt > 1800/, 'ordinary operator frames must not schedule periodic full-population readback');
+for (const benchSource of [indexSource, benchModuleSource]) assert.doesNotMatch(benchSource, /now - fingerFluidBenchDiagnosticsRequestedAt > 1800/, 'ordinary operator frames must not schedule periodic full-population readback');
 assert.match(indexSource, /createWebGPUFingerFluidSolver/, 'native bench constructs the real WebGPU fluid solver');
-assert.match(indexSource, /finger_fluid_color_mode/, 'native route accepts an explicit diagnostic color mode');
-assert.match(indexSource, /finger_fluid_renderer/, 'native route accepts an explicit renderer mode');
-assert.match(indexSource, /requestedRendererMode/, 'native debug state preserves requested renderer identity');
-assert.match(indexSource, /effectiveRendererMode/, 'native debug state preserves effective renderer identity');
-assert.match(indexSource, /requestedRendererModeLabel[\s\S]*effectiveRendererModeLabel[\s\S]*finger-fluid-bench-renderer/, 'human-visible renderer readout names exact requested and effective modes');
-assert.match(indexSource, /requestedOpticalLightingModeLabel[\s\S]*effectiveOpticalLightingModeLabel[\s\S]*finger-fluid-bench-lighting-requested[\s\S]*finger-fluid-bench-lighting-effective/, 'human-visible optical readout names exact requested and effective lighting modes');
-assert.match(indexSource, /rejectedOpticalLightingMode[\s\S]*requestedOpticalLightingMode:\s*rejectedOpticalLightingMode[\s\S]*effectiveOpticalLightingMode:\s*'config_rejected'/, 'config rejection preserves the exact unsupported request and reports no executed lighting mode');
+assert.equal(benchRouteConfig('finger_fluid_color_mode=speed').effectiveColorMode, 'speed', 'native route accepts an explicit diagnostic color mode');
+assert.equal(benchRouteConfig('finger_fluid_renderer=sphere_debug').requestedRendererMode, 'sphere_debug', 'native route accepts an explicit renderer mode');
+{
+  // Every mode is asked for, and the solver runs another one: the state names both.
+  const { bench, restore } = await startBench([
+    'finger_fluid_renderer=sphere_debug', 'finger_fluid_optical_lighting=bounded_ggx', 'finger_fluid_optical_debug=thickness',
+    'finger_fluid_color_mode=speed', 'finger_fluid_particle_shift=0.5', 'finger_fluid_truth_scene=dam_break', 'finger_fluid_chemistry_diffusion=0.25',
+  ].join('&'), { solverState: {
+    effectiveRendererMode: 'screen_space_surface', effectiveOpticalLightingMode: 'transport_only', opticalDebugMode: 'composite',
+    colorMode: 'material', particleShiftStrength: 0.1, truthScene: 'playground', chemistryDiffusion: 0.05,
+  } });
+  const { runtime } = bench.fingerFluidBenchState;
+  assert.equal(runtime.requestedRendererMode, 'sphere_debug', 'native debug state preserves requested renderer identity');
+  assert.equal(runtime.effectiveRendererMode, 'screen_space_surface', 'native debug state preserves effective renderer identity');
+  assert.deepEqual([runtime.requestedOpticalLightingMode, runtime.effectiveOpticalLightingMode], ['bounded_ggx', 'transport_only'], 'native route and runtime state preserve requested/effective optical lighting identity');
+  assert.equal(runtime.requestedOpticalDebugMode, 'thickness', 'native debug state preserves requested optical debug identity');
+  assert.equal(runtime.effectiveOpticalDebugMode, 'composite', 'native debug state preserves effective optical debug identity');
+  assert.deepEqual([runtime.requestedColorMode, runtime.effectiveColorMode], ['speed', 'material'], 'native debug state preserves requested color-mode identity');
+  assert.deepEqual([runtime.requestedParticleShiftStrength, runtime.effectiveParticleShiftStrength], [0.5, 0.1], 'native debug state preserves effective particle-shift strength');
+  assert.equal(runtime.requestedTruthScene, 'dam_break', 'native debug state preserves requested fluid-truth scene identity');
+  assert.equal(runtime.effectiveTruthScene, 'playground', 'native debug state preserves effective fluid-truth scene identity');
+  assert.equal(runtime.requestedChemistryDiffusion, 0.25, 'native config records requested tracer diffusion');
+  assert.equal(runtime.effectiveChemistryDiffusion, 0.05, 'native config records effective tracer diffusion');
+  restore();
+}
+assert.match(benchModuleSource, /requestedRendererModeLabel[\s\S]*effectiveRendererModeLabel[\s\S]*finger-fluid-bench-renderer/, 'human-visible renderer readout names exact requested and effective modes');
+assert.match(benchModuleSource, /requestedOpticalLightingModeLabel[\s\S]*effectiveOpticalLightingModeLabel[\s\S]*finger-fluid-bench-lighting-requested[\s\S]*finger-fluid-bench-lighting-effective/, 'human-visible optical readout names exact requested and effective lighting modes');
+{
+  const { bench, solver, restore } = await startBench('finger_fluid_optical_lighting=moonlight');
+  const { requestedOpticalLightingMode, effectiveOpticalLightingMode } = bench.fingerFluidBenchState.renderer;
+  assert.deepEqual([requestedOpticalLightingMode, effectiveOpticalLightingMode], ['moonlight', 'config_rejected'], 'config rejection preserves the exact unsupported request and reports no executed lighting mode');
+  assert.equal(solver.options, null, 'a rejected config builds no solver');
+  restore();
+}
 assert.match(indexSource, /finger-fluid-bench-renderer-route[\s\S]*grid-column:\s*1\s*\/\s*-1/, 'requested/effective renderer identities remain fully visible in the two-column bench readout');
-assert.match(indexSource, /finger_fluid_renderer=sphere_debug/, 'native route preserves the current sphere renderer as explicit debug mode');
-assert.match(indexSource, /schema:\s*'kaminos\.finger-fluid\.same-state-renderer-witness\.v0'[\s\S]*supportPresentationEvidence:\s*runtime\.supportPresentationEvidence/, 'same-state renderer receipts preserve the effective analytic support presentation evidence');
-assert.match(indexSource, /schema:\s*'kaminos\.finger-fluid\.same-state-renderer-witness\.v0'[\s\S]*linearHdrSceneEvidence:\s*runtime\.linearHdrSceneEvidence[\s\S]*finalPresentationEvidence:\s*runtime\.finalPresentationEvidence/, 'same-state renderer receipts preserve linear HDR custody and final presentation evidence');
+assert.equal(benchRouteConfig('finger_fluid_renderer=sphere_debug').effectiveRendererMode, 'sphere_debug', 'native route preserves the current sphere renderer as explicit debug mode');
+assert.match(benchModuleSource, /schema:\s*'kaminos\.finger-fluid\.same-state-renderer-witness\.v0'[\s\S]*supportPresentationEvidence:\s*runtime\.supportPresentationEvidence/, 'same-state renderer receipts preserve the effective analytic support presentation evidence');
+assert.match(benchModuleSource, /schema:\s*'kaminos\.finger-fluid\.same-state-renderer-witness\.v0'[\s\S]*linearHdrSceneEvidence:\s*runtime\.linearHdrSceneEvidence[\s\S]*finalPresentationEvidence:\s*runtime\.finalPresentationEvidence/, 'same-state renderer receipts preserve linear HDR custody and final presentation evidence');
 assert.match(indexSource, /kaminosFingerFluidBenchSetReflectionMeshPhaseForWitness/, 'browser exposes a bounded dynamic-mesh transform hook for frozen-state reflection evidence');
-assert.match(indexSource, /deferredSceneEvidence:\s*runtime\.deferredSceneEvidence[\s\S]*\.\.\.\(runtime\.worldSpaceReflectionEvidence \? \{[\s\S]*worldSpaceReflectionEvidence:\s*runtime\.worldSpaceReflectionEvidence[\s\S]*\} : \{\}\)/, 'same-state receipts only publish reflection provider evidence when the current renderer executed it');
+assert.match(benchModuleSource, /deferredSceneEvidence:\s*runtime\.deferredSceneEvidence[\s\S]*\.\.\.\(runtime\.worldSpaceReflectionEvidence \? \{[\s\S]*worldSpaceReflectionEvidence:\s*runtime\.worldSpaceReflectionEvidence[\s\S]*\} : \{\}\)/, 'same-state receipts only publish reflection provider evidence when the current renderer executed it');
 assert.match(webgpuCoreSource, /\.\.\.\(lastEffectiveRendererMode === 'screen_space_refraction' && lastOpticalDebugMode !== 'interface_fidelity' \? \{[\s\S]*worldSpaceReflectionEvidence:\s*\{[\s\S]*\} : \{\}\)/, 'runtime omits stale reflection provider evidence from non-refraction frames and the early-return interface diagnostic');
-assert.match(indexSource, /finger_fluid_renderer=screen_space_refraction/, 'native route exposes refraction as an explicit requested renderer mode');
-assert.match(indexSource, /finger_fluid_optical_debug/, 'native route accepts an explicit optical sidecar debug view');
-assert.match(indexSource, /finger_fluid_optical_lighting/, 'native route accepts an explicit optical lighting identity');
-assert.match(indexSource, /requestedOpticalLightingMode[\s\S]*effectiveOpticalLightingMode/, 'native route and runtime state preserve requested/effective optical lighting identity');
-assert.match(indexSource, /requestedOpticalDebugMode/, 'native debug state preserves requested optical debug identity');
-assert.match(indexSource, /effectiveOpticalDebugMode/, 'native debug state preserves effective optical debug identity');
-assert.match(indexSource, /finger_fluid_particle_shift/, 'native route accepts an explicit particle-shift strength');
-assert.match(indexSource, /requestedColorMode/, 'native debug state preserves requested color-mode identity');
-assert.match(indexSource, /particleShiftStrength/, 'native debug state preserves effective particle-shift strength');
-assert.match(indexSource, /finger_fluid_chemistry_diffusion/, 'native route accepts explicit passive tracer diffusion strength');
-assert.match(indexSource, /finger_fluid_truth_scene/, 'native route accepts an explicit canonical fluid-truth scene');
-assert.match(indexSource, /requestedTruthScene/, 'native debug state preserves requested fluid-truth scene identity');
-assert.match(indexSource, /effectiveTruthScene/, 'native debug state preserves effective fluid-truth scene identity');
-assert.match(indexSource, /requestedChemistryDiffusion/, 'native config records requested tracer diffusion');
-assert.match(indexSource, /effectiveChemistryDiffusion/, 'native config records effective tracer diffusion');
-assert.match(indexSource, /fingerFluidBenchCamera = \{ yaw: -0\.62, pitch: 0\.52, distance: 6\.2/, 'default camera gives the multi-regime playground material viewport occupancy');
-assert.doesNotMatch(indexSource, /smoothFluidNoise/, 'native bench no longer renders a synthetic noise field');
-const canvasExtentFunction = indexSource.match(/function ensureFingerFluidBenchCanvasSize\(canvas\) \{[\s\S]*?\n\}/)?.[0];
-assert.ok(canvasExtentFunction, 'fluid bench canvas extent measurement exists');
-assert.doesNotMatch(canvasExtentFunction, /canvas\.(?:width|height)\s*=/, 'page code must not resize a WebGPU-configured drawing buffer');
+assert.equal(benchRouteConfig('finger_fluid_renderer=screen_space_refraction').effectiveRendererMode, 'screen_space_refraction', 'native route exposes refraction as an explicit requested renderer mode');
+assert.equal(benchRouteConfig('finger_fluid_optical_debug=thickness').effectiveOpticalDebugMode, 'thickness', 'native route accepts an explicit optical sidecar debug view');
+assert.equal(benchRouteConfig('finger_fluid_optical_lighting=bounded_ggx').effectiveOpticalLightingMode, 'bounded_ggx', 'native route accepts an explicit optical lighting identity');
+assert.equal(benchRouteConfig('finger_fluid_particle_shift=0.5').requestedParticleShiftStrength, 0.5, 'native route accepts an explicit particle-shift strength');
+assert.equal(benchRouteConfig('finger_fluid_chemistry_diffusion=0.25').requestedChemistryDiffusion, 0.25, 'native route accepts explicit passive tracer diffusion strength');
+assert.equal(benchRouteConfig('finger_fluid_truth_scene=dam_break').effectiveTruthScene, 'dam_break', 'native route accepts an explicit canonical fluid-truth scene');
+assert.deepEqual([fingerFluidBenchCamera.yaw, fingerFluidBenchCamera.pitch, fingerFluidBenchCamera.distance], [-0.62, 0.52, 6.2], 'default camera gives the multi-regime playground material viewport occupancy');
+for (const benchSource of [indexSource, benchModuleSource]) assert.doesNotMatch(benchSource, /smoothFluidNoise/, 'native bench no longer renders a synthetic noise field');
+{
+  const measuredCanvas = { width: 300, height: 150, getBoundingClientRect: () => ({ width: 640, height: 360 }) };
+  const windowBefore = Object.getOwnPropertyDescriptor(globalThis, 'window');
+  globalThis.window = { devicePixelRatio: 2 };
+  try {
+    assert.deepEqual(ensureFingerFluidBenchCanvasSize(measuredCanvas), { width: 960, height: 540 }, 'fluid bench canvas extent measurement exists');
+    assert.deepEqual([measuredCanvas.width, measuredCanvas.height], [300, 150], 'page code must not resize a WebGPU-configured drawing buffer');
+  } finally {
+    if (windowBefore) Object.defineProperty(globalThis, 'window', windowBefore);
+    else delete globalThis.window;
+  }
+}
 assert.match(indexSource, /kaminos\/finger-fluid-bench/, 'fluid bench displays route identity');
-assert.doesNotMatch(indexSource, /finger-fluid-bench-open-direct/, 'fluid bench must not expose Open Direct/new-tab acceptance escape');
+for (const benchSource of [indexSource, benchModuleSource]) assert.doesNotMatch(benchSource, /finger-fluid-bench-open-direct/, 'fluid bench must not expose Open Direct/new-tab acceptance escape');
 assert.doesNotMatch(indexSource, /id="finger-fluid-bench-frame"/, 'fluid bench must not use iframe as acceptance surface');
 
 assert.match(benchWitnessSource, /kaminos_finger_fluid_bench=1/, 'bench witness opens the native fluid bench route');
@@ -711,9 +772,9 @@ assert.match(benchWitnessSource, /resolvedTransmissionTransportOut[\s\S]*filtere
 assert.match(benchWitnessSource, /invalidTransmissionFootprintState[\s\S]*silent_transmission_fallback[\s\S]*config_rejected[\s\S]*invalidTransmissionFootprintOut/, 'unsupported transmission footprint requests preserve raw identity and fail to a blank captured frame');
 assert.match(indexSource, /finger-fluid-bench-footprint-requested[\s\S]*finger-fluid-bench-footprint-effective/, 'human-visible readout distinguishes requested and effective optical footprint identity');
 assert.match(benchCoreSource, /requestedOpticalFootprintMode[\s\S]*effectiveOpticalFootprintMode[\s\S]*requestedOpticalFootprintRoute[\s\S]*effectiveOpticalFootprintRoute[\s\S]*opticalFootprintFallbackReason/, 'bench state carries exact optical footprint route evidence');
-assert.match(indexSource, /finger_fluid_transmission_footprint/, 'bench URL exposes an explicit transmission footprint request');
-assert.match(indexSource, /finger_fluid_body_transport/, 'bench URL exposes an explicit body transport request');
-assert.match(indexSource, /finger_fluid_interface_frequency/, 'bench URL exposes an explicit interface-frequency request');
+assert.equal(benchRouteConfig('finger_fluid_transmission_footprint=dense_exit_filtered').effectiveTransmissionFootprintMode, 'dense_exit_filtered', 'bench URL exposes an explicit transmission footprint request');
+assert.equal(benchRouteConfig('finger_fluid_body_transport=robust_dense_body').effectiveBodyTransportMode, 'robust_dense_body', 'bench URL exposes an explicit body transport request');
+assert.equal(benchRouteConfig('finger_fluid_interface_frequency=macro_micro_separated').effectiveInterfaceFrequencyMode, 'macro_micro_separated', 'bench URL exposes an explicit interface-frequency request');
 assert.match(benchCoreSource, /requestedInterfaceFrequencyMode[\s\S]*effectiveInterfaceFrequencyMode[\s\S]*requestedInterfaceFrequencyRoute[\s\S]*effectiveInterfaceFrequencyRoute[\s\S]*interfaceFrequencyFallbackReason/, 'bench state carries exact interface-frequency route evidence');
 assert.match(benchWitnessSource, /sameStateInterfaceFrequencyViewComparisons[\s\S]*coupled_detail[\s\S]*macro_micro_separated[\s\S]*sameSimulationState[\s\S]*identityComplete/, 'browser witness compares coupled and separated interface frequency across fixed views at one frozen simulation state');
 assert.match(benchWitnessSource, /invalidInterfaceFrequencyState[\s\S]*silent_interface_frequency_fallback[\s\S]*config_rejected[\s\S]*invalidInterfaceFrequencyOut/, 'unsupported interface-frequency requests preserve raw identity and fail to a blank captured frame');
@@ -747,8 +808,10 @@ assert.match(benchWitnessSource, /invalidRendererWitness/, 'bench witness record
 assert.match(benchWitnessSource, /stale painted fallback evidence/, 'bench witness rejects invalid-route canvas residue');
 assert.match(benchWitnessSource, /pre-output failure/, 'bench witness reports failures before primary output without pretending success');
 assert.match(indexSource, /kaminosFingerFluidBenchSetCameraForWitness/, 'bench exposes a bounded camera setter for frozen-state multi-angle registration evidence');
-assert.match(indexSource, /worldSpaceReflectionEvidence: runtime\.worldSpaceReflectionEvidence[\s\S]*environmentMapEvidence: runtime\.environmentMapEvidence/, 'same-state browser receipts preserve exact reflection and HDR environment identities together');
-assert.match(indexSource, /pitch < -0\.2 \|\| pitch > 1\.25/, 'witness camera preserves the operator orbit bounds');
+assert.match(benchModuleSource, /worldSpaceReflectionEvidence: runtime\.worldSpaceReflectionEvidence[\s\S]*environmentMapEvidence: runtime\.environmentMapEvidence/, 'same-state browser receipts preserve exact reflection and HDR environment identities together');
+for (const pitch of [-0.21, 1.26]) {
+  assert.throws(() => setFingerFluidBenchCameraForWitness({ yaw: 0, pitch, distance: 6, target: [0, 0, 0] }), RangeError, 'witness camera preserves the operator orbit bounds');
+}
 assert.ok(
   benchWitnessSource.indexOf("phase = 'measure_canvas'") < benchWitnessSource.indexOf("phase = 'cadence_probe'"),
   'visual evidence is preserved before a later cadence failure',
@@ -775,8 +838,8 @@ assert.match(truthWitnessSource, /checkpointStepTargets/, 'truth witness records
 assert.match(truthWitnessSource, /checkpointStepTargets\.length\s*!==\s*checkpointOffsetsMs\.length/, 'truth witness rejects partial wall-time/solver-step checkpoint identity');
 assert.match(truthWitnessSource, /runtime\?\.stepCount\s*>=\s*targetStep/, 'truth witness waits for the live simulation to reach the requested solver-step horizon');
 assert.match(truthWitnessSource, /state\.runtime\.diagnostics\.stepCount\s*<\s*targetStep/, 'truth witness rejects diagnostics captured before the requested solver-step horizon');
-assert.match(indexSource, /finger_fluid_support_friction/, 'bench route exposes an explicit support-friction request');
-assert.match(indexSource, /params\.get\('finger_fluid_support_friction'\)\s*\?\?\s*KAMINOS_FINGER_FLUID_DEFAULT_SUPPORT_FRICTION/, 'route omission resolves to the measured partial-slip default rather than free slip');
+assert.equal(benchRouteConfig('finger_fluid_support_friction=0.1').requestedSupportFriction, 0.1, 'bench route exposes an explicit support-friction request');
+assert.equal(benchRouteConfig('').requestedSupportFriction, benchFeature.KAMINOS_FINGER_FLUID_DEFAULT_SUPPORT_FRICTION, 'route omission resolves to the measured partial-slip default rather than free slip');
 
 const mod = await import(benchCorePath);
 assert.equal(mod.KAMINOS_FINGER_FLUID_BENCH_STATE_SCHEMA, 'kaminos.finger-fluid-bench.state.v0');
