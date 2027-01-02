@@ -11,7 +11,7 @@ test('actual worker entry mounts the shared drawer before its header can use the
  const owner={image:{refresh:async()=>{generationReads++;}},editor:{edits:{},select(){}},start:async()=>{started++;assert.equal(phases.at(-1),'Starting scene worker');onProgress({value:{phase:'Preparing lighting meshes'}});onProgress({value:{ui:{loading:{}}}});assert.equal(phases.at(-1),'Preparing lighting meshes');},frameSelected(){}};
  const doc={createElement:()=>({before(){}}),querySelector:()=>({before(){}}),body:{classList:{add(){}}},getElementById:()=>({addEventListener(){},before(){}}),querySelectorAll:selector=>selector==='.tab'?[tab]:[]};
  const win={kaminosStartup:{phase:label=>phases.push(label)},location:{hash:'',search:''},addEventListener(){}};
- const dependencies={mountWorkerGridEditor:()=>({dispose(){}}),installOwnerExperimentEntry:async()=>({}),readOwnerExperimentAddress:()=>({}),installWorkerPlacement(){},mountSceneWorkerPage:options=>{onProgress=options.onProgress;return owner;},createUserPreferences:()=>({load:async()=>null}),
+ const dependencies={mountWorkerGridEditor:()=>({dispose(){}}),createSceneWorkerWorkbenchHost:()=>({}),installOwnerExperimentEntry:async()=>({}),readOwnerExperimentAddress:()=>({}),installWorkerPlacement(){},mountSceneWorkerPage:options=>{onProgress=options.onProgress;return owner;},createUserPreferences:()=>({load:async()=>null}),
   initializeVolumeCockpitLayout:async()=>{assert.equal(phases.at(-1),'Building editor layout');return {};},installAuthoringWorkspace:()=>({setWorkbenchInspector(){}}),
   installWorkerAddMenu:({owner:actual,assets:drawer})=>{
    assert.equal(actual,owner);assert.equal(drawer,assets);assert.equal(started,0);addMenu++;return {dispose(){}};

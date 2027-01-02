@@ -37,8 +37,7 @@ export async function loadExperimentContributions(entries, {loadModule=url=>impo
       if(definition.id!==entry.id || definition.title!==entry.title)throw Error('catalogue identity differs from implementation; refresh metadata and reload');
     } catch(error){throw Error(`Experiment ${entry.moduleUrl}: ${error.message}`,{cause:error});}
     if(!worker)return definition.create(context);
-    if(typeof definition.createWorker!=='function')throw Error(entry.title+' has no worker experiment factory');
-    return definition.createWorker(context);
+    return typeof definition.createWorker==='function'?definition.createWorker(context):definition.create(context);
   }}));
 }
 

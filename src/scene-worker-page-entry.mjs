@@ -16,6 +16,7 @@ import {ADAPTIVE_MATERIAL_FIELDS,readAdaptiveMaterialControls} from './volume-ad
 import {resolveFlameLightingRoute} from './scene-authoring.mjs';
 import {chooseSavedSceneFromLibrary} from './scene-library-client.mjs';
 import {installOwnerExperimentEntry,readOwnerExperimentAddress,writeOwnerExperimentAddress} from './owner-experiment-entry.mjs';
+import {createSceneWorkerWorkbenchHost} from './scene-worker-workbench-host.mjs';
 import {pickSavedScene} from './scene-load-picker.mjs';
 
 // Plain current input values only; geometry, simulation, loading and canonical
@@ -77,7 +78,8 @@ export async function startSceneWorkerPage({document=globalThis.document,window=
   const gridHost=document.createElement('div');root.before(gridHost);
   const grids=mountWorkerGridEditor({document,host:gridHost,owner,report});
   window.addEventListener('pagehide',()=>grids.dispose(),{once:true});
-  void installOwnerExperimentEntry({document,root,worker:true,host:{flame:owner.flame,particleQualityHost:owner.editor?.particleQualityHost},
+  const host=createSceneWorkerWorkbenchHost({document,owner,workspace,setActiveTab});
+  void installOwnerExperimentEntry({document,root,worker:true,host,
    discover:async()=>{const response=await fetch('/api/workbench-experiments',{cache:'no-store'});if(!response.ok)throw Error('Experiment discovery HTTP '+response.status);return (await response.json()).experiments;},
    onChange:({id,inputs})=>window.history.replaceState(window.history.state,'',writeOwnerExperimentAddress(location.href,{id,inputs})),
   }).then(async entry=>{

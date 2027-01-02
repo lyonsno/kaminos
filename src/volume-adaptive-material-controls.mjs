@@ -32,7 +32,7 @@ export function patchAdaptiveMaterialControls(controls,patch){
  for(const field of ADAPTIVE_MATERIAL_FIELDS){
   const value=field.key==='enabled'?next.enabled:field.key.startsWith('weight.')?next.options.weights[field.key.slice(7)]:next.options[field.key];
   result[field.id].value=value;
-  if(Object.hasOwn(result[field.id],'rawValue'))result[field.id].rawValue=String(value);
+  if(Object.hasOwn(result[field.id],'rawValue'))result[field.id].rawValue=field.type==='checkbox'?Boolean(value):String(value);
  }
  return result;
 }

@@ -20,6 +20,8 @@ import {createSceneFireLightReceiver} from './scene-fire-light-receiver.mjs';
 import {createFireLightFieldShadow,renderFireShadowBatch} from './fire-light-field-shadow.mjs';
 import {createFireShadowCasters} from './fire-shadow-casters.mjs';
 import {createSceneFlameHDR} from './scene-flame-hdr.mjs';
+import {patchFineCoverageControls,readFineCoverageControls} from './volume-fine-coverage-controls.mjs';
+import {hasAuthoredAdaptiveMaterial,patchAdaptiveMaterialControls,readAdaptiveMaterialControls} from './volume-adaptive-material-controls.mjs';
 
 // These are the already-applied route coefficients supplied by the actual page
 // mapper. A saved control write clears preset UI identity, as on the page.
@@ -40,7 +42,7 @@ export function createSceneWorkerFireResources(input,{definitions,fetch:request=
  const readGpu=()=>typeof input.readSharedGpu==='function'?input.readSharedGpu():sharedGpu;
  const url=new URL(payload.location?.href??payload.location??'http://localhost/');
  let volume=null,plan=null,prepared=null,radiance=null,hdr=null,retiring=false,transport=false,lightingStatus=null,configured=null,sourceSignature=null;
- let rendering=checkedFireRendering(),documentData=null,waterPreview=false,waterContext=null,waterSignature=null;
+ let rendering=checkedFireRendering(),documentData=null,waterPreview=false,waterContext=null,waterSignature=null,adaptiveMaterialAuthored=false;
  const preparedDocuments=new WeakMap(),receiverOwners=new Set(),pendingHandles=new Set();
  const present=()=>Boolean(plan?.composition||plan?.hasVolumePrimitiveScene||url.searchParams.get('kaminos_volume_smoke')==='1');
  const route=(target=plan)=>{const result=new URLSearchParams(url.search);for(const [key,value]of new URLSearchParams(url.hash.slice(1)))if(!result.has(key))result.set(key,value);for(const [key,value]of Object.entries(target?.composition?.route??{}))if(!result.has(key))result.set(key,value);return result;};
@@ -204,6 +206,64 @@ export function createSceneWorkerFireResources(input,{definitions,fetch:request=
    if(!volume?.isActive()||Object.keys(settings).some(k=>!['coverage','pixelFloor','maxFootprint'].includes(k)))throw Error('Invalid particle coverage edit');
    volume.setOpticalParticles(settings);
   },
+  readSourceEnabled(){
+   const entry=ordinary.workingScene.objects.find(row=>row.id==='flame-emitter'&&row.type===FLAME_EMITTER_TYPE)??ordinary.workingScene.objects.find(row=>row.type===FLAME_EMITTER_TYPE);
+   if(!entry)throw Error('Add a flame source before toggling emission');
+   const enabled=(entry.object?.userData?.kaminosSceneObject?.emissionEnabled??entry.emissionEnabled)!==false;
+   return {id:entry.id,enabled};
+  },
+  writeSourceEnabled({id,enabled}={},ctx){
+   check(ctx);
+   if(typeof enabled!=='boolean')throw Error('Fire source enablement requires a Boolean');
+   const entry=(id?ordinary.workingScene.objects.find(row=>row.id===id&&row.type===FLAME_EMITTER_TYPE):null)
+    ??ordinary.workingScene.objects.find(row=>row.id==='flame-emitter'&&row.type===FLAME_EMITTER_TYPE)
+    ??ordinary.workingScene.objects.find(row=>row.type===FLAME_EMITTER_TYPE);
+   if(!entry)throw Error('Add a flame source before toggling emission');
+   entry.emissionEnabled=enabled;
+   if(entry.object?.userData?.kaminosSceneObject)entry.object.userData.kaminosSceneObject.emissionEnabled=enabled;
+   syncSources();
+   return {id:entry.id,enabled};
+  },
+  readFineCoverage(){
+   if(!prepared?.settings?.domControls)return null;
+   try{return readFineCoverageControls(prepared.settings.domControls);}catch{return null;}
+  },
+  writeFineCoverage(patch,ctx){
+   check(ctx);
+   if(!prepared?.settings?.domControls)throw Error('Add or load a flame before editing Fine coverage');
+   shell.authoring.capture();
+   const saved=structuredClone(prepared.settings);
+   saved.domControls=patchFineCoverageControls(saved.domControls,patch??{});
+   const mapped=loader.mapEdit(saved,plan);
+   applyInspectorControls(mapped,ctx);
+   prepared={...prepared,...mapped};
+   return readFineCoverageControls(prepared.settings.domControls);
+  },
+  readAdaptiveMaterial(){
+   if(!prepared?.settings?.domControls)return {authored:adaptiveMaterialAuthored,value:null};
+   try{return {authored:adaptiveMaterialAuthored,value:readAdaptiveMaterialControls(prepared.settings.domControls)};}
+   catch{return {authored:adaptiveMaterialAuthored,value:null};}
+  },
+  writeAdaptiveMaterial({patch,authored=true}={},ctx){
+   check(ctx);
+   if(!prepared?.settings?.domControls)throw Error('Add or load a flame before editing adaptive material');
+   shell.authoring.capture();
+   const saved=structuredClone(prepared.settings);
+   saved.domControls=patchAdaptiveMaterialControls(saved.domControls,patch??{});
+   const mapped=loader.mapEdit(saved,plan);
+   applyInspectorControls(mapped,ctx);
+   const value=readAdaptiveMaterialControls(mapped.settings.domControls);
+   volume?.setControls?.({adaptiveMaterial:value.enabled?value.options:null});
+   prepared={...prepared,...mapped};
+   adaptiveMaterialAuthored=Boolean(authored);
+   return value;
+  },
+  adoptAdaptiveMaterial(inputs={},ctx){
+   check(ctx);
+   if(adaptiveMaterialAuthored||!prepared?.settings?.domControls)return false;
+   this.writeAdaptiveMaterial({patch:{enabled:inputs?.enabled??true,options:inputs?.options},authored:true},ctx);
+   return true;
+  },
   grid(){
    if(!prepared||!volume?.isActive())throw Error('Load an authored fire scene to edit its grids');
    const controls=readFlameControls();
@@ -246,7 +306,7 @@ export function createSceneWorkerFireResources(input,{definitions,fetch:request=
    shell.authoring.capture(); // Preserve the existing guard against unowned runtime writes.
    const saved=structuredClone(prepared.settings),local=source&&fireControlOwner(key)==='source';
    const descriptor={...settings[key],value};
-   if(Object.hasOwn(descriptor,'rawValue'))descriptor.rawValue=String(value);
+   if(Object.hasOwn(descriptor,'rawValue'))descriptor.rawValue=type==='checkbox'?value:String(value);
    saved.domControls[key]=descriptor;
    const mapped=loader.mapEdit(saved,plan);
    if(mapped.clamps.some(entry=>entry.id===key))throw Error('Fire setting would be clamped: '+key);
@@ -412,6 +472,8 @@ export function createSceneWorkerFireResources(input,{definitions,fetch:request=
  async function prepareDocument(data,next,meta){check(meta.context);const values=await loader.prepare(next,meta.context);check(meta.context);checkSources(next,values);const waterSetup=next.localLiquid?normalizeLocalLiquidSetup({...next.localLiquid,waterSampling:resolveAuthoredWaterSampling((next.objects??[]).filter(row=>row.type===LOCAL_LIQUID_EMITTER_TYPE),next.localLiquid)}):null;preparedDocuments.set(next,{values,rendering:renderingFor(data,next),waterSetup});}
  function accept(data,next,values,ctx,nextRendering=renderingFor(data,next)){
   check(ctx);checkSources(next,values);plan=next;prepared=values;rendering=nextRendering;
+  const savedDomain=Array.isArray(data?.objects)?data.objects.find(row=>row.type==='simulation-domain'):null;
+  adaptiveMaterialAuthored=Boolean((savedDomain?.simulation?.settings&&Object.hasOwn(savedDomain.simulation.settings,'volume-adaptive-material'))||hasAuthoredAdaptiveMaterial(values?.source));
   if(values)applyFlameControls(values.controls,ctx);
  }
  let recoveryState=null;
@@ -428,7 +490,7 @@ export function createSceneWorkerFireResources(input,{definitions,fetch:request=
   volume.setSceneCompositionPresentation(false);
   ({plan,prepared,documentData,rendering}=dormant);
   if(dormant.controls)applyFlameControls(dormant.controls,ctx);
-  priorFire=null;configured=null;sourceSignature=null;
+  priorFire=null;configured=null;sourceSignature=null;adaptiveMaterialAuthored=false;
   setSources([]);configure();refreshOrdinaryLighting();syncTransport();
   // Deletion and undo retire a field in place, without document replacement.
   // A failed retry stays visible on the owner. Finish removing the source
@@ -535,7 +597,38 @@ export function createSceneWorkerFireResources(input,{definitions,fetch:request=
   readDrawSettings(){return {waterVisible:ordinary.visible('water-field'),flameHDRActive:transport,customToneMapping:readFlameControls().toneMapping==='custom',matchFlameCamera:present()&&rendering['rendering-match-flame-camera']};},
   readRouteParams:route,
   readDrawResources:()=>({waterFeature}),
-  readUi:()=>({domainGuide:domainGuide(),firePlayback:{active:Boolean(volume?.isActive()),paused:volume?.isActive()?volume.isSimulationPaused():null},fireSettingsWarning:prepared?.warning??null,water:readWater(),fireLighting:structuredClone(lightingStatus),surfaces:{volume:{visible:!transport}}}),
+  readUi:()=>{
+   const activeSources=sourceRecords(),primary=activeSources.find(row=>row.id==='flame-emitter')??activeSources[0]??null;
+   const fineOptions=fireInspector.readFineCoverage();
+   const adaptiveValue=fireInspector.readAdaptiveMaterial().value;
+   return {
+    domainGuide:domainGuide(),
+    firePlayback:{active:Boolean(volume?.isActive()),paused:volume?.isActive()?volume.isSimulationPaused():null},
+    fireEmitter:{
+     registered:Boolean(primary),
+     authoredPresent:Boolean(present()&&primary),
+     active:Boolean(volume?.isActive()),
+     id:primary?.id??null,
+     emissionEnabled:primary?primary.emissionEnabled!==false:false,
+     pose:primary?structuredClone(primary.transform):{position:[0,0,0],rotation:[0,0,0],scale:[1,1,1]},
+     sources:structuredClone(activeSources),
+     domain:'translated-world-aligned-volume',
+     domainTranslation:[...(plan?.flameDomainTranslation??[0,0,0])],
+     domainScale:plan?.flameDomainScale??1,
+     followSource:plan?.flameDomainFollowSource??true,
+     source:null,
+     effectiveMode:null,
+     injectionSuspended:false,
+    },
+    fireSettings:prepared?.settings?structuredClone({...prepared.settings,...(prepared.source?{source:{presetId:prepared.source.presetId,label:prepared.source.label??null}}:{})}):null,
+    fireCoverage:fineOptions?{options:fineOptions,moves:0,checks:0,status:fineOptions.mode==='off'?'off':(volume?.isActive()?'active':'idle')}:null,
+    fireAdaptiveMaterial:adaptiveValue,
+    fireSettingsWarning:prepared?.warning??null,
+    water:readWater(),
+    fireLighting:structuredClone(lightingStatus),
+    surfaces:{volume:{visible:!transport}},
+   };
+  },
   createFireLightReceiver:(base,depth,normal)=>createSceneFireLightReceiver({THREE,sharedGpu:readGpu(),renderer:renderResources.renderer,scene,camera,sceneGiProxies:ordinary.giProxies,routeParams:route(),
    readLightField:()=>volume?.fireIrradianceLightField()??null,createFireLightFieldShadow,createFireShadowCasters,renderFireShadowBatch,retain:owner=>receiverOwners.add(owner)},base,depth,normal),
   drawOperations:{beforeDraw(){},syncProxies(){},readPhysicalCamera:()=>volume?.emissiveCameraState(),renderFlameHDR(frame){

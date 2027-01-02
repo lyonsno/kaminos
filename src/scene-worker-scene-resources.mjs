@@ -56,7 +56,7 @@ export function createSceneWorkerSceneResources(context){
  let started=false,retiring=false,attached=false,frameCount=0,draw=null,output=null,shading=null,domainRetired=false,rootsRetired=false;
  let lightingPreparation=null,volume=null,lightingHeld=false,documentHolds=0,authoring=null,documentTemplate=null,prepareMesh=null;
  let presentationHeld=false,presentationReleased=false,presentationRestored=false;
- let gi=resolveSceneGIControlState(),reflections=resolveReflectionSettings(),bloomSettings=checkedSceneBloom({enabled:paramsFor(payload).get('scene_bloom')==='1',composeFlame:paramsFor(payload).get('scene_bloom')==='1'}),ground={},editorDisplay=checkedViewportDisplay(),startup=null;
+ let gi=resolveSceneGIControlState(),reflections=resolveReflectionSettings(),bloomSettings=checkedSceneBloom({enabled:paramsFor(payload).get('scene_bloom')==='1',composeFlame:paramsFor(payload).get('scene_bloom')==='1'}),ground={},editorDisplay=checkedViewportDisplay(),startup=null,fireLightingWitnessMuted=false;
  let arrival={sceneKind:'static-asset',lookId:DEFAULT_STUDIO_LOOK_ID,studioLightsEnabled:true,materialTuningEnabled:false,bounds:null,materialProfile:inspectArrivalMaterialProfile([]),plan:null};
  const graphs=new Map(),wireMaterials=[],pendingRoots=new Set(),stops=[],lightingProxyRoots=new Map();
  const renderer=()=>renderResources.renderer,lighting=()=>renderResources.lighting;
@@ -235,6 +235,7 @@ export function createSceneWorkerSceneResources(context){
     display=createSceneDisplayOwner({THREE,graphs,readSettings:()=>({...frameState(),...gi,sharedDeviceAvailable:!!readSharedGpu()?.device}),
      readResources:()=>({...lighting(),sceneBloom,selectionFeedback:selection}),createFireLightFieldReceiverPass:(...args)=>required(domains.createFireLightFieldReceiverPass??domains.createFireLightReceiver,'fire light-field receiver')(...args),createSceneEmissiveCamera,onOutput:value=>{output=value;}});
     display.rebuild();
+    if(fireLightingWitnessMuted)output?.fireLightFieldPass?.setWitnessMute?.(true);
     current(ctx);
  }
  async function releasePresentation(ctx){
@@ -263,13 +264,64 @@ export function createSceneWorkerSceneResources(context){
   setArrival(patch){arrival={...arrival,...structuredClone(patch)};replanAppearance();},
  });
  const coordinator=createSimFrameCoordinator();
+ function plainCloneable(value,seen=new WeakSet()){
+  if(value===null||typeof value!=='object')return typeof value==='function'||typeof value==='symbol'?undefined:value;
+  if(seen.has(value))return undefined;
+  if(ArrayBuffer.isView(value))return Array.from(value);
+  if(Array.isArray(value)){seen.add(value);return value.map(item=>plainCloneable(item,seen)).filter(item=>item!==undefined);}
+  const proto=Object.getPrototypeOf(value);
+  if(proto!==Object.prototype&&proto!==null)return typeof value.toArray==='function'?value.toArray():undefined;
+  seen.add(value);const out={};
+  for(const [k,v] of Object.entries(value)){const clean=plainCloneable(v,seen);if(clean!==undefined)out[k]=clean;}
+  return out;
+ }
+ function readReflectionsUi(){
+  const live=plainCloneable(lighting()?.sceneGI?.reflections?.state?.())??{enabled:Boolean(reflections.enabled),effective:Boolean(reflections.enabled)};
+  return {...live,enabled:Boolean(reflections.enabled),settings:{...reflections},effective:Boolean(live.effective)&&(gi.mode==='gtao'||gi.view==='scene')};
+ }
+ function readFireLightingUi(domainLighting){
+  if(output?.fireLightFieldPass?.debugState)return {...plainCloneable(output.fireLightFieldPass.debugState()),witnessMuted:fireLightingWitnessMuted};
+  if(domainLighting&&typeof domainLighting==='object')return {...plainCloneable(domainLighting),witnessMuted:fireLightingWitnessMuted};
+  let requested=false;
+  try{requested=Boolean(domains&&frameState().fireLightFieldRoute);}catch{}
+  return {identity:'world-position-fire-light-field-receiver-pass-v0',requested,status:'pass-not-constructed',witnessMuted:fireLightingWitnessMuted};
+ }
+ const sceneForegroundCommands={
+  'rendering.setGI'(input,ctx){
+   current(ctx);
+   const patch=input?.patch??input??{};
+   gi=resolveSceneGIControlState({...gi,...patch});
+   syncLighting();
+   if(fireLightingWitnessMuted)output?.fireLightFieldPass?.setWitnessMute?.(true);
+   return {value:structuredClone(gi),ui:shell.readUi()};
+  },
+  'rendering.setReflections'(input,ctx){
+   current(ctx);
+   const patch=input?.patch??input??{};
+   reflections=resolveReflectionSettings({...reflections,...patch});
+   syncLighting();
+   if(fireLightingWitnessMuted)output?.fireLightFieldPass?.setWitnessMute?.(true);
+   return {value:readReflectionsUi(),ui:shell.readUi()};
+  },
+  'rendering.muteFireLighting'(input,ctx){
+   current(ctx);
+   fireLightingWitnessMuted=Boolean(input?.muted);
+   const value=plainCloneable(output?.fireLightFieldPass?.setWitnessMute?output.fireLightFieldPass.setWitnessMute(fireLightingWitnessMuted):readFireLightingUi(domains?.readUi?.()?.fireLighting));
+   return {value,ui:shell.readUi()};
+  },
+ };
  const shell={ordinary,projection,
-  readUi(){const contributed=domains?.readUi?.()??{};return {...contributed,
+  readUi(){const contributed=domains?.readUi?.()??{},groundY=ground.height??-.85;return {...contributed,
+   rendering:{gi:structuredClone(gi),reflections:readReflectionsUi()},
+   ground:{center:[0,groundY,0],height:groundY,radius:5,visible:(ground.visible??true)&&(editorDisplay?.floor!==false)},
+   editorDisplay:structuredClone(editorDisplay),
+   transformSettings:{orientation:'world',pivot:'median',explicit:true},
+   fireLighting:readFireLightingUi(contributed.fireLighting),
    environmentLoading:appearance?.environment.read()??null,lightingPreparation:lightingPreparation?.state()??null,loading:telemetry.read(),
    surfaces:{...contributed.surfaces,scene:{...contributed.surfaces?.scene,active:attached&&!presentationHeld}},
   };},
   get lightingOptions(){return appearance?.lightingOptions;},get frames(){return frames;},
-  get initialVolumeActive(){return domains?.initialVolumeActive;},get volumeOptions(){return domains?.volumeOptions;},get commands(){return commandMap;},get foregroundCommands(){return mergeCommands(authoring?.commands,domains?.foregroundCommands);},
+  get initialVolumeActive(){return domains?.initialVolumeActive;},get volumeOptions(){return domains?.volumeOptions;},get commands(){return commandMap;},get foregroundCommands(){return mergeCommands(authoring?.commands,domains?.foregroundCommands,sceneForegroundCommands);},
   async initialize(ctx){
    current(ctx);if(started)throw Error('Ordinary scene initialization already attempted');started=true;activeContext=ctx;
    try{
@@ -518,7 +570,7 @@ export function createSceneWorkerSceneResources(context){
  };
  let frameContext=null,commandMap=null;
  function syncVolumeHold(){if(volume&&typeof volume.setSceneLightingRebuildPending==='function')return volume.setSceneLightingRebuildPending(lightingHeld||documentHolds>0);if(lightingHeld||documentHolds)return queue()?.onSubmittedWorkDone();}
- function projection(){return authoring.projection();}
+ function projection(){return {...(authoring?.projection?.()??{}),...shell.readUi()};}
  function captureDocument(input={}){
   if(document.session.state().blocked)throw Error('Scene save blocked until a scene loads successfully');
   const snapshot=authored.snapshot(),state=settings(),domain=domains.authoring?.capture?.()??{};

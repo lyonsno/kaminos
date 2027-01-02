@@ -53,6 +53,12 @@ export function createSceneWorkerEditing({ordinary,edits,projection,beginPlaceme
  if(fireInspector?.readCoverage)edits.register(coverageTarget,{read:fireInspector.readCoverage,check:value=>value,write:value=>write(()=>fireInspector.writeCoverage(value))});
  const gridTarget='@fire-grids';
  if(fireInspector?.gridValues)edits.register(gridTarget,{read:()=>fireInspector.gridValues(),check:value=>value,write:value=>write(()=>fireInspector.writeGrid(value,context))});
+ const sourceEnabledTarget='@flame-source-enabled';
+ if(fireInspector?.readSourceEnabled)edits.register(sourceEnabledTarget,{read:()=>fireInspector.readSourceEnabled(),check:value=>value,write:value=>write(()=>fireInspector.writeSourceEnabled(value,context))});
+ const fineCoverageTarget='@fire-fine-coverage';
+ if(fireInspector?.readFineCoverage)edits.register(fineCoverageTarget,{read:()=>fireInspector.readFineCoverage(),check:value=>value,write:value=>write(()=>fireInspector.writeFineCoverage(value,context))});
+ const adaptiveMaterialTarget='@fire-adaptive-material';
+ if(fireInspector?.readAdaptiveMaterial)edits.register(adaptiveMaterialTarget,{read:()=>fireInspector.readAdaptiveMaterial(),check:value=>value,write:value=>write(()=>fireInspector.writeAdaptiveMaterial({patch:value.value,authored:value.authored},context))});
  const materialOperations=createSceneMaterialOperations({materials:ordinary.materials,definitions:materialDefinitions,
   selected:id=>scene.find(id??scene.selection.activeId),assertAvailable:current,prepare,
   apply:(value,label)=>commit(()=>{
@@ -236,6 +242,36 @@ export function createSceneWorkerEditing({ordinary,edits,projection,beginPlaceme
     input.phase==='commit'?edits.commit():edits.cancel();coverageToken=null;
    }else throw Error('Unknown coverage gesture');
   }))}:{}),
+  ...(fireInspector?.readSourceEnabled?{'fire.setSourceEnabled':(input,ctx)=>operation(ctx,()=>commit(()=>{
+   const enabled=Boolean(input?.enabled),currentSource=fireInspector.readSourceEnabled();
+   edits.apply(sourceEnabledTarget,{id:currentSource.id,enabled},enabled?'Enable fire source':'Disable fire source');
+   return {enabled};
+  }))}:{}),
+  ...(fireInspector?.readFineCoverage?{'fire.setCoverage':(input,ctx)=>operation(ctx,()=>commit(()=>{
+   const patch=input?.patch??input??{},history=input?.history!==false;
+   if(!history)return {options:fireInspector.writeFineCoverage(patch,ctx)};
+   const before=fireInspector.readFineCoverage();
+   if(!before)throw Error('Add or load a flame before editing Fine coverage');
+   edits.assertCanRecordApplied(fineCoverageTarget);
+   const options=fireInspector.writeFineCoverage(patch,ctx);
+   edits.recordApplied(fineCoverageTarget,before,options,'Edit Fine coverage');
+   return {options};
+  }))}:{}),
+  ...(fireInspector?.readAdaptiveMaterial?{
+   'fire.setAdaptiveMaterial':(input,ctx)=>operation(ctx,()=>commit(()=>{
+    const patch=input?.patch??input??{},history=input?.history!==false;
+    if(!history)return {value:fireInspector.writeAdaptiveMaterial({patch,authored:true},ctx)};
+    const before=fireInspector.readAdaptiveMaterial();
+    if(!before?.value)throw Error('Add or load a flame before editing adaptive material');
+    edits.assertCanRecordApplied(adaptiveMaterialTarget);
+    const value=fireInspector.writeAdaptiveMaterial({patch,authored:true},ctx);
+    edits.recordApplied(adaptiveMaterialTarget,before,fireInspector.readAdaptiveMaterial(),'Edit adaptive material');
+    return {value};
+   })),
+   'fire.adoptAdaptiveMaterial':(input,ctx)=>operation(ctx,()=>commit(()=>({
+    adopted:fireInspector.adoptAdaptiveMaterial(input?.inputs??input??{},ctx),
+   }))),
+  }:{}),
   ...(fireInspector?.gridValues?{'fire.applyGrid':(input,ctx)=>operation(ctx,async()=>{
    await commit(()=>{
     if(scene.generation!==input.generation)throw Error('Scene changed while the grid editor was open');

@@ -48,7 +48,9 @@ export function prepareSceneWorkerFireSettings(saved,{schema,definitions,mapping
    if(!/^#[0-9a-f]{6}$/i.test(String(raw)))throw Error('Invalid color '+id);
    value=String(raw).toLowerCase();
   }
-  descriptor.value=value;if(Object.hasOwn(descriptor,'rawValue')||definition.type==='range')descriptor.rawValue=String(value);
+  descriptor.value=value;
+  if(definition.type==='checkbox'){if(Object.hasOwn(descriptor,'rawValue'))descriptor.rawValue=value;}
+  else if(Object.hasOwn(descriptor,'rawValue')||definition.type==='range')descriptor.rawValue=String(value);
  }
  const presentation=settings.presentationControls['raymarch-smoke-presentation']?.value;
  if(!['on','off'].includes(presentation))throw Error('Invalid smoke presentation');
