@@ -1,4 +1,18 @@
+import {
+  REACTANT_PREVIEW_FALLBACK_IDENTITY,
+  assertExplicitFlameBasinReceipt,
+} from './volume-settings-preset-contract.mjs';
+import { normalizePersistedFlamePresetControls, portableFlamePreset } from './flame-authoring.mjs';
+
 export const REACTANT_PREVIEW_ID = '@reactant-preview';
+export { REACTANT_PREVIEW_FALLBACK_IDENTITY, assertExplicitFlameBasinReceipt, normalizePersistedFlamePresetControls };
+
+export function persistedFlamePreset(snapshot, localScale, buildRoute) {
+  const preset = normalizePersistedFlamePresetControls(snapshot);
+  preset.route = buildRoute(preset.domControls, preset.rendererControls, preset.presentationControls);
+  preset.savedAt = new Date().toISOString();
+  return portableFlamePreset(preset, localScale);
+}
 
 function describeHiddenPreviewBasins(previewCount, retiredCombustionCount) {
   if (!previewCount) return '';
@@ -147,10 +161,6 @@ export async function loadFireUnitRuntimeBasin(id, {
   projectFireSettingsToSchema,
   flamePresetForLocalControls,
 }) {
-  const wantsPreview = id === REACTANT_PREVIEW_ID;
-  if (expectPreview !== undefined && Boolean(expectPreview) !== wantsPreview) {
-    throw Error(`Basin availability changed. ${reopenPrompt} to check the current choices.`);
-  }
   const [artifactResponse, schemaResponse] = await Promise.all([
     fetch('/api/volume-settings-preset?runtime=1&id=' + encodeURIComponent(id), { cache: 'no-store' }),
     fetch('./schemas/volume-settings-preset-schema-v2.json'),
@@ -158,19 +168,8 @@ export async function loadFireUnitRuntimeBasin(id, {
   if (!artifactResponse.ok || !schemaResponse.ok) throw Error('Basin unavailable');
   const schema = await schemaResponse.json();
   const receipt = validateVolumeSettingsPresetDocument(await artifactResponse.json(), id, schema);
+  assertExplicitFlameBasinReceipt(receipt, id, { expectPreview, reopenPrompt });
   const fb = receipt.runtimeFallback;
-  if (wantsPreview) {
-    if (!fb || typeof fb !== 'object' || fb.requestedPresetRef !== REACTANT_PREVIEW_ID || !receipt.presetId || (fb.effectivePresetId && fb.effectivePresetId !== receipt.presetId)) {
-      throw Error('Could not load the built-in Reactant preview');
-    }
-  } else if (fb) {
-    if (expectPreview === false) {
-      throw Error(`Basin availability changed. ${reopenPrompt} to check the current choices.`);
-    }
-    throw Error('Could not use the selected fire basin. ' + (fb.warning || 'Runtime fallback is only admitted for @reactant-preview.'));
-  } else if ((id.startsWith('vsp-') && receipt.presetId !== id) || (!id.startsWith('vsp-') && receipt.alias && receipt.alias !== id)) {
-    throw Error(`Basin availability changed. ${reopenPrompt} to check the current choices.`);
-  }
   const settings = {
     ...projectFireSettingsToSchema(flamePresetForLocalControls(receipt.preset, localScale), schema),
     source: {

@@ -4,7 +4,54 @@ import {createGridTuningInspector} from './volume-grid-tuning-ui.mjs';
 import {GRID_TUNING_FIELDS} from './volume-grid-tuning.mjs';
 import {PHYSICS_APPEARANCE_UNCOUPLED_CONTROLS} from './volume-physics-appearance.mjs';
 import {volumeControlTooltip} from './volume-control-descriptions.mjs';
-import {describeVolumeSettingsSaveOutcome} from './volume-settings-preset-contract.mjs';
+import {assertExplicitFlameBasinReceipt,describeVolumeSettingsSaveOutcome} from './volume-settings-preset-contract.mjs';
+
+const PERSISTED_PRESET_EXCLUSIONS = Object.freeze({
+  fluidField: true,
+  frontField: true,
+  boundarySidecar: true,
+  splatInstances: true,
+  historyBuffers: true,
+  pressureState: true,
+  replayState: true,
+});
+
+export function normalizePersistedFlamePresetControls(snapshot) {
+  const { source: _source, ...preset } = structuredClone(snapshot);
+  for (const axis of ['domControls', 'rendererControls', 'presentationControls']) {
+    const entries = preset[axis] ?? {};
+    const normalized = {};
+    for (const [id, descriptor] of Object.entries(entries)) {
+      if (!descriptor || typeof descriptor !== 'object') continue;
+      const copy = { ...descriptor };
+      const raw = Object.hasOwn(copy, 'value') && copy.value !== undefined ? copy.value : copy.rawValue;
+      const type = String(copy.type || '').toLowerCase();
+      let value;
+      if (type === 'checkbox') {
+        value = raw === true || raw === 'true' || raw === '1';
+      } else if (['color', 'text', 'select-one', 'button-state'].includes(type)) {
+        value = String(raw ?? '');
+      } else if (['range', 'number'].includes(type)) {
+        const num = typeof raw === 'number' ? raw : (typeof raw === 'string' && raw.trim() !== '' ? Number(raw) : NaN);
+        value = Number.isFinite(num) ? num : String(raw ?? '');
+      } else {
+        value = raw === null || raw === undefined ? '' : (typeof raw === 'number' || typeof raw === 'boolean' ? raw : String(raw));
+      }
+      delete copy.rawValue;
+      copy.value = value;
+      normalized[id] = copy;
+    }
+    preset[axis] = normalized;
+  }
+  preset.identity ??= 'kaminos-volume-settings-preset-v2';
+  preset.kind ??= 'settings-preset';
+  preset.schemaIdentity ??= 'kaminos-volume-settings-preset-schema-v2';
+  preset.controlCount = Object.keys(preset.domControls).length;
+  preset.rendererControlCount = Object.keys(preset.rendererControls).length;
+  preset.presentationControlCount = Object.keys(preset.presentationControls).length;
+  preset.stateExclusions ??= { ...PERSISTED_PRESET_EXCLUSIONS };
+  return preset;
+}
 
 // Standalone presets do not contain the emitter pose. Store its effective
 // aperture, not a raw slider value whose meaning depends on that missing pose.
@@ -86,17 +133,11 @@ export function createFlameAuthoring({ edits, read, write, check, load, canApply
       loading = true;
       try {
         const next = await load(presetId, options);
-        const wantsPreview = presetId === '@reactant-preview', fb = next?.source?.runtimeFallback;
-        if (options.expectPreview !== undefined && Boolean(options.expectPreview) !== wantsPreview) {
-          throw Error('Basin availability changed. Refresh Basins to check the current choices.');
-        }
-        if (wantsPreview) {
-          if (!fb || typeof fb !== 'object' || fb.requestedPresetRef !== '@reactant-preview') {
-            throw Error('Could not load the built-in Reactant preview');
-          }
-        } else if (fb || (next?.source?.presetId && presetId.startsWith('vsp-') && next.source.presetId !== presetId)) {
-          throw Error('Basin availability changed. Refresh Basins to check the current choices.');
-        }
+        assertExplicitFlameBasinReceipt(next?.source, presetId, {
+          expectPreview: options.expectPreview,
+          reopenPrompt: 'Refresh Basins',
+          allowSyntheticAliasId: options.expectPreview === undefined && !String(presetId ?? '').startsWith('vsp-'),
+        });
         if (JSON.stringify(read()) !== before || JSON.stringify(edits.state()) !== history) {
           throw Error('The scene changed while the basin loaded; apply it again');
         }
@@ -322,12 +363,12 @@ export function createFlameInspector({ document, host, gridTuning, scopeDescript
   const status=message=>byId('flame-basin-status').textContent=message;
   const hiddenLabel=()=>!retiredCount?'':retiredCombustionCount===retiredCount?`${retiredCount} retired`:retiredCombustionCount===0?`${retiredCount} incompatible`:`${retiredCount} incompatible/retired`;
   function syncBasinChoice(announce=false) {
-    const select=byId('flame-basin-select'),applyButton=byId('flame-basin-apply');
+    const select=byId('flame-basin-select'),applyButton=byId('flame-basin-apply'),query=byId('flame-basin-search').value.trim();
     const chosen=basinChoices.get(select.value);
     applyButton.disabled=basinApplying||!chosen||chosen.blocked;
     applyButton.textContent=chosen?.preview?'Apply Reactant preview':'Apply';
     if(!announce||basinApplying)return;
-    if(!chosen)status(librarySummary);
+    if(!chosen)status(query?'No matching basins.':librarySummary);
     else if(chosen.blocked)status(`${chosen.reason} Choose another basin or Reactant preview.`);
     else if(chosen.preview)status(retiredCount>0?`Built-in cheap Reactant preview (no saved basin selected; ${hiddenLabel()} hidden).`:'Built-in cheap Reactant preview (no saved basin selected).');
     else status(librarySummary);
@@ -361,11 +402,11 @@ export function createFlameInspector({ document, host, gridTuning, scopeDescript
       entries=all.filter(entry=>entry.sceneFlame?.mode!=='preview');
       librarySummary=`${entries.length} presets${retiredCount?` · ${hiddenLabel()} hidden`:''}${index.unavailableEntries?.length?` · ${index.unavailableEntries.length} unavailable`:''}`;
       renderOptions();
-      if(!basinApplying)status(librarySummary);
+      syncBasinChoice(true);
     }
     catch(error){status(error.message);onError(error);}
   }
-  byId('flame-basin-search').addEventListener('input',renderOptions);
+  byId('flame-basin-search').addEventListener('input',()=>{renderOptions();syncBasinChoice(true);});
   byId('flame-basin-refresh').onclick=refresh;
   byId('flame-basin-save').onclick=async()=>{
     const button=byId('flame-basin-save'),label=byId('flame-basin-label').value.trim();

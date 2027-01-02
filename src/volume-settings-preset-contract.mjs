@@ -230,6 +230,58 @@ export function describeVolumeSettingsSaveOutcome(result) {
   return { text: library.text ? `${library.text} | ${hold}` : hold, warning: true };
 }
 
+export const REACTANT_PREVIEW_CHOICE_ID = '@reactant-preview';
+export const REACTANT_PREVIEW_FALLBACK_IDENTITY = 'kaminos.volume.runtime-basin-fallback.v1';
+const IMMUTABLE_PRESET_ID_RE = /^vsp-[0-9a-f]{64}$/;
+
+export function assertExplicitFlameBasinReceipt(source, requestedId, {
+  expectPreview,
+  reopenPrompt = 'Refresh Basins',
+  warning = null,
+  allowSyntheticAliasId = false,
+} = {}) {
+  const id = String(requestedId ?? '').trim();
+  const wantsPreview = id === REACTANT_PREVIEW_CHOICE_ID;
+  if (expectPreview !== undefined && Boolean(expectPreview) !== wantsPreview) {
+    throw new Error(`Basin availability changed. ${reopenPrompt} to check the current choices.`);
+  }
+  const effectiveId = typeof source?.presetId === 'string' ? source.presetId.trim() : '';
+  const fb = source?.runtimeFallback;
+  if (wantsPreview) {
+    if (
+      !IMMUTABLE_PRESET_ID_RE.test(effectiveId)
+      || !fb || typeof fb !== 'object' || Array.isArray(fb)
+      || fb.identity !== REACTANT_PREVIEW_FALLBACK_IDENTITY
+      || fb.requestedPresetRef !== REACTANT_PREVIEW_CHOICE_ID
+      || !IMMUTABLE_PRESET_ID_RE.test(fb.effectivePresetId)
+      || fb.effectivePresetId !== effectiveId
+    ) {
+      throw new Error('Could not load the built-in Reactant preview');
+    }
+    return source;
+  }
+  if ((fb !== undefined && fb !== null) || warning) {
+    if (expectPreview === false) {
+      throw new Error(`Basin availability changed. ${reopenPrompt} to check the current choices.`);
+    }
+    throw new Error('Could not use the selected fire basin. ' + (warning || fb?.warning || 'Runtime fallback is only admitted for @reactant-preview.'));
+  }
+  const validSavedId = allowSyntheticAliasId
+    ? effectiveId.length > 0
+    : IMMUTABLE_PRESET_ID_RE.test(effectiveId);
+  if (
+    !validSavedId
+    || (id.startsWith('vsp-') && (!IMMUTABLE_PRESET_ID_RE.test(effectiveId) || effectiveId !== id))
+    || (!id.startsWith('vsp-') && source?.alias && source.alias !== id)
+  ) {
+    if (expectPreview === false) {
+      throw new Error(`Basin availability changed. ${reopenPrompt} to check the current choices.`);
+    }
+    throw new Error('Could not use the selected fire basin. Basin identity changed');
+  }
+  return source;
+}
+
 export function validateVolumeSettingsPresetDocument(document, requestedPresetRef = null, rawSchema = null) {
   const schema = validatePresetSchema(rawSchema);
   const serverProjection = volumeSettingsPresetServerProjection(document);
@@ -249,6 +301,17 @@ export function validateVolumeSettingsPresetDocument(document, requestedPresetRe
   }
   if (document.contentHash !== `sha256:${document.presetId.slice(4)}`) {
     throw new Error('settings preset content hash identity mismatch');
+  }
+  if (Object.hasOwn(document, 'runtimeFallback') && document.runtimeFallback !== undefined) {
+    const fb = document.runtimeFallback;
+    if (
+      !fb || typeof fb !== 'object' || Array.isArray(fb)
+      || fb.identity !== REACTANT_PREVIEW_FALLBACK_IDENTITY
+      || typeof fb.requestedPresetRef !== 'string' || !fb.requestedPresetRef.trim()
+      || fb.effectivePresetId !== document.presetId
+    ) {
+      throw new Error('settings preset runtime fallback identity is invalid');
+    }
   }
   if (document.schemaIdentity !== schema.identity || Number(document.controlCount) !== Number(schema.controlCount)) {
     throw new Error('settings preset artifact schema identity mismatch');

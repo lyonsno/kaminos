@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import {readFileSync} from 'node:fs';
 import {flameSettingsState,setFlameEmitterPose} from '../src/page/flame.mjs';
+import {assertExplicitFlameBasinReceipt} from '../src/first-flame-basin-picker.mjs';
 const observed=JSON.parse(readFileSync(new URL('./fixtures/immersed-basin-pose-readback.json',import.meta.url)));
 const html=readFileSync(new URL('../index.html',import.meta.url),'utf8');
 
@@ -13,7 +14,8 @@ test('basin loading canonicalizes numeric boundary noise even without a warning'
  for(const radius of [.5000000000000001,.019999999999999997,.9]){
   const state={domControls:{'emitter-assay-family':{value:'ring'},'volume-immersed-radius':{value:radius}},source:{id:'original'}};
   const context=vm.createContext({fetch:async()=>({ok:true,json:async()=>({})}),encodeURIComponent,
-   validateVolumeSettingsPresetDocument:()=>({preset:state,label:'original'}),
+   validateVolumeSettingsPresetDocument:()=>({presetId:'vsp-'+'a'.repeat(64),preset:state,label:'original'}),
+   assertExplicitFlameBasinReceipt,
    flameSettingsState:()=>state,flameSettingsStateClamps:()=>radius===.9?[{message:'radius clamped'}]:[],
    clampedFlameSettingsState:s=>({...s,domControls:{...s.domControls,'volume-immersed-radius':{value:Math.max(.02,Math.min(.5,radius))}}}),
    window:{},console:{warn(){}},setInfo(){}});

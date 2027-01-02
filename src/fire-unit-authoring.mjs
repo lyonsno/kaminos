@@ -1,4 +1,4 @@
-import {createFlameInspector} from './flame-authoring.mjs';
+import {createFlameInspector,normalizePersistedFlamePresetControls} from './flame-authoring.mjs';
 import {GRID_TUNING_FIELDS} from './volume-grid-tuning.mjs';
 import {WORLD_CALIBRATION_FIELDS,SIMULATION_LEVER_FIELDS,captureWorldCalibration} from './volume-world-calibration.mjs';
 import {installSceneControlHistory,installRelativeNumberDrag} from './scene-control-history.mjs';
@@ -68,7 +68,7 @@ export function mountFireUnitAuthoring({document,root,owner,edits,target,seedSet
     project(preset);write(`Apply basin: ${preset.source?.label||id}`,snapshot(preset));return preset;
    }finally{loadingBasin=false;}
   },
-  saveBasin:({label})=>saveBasin(snapshot(),label),readSource:()=>settings().source??null,
+  saveBasin:({label})=>saveBasin(normalizePersistedFlamePresetControls(snapshot()),label),readSource:()=>settings().source??null,
   readPressureRuntime:()=>owner.runtime.debugState().pressureResolution,
   readWorldRuntime:()=>owner.runtime.debugState().worldSmoke,
   readWorldOverlay:()=>owner.worldOverlay(),setWorldOverlay:mode=>owner.setWorldOverlay(mode),

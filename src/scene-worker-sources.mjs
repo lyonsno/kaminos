@@ -1,4 +1,5 @@
 import {COMPOSITION_SCHEMA,normalizeComposition} from './scene-authoring.mjs';
+import {assertExplicitFlameBasinReceipt} from './volume-settings-preset-contract.mjs';
 import {authorFireObjects} from './scene-fire-domain.mjs';
 import {FLAME_EMITTER_ID,FLAME_EMITTER_SOURCE,FLAME_EMITTER_TYPE,flamePoseFromImmersedControls} from './scene-flame-emitter.mjs';
 import {checkedCameraView} from './scene-camera-views.mjs';
@@ -21,13 +22,7 @@ export async function prepareFirstFlame(presetId,loader,ctx){
   composition:initialComposition,
   ...(builtinPreview?{presetRef:'@reactant-preview'}:{}),
  },ctx);
- const fb=values.source?.runtimeFallback;
- if(builtinPreview){
-  if(!fb||typeof fb!=='object'||fb.requestedPresetRef!=='@reactant-preview'||!values.source?.presetId||(fb.effectivePresetId&&fb.effectivePresetId!==values.source.presetId))
-   throw Error('Could not load the built-in Reactant preview');
- }else if(values.warning||fb||values.source?.presetId!==presetId){
-  throw Error('Could not use the selected fire basin. '+(values.warning||fb?.warning||'Basin identity changed'));
- }
+ assertExplicitFlameBasinReceipt(values.source,presetId,{warning:values.warning});
  const controls=values.settings.domControls;
  const val=id=>controls[id]?.rawValue??controls[id]?.value;
  if(val('volume-emitter-source-law')!=='immersed-source')throw Error('Choose an immersed-source basin for a placeable scene emitter');

@@ -7,7 +7,7 @@ import {sceneContext} from './helpers/scene-context.mjs';
 import { createSceneEdits } from '../src/scene-edit-session.mjs';
 import { createWorkingScene } from '../src/working-scene.mjs';
 import { resolveFlameLightingRoute } from '../src/scene-authoring.mjs';
-import { installFirstFlameChoices, openFirstFlameModal } from '../src/first-flame-basin-picker.mjs';
+import { assertExplicitFlameBasinReceipt, installFirstFlameChoices, openFirstFlameModal } from '../src/first-flame-basin-picker.mjs';
 
 const source = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
 const start = source.indexOf('async function addFirstFlameField(');
@@ -227,10 +227,127 @@ test('Add Flame and Independent Flame collapse retired entries to @reactant-prev
       runtimeFallback: { warning: 'BASIN REPLACED: stale: Loaded cheap Reactant preview instead.' },
     }),
     flameSettingsState: s => s, flameSettingsStateClamps: () => [], clampedFlameSettingsState: s => s,
+    assertExplicitFlameBasinReceipt,
   });
   await assert.rejects(
     runInContext(`${loadFn}\nloadAuthoredFlameBasin('saved-id', { expectPreview: false })`, loadCtx),
     /Basin availability changed/,
   );
   assert.deepEqual(infos, [], 'rejected unexpected fallback must not write a Loaded warning to #info-bar');
+
+  // r2 P2-02: explicit @reactant-preview in ordinary loadAuthoredFlameBasin must apply the preview's own aperture
+  // (matching an identical stored copy, worker preparation, and independent loadFireUnitRuntimeBasin at ordinary 0.2 and 0 radii),
+  // while historical scene recovery ({ sourceSize: 'current' }) still preserves the current emitter radius.
+  const { execFileSync } = await import('node:child_process');
+  const { validateVolumeSettingsPresetDocument } = await import('../src/volume-settings-preset-contract.mjs');
+  const { flameSettingsState, flameSettingsStateClamps, clampedFlameSettingsState, setFlameEmitterPose } = await import('../src/page/flame.mjs');
+  const { setVolumeControlValue } = await import('../src/page/volume.mjs');
+  const { immersedControlsForFlamePose } = await import('../src/scene-flame-emitter.mjs');
+  const { projectFireSettingsToSchema } = await import('../src/scene-fire-domain.mjs');
+  const { flamePresetForLocalControls } = await import('../src/flame-authoring.mjs');
+  const { loadFireUnitRuntimeBasin } = await import('../src/first-flame-basin-picker.mjs');
+
+  const schema = JSON.parse(readFileSync(new URL('../schemas/volume-settings-preset-schema-v2.json', import.meta.url), 'utf8'));
+  const previewDoc = JSON.parse(execFileSync('python3', ['-c', `
+import json, sys, tempfile, pathlib
+sys.path.insert(0, ${JSON.stringify(new URL('..', import.meta.url).pathname)})
+import serve
+with tempfile.TemporaryDirectory() as td:
+    print(json.dumps(serve.read_runtime_volume_settings_preset([('local', pathlib.Path(td))], '@reactant-preview')))
+`], { encoding: 'utf8' }));
+  const savedCopyDoc = { ...structuredClone(previewDoc), label: 'Stored preview copy', requestedPresetRef: previewDoc.presetId };
+  delete savedCopyDoc.runtimeFallback;
+
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  try {
+    setFlameEmitterPose({ position: [0, 0.5, 0], rotation: [0, 0, 0], scale: [1, 1, 1] });
+    for (const startingRadius of [0.2, 0]) {
+      const domInputs = new Map();
+      const makeInput = id => ({
+        id,
+        tagName: 'INPUT',
+        type: 'range',
+        min: id === 'volume-immersed-radius' ? '0' : '-100000',
+        max: '100000',
+        step: 'any',
+        value: id === 'volume-immersed-radius' ? String(startingRadius) : '0',
+        checked: false,
+        dataset: { volumeSettingsRole: 'basin', volumeSceneRequest: 'flame', requestedMode: 'on' },
+        closest: () => null,
+        querySelectorAll: () => [globalThis.document.getElementById('volume-immersed-radius')],
+        cloneNode() {
+          return {
+            step: 'any',
+            min: this.min,
+            max: this.max,
+            _val: this.value,
+            set value(v) { this._val = String(v); },
+            get value() { return this._val; },
+          };
+        },
+      });
+      globalThis.document = {
+        getElementById(id) {
+          if (!domInputs.has(id)) domInputs.set(id, makeInput(id));
+          return domInputs.get(id);
+        },
+        querySelector() {
+          return { dataset: { raymarchSmokePresentation: 'on' } };
+        },
+        querySelectorAll(sel) {
+          if (String(sel).includes('raymarch-smoke-presentation')) return [{ dataset: { raymarchSmokePresentation: 'on' }, classList: { contains: () => true } }];
+          if (String(sel).includes('volume-immersed-radius') || String(sel).includes('input')) return [this.getElementById('volume-immersed-radius')];
+          return [];
+        },
+      };
+      globalThis.window = { location: { href: 'http://localhost/' } };
+      setVolumeControlValue('volume-immersed-radius', startingRadius);
+
+      const responder = async url => ({
+        ok: true,
+        json: async () => String(url).includes('schema')
+          ? schema
+          : String(url).includes(encodeURIComponent('@reactant-preview'))
+            ? previewDoc
+            : savedCopyDoc,
+      });
+
+      const pageCtx = sceneContext({
+        window: globalThis.window,
+        console: { warn() {} },
+        setInfo() {},
+        fetch: responder,
+        validateVolumeSettingsPresetDocument,
+        ...(typeof assertExplicitFlameBasinReceipt === 'function' ? { assertExplicitFlameBasinReceipt } : {}),
+        flameSettingsState,
+        flameSettingsStateClamps,
+        clampedFlameSettingsState,
+      });
+
+      const explicitOrdinary = await runInContext(`${loadFn}\nloadAuthoredFlameBasin('@reactant-preview', { expectPreview: true })`, pageCtx);
+      const savedOrdinary = await runInContext(`${loadFn}\nloadAuthoredFlameBasin(${JSON.stringify(savedCopyDoc.presetId)}, { expectPreview: false })`, pageCtx);
+      const recoveryOrdinary = await runInContext(`${loadFn}\nloadAuthoredFlameBasin('@reactant-preview', { sourceSize: 'current' })`, pageCtx);
+      const independentPreview = await loadFireUnitRuntimeBasin('@reactant-preview', {
+        expectPreview: true,
+        localScale: 1,
+        fetch: responder,
+        validateVolumeSettingsPresetDocument,
+        projectFireSettingsToSchema,
+        flamePresetForLocalControls,
+      });
+
+      const ordRadius = Number(explicitOrdinary.domControls['volume-immersed-radius'].value);
+      const savedRadius = Number(savedOrdinary.domControls['volume-immersed-radius'].value);
+      const indRadius = Number(independentPreview.settings.domControls['volume-immersed-radius'].value);
+      assert.equal(ordRadius, savedRadius, `explicit @reactant-preview radius must match identical stored copy (start=${startingRadius})`);
+      assert.equal(ordRadius, indRadius, `explicit @reactant-preview radius must match independent loader (start=${startingRadius})`);
+      const ordImmersed = immersedControlsForFlamePose({ immersedRadius: ordRadius }, { position: [0, 0.5, 0], rotation: [0, 0, 0], scale: [1, 1, 1] }, true);
+      assert.equal(ordImmersed.immersedSourceEnabled, true, `explicit @reactant-preview must enable source injection even from startingRadius=${startingRadius}`);
+      assert.equal(Number(recoveryOrdinary.domControls['volume-immersed-radius'].value), startingRadius, 'scene-reopen fallback with sourceSize:current preserves current emitter radius');
+    }
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+  }
 });

@@ -3012,7 +3012,7 @@ import {
   volumeSettingsPresetControlValuesEqual,
   volumeSettingsPresetLabelReuseBlock,
 } from './src/volume-settings-preset-contract.mjs';
-import { loadFireUnitRuntimeBasin, openFirstFlameModal } from './src/first-flame-basin-picker.mjs';
+import { assertExplicitFlameBasinReceipt, loadFireUnitRuntimeBasin, openFirstFlameModal, persistedFlamePreset } from './src/first-flame-basin-picker.mjs';
 import { migrateRetiredVolumeSettingsPresetDocument } from './src/volume-retired-control-migration.mjs';
 import {
   collectVolumeCockpitControlElements,
@@ -11491,15 +11491,13 @@ async function loadAuthoredFlameBasin(id,options={}) {
   const [artifactResponse,schema]=await Promise.all([fetch(`/api/volume-settings-preset?runtime=1&id=${encodeURIComponent(id)}`,{cache:'no-store'}),loadAuthoredFlameBasin.schemaPromise]);
   const artifact=await artifactResponse.json();
   if(!artifactResponse.ok)throw Error(artifact.error||'Basin lookup failed');
-  const receipt=validateVolumeSettingsPresetDocument(artifact,id,schema),wantsPreview=id==='@reactant-preview',fb=receipt.runtimeFallback;
-  if(options.expectPreview!==undefined&&Boolean(options.expectPreview)!==wantsPreview)throw Error('Basin availability changed. Reopen Add Flame or refresh Basins to check the current choices.');
-  if(wantsPreview&&(!fb||fb.requestedPresetRef!=='@reactant-preview'||(fb.effectivePresetId&&fb.effectivePresetId!==receipt.presetId)))throw Error('Could not load the built-in Reactant preview');
-  if(!wantsPreview&&(fb||(id.startsWith('vsp-')&&receipt.presetId!==id)))throw Error(options.expectPreview===false?'Basin availability changed. Reopen Add Flame or refresh Basins to check the current choices.':'Could not use the selected fire basin. '+(fb?.warning||'Basin identity changed'));
+  const receipt=validateVolumeSettingsPresetDocument(artifact,id,schema),wantsPreview=id==='@reactant-preview';
+  assertExplicitFlameBasinReceipt(receipt,id,{expectPreview:options.expectPreview,reopenPrompt:'Reopen Add Flame or refresh Basins'});
   if((receipt.preset.domControls['emitter-assay-family'].rawValue??receipt.preset.domControls['emitter-assay-family'].value)==='cluster')throw Error('Cluster basins have no placeable flame source; use Workbench for that route');
   // Operator, 2026-10-18: values outside a control's range do not ban a basin;
   // they are clamped before the write and the page says which.
   if(receipt.runtimeFallback){console.warn(receipt.runtimeFallback.warning);setInfo(receipt.runtimeFallback.warning);}
-  const state=flameSettingsState(receipt.preset,receipt,receipt.runtimeFallback?{...options,sourceSize:'current'}:options);
+  const state=flameSettingsState(receipt.preset,receipt,!wantsPreview&&receipt.runtimeFallback?{...options,sourceSize:'current'}:options);
   const clamps=flameSettingsStateClamps(state);
   window.__kaminosFlameBasinClamps=Object.freeze(clamps);
   // Named in the flame warning until another basin replaces it.
@@ -15351,7 +15349,7 @@ async function mountAuthoredFireUnit(raw,{activate=true,loadRequestId=null}={}) 
     seedControls(copy,values){for(const key of Object.keys(values)){const node=copy.getElementById(volumeSceneControlId(key));if(node&&values[key]!==undefined){if(node.type==='checkbox')node.checked=Boolean(values[key]);else{node.min=String(Math.min(Number(node.min)||0,Number(values[key])||0));node.max=String(Math.max(Number(node.max)||0,Number(values[key])||0));node.step='any';setFireUnitControlValue(node,values[key]);}}}for(const [key,id]of GRID_TUNING_FIELDS){const node=copy.getElementById(id);if(node&&values[key]!==undefined)setFireUnitControlValue(node,values[key]);}},
     listBasins:async()=>{const response=await fetch('/api/volume-settings-presets',{cache:'no-store'});if(!response.ok)throw Error('Basin library unavailable');const index=await response.json();validateVolumeSettingsPresetIndex(index);return index;},
     loadBasin:async(id,{expectPreview}={})=>(await loadFireUnitRuntimeBasin(id,{expectPreview,reopenPrompt:'Refresh Basins',localScale:owner.capture().emitter.scale[0]/owner.root.scale.x,fetch,validateVolumeSettingsPresetDocument,projectFireSettingsToSchema,flamePresetForLocalControls})).settings,
-    saveBasin:(snapshot,label)=>{const {source,...preset}=snapshot;for(const axis of ['domControls','rendererControls','presentationControls'])preset[axis]=structuredClone(snapshot[axis]);preset.route=buildVolumeAgentCaptureRoute(preset.domControls,preset.rendererControls,preset.presentationControls);preset.savedAt=new Date().toISOString();return saveVolumeSettingsPreset({preset:portableFlamePreset(preset,owner.capture().emitter.scale[0]/owner.root.scale.x),label});},onError:error=>setInfo(error.message)}),});
+    saveBasin:(snapshot,label)=>saveVolumeSettingsPreset({preset:persistedFlamePreset(snapshot,owner.capture().emitter.scale[0]/owner.root.scale.x,buildVolumeAgentCaptureRoute),label}),onError:error=>setInfo(error.message)}),});
   unit={owner,controls:panel};authoredFireUnits.set(record.id,unit);
   await owner.initialize();syncVolumeViewerPlay();
   if(!arrival.isCurrent()||(loadRequestId!==null&&!sceneLoadRequests.isCurrent(loadRequestId)))throw Error('Fire scene load superseded');

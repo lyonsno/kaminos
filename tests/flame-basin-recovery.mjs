@@ -13,6 +13,7 @@ import {
 
 const PREVIEW_HASH_ID = 'vsp-' + '1'.repeat(64);
 const SAVED_HASH_ID = 'vsp-' + '2'.repeat(64);
+const PREVIEW_FALLBACK_IDENTITY = 'kaminos.volume.runtime-basin-fallback.v1';
 
 test('installFirstFlameChoices collapses retired entries into one built-in Reactant preview across editors', () => {
   assert.equal(REACTANT_PREVIEW_ID, '@reactant-preview');
@@ -141,7 +142,12 @@ test('worker Add Flame and prepareFirstFlame admit explicit @reactant-preview wh
           presetId: PREVIEW_HASH_ID,
           requestedPresetRef: ref,
           label: 'Reactant preview',
-          runtimeFallback: { requestedPresetRef: ref, effectivePresetId: PREVIEW_HASH_ID, historicalLookPreserved: false },
+          runtimeFallback: {
+            identity: PREVIEW_FALLBACK_IDENTITY,
+            requestedPresetRef: ref,
+            effectivePresetId: PREVIEW_HASH_ID,
+            historicalLookPreserved: false,
+          },
         },
       };
     },
@@ -170,7 +176,12 @@ test('createFlameAuthoring.applyBasin and loadFireUnitRuntimeBasin enforce expec
       source: {
         presetId: PREVIEW_HASH_ID,
         label: 'Reactant preview',
-        runtimeFallback: { requestedPresetRef: id, historicalLookPreserved: false },
+        runtimeFallback: {
+          identity: PREVIEW_FALLBACK_IDENTITY,
+          requestedPresetRef: id,
+          effectivePresetId: PREVIEW_HASH_ID,
+          historicalLookPreserved: false,
+        },
       },
     }),
   });
@@ -194,7 +205,12 @@ test('createFlameAuthoring.applyBasin and loadFireUnitRuntimeBasin enforce expec
     presetId: PREVIEW_HASH_ID,
     label: 'Reactant preview',
     preset: { domControls: {} },
-    runtimeFallback: { requestedPresetRef: id, warning: 'Retired combustion replaced.' },
+    runtimeFallback: {
+      identity: PREVIEW_FALLBACK_IDENTITY,
+      requestedPresetRef: id,
+      effectivePresetId: PREVIEW_HASH_ID,
+      warning: 'Retired combustion replaced.',
+    },
   });
 
   await assert.rejects(
@@ -245,24 +261,57 @@ test('createFlameAuthoring.applyBasin and loadFireUnitRuntimeBasin enforce expec
     /Basin availability changed|Could not use the selected fire basin/,
   );
 
-  // P2-02: @reactant-preview without runtimeFallback must be rejected rather than accepting a spoofed saved artifact.
-  await assert.rejects(
-    loadFireUnitRuntimeBasin('@reactant-preview', {
-      expectPreview: true,
-      localScale: 1,
-      fetch: fallbackFetch,
-      validateVolumeSettingsPresetDocument: () => ({
-        presetId: SAVED_HASH_ID,
-        label: 'Spoofed saved basin',
-        requestedPresetRef: '@reactant-preview',
-        preset: { domControls: {} },
-        runtimeFallback: null,
+  // r2 P2-01: missing, null, empty, retyped, unversioned, or conflicting effectivePresetId must be rejected across all consumers before mutating history.
+  for (const badEffective of [undefined, null, '', false, 'not-a-vsp-id', SAVED_HASH_ID]) {
+    const fb = {
+      identity: PREVIEW_FALLBACK_IDENTITY,
+      requestedPresetRef: '@reactant-preview',
+      ...(badEffective === undefined ? {} : { effectivePresetId: badEffective }),
+      historicalLookPreserved: false,
+    };
+    await assert.rejects(
+      loadFireUnitRuntimeBasin('@reactant-preview', {
+        expectPreview: true,
+        localScale: 1,
+        fetch: fallbackFetch,
+        validateVolumeSettingsPresetDocument: () => ({
+          presetId: SAVED_HASH_ID === badEffective ? PREVIEW_HASH_ID : SAVED_HASH_ID,
+          label: 'Adversarial saved basin',
+          requestedPresetRef: '@reactant-preview',
+          preset: { domControls: {} },
+          runtimeFallback: fb,
+        }),
+        projectFireSettingsToSchema: p => p,
+        flamePresetForLocalControls: p => p,
       }),
-      projectFireSettingsToSchema: p => p,
-      flamePresetForLocalControls: p => p,
-    }),
-    /Reactant preview/,
-  );
+      /Reactant preview/,
+      `loadFireUnitRuntimeBasin must reject effectivePresetId=${JSON.stringify(badEffective)}`,
+    );
+
+    let authoringValue = { value: 10 };
+    const authoringEdits = createSceneEdits({ read: () => null, write: () => {} });
+    const strictAuthoring = createFlameAuthoring({
+      edits: authoringEdits,
+      read: () => structuredClone(authoringValue),
+      write: next => { authoringValue = structuredClone(next); },
+      check: next => next,
+      load: async () => ({
+        value: 99,
+        source: {
+          presetId: SAVED_HASH_ID === badEffective ? PREVIEW_HASH_ID : SAVED_HASH_ID,
+          label: 'Adversarial saved basin',
+          runtimeFallback: fb,
+        },
+      }),
+    });
+    await assert.rejects(
+      strictAuthoring.applyBasin('@reactant-preview', { expectPreview: true }),
+      /Reactant preview/,
+      `createFlameAuthoring.applyBasin must reject effectivePresetId=${JSON.stringify(badEffective)}`,
+    );
+    assert.equal(authoringValue.value, 10);
+    assert.equal(authoringEdits.state().undoCount, 0);
+  }
 });
 
 test('createFlameInspector Basins browser hides retired presets, offers @reactant-preview, and blocks unavailable basins', async () => {
@@ -396,12 +445,37 @@ test('createFlameInspector Basins browser hides retired presets, offers @reactan
   document.getElementById('flame-basin-search').dispatchEvent({ type: 'input' });
   assert.deepEqual(select.options.map(o => o.value), ['@reactant-preview']);
 
-  // P3-01: clearing search and switching from blocked/preview back to a saved basin clears the warning back to the library summary.
+  // r2 P3-01: filtering via search and refreshing must immediately recompute the selection explanation without requiring a separate dropdown change.
   document.getElementById('flame-basin-search').value = '';
   document.getElementById('flame-basin-search').dispatchEvent({ type: 'input' });
   select.value = 'inflow-1';
   select.onchange();
+  assert.equal(document.getElementById('flame-basin-apply').disabled, true);
   assert.match(document.getElementById('flame-basin-status').textContent, /immersed source/i);
+
+  document.getElementById('flame-basin-search').value = 'kiln';
+  document.getElementById('flame-basin-search').dispatchEvent({ type: 'input' });
+  assert.equal(select.value, SAVED_HASH_ID);
+  assert.equal(document.getElementById('flame-basin-apply').disabled, false);
+  assert.doesNotMatch(document.getElementById('flame-basin-status').textContent, /immersed source/i);
+  assert.match(document.getElementById('flame-basin-status').textContent, /2 presets/);
+
+  document.getElementById('flame-basin-search').value = 'reactant';
+  document.getElementById('flame-basin-search').dispatchEvent({ type: 'input' });
+  assert.equal(select.value, '@reactant-preview');
+  assert.equal(document.getElementById('flame-basin-apply').disabled, false);
+  assert.match(document.getElementById('flame-basin-status').textContent, /Built-in cheap Reactant preview/i);
+
+  document.getElementById('flame-basin-search').value = 'inflow';
+  document.getElementById('flame-basin-search').dispatchEvent({ type: 'input' });
+  await inspector.refresh();
+  assert.equal(select.value, 'inflow-1');
+  assert.equal(document.getElementById('flame-basin-apply').disabled, true);
+  assert.match(document.getElementById('flame-basin-status').textContent, /immersed source/i);
+
+  document.getElementById('flame-basin-search').value = '';
+  document.getElementById('flame-basin-search').dispatchEvent({ type: 'input' });
+  assert.equal(select.value, 'inflow-1');
   select.value = SAVED_HASH_ID;
   select.onchange();
   assert.doesNotMatch(document.getElementById('flame-basin-status').textContent, /immersed source|Built-in cheap Reactant preview/i);
@@ -706,4 +780,220 @@ test('mountFireUnitAuthoring forwards expectPreview, blocks overlapping/stale ba
   } finally {
     globalThis.document = prevDoc;
   }
+
+  // r2 P2-03: independent load -> Apply -> edit -> Save basin -> KaminosHandler POST -> readback round trip on rawValue-only descriptors.
+  const { execFileSync } = await import('node:child_process');
+  const { readFileSync } = await import('node:fs');
+  const { validateVolumeSettingsPresetDocument, volumeSettingsPresetControlValuesEqual } = await import('../src/volume-settings-preset-contract.mjs');
+  const { flamePresetForLocalControls, portableFlamePreset } = await import('../src/flame-authoring.mjs');
+  const { buildVolumeAgentCaptureRoute } = await import('../src/page/volume.mjs');
+  const fullSchema = JSON.parse(readFileSync(new URL('../schemas/volume-settings-preset-schema-v2.json', import.meta.url), 'utf8'));
+  const rawOnlyArtifact = JSON.parse(execFileSync('python3', ['-c', `
+import json, sys
+sys.path.insert(0, ${JSON.stringify(new URL('..', import.meta.url).pathname)})
+import serve
+schema = json.loads(serve.VOLUME_SETTINGS_PRESET_SCHEMA_PATH.read_text())
+src = json.loads((serve.ROOT / 'artifacts/default-basin/reactant-preview-source.json').read_text())
+payload, proj = serve.normalize_volume_settings_preset_payload(src['preset'], schema, tolerate_foreign_controls=True)
+for k in ('volume-reaction-law', 'volume-emitter-source-law', 'volume-pressure-solver', 'volume-advection-scheme', 'volume-time-step', 'emitter-assay-family'):
+    d = payload['domControls'][k]
+    rv = str(d.pop('value'))
+    d['rawValue'] = rv
+h = serve._volume_settings_content_hash(payload, schema)
+print(json.dumps({
+    'identity': serve.VOLUME_SETTINGS_PRESET_ARTIFACT_IDENTITY,
+    'schemaIdentity': schema['identity'],
+    'presetId': f'vsp-{h}',
+    'contentHash': f'sha256:{h}',
+    'controlCount': payload['controlCount'],
+    'label': 'Raw select kiln',
+    'preset': payload,
+    'schemaProjection': proj,
+}))
+`], { encoding: 'utf8' }));
+
+  const loadedRawUnit = await loadFireUnitRuntimeBasin(rawOnlyArtifact.presetId, {
+    expectPreview: false,
+    localScale: 0.2,
+    fetch: async url => ({
+      ok: true,
+      json: async () => String(url).includes('schema') ? fullSchema : rawOnlyArtifact,
+    }),
+    validateVolumeSettingsPresetDocument,
+    projectFireSettingsToSchema,
+    flamePresetForLocalControls,
+  });
+
+  // Build full detached control document for all canonical controls in loadedRawUnit.settings
+  const rtNodes = new Map();
+  const makeRtControl = descriptor => {
+    const isSelect = String(descriptor.tagName).toUpperCase() === 'SELECT';
+    const n = makeNode(isSelect ? 'select' : 'input', descriptor.id);
+    n.type = descriptor.type;
+    n.min = '-100000';
+    n.max = '100000';
+    if (isSelect) {
+      const schemaEntry = [...fullSchema.controls, ...(fullSchema.rendererControls ?? []), ...(fullSchema.presentationControls ?? [])].find(e => e.key === descriptor.id);
+      for (const optVal of schemaEntry?.allowedValues ?? [String(descriptor.rawValue ?? descriptor.value ?? '')]) {
+        const o = makeNode('option');
+        o.value = String(optVal);
+        n.append(o);
+      }
+      n.value = String(descriptor.rawValue ?? descriptor.value ?? '');
+    } else if (descriptor.type === 'checkbox') {
+      n.checked = Boolean(descriptor.value);
+    } else {
+      n.value = String(descriptor.rawValue ?? descriptor.value ?? '');
+    }
+    return n;
+  };
+  for (const axis of ['domControls', 'rendererControls', 'presentationControls']) {
+    for (const d of Object.values(loadedRawUnit.settings[axis] ?? {})) {
+      rtNodes.set(d.id, makeRtControl(d));
+    }
+  }
+  let rtPrivateNodes;
+  const rtDoc = {
+    activeElement: null,
+    addEventListener() {},
+    removeEventListener() {},
+    createElement: tag => makeNode(tag),
+    getElementById: id => rtNodes.get(id) ?? getOrCreate(id),
+    querySelectorAll: () => [...rtNodes.values()],
+    implementation: {
+      createHTMLDocument() {
+        const p = new Map();
+        rtPrivateNodes = p;
+        return {
+          body: { append(node) { node.ownerDocument = this; p.set(node.id, node); } },
+          getElementById: id => p.get(id) ?? null,
+          createElement: tag => makeNode(tag),
+          querySelectorAll: () => [...p.values()],
+        };
+      },
+    },
+  };
+  const rtRoot = makeNode('div', 'rt-root');
+  rtRoot.querySelector = sel => {
+    const m = /^\[data-fire-control-id="([^"]+)"\]$/.exec(sel);
+    return m ? (rtPrivateNodes?.get(m[1]) ?? [...rtNodes.values()].find(n => n.dataset?.fireControlId === m[1]) ?? null) : null;
+  };
+  // Track created elements inside createFlameInspector so label/save button can be triggered
+  const createdElements = [];
+  rtDoc.createElement = tag => {
+    const n = makeNode(tag);
+    createdElements.push(n);
+    return n;
+  };
+  // Support innerHTML controls for flame-basin-browser
+  for (const id of ['flame-basin-current', 'flame-basin-label', 'flame-basin-save', 'flame-basin-search', 'flame-basin-select', 'flame-basin-apply', 'flame-basin-refresh', 'flame-basin-status']) {
+    rtNodes.set(id, makeNode(id === 'flame-basin-select' ? 'select' : 'input', id));
+  }
+
+  let rtState = { settings: structuredClone(loadedRawUnit.settings), controls: { emitterSourceLaw: 'immersed-source' } };
+  const rtEdits = createSceneEdits({ read: () => null, write: () => {} });
+  rtEdits.register('@unit:rt', {
+    read: () => structuredClone(rtState),
+    check: v => v,
+    write: v => { rtState = structuredClone(v); },
+  });
+
+  let savedOutgoingPreset = null;
+  let serverReply = null;
+  const prevDoc2 = globalThis.document;
+  const prevWin2 = globalThis.window;
+  globalThis.document = rtDoc;
+  globalThis.window = { location: { href: 'http://localhost/' }, addEventListener() {}, removeEventListener() {} };
+  try {
+    const pickerMod = await import('../src/first-flame-basin-picker.mjs');
+    mountFireUnitAuthoring({
+      document: rtDoc,
+      root: rtRoot,
+      owner: {
+        root: { scale: { x: 1 } },
+        capture: () => ({ ...structuredClone(rtState), emitter: { scale: [0.2, 0.2, 0.2] } }),
+        runtime: { debugState: () => ({}), validateGridControls: c => c },
+        worldOverlay: () => ({ mode: 'off', summary: '' }),
+        setWorldOverlay() {},
+      },
+      edits: rtEdits,
+      target: '@unit:rt',
+      seedSettings: loadedRawUnit.settings,
+      compile: () => ({ emitterSourceLaw: 'immersed-source' }),
+      seedControls() {},
+      listBasins: async () => ({ entries: [{ presetId: rawOnlyArtifact.presetId, label: 'Raw select kiln', sceneFlame: { mode: 'saved' } }] }),
+      loadBasin: async () => structuredClone(loadedRawUnit.settings),
+      saveBasin: async (snap, label) => {
+        const preset = typeof pickerMod.persistedFlamePreset === 'function'
+          ? pickerMod.persistedFlamePreset(snap, 0.2, buildVolumeAgentCaptureRoute)
+          : (() => {
+              const { source, ...p } = snap;
+              for (const axis of ['domControls', 'rendererControls', 'presentationControls']) p[axis] = structuredClone(snap[axis]);
+              p.route = buildVolumeAgentCaptureRoute(p.domControls, p.rendererControls, p.presentationControls);
+              p.savedAt = new Date().toISOString();
+              return portableFlamePreset(p, 0.2);
+            })();
+        savedOutgoingPreset = preset;
+        serverReply = JSON.parse(execFileSync('python3', ['-c', `
+import io, json, sys, tempfile, pathlib
+sys.path.insert(0, ${JSON.stringify(new URL('..', import.meta.url).pathname)})
+import serve
+body = json.dumps({'label': ${JSON.stringify(label)}, 'preset': json.loads(sys.stdin.read())}).encode('utf-8')
+with tempfile.TemporaryDirectory() as local_td, tempfile.TemporaryDirectory() as shared_td:
+    old_local, old_shared = serve.VOLUME_SETTINGS_STORE, serve.SHARED_BASIN_STORE
+    serve.VOLUME_SETTINGS_STORE = pathlib.Path(local_td)
+    serve.SHARED_BASIN_STORE = pathlib.Path(shared_td)
+    try:
+        handler = serve.KaminosHandler.__new__(serve.KaminosHandler)
+        handler.headers = {'Content-Length': str(len(body))}
+        handler.rfile = io.BytesIO(body)
+        captured = {}
+        def send_json(payload, status=200):
+            captured['status'] = status
+            captured['payload'] = payload
+        handler.send_json = send_json
+        handler.handle_volume_settings_presets_post()
+        readback = None
+        if captured.get('status') == 200:
+            pid = captured['payload']['effective']['presetId']
+            readback = serve.read_runtime_volume_settings_preset([('shared', pathlib.Path(shared_td)), ('local', pathlib.Path(local_td))], pid)
+        print(json.dumps({'post': captured, 'readback': readback}))
+    finally:
+        serve.VOLUME_SETTINGS_STORE, serve.SHARED_BASIN_STORE = old_local, old_shared
+`], { input: JSON.stringify(preset), encoding: 'utf8' }));
+        if (serverReply.post.status !== 200) throw Error(serverReply.post.payload.error || 'POST failed');
+        return serverReply.post.payload;
+      },
+      onError: err => { throw err; },
+    });
+    await new Promise(setImmediate);
+
+    // Apply raw-only basin, edit a control in detached DOM, and trigger Save basin
+    const selectEl = rtPrivateNodes.get('flame-basin-select');
+    selectEl.value = rawOnlyArtifact.presetId;
+    selectEl.onchange();
+    await rtPrivateNodes.get('flame-basin-apply').onclick();
+
+    const stepsNode = rtPrivateNodes.get('volume-steps');
+    stepsNode.value = '14';
+    stepsNode.dispatchEvent({ type: 'change' });
+
+    rtPrivateNodes.get('flame-basin-label').value = 'Saved From Raw Unit';
+    await rtPrivateNodes.get('flame-basin-save').onclick();
+  } finally {
+    globalThis.document = prevDoc2;
+    globalThis.window = prevWin2;
+  }
+
+  assert.equal(serverReply?.post?.status, 200, `Expected HTTP 200 from KaminosHandler POST, got ${JSON.stringify(serverReply?.post)}`);
+  assert.equal(Object.keys(savedOutgoingPreset.domControls).length, fullSchema.controlCount);
+  for (const axis of ['domControls', 'rendererControls', 'presentationControls']) {
+    for (const [id, d] of Object.entries(savedOutgoingPreset[axis] ?? {})) {
+      const storedFields = ['value', 'rawValue'].filter(k => Object.hasOwn(d, k));
+      assert.deepEqual(storedFields, ['value'], `persisted descriptor ${id} must contain only typed value`);
+    }
+  }
+  const readbackReceipt = validateVolumeSettingsPresetDocument(serverReply.readback, serverReply.post.payload.effective.presetId, fullSchema);
+  assert.equal(readbackReceipt.preset.domControls['volume-steps'].value, 14);
+  assert.equal(volumeSettingsPresetControlValuesEqual(savedOutgoingPreset, readbackReceipt.preset), true);
 });

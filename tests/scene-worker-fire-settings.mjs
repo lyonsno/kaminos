@@ -136,10 +136,35 @@ with tempfile.TemporaryDirectory() as td:
   ok:true,
   json:async()=>url.includes('schema')?schema:{
    ...savedCopy,
-   runtimeFallback:{requestedPresetRef:savedCopy.presetId,effectivePresetId:savedCopy.presetId,warning:'',historicalLookPreserved:false},
+   runtimeFallback:{identity:'kaminos.volume.runtime-basin-fallback.v1',requestedPresetRef:savedCopy.presetId,effectivePresetId:savedCopy.presetId,warning:'',historicalLookPreserved:false},
   },
  }));
  await assert.rejects(prepareFirstFlame(savedCopy.presetId,silentFallbackLoader,context()),/Could not use the selected fire basin/);
+
+ // r2 P2-01 & P2-02: worker prepareFirstFlame rejects missing/null/empty/retyped/conflicting effectivePresetId and retains the preview's 0.5 unit-scale aperture.
+ assert.equal(Number(builtIn.field.values.settings.domControls['volume-immersed-radius'].value),Number(stored.field.values.settings.domControls['volume-immersed-radius'].value));
+ for(const badEffective of [undefined,null,'',false,'not-a-vsp-id',savedCopy.presetId]){
+  const docWithDifferentArtifact={
+   ...structuredClone(rawOnlyDocSample()),
+   requestedPresetRef:'@reactant-preview',
+   runtimeFallback:{
+    identity:'kaminos.volume.runtime-basin-fallback.v1',
+    requestedPresetRef:'@reactant-preview',
+    ...(badEffective===undefined?{}:{effectivePresetId:badEffective}),
+    warning:'Built-in cheap Reactant preview (no saved basin selected).',
+    historicalLookPreserved:false,
+   },
+  };
+  const badLoader=makeLoader(async url=>({ok:true,json:async()=>url.includes('schema')?schema:docWithDifferentArtifact}));
+  await assert.rejects(prepareFirstFlame('@reactant-preview',badLoader,context()),/Reactant preview|runtime fallback/i);
+ }
+ function rawOnlyDocSample(){
+  const other=structuredClone(savedCopy);
+  other.preset.domControls['volume-steps'].value=6;
+  const u=new URL(other.preset.route);u.searchParams.set('volume_steps','6');other.preset.route=u.toString();
+  const h='b'.repeat(64);other.presetId='vsp-'+h;other.contentHash='sha256:'+h;
+  return other;
+ }
 
  // P2-04: rawValue-only select descriptors in a valid saved preset must prepare and place cleanly across worker, independent, and standard state projection.
  const rawOnlyDoc=JSON.parse(execFileSync('python3',['-c',`

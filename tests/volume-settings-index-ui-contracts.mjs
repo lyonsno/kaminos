@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import { pageModules } from './helpers/page-modules.mjs';
 import { cockpitControl, cockpitDocument, statusLine } from './fixtures/cockpit-document.mjs';
-import { validateVolumeSettingsPresetIndex } from '../src/volume-settings-preset-contract.mjs';
+import { assertExplicitFlameBasinReceipt, validateVolumeSettingsPresetIndex } from '../src/volume-settings-preset-contract.mjs';
 
 const source = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
 const available = { alias: 'live-kiln', label: 'Live kiln', presetId: `vsp-${'a'.repeat(64)}` };
@@ -192,8 +192,9 @@ for (const broken of [null, {}, [null], [{ ...unavailable, error: '' }], [{ ...u
     },
     validateVolumeSettingsPresetDocument: (artifact, id) => {
       loadedReceipts.push(id);
-      return { label: id, preset: artifact.preset };
+      return { presetId: 'vsp-' + 'a'.repeat(64), label: id, preset: artifact.preset };
     },
+    assertExplicitFlameBasinReceipt,
     flameSettingsState: (preset, receipt) => ({ preset, receipt }),
     flameSettingsStateClamps: () => [],
     clampedFlameSettingsState: state => state,
