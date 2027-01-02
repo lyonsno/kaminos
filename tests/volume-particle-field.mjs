@@ -34,7 +34,7 @@ test('a connected hot-seed ignition front advances through retained fuel across 
 
 test('field cadence accumulates elapsed reaction time and grouping remains available for following',async()=>withKaminosGpu(async({device:d})=>fixture(d,[rec([-.5,-.75,-.75],[1,2,1,1]),rec([-.49,-.75,-.75],[0,0,0,0])],async({owner,update})=>{const a=await update({step:1,stepDelta:1,interval:3});assert.equal(a.state.work.fieldGather,true);owner.invalidate();const held=await update({step:2,stepDelta:1,interval:3});assert.equal(held.state.work.fieldGather,false);assert.equal(held.state.work.grouping,false);assert.deepEqual(held.records,a.records);const follow=await update({step:3,stepDelta:1,interval:3,requireGrouping:true});assert.equal(follow.state.work.grouping,true);assert.equal(follow.state.work.fieldGather,false);const compact=await owner.statistics();assert.equal(compact.active,2);assert.equal(compact.step,3);const b=await update({step:4,stepDelta:1,interval:3});near(b.state.fractions[0],-Math.expm1(-3),'accumulated exchange fraction');assert.equal(b.state.work.fieldGather,true);const pause=await update({step:4,stepDelta:0,interval:3});assert.equal(pause.state.work.fieldGather,false);assert.deepEqual(pause.records,b.records);})));
 
-test('all dense contributors participate and a two-dimensional node dispatch covers the final node',async()=>withKaminosGpu(async({device:d})=>{const limited=new Proxy(d,{get(t,k){if(k==='limits')return new Proxy(t.limits,{get(l,p){return p==='maxComputeWorkgroupsPerDimension'?8:Reflect.get(l,p,l);}});const v=Reflect.get(t,k,t);return typeof v==='function'?v.bind(t):v;}});const rows=Array.from({length:131},(_,i)=>rec([.99,.99,.99],[0,i===130?131:0,0,0]));await fixture(limited,rows,async({update})=>{const r=await update({dims:[2,2,2],pitch:1,time:1e-6});assert.ok(r.state.field.nodeCount>8,'fixture must use more than one node-dispatch row');for(let i=0;i<rows.length;i++)near(r.records[i*24+21],1,'complete dense weighted mean');});}));
+test('all dense contributors participate and a two-dimensional node dispatch covers the final node',async()=>withKaminosGpu(async({device:d})=>{const limited=new Proxy(d,{get(t,k){if(k==='limits')return new Proxy(t.limits,{get(l,p){return p==='maxComputeWorkgroupsPerDimension'?8:Reflect.get(l,p,l);}});const v=Reflect.get(t,k,t);return typeof v==='function'?v.bind(t):v;}});const rows=Array.from({length:131},(_,i)=>rec([.99,.99,.99],[0,i===130?131:0,0,0]));await fixture(limited,rows,async({update})=>{const r=await update({dims:[4,4,4],pitch:.5,time:1e-6});assert.ok(r.state.field.nodeCount>64,'fixture must use more than one 8-node workgroup dispatch row');for(let i=0;i<rows.length;i++)near(r.records[i*24+21],1,'complete dense weighted mean');});}));
 
 test('paused spacing edits keep resident grouping and field distinct from the next plan',async()=>withKaminosGpu(async({device:d})=>fixture(d,[rec([-.51,-.75,-.75],[1,2,1,1]),rec([-.49,-.75,-.75],[0,0,0,0])],async({update})=>{const a=await update({step:1});const b=await update({step:1,stepDelta:0,cellSize:2});assert.deepEqual(b.state.cellDims,a.state.cellDims,'current grouping dimensions belong to its resident ID buffers');assert.equal(b.state.work.nodeCount,0,'held field does not reduce any nodes');assert.deepEqual(b.state.planned.cellDims,[2,2,2]);assert.deepEqual(b.state.field.nodeDims,a.state.field.nodeDims);assert.equal(b.state.field.spacing,a.state.field.spacing);assert.equal(b.state.lastFieldStep,1);const next=await update({step:2,cellSize:2});assert.deepEqual(next.state.cellDims,[2,2,2]);assert.deepEqual(next.state.field.nodeDims,[3,3,3]);})));
 
@@ -133,13 +133,13 @@ test('whole sheet uses the core pitch beyond the emitter and only reduces nodes 
 }));
 
 test('whole sheet compact dispatch handles adjacent bins, a partial last row and a non-cubic domain',async()=>withKaminosGpu(async({device:d})=>{
- const limited=new Proxy(d,{get(t,k){if(k==='limits')return new Proxy(t.limits,{get(l,p){return p==='maxComputeWorkgroupsPerDimension'?7:Reflect.get(l,p,l);}});const v=Reflect.get(t,k,t);return typeof v==='function'?v.bind(t):v;}});
- const rows=[rec([-.2,-.8,-.8],[1,1,0,1]),rec([.1,-.8,-.8],[3,0,1,2]),rec([1,1,1],[2,1,1,1])];
+ const limited=new Proxy(d,{get(t,k){if(k==='limits')return new Proxy(t.limits,{get(l,p){return p==='maxComputeWorkgroupsPerDimension'?4:Reflect.get(l,p,l);}});const v=Reflect.get(t,k,t);return typeof v==='function'?v.bind(t):v;}});
+ const rows=[rec([-.4,-.8,-.8],[1,1,0,1]),rec([-.2,-.8,-.8],[3,0,1,2]),rec([.9,1.5,.9],[2,1,1,1]),rec([.9,-.8,.9],[1,2,0,1]),rec([-.8,1.5,.9],[0,3,1,1])];
  await fixture(limited,rows,async({owner,update})=>{
-  const a=await update({exchangeWholeSheet:true,exchangeEmitterSubdivisions:1,dims:[2,3,2],pitch:1});
-  assert.equal((await owner.statistics()).reducedNodes,20);
+  const a=await update({exchangeWholeSheet:true,exchangeEmitterSubdivisions:1,dims:[3,4,3],pitch:2/3});
+  assert.equal((await owner.statistics()).reducedNodes,36);
   assert.ok(a.records[45]>0);near(a.records[21]+a.records[45],1,'across a bin face');
-  near((await read(d,a.state.field.buffer))[(2+3*(2+4*2))*8+1],1,'far corner');
+  near((await read(d,a.state.field.buffer))[(3+4*(4+5*3))*8+1],1,'far corner');
  });
 }));
 

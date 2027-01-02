@@ -147,14 +147,14 @@ test('drawList autoCull excludes optically-zero waiting air while matching uncul
   assert.ok(activePrimary.length>0,'fixture has active primary fuel carriers');
   assert.ok(waitingAir.length>0,'fixture has live untouched waiting air carriers');
   assert.equal(mixedAir.length,0,'freshly claimed step-2 air has not mixed yet');
-  assert.deepEqual(snapOptical.slots,activePrimary,'optical drawCull skips untouched waiting air');
+  assert.deepEqual([...snapOptical.slots].sort((a,b)=>a-b),activePrimary,'optical drawCull skips untouched waiting air');
   const unculledImg=await h.draw(2,{...base,autoCull:false},{held:true});
   assert.deepEqual(culledImg,unculledImg,'skipping untouched waiting air is byte-identical in optical presentation');
 
   // Diagnostic oxidizer view (debugView: 3) must retain untouched waiting air in drawList.
   const debugCulled=await h.draw(2,{...base,autoCull:true,debugView:3,depthMode:0},{held:true});
   const snapDebug=await h.owner.drawListSnapshot();
-  assert.deepEqual(snapDebug.slots,[...activePrimary,...waitingAir],'debugView retains untouched waiting air');
+  assert.deepEqual([...snapDebug.slots].sort((a,b)=>a-b),[...activePrimary,...waitingAir],'debugView retains untouched waiting air');
   const debugUnculled=await h.draw(2,{...base,autoCull:false,debugView:3,depthMode:0},{held:true});
   assert.deepEqual(debugCulled,debugUnculled,'debugView autoCull matches unculled rendering');
 
@@ -165,7 +165,7 @@ test('drawList autoCull excludes optically-zero waiting air while matching uncul
   assert.ok(h.owner.submitMaterialQuery(2,(_,frame)=>d.queue.writeBuffer(frame.particles,convertSlot*96,edited)).available);
   const mixedCulled=await h.draw(2,{...base,autoCull:true},{held:true});
   const snapAfterMix=await h.owner.drawListSnapshot();
-  assert.deepEqual(snapAfterMix.slots,[...activePrimary,convertSlot],'mixed air parcel joins the optical draw list');
+  assert.deepEqual([...snapAfterMix.slots].sort((a,b)=>a-b),[...activePrimary,convertSlot],'mixed air parcel joins the optical draw list');
   const mixedUnculled=await h.draw(2,{...base,autoCull:false},{held:true});
   assert.deepEqual(mixedCulled,mixedUnculled,'mixed air autoCull matches unculled optical rendering');
  }finally{h.dispose();}
