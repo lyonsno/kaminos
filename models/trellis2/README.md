@@ -76,7 +76,8 @@ plain browser modules. There is no npm package yet.
 
 Two kinds of page need more:
 
-- **A Content-Security-Policy** must allow the host you import from in `script-src`,
+- **A Content-Security-Policy** must allow the host you import from and
+  `'wasm-unsafe-eval'` in `script-src`,
   that host, `huggingface.co` and the `hf.co` hosts it redirects downloads to in
   `connect-src`, and `blob:` in `worker-src`. A browser
   starts workers only from the page's own origin, so when the code comes from another
