@@ -376,6 +376,7 @@ test('Check 3 (Saturation) & Extinction Footprint: thick scattering particle and
         radius: 4.0,
         stretch: 1,
         gain: 0, // zero intrinsic emission
+        scatteredGain: 0, // legacy "Captured light gain" = 0 MUST NOT mute pyramid distributed scattering!
         opacity: 10, // very high camera optical depth tau >> 15 -> 1 - exp(-tau) ~ 1.0000
         distributedLightEnabled: true,
         distributedSkyRadiance: J,

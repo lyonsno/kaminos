@@ -290,6 +290,7 @@ export function mountDistributedSceneRadiance({renderer,scene,prototype,device,d
           preparingReceivers=surfacesInstalled;
           if(layoutChanged)replaceLighting();
           else installAllMaterials();
+          if(surfacesInstalled&&useParticleDistVolume.value&&wantsSurfaces())surfaceOn.value=true;
         };
         try{
           if(rebuild.prepare)await rebuild.prepare(apply);

@@ -1176,6 +1176,7 @@ export function createParticleDistributedLighting(device, particleDeclarations =
         s.fitShape,
         s.gain,
         s.opacity,
+        s.maxAge,
         s.stateLife,
         s.lifeFade,
         s.lifeFuel,

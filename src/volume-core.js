@@ -13290,7 +13290,9 @@ export function createKaminosVolumePrototype({
     const atlasTilesY = Math.ceil(irradianceGridSize / FIRE_IRRADIANCE_ATLAS_TILES_X);
     // The bounds the camera actually samples (the raymarch box, report §34).
     const bounds = fineDomainBounds();
-    const particleDist = particleSettings.enabled && particleSettings.distributedLightEnabled && particleSettings.distributedLightSurfaces
+    // Yield to PBR hybrid surface receivers (mountDistributedSceneRadiance) whenever mounted
+    // so scene_worker=1 does not double-light meshes via both PBR IrradianceNode and post-process fireLightFieldPass.
+    const particleDist = !sceneSourceFrameConsumer && particleSettings.enabled && particleSettings.distributedLightEnabled && particleSettings.distributedLightSurfaces
       ? opticalParticles?.distributedLightField?.()
       : null;
     if (particleDist?.status === 'effective' && particleDist.fluenceAtlas && particleDist.fluxDirAtlas) {
@@ -13827,7 +13829,7 @@ export function createKaminosVolumePrototype({
         return encodeSharedSceneSource(encoder,{width});
       },submit,consume:sceneSourceFrameConsumer,renderHost:renderSceneTransportHost,createEncoder});
     } else {
-      if(mode==='paced')sceneSourcePolicy.retain(lightingDomain);
+      if(mode==='paced'||mode==='off')sceneSourcePolicy?.retain?.(lightingDomain);
       if(fill)encodeSharedSceneSource(encoder,{fillOnly:separateFill});
       // The off/held route still owes the host a normal scene depth frame.
       submit([finishVolumeEncoder(encoder)]);renderSceneTransportHost();next=createEncoder();

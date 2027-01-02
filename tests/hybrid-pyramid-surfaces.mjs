@@ -35,9 +35,10 @@ test('hybrid surface route activates standalone pyramid surface irradiance when 
       };
     },
   };
+  let capturedPolicy = null;
   const prototype = {
     setSceneMediumSource() {},
-    setSceneSourceFrameConsumer() {},
+    setSceneSourceFrameConsumer(_consumer, policy = null) { capturedPolicy = policy; },
     setSceneDistributedLightFrame() {},
     setSceneEnvironmentTexture(tex, gen = 0) { envCalls.push({ tex, gen }); },
     wantsSceneEnvironmentTexture: () => wantsParticleEnv,
@@ -300,6 +301,62 @@ test('hybrid surface route activates standalone pyramid surface irradiance when 
     assert.ok(fluxDirTexNode.value.version > prevFluxDirVersion);
     for (const [wrapper, initialVersion] of seenWrappers) {
       assert.equal(wrapper.version, initialVersion, 'no previously seen ExternalTexture had its .version mutated');
+    }
+
+    // Also test the legacy index.html host contract (rebuild.prepare without rebuild.stage, driven by policy.retain() when mode() === 'off')!
+    assert.ok(capturedPolicy && typeof capturedPolicy.retain === 'function', 'mount registers liveSourcePolicy on setSceneSourceFrameConsumer');
+    let indexPrepareRuns = 0;
+    const indexMesh = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshStandardMaterial({ color: 0xcccccc }));
+    const indexScene = new THREE.Scene();
+    indexScene.add(indexMesh);
+    let indexPolicy = null;
+    const indexMount = mountDistributedSceneRadiance({
+      renderer,
+      scene: indexScene,
+      prototype: {
+        ...prototype,
+        setSceneSourceFrameConsumer(_c, pol = null) { indexPolicy = pol; },
+      },
+      device,
+      volumeGrid: 2,
+      smokeRefinement: 1,
+      pointCount: 2,
+      surfaceLighting: { ...surfaceLighting, camera },
+      rebuild: {
+        hold() { return Promise.resolve(); },
+        async prepare(apply) { apply(); indexPrepareRuns++; },
+      },
+      createShadow: () => ({ visibility: THREE.TSL.float(1), render() {}, debugState: () => ({}), dispose() {} }),
+    });
+    try {
+      indexMount.configureLiveLighting({ enabled: false, lightSurfaces: false });
+      assert.equal(indexPolicy.mode(), 'off', 'turning legacy Distributed lighting off puts liveSourcePolicy into off mode');
+      wantsParticleEnv = true;
+      particleField = {
+        status: 'effective',
+        fluxVolumeIdentity: 'particle-distributed-fluence-flux-v1',
+        device,
+        fluenceAtlas,
+        fluxDirAtlas,
+        grid: 16,
+        gridY: 16,
+        gridZ: 16,
+        tilesX: 8,
+        tilesY: 2,
+        atlasWidth: 128,
+        atlasHeight: 32,
+        worldMin: [-80, -80, -80],
+        worldMax: [80, 80, 80],
+        generation: 3,
+      };
+      indexPolicy.retain(null);
+      await indexMount.whenRebuilt();
+      assert.ok(indexPrepareRuns >= 1, 'index.html rebuild.prepare runs when policy.retain() syncs standalone pyramid surfaces');
+      assert.equal(indexMount.debugState().surfaceOn, true, 'index.html rebuild.prepare immediately activates surfaceOn for standalone pyramid surfaces');
+      assert.equal(indexMount.debugState().particleSurfaceActive, true);
+      assert.ok(indexMesh.material.sceneRadianceNode, 'index.html mesh receives PBR sceneRadianceNode via policy.retain()');
+    } finally {
+      await indexMount.dispose();
     }
   } finally {
     await mount.dispose();

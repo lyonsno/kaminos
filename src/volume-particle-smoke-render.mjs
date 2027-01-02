@@ -99,7 +99,7 @@ export function createSmokeRenderer(device,optionsWgsl){
    const ms=depth.sampleCount>1,useDist=!!distributedLight,lit=!useDist&&!!incident,variant=`march:${ms}:${useDist?'dist':lit}`;let pipeline=pipelines.get(variant);
    if(!pipeline){
     const scatterExpr=useDist
-     ?'integral+=vec4<f32>(u.material.z*distributedScatteredJAt(center,-rd)*dtau*u.lighting.x,dtau);'
+     ?'integral+=vec4<f32>(u.material.z*distributedScatteredJAt(center,-rd)*dtau,dtau);'
      :'integral+=vec4<f32>(distributedMeanIncident(center)*sigma*u.material.z*u.lighting.x*u.lighting.z*ds,dtau);';
     const lightPrelude=useDist
      ?(PARTICLE_DISTRIBUTED_SCATTER_WGSL+particleDistributedVolumeLookupWgsl(1,0))
