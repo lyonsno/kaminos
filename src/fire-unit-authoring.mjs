@@ -46,11 +46,52 @@ export function mountFireUnitAuthoring({document,root,owner,edits,target,seedSet
   d.value=node.type==='checkbox'?node.checked:['range','number'].includes(node.type)?Number(raw):raw;if('rawValue'in d)d.rawValue=node.type==='checkbox'?node.checked:raw;
  }return value;}
  let applying=false,inspector;
+ function captureDetachedControlState(){
+  const entries=[];
+  for(const node of copy.querySelectorAll('input[id],select[id],output[id]')){
+   entries.push({
+    node,
+    value:node.value,
+    checked:node.checked,
+    min:node.min,
+    max:node.max,
+    step:node.step,
+    retiredPattern:node.dataset?.volumeRetiredPatternRequest,
+    optionValues:node.tagName==='SELECT'?Array.from(node.options??[]).map(o=>o.value):null,
+   });
+  }
+  return entries;
+ }
+ let acceptedDetachedCheckpoint=null;
  function restoreAcceptedDetachedState(){
+  if(acceptedDetachedCheckpoint){
+   for(const entry of acceptedDetachedCheckpoint){
+    const {node}=entry;
+    if(entry.optionValues&&node.tagName==='SELECT'){
+     for(const opt of Array.from(node.options??[])){
+      if(!entry.optionValues.includes(opt.value)){
+       if(typeof opt.remove==='function')opt.remove();
+       if(Array.isArray(node.children))node.children=node.children.filter(c=>c!==opt);
+       if(Array.isArray(node.options))node.options=node.options.filter(o=>o!==opt);
+      }
+     }
+    }
+    if(entry.min!==undefined)node.min=entry.min;
+    if(entry.max!==undefined)node.max=entry.max;
+    if(entry.step!==undefined)node.step=entry.step;
+    if('checked'in node)node.checked=entry.checked;
+    if('value'in node)node.value=entry.value;
+    if(node.dataset){
+     if(entry.retiredPattern!==undefined)node.dataset.volumeRetiredPatternRequest=entry.retiredPattern;
+     else delete node.dataset.volumeRetiredPatternRequest;
+    }
+   }
+  }
   const current=owner.capture();
   project(current.settings??seedSettings);
   seedControls(copy,current.controls);
   inspector?.sync();
+  acceptedDetachedCheckpoint=captureDetachedControlState();
  }
  function write(label='Tune fire simulation',nextSettings=snapshot()){
   const inGesture=edits.state().active?.id===target;
@@ -65,12 +106,13 @@ export function mountFireUnitAuthoring({document,root,owner,edits,target,seedSet
    throw error;
   }
   inspector?.sync();
+  if(!inGesture)acceptedDetachedCheckpoint=captureDetachedControlState();
  }
  function writeCalibration(patch,label='Tune simulation world scale'){for(const f of [...WORLD_CALIBRATION_FIELDS,...SIMULATION_LEVER_FIELDS])if(Object.hasOwn(patch,f.key))setFireUnitControlValue(copy.getElementById(f.id),patch[f.key]);write(label);}
  const byId=id=>{let node=root.querySelector(`[data-fire-control-id="${id}"]`)??root.querySelector(`[id="${id}"]`)??copy.getElementById(id);
   if(!node){const source=document.getElementById(id);if(source){node=source.cloneNode(true);copy.body.append(node);}}return node;};
  const facade=new Proxy(document,{get(object,key){if(key==='getElementById')return byId;const v=Reflect.get(object,key,object);return typeof v==='function'?v.bind(object):v;}});
- project(settings());seedControls(copy,owner.capture().controls);
+ project(settings());seedControls(copy,owner.capture().controls);acceptedDetachedCheckpoint=captureDetachedControlState();
  for(const node of copy.querySelectorAll('input,select'))for(const event of ['input','change'])node.addEventListener(event,()=>{try{if(node.id==='volume-emitter-aperture-pattern')delete node.dataset.volumeRetiredPatternRequest;write();}catch(error){onError(error);}});
  let loadingBasin=false;
  inspector=createFlameInspector({document:facade,host:sourceHost,sharedHost:simulationHost,scopeDescription:'These controls edit this flame only.',onError,listBasins,writeValue:setFireUnitControlValue,
@@ -103,5 +145,5 @@ export function mountFireUnitAuthoring({document,root,owner,edits,target,seedSet
  const editing=installFireUnitFieldEditing({root,edits,target,onError});
  for(const node of root.querySelectorAll('[id]'))if(!node.id.startsWith(prefix)){node.dataset.fireControlId=node.id;node.id=prefix+node.id;}
  for(const node of root.querySelectorAll('[for],[aria-controls],[aria-labelledby]'))for(const name of ['for','aria-controls','aria-labelledby']){const value=node.getAttribute(name);if(value&&!value.startsWith(prefix))node.setAttribute(name,prefix+value);}
- return {close(){editing.close();inspector.closeGrid();},setSourceMode(value){sourceHost.hidden=!value;simulationHost.hidden=!!value;},sync(){if(applying)return;project(settings());seedControls(copy,owner.capture().controls);inspector.sync();},dispose(){editing.dispose();inspector.dispose?.();}};
+ return {close(){editing.close();inspector.closeGrid();},setSourceMode(value){sourceHost.hidden=!value;simulationHost.hidden=!!value;},sync(){if(applying)return;project(settings());seedControls(copy,owner.capture().controls);inspector.sync();acceptedDetachedCheckpoint=captureDetachedControlState();},dispose(){editing.dispose();inspector.dispose?.();}};
 }

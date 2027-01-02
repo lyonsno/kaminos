@@ -550,29 +550,38 @@ for pat in ('spiral', 'concentric'):
     rp['route'] = urlunparse(u2._replace(query=urlencode(q2)))
     retired_docs[pat] = store_doc(rp, f'Retired {pat}')
 
-# 3. Invalid adaptive candidate (maxDetail=1.5, steps=8, shape, adaptive=True) — fails in compile() before edits.begin()
+# 3. Valid widened-range preset (steps=180) — verifies legitimately accepted widened bounds are preserved across subsequent rejected Apply
+wide_180 = copy.deepcopy(base)
+wide_180['domControls']['volume-steps']['value'] = 180
+uw = urlparse(wide_180['route'])
+qw = dict(parse_qsl(uw.query, keep_blank_values=True))
+qw['volume_steps'] = '180'
+wide_180['route'] = urlunparse(uw._replace(query=urlencode(qw)))
+wide_180_doc = store_doc(wide_180, 'Wide Steps 180')
+
+# 4. Invalid adaptive candidate (maxDetail=1.5, steps=320, shape, adaptive=True) — widens range max 160->320 then fails in compile() before edits.begin()
 bad_adap = copy.deepcopy(base)
 bad_adap['domControls']['volume-world-smoke']['value'] = 'on'
 bad_adap['domControls']['volume-adaptive-material']['value'] = True
 bad_adap['domControls']['volume-adaptive-max-detail']['value'] = 1.5
-bad_adap['domControls']['volume-steps']['value'] = 8
+bad_adap['domControls']['volume-steps']['value'] = 320
 bad_adap['domControls']['volume-emitter-aperture-pattern']['value'] = 'shape'
 u3 = urlparse(bad_adap['route'])
 q3 = dict(parse_qsl(u3.query, keep_blank_values=True))
-q3.update({'volume_world_smoke': 'on', 'volume_adaptive_material': 'true', 'volume_adaptive_max_detail': '1.5', 'volume_steps': '8', 'volume_emitter_aperture_pattern': 'shape'})
+q3.update({'volume_world_smoke': 'on', 'volume_adaptive_material': 'true', 'volume_adaptive_max_detail': '1.5', 'volume_steps': '320', 'volume_emitter_aperture_pattern': 'shape'})
 bad_adap['route'] = urlunparse(u3._replace(query=urlencode(q3)))
 bad_adap_doc = store_doc(bad_adap, 'Invalid Adaptive MaxDetail 1.5')
 
-# 4. Invalid fine-velocity grid candidate (fineVelocity=1, steps=8, shape, adaptive=True) — fails inside owner writer during edits.apply()
+# 5. Invalid fine-velocity grid candidate (fineVelocity=1, steps=320, shape, adaptive=True) — widens range max 160->320 & appends option '1' then fails inside owner writer during edits.apply()
 bad_grid = copy.deepcopy(base)
 bad_grid['domControls']['volume-world-smoke']['value'] = 'on'
 bad_grid['domControls']['volume-adaptive-material']['value'] = True
 bad_grid['domControls']['volume-fine-velocity']['value'] = 1
-bad_grid['domControls']['volume-steps']['value'] = 8
+bad_grid['domControls']['volume-steps']['value'] = 320
 bad_grid['domControls']['volume-emitter-aperture-pattern']['value'] = 'shape'
 u4 = urlparse(bad_grid['route'])
 q4 = dict(parse_qsl(u4.query, keep_blank_values=True))
-q4.update({'volume_world_smoke': 'on', 'volume_adaptive_material': 'true', 'volume_fine_velocity': '1', 'volume_steps': '8', 'volume_emitter_aperture_pattern': 'shape'})
+q4.update({'volume_world_smoke': 'on', 'volume_adaptive_material': 'true', 'volume_fine_velocity': '1', 'volume_steps': '320', 'volume_emitter_aperture_pattern': 'shape'})
 bad_grid['route'] = urlunparse(u4._replace(query=urlencode(q4)))
 bad_grid_doc = store_doc(bad_grid, 'Invalid Fine Velocity 1')
 
@@ -580,6 +589,7 @@ print(json.dumps({
     'adaptive': adap_doc,
     'spiral': retired_docs['spiral'],
     'concentric': retired_docs['concentric'],
+    'wide180': wide_180_doc,
     'badAdaptive': bad_adap_doc,
     'badGrid': bad_grid_doc,
 }))
@@ -617,6 +627,7 @@ with tempfile.TemporaryDirectory() as local_td, tempfile.TemporaryDirectory() as
       [storeSavedVariants.adaptive.presetId, storeSavedVariants.adaptive],
       [storeSavedVariants.spiral.presetId, storeSavedVariants.spiral],
       [storeSavedVariants.concentric.presetId, storeSavedVariants.concentric],
+      [storeSavedVariants.wide180.presetId, storeSavedVariants.wide180],
       [storeSavedVariants.badAdaptive.presetId, storeSavedVariants.badAdaptive],
       [storeSavedVariants.badGrid.presetId, storeSavedVariants.badGrid],
     ]);
@@ -691,6 +702,7 @@ with tempfile.TemporaryDirectory() as local_td, tempfile.TemporaryDirectory() as
       return m ? (mainDoc.lastDetachedNodes?.get(m[1]) ?? null) : null;
     };
     let lastSavedServer = null;
+    let simulateFailedPostForLabel = null;
     const unitErrors = [];
     const mountedUnit = mountFireUnitAuthoring({
       document: mainDoc,
@@ -712,6 +724,7 @@ with tempfile.TemporaryDirectory() as local_td, tempfile.TemporaryDirectory() as
           { presetId: storeSavedVariants.adaptive.presetId, label: 'Adaptive Custom Basin', sceneFlame: { mode: 'saved' } },
           { presetId: storeSavedVariants.spiral.presetId, label: 'Retired spiral', sceneFlame: { mode: 'saved' } },
           { presetId: storeSavedVariants.concentric.presetId, label: 'Retired concentric', sceneFlame: { mode: 'saved' } },
+          { presetId: storeSavedVariants.wide180.presetId, label: 'Wide Steps 180', sceneFlame: { mode: 'saved' } },
           { presetId: storeSavedVariants.badAdaptive.presetId, label: 'Invalid Adaptive MaxDetail 1.5', sceneFlame: { mode: 'saved' } },
           { presetId: storeSavedVariants.badGrid.presetId, label: 'Invalid Fine Velocity 1', sceneFlame: { mode: 'saved' } },
         ],
@@ -725,6 +738,9 @@ with tempfile.TemporaryDirectory() as local_td, tempfile.TemporaryDirectory() as
         flamePresetForLocalControls,
       })).settings,
       saveBasin: async (snap, label) => {
+        if (simulateFailedPostForLabel && label === simulateFailedPostForLabel) {
+          throw new Error(`SIMULATED FAILED POST: ${label}`);
+        }
         const outgoing = persistedFlamePreset(snap, 1, buildVolumeAgentCaptureRoute);
         lastSavedServer = postPresetToServer(outgoing, label);
         return lastSavedServer.receipt;
@@ -733,6 +749,27 @@ with tempfile.TemporaryDirectory() as local_td, tempfile.TemporaryDirectory() as
     });
     await new Promise(setImmediate);
     const detached = mainDoc.lastDetachedNodes;
+    const findByAriaLabel = (rootNode, ariaLabel) => {
+      if (rootNode?.getAttribute?.('aria-label') === ariaLabel) return rootNode;
+      for (const child of rootNode?.children ?? []) {
+        const hit = findByAriaLabel(child, ariaLabel);
+        if (hit) return hit;
+      }
+      return null;
+    };
+    const rayCountAlias = findByAriaLabel(unitRoot, 'Flame Ray count');
+    assert.ok(rayCountAlias, 'mounted independent unit must render visible Flame Ray count alias input');
+
+    const assertFreshUnitSave = async expectedLabel => {
+      const errorsBeforeSave = unitErrors.length;
+      lastSavedServer = null;
+      detached.get('flame-basin-label').value = expectedLabel;
+      await detached.get('flame-basin-save').onclick();
+      assert.equal(unitErrors.length, errorsBeforeSave, `Save basin "${expectedLabel}" must not record new unitErrors`);
+      assert.ok(lastSavedServer, `Save basin "${expectedLabel}" must complete a fresh server POST`);
+      assert.equal(lastSavedServer.receipt.effective.label, expectedLabel);
+      return lastSavedServer;
+    };
 
     // Apply Adaptive Custom Basin while main page adaptiveMaterial is OFF
     detached.get('flame-basin-select').value = storeSavedVariants.adaptive.presetId;
@@ -750,8 +787,7 @@ with tempfile.TemporaryDirectory() as local_td, tempfile.TemporaryDirectory() as
     mountedUnit.sync();
     assert.equal(unitLive.controls.adaptiveMaterial?.budget, 2.25);
 
-    detached.get('flame-basin-label').value = 'Saved Adaptive Roundtrip';
-    await detached.get('flame-basin-save').onclick();
+    await assertFreshUnitSave('Saved Adaptive Roundtrip');
     assert.equal(lastSavedServer.doc.preset.domControls['volume-adaptive-material'].value, true);
     assert.equal(lastSavedServer.doc.preset.domControls['volume-adaptive-budget'].value, 2.25);
     assert.equal(lastSavedServer.doc.preset.domControls['volume-adaptive-reaction-weight'].value, 1.6);
@@ -771,8 +807,7 @@ with tempfile.TemporaryDirectory() as local_td, tempfile.TemporaryDirectory() as
       stepsInput.value = '14';
       stepsInput.dispatchEvent({ type: 'change' });
 
-      detached.get('flame-basin-label').value = `Saved Retired ${pat}`;
-      await detached.get('flame-basin-save').onclick();
+      await assertFreshUnitSave(`Saved Retired ${pat}`);
 
       const savedDoc = lastSavedServer.doc;
       assert.equal(savedDoc.preset.domControls['volume-emitter-aperture-pattern'].value, pat, `stored readback must retain ${pat}`);
@@ -825,7 +860,18 @@ with tempfile.TemporaryDirectory() as local_td, tempfile.TemporaryDirectory() as
     delete expectedAcceptedSpiralPreset.domControls['volume-steps'].rawValue;
     const undoCountBeforeFailures = unitEdits.state().undoCount;
 
-    // 1. Failure BEFORE edits.begin() (invalid adaptive maxDetail = 1.5 throws in compile()):
+    const stepsBacking = detached.get('volume-steps');
+    const fineVelBacking = detached.get('volume-fine-velocity');
+    const preRejectMin = stepsBacking.min;
+    const preRejectMax = stepsBacking.max;
+    const preRejectAliasMin = rayCountAlias.min;
+    const preRejectAliasMax = rayCountAlias.max;
+    const preRejectFineVelOptions = fineVelBacking.options.map(o => o.value);
+    assert.equal(preRejectMax, '160');
+    assert.equal(preRejectAliasMax, '160');
+    assert.equal(preRejectFineVelOptions.includes('1'), false);
+
+    // 1. Failure BEFORE edits.begin() (invalid adaptive maxDetail = 1.5, candidate steps = 320 throws in compile()):
     detached.get('flame-basin-select').value = storeSavedVariants.badAdaptive.presetId;
     detached.get('flame-basin-select').onchange();
     await detached.get('flame-basin-apply').onclick();
@@ -835,16 +881,19 @@ with tempfile.TemporaryDirectory() as local_td, tempfile.TemporaryDirectory() as
     assert.equal(unitEdits.state().undoCount, undoCountBeforeFailures);
     assert.equal(unitLive.controls.emitterAperturePattern, 'spiral');
     assert.equal(unitLive.controls.adaptiveMaterial, null);
+    assert.equal(stepsBacking.min, preRejectMin, 'r5 P2-01: rejected compile must restore detached range min');
+    assert.equal(stepsBacking.max, preRejectMax, 'r5 P2-01: rejected compile must restore detached range max=160 instead of leaving 320');
+    assert.equal(rayCountAlias.min, preRejectAliasMin, 'r5 P2-01: rejected compile must restore visible alias min');
+    assert.equal(rayCountAlias.max, preRejectAliasMax, 'r5 P2-01: rejected compile must restore visible alias max=160 instead of leaving 320');
 
     // Immediate Save basin after rejected compile MUST persist the previously accepted flame inventory (steps=14, spiral, adaptive OFF)
-    detached.get('flame-basin-label').value = 'Saved After Adaptive Rejection';
-    await detached.get('flame-basin-save').onclick();
+    await assertFreshUnitSave('Saved After Adaptive Rejection');
     assert.equal(lastSavedServer.doc.preset.domControls['volume-steps'].value, 14, 'r4 P2-01: Save basin after compile rejection must preserve accepted steps=14');
     assert.equal(lastSavedServer.doc.preset.domControls['volume-emitter-aperture-pattern'].value, 'spiral', 'r4 P2-01: Save basin after compile rejection must preserve accepted retired spiral aperture');
     assert.equal(lastSavedServer.doc.preset.domControls['volume-adaptive-material'].value, false);
     assert.equal(volumeSettingsPresetControlValuesEqual(lastSavedServer.doc.preset, expectedAcceptedSpiralPreset), true, 'r4 P2-01: full saved inventory after compile rejection must match prior accepted flame');
 
-    // 2. Failure INSIDE owner writer during edits.apply() (invalid fineVelocity = 1 throws in gridTuningPlan()):
+    // 2. Failure INSIDE owner writer during edits.apply() (invalid fineVelocity = 1, candidate steps = 320 throws in gridTuningPlan()):
     unitErrors.length = 0;
     detached.get('flame-basin-select').value = storeSavedVariants.badGrid.presetId;
     detached.get('flame-basin-select').onchange();
@@ -855,14 +904,42 @@ with tempfile.TemporaryDirectory() as local_td, tempfile.TemporaryDirectory() as
     assert.equal(unitEdits.state().undoCount, undoCountBeforeFailures);
     assert.equal(unitLive.controls.emitterAperturePattern, 'spiral');
     assert.equal(unitLive.controls.adaptiveMaterial, null);
+    assert.equal(stepsBacking.max, preRejectMax, 'r5 P2-01: grid writer rejection must restore detached range max=160');
+    assert.equal(rayCountAlias.max, preRejectAliasMax, 'r5 P2-01: grid writer rejection must restore visible alias max=160');
+    assert.deepEqual(fineVelBacking.options.map(o => o.value), preRejectFineVelOptions, 'r5 P2-01: grid writer rejection must remove unaccepted select option "1"');
 
-    // Immediate Save basin after grid writer rejection MUST persist the previously accepted flame inventory
-    detached.get('flame-basin-label').value = 'Saved After Grid Rejection';
-    await detached.get('flame-basin-save').onclick();
+    // r5 P2-02 negative falsification check: a failed second Save MUST fail assertFreshUnitSave rather than reusing prior lastSavedServer!
+    simulateFailedPostForLabel = 'Saved After Grid Rejection';
+    await assert.rejects(() => assertFreshUnitSave('Saved After Grid Rejection'), /must not record new unitErrors/);
+    assert.equal(lastSavedServer, null);
+    assert.match(unitErrors.at(-1)?.message ?? '', /SIMULATED FAILED POST/);
+    simulateFailedPostForLabel = null;
+
+    // Immediate real Save basin after grid writer rejection MUST complete a fresh POST and persist the previously accepted flame inventory
+    await assertFreshUnitSave('Saved After Grid Rejection');
     assert.equal(lastSavedServer.doc.preset.domControls['volume-steps'].value, 14);
     assert.equal(lastSavedServer.doc.preset.domControls['volume-emitter-aperture-pattern'].value, 'spiral');
     assert.equal(lastSavedServer.doc.preset.domControls['volume-adaptive-material'].value, false);
     assert.equal(volumeSettingsPresetControlValuesEqual(lastSavedServer.doc.preset, expectedAcceptedSpiralPreset), true, 'r4 P2-01: full saved inventory after grid rejection must match prior accepted flame');
+
+    // Also verify a legitimately accepted widened range (steps=180) IS preserved if a subsequent 320 candidate is rejected, and restores to 160 on Undo!
+    unitErrors.length = 0;
+    detached.get('flame-basin-select').value = storeSavedVariants.wide180.presetId;
+    detached.get('flame-basin-select').onchange();
+    await detached.get('flame-basin-apply').onclick();
+    assert.deepEqual(unitErrors, []);
+    assert.equal(stepsBacking.max, '180');
+    assert.equal(rayCountAlias.max, '180');
+
+    detached.get('flame-basin-select').value = storeSavedVariants.badAdaptive.presetId;
+    detached.get('flame-basin-select').onchange();
+    await detached.get('flame-basin-apply').onclick();
+    assert.equal(unitErrors.length, 1);
+    assert.equal(stepsBacking.max, '180', 'r5 P2-01: legitimately accepted widened bound 180 must be preserved across subsequent 320 rejection');
+    assert.equal(rayCountAlias.max, '180');
+    unitEdits.undo();
+    mountedUnit.sync();
+    assert.equal(unitLive.settings.domControls['volume-steps'].value, 14);
 
     // Protect an unrelated pre-existing active edit from takeover or cancellation
     let otherTargetValue = { tag: 'keep' };
