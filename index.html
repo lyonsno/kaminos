@@ -3012,6 +3012,7 @@ import {
   volumeSettingsPresetControlValuesEqual,
   volumeSettingsPresetLabelReuseBlock,
 } from './src/volume-settings-preset-contract.mjs';
+import { loadFireUnitRuntimeBasin, openFirstFlameModal } from './src/first-flame-basin-picker.mjs';
 import { migrateRetiredVolumeSettingsPresetDocument } from './src/volume-retired-control-migration.mjs';
 import {
   collectVolumeCockpitControlElements,
@@ -11491,6 +11492,9 @@ async function loadAuthoredFlameBasin(id,options={}) {
   const artifact=await artifactResponse.json();
   if(!artifactResponse.ok)throw Error(artifact.error||'Basin lookup failed');
   const receipt=validateVolumeSettingsPresetDocument(artifact,id,schema);
+  const preview=Boolean(receipt.runtimeFallback);
+  if(options.expectPreview!==undefined&&(preview!==options.expectPreview||(!preview&&receipt.presetId!==id)))
+    throw Error('Basin availability changed. Reopen Add Flame or refresh Basins to check the current choices.');
   if(receipt.preset.domControls['emitter-assay-family'].value==='cluster')throw Error('Cluster basins have no placeable flame source; use Workbench for that route');
   // Operator, 2026-10-18: values outside a control's range do not ban a basin;
   // they are clamped before the write and the page says which.
@@ -11539,7 +11543,7 @@ async function writeFirstFlameFieldStateUnchecked(value) {
   window.__kaminosFirstFlameMount=mounting;
   return mounting;
 }
-async function addFirstFlameField(presetId,{signal,lightingRoute={}}={}) {
+async function addFirstFlameField(presetId,{signal,lightingRoute={},expectPreview}={}) {
   signal?.throwIfAborted();
   assertSceneConstructionAvailable();
   if(activeSceneComposition)return addBurnerObject('flame-source');
@@ -11550,8 +11554,11 @@ async function addFirstFlameField(presetId,{signal,lightingRoute={}}={}) {
   const before=JSON.stringify(firstFlameFieldState()),ledger=JSON.stringify(scenePlacementTools.edits.state());
   authoringBusy=true;
   let settings;
-  try{settings=await loadAuthoredFlameBasin(presetId);}finally{authoringBusy=false;}
+  try{settings=await loadAuthoredFlameBasin(presetId,{expectPreview});}finally{authoringBusy=false;}
   signal?.throwIfAborted();
+  const preview=Boolean(settings.source?.runtimeFallback);
+  if(expectPreview!==undefined&&(preview!==expectPreview||(!preview&&settings.source?.presetId!==presetId)))
+    throw Error('Basin availability changed. Reopen Add Flame to check the current choices.');
   if(JSON.stringify(firstFlameFieldState())!==before||JSON.stringify(scenePlacementTools.edits.state())!==ledger)throw Error('Scene changed while loading the flame basin; add it again');
   if(settings.domControls['volume-emitter-source-law'].value!=='immersed-source')throw Error('Choose an immersed-source basin for a placeable scene emitter');
   if(settings.domControls['volume-pressure-solver'].value!=='converged-open-top')throw Error('Scene flame requires a converged open-top basin');
@@ -11562,36 +11569,17 @@ async function addFirstFlameField(presetId,{signal,lightingRoute={}}={}) {
   if(!activeSceneComposition)throw Error('Flame creation was undone during mount');
   setActiveSceneObject(FLAME_EMITTER_ID);
   const clamped=globalThis.__kaminosFlameBasinClamps||[];
-  setInfo(clamped.length?`Added flame from the saved basin, clamped to range (${clamped.map(clamp=>clamp.message).join('; ')}). Move its source; Undo removes the field.`:'Added flame from the saved basin. Move its source; Undo removes the field.');
+  const added=preview?'Added the Reactant preview':'Added flame from the saved basin';
+  const limits=clamped.length?`, clamped to range (${clamped.map(clamp=>clamp.message).join('; ')})`:'';
+  setInfo(`${added}${limits}. Move its source; Undo removes the field.`);
   return FLAME_EMITTER_ID;
 }
 async function openFirstFlameFieldDialog({unit=false}={}) {
   if(unit&&currentFireUnitTemplate())return addAuthoredFireUnit();
   if(activeSceneComposition)return unit?addAuthoredFireUnit():addFirstFlameField();
   assertSceneConstructionAvailable();
-  const response=await fetch('/api/volume-settings-presets',{cache:'no-store'}),index=await response.json();
-  if(!response.ok)throw Error(index.error||'Basin library unavailable');
-  validateVolumeSettingsPresetIndex(index);
-  const dialog=document.createElement('dialog');
-  const request=new AbortController();let pendingAdd=false;
-  dialog.id='scene-first-flame-dialog';
-  dialog.innerHTML='<form method="dialog"><h2>Add Flame</h2><p>Choose a saved immersed-source basin. Its settings initialize the fire; the current scene and camera stay in place.</p><label>Fire basin <select id="scene-first-flame-basin"></select></label><p role="status"></p><button type="button" class="btn">Add Flame</button><button value="cancel" class="btn">Cancel</button></form>';
-  const select=dialog.querySelector('select');
-  const prompt=document.createElement('option');prompt.value='';prompt.textContent='Choose an immersed-source basin…';select.append(prompt);
-  for(const entry of index.entries){const option=document.createElement('option');option.value=entry.presetId;option.textContent=entry.label||entry.presetId;select.append(option);}
-  dialog.querySelector('[type="button"]').disabled=!select.value;
-  select.onchange=()=>{dialog.querySelector('[type="button"]').disabled=pendingAdd||!select.value;};
-  dialog.querySelector('[type="button"]').onclick=async event=>{
-    if(pendingAdd||request.signal.aborted)return;
-    event.target.disabled=true;select.disabled=true;pendingAdd=true;
-    try{if(unit)await addFireUnitFromBasin(select.value,{signal:request.signal});else await addFirstFlameField(select.value,{signal:request.signal});if(!request.signal.aborted)dialog.close();}
-    catch(error){if(!request.signal.aborted)dialog.querySelector('[role="status"]').textContent=error.message;}
-    finally{pendingAdd=false;if(!request.signal.aborted){select.disabled=false;event.target.disabled=!select.value;}}
-  };
-  const cancelRequest=()=>{request.abort();if(pendingAdd&&scenePlacementTools.edits.state().active?.id==='@first-flame-field')scenePlacementTools.edits.cancel();};
-  dialog.querySelector('[value="cancel"]').onclick=cancelRequest;
-  dialog.addEventListener('cancel',cancelRequest);
-  dialog.addEventListener('close',()=>{cancelRequest();dialog.remove();},{once:true});document.body.append(dialog);dialog.showModal();
+  return openFirstFlameModal({document,fetch,validateVolumeSettingsPresetIndex,unit,edits:scenePlacementTools.edits,
+    addFlame:(id,opts)=>unit?addFireUnitFromBasin(id,opts):addFirstFlameField(id,opts)});
 }
 
 function installAuthoringParameterEditing() {
@@ -15362,7 +15350,7 @@ async function mountAuthoredFireUnit(raw,{activate=true,loadRequestId=null}={}) 
     compile:(copy,settings)=>readVolumeControls({quality:'full',document:copy,routeParams:new URLSearchParams(new URL(settings.route,location.href).search)}),
     seedControls(copy,values){for(const key of Object.keys(values)){const node=copy.getElementById(volumeSceneControlId(key));if(node&&values[key]!==undefined){if(node.type==='checkbox')node.checked=Boolean(values[key]);else{node.min=String(Math.min(Number(node.min)||0,Number(values[key])||0));node.max=String(Math.max(Number(node.max)||0,Number(values[key])||0));node.step='any';setFireUnitControlValue(node,values[key]);}}}for(const [key,id]of GRID_TUNING_FIELDS){const node=copy.getElementById(id);if(node&&values[key]!==undefined)setFireUnitControlValue(node,values[key]);}},
     listBasins:async()=>{const response=await fetch('/api/volume-settings-presets',{cache:'no-store'});if(!response.ok)throw Error('Basin library unavailable');const index=await response.json();validateVolumeSettingsPresetIndex(index);return index;},
-    loadBasin:async id=>{const [artifactResponse,schemaResponse]=await Promise.all([fetch('/api/volume-settings-preset?id='+encodeURIComponent(id),{cache:'no-store'}),fetch('./schemas/volume-settings-preset-schema-v2.json')]);if(!artifactResponse.ok||!schemaResponse.ok)throw Error('Basin unavailable');const schema=await schemaResponse.json(),receipt=validateVolumeSettingsPresetDocument(await artifactResponse.json(),id,schema);return {...projectFireSettingsToSchema(flamePresetForLocalControls(receipt.preset,owner.capture().emitter.scale[0]/owner.root.scale.x),schema),source:{presetId:id,label:receipt.label}};},
+    loadBasin:async(id,{expectPreview}={})=>(await loadFireUnitRuntimeBasin(id,{expectPreview,reopenPrompt:'Refresh Basins',localScale:owner.capture().emitter.scale[0]/owner.root.scale.x,fetch,validateVolumeSettingsPresetDocument,projectFireSettingsToSchema,flamePresetForLocalControls})).settings,
     saveBasin:(snapshot,label)=>{const {source,...preset}=snapshot;for(const axis of ['domControls','rendererControls','presentationControls'])preset[axis]=structuredClone(snapshot[axis]);preset.route=buildVolumeAgentCaptureRoute(preset.domControls,preset.rendererControls,preset.presentationControls);preset.savedAt=new Date().toISOString();return saveVolumeSettingsPreset({preset:portableFlamePreset(preset,owner.capture().emitter.scale[0]/owner.root.scale.x),label});},onError:error=>setInfo(error.message)}),});
   unit={owner,controls:panel};authoredFireUnits.set(record.id,unit);
   await owner.initialize();syncVolumeViewerPlay();
@@ -15371,13 +15359,11 @@ async function mountAuthoredFireUnit(raw,{activate=true,loadRequestId=null}={}) 
  }catch(error){unit?.controls.dispose();if(authoredFireUnits.get(record.id)?.owner===owner)authoredFireUnits.delete(record.id);await owner.dispose();if(workingScene.find(record.id)?.object===owner.root)removeSceneObjectInternal(record.id,{recordHistory:false});throw error;}
 }
 function currentFireUnitTemplate(){const selected=authoredFireUnits.get(workingScene.activeObjectId)?.owner;if(selected?.root.parent)return selected;return [...authoredFireUnits.values()].map(u=>u.owner).findLast(owner=>owner.root.parent)??null;}
-async function addFireUnitFromBasin(id,{signal,...options}={}) {
+async function addFireUnitFromBasin(id,{signal,expectPreview,...options}={}) {
  signal?.throwIfAborted();
- const [artifactResponse,schemaResponse]=await Promise.all([fetch('/api/volume-settings-preset?id='+encodeURIComponent(id),{cache:'no-store'}),fetch('./schemas/volume-settings-preset-schema-v2.json')]);
- if(!artifactResponse.ok||!schemaResponse.ok)throw Error('Basin unavailable');
- const schema=await schemaResponse.json(),receipt=validateVolumeSettingsPresetDocument(await artifactResponse.json(),id,schema);
  const template=currentFireUnitTemplate(),localScale=options.emitter?options.emitter.scale[0]/(options.scale??template?.root.scale.x??(activeSceneComposition?flameDomainScale:1)):template?template.capture().emitter.scale[0]/template.root.scale.x:flameEmitterPose.scale[0]/flameDomainScale;
- const settings={...projectFireSettingsToSchema(flamePresetForLocalControls(receipt.preset,localScale),schema),source:{presetId:id,label:receipt.label}},copy=createFireUnitControlDocument(document,settings);
+ const {receipt,settings}=await loadFireUnitRuntimeBasin(id,{expectPreview,reopenPrompt:'Reopen Add Flame',localScale,fetch,validateVolumeSettingsPresetDocument,projectFireSettingsToSchema,flamePresetForLocalControls});
+ const copy=createFireUnitControlDocument(document,settings);
  const raw=readVolumeControls({quality:'full',document:copy,routeParams:new URLSearchParams(new URL(settings.route,location.href).search)});
  signal?.throwIfAborted();return addAuthoredFireUnit({...options,signal,settings,controls:{...raw,...options.controls},label:options.label??receipt.label});
 }

@@ -8,21 +8,32 @@ import {resolveAuthoredWaterSampling} from './authored-water-drop.mjs';
 
 export async function prepareFirstFlame(presetId,loader,ctx){
  if(!presetId)throw Error('Choose a saved immersed-source basin for the first flame');
- const composition=normalizeComposition({schema:COMPOSITION_SCHEMA,flame:{presetId,stationary:true,label:presetId},lightGainStops:0,
-  route:{volume_light_field:'1',volume_light_field_scene_depth:'1',volume_light_field_test_scene:'0',volume_light_field_shadows:'1',volume_collision:'off'}});
- const values=await loader.prepare({composition},ctx);
- if(values.warning||values.source?.presetId!==presetId)throw Error('Could not use the selected fire basin. '+(values.warning??'Basin identity changed'));
+ const builtinPreview=presetId==='@reactant-preview';
+ const route={volume_light_field:'1',volume_light_field_scene_depth:'1',volume_light_field_test_scene:'0',volume_light_field_shadows:'1',volume_collision:'off'};
+ const initialComposition=builtinPreview
+  ?{flame:{presetId}}
+  :normalizeComposition({schema:COMPOSITION_SCHEMA,flame:{presetId,stationary:true,label:presetId},lightGainStops:0,route});
+ const values=await loader.prepare({composition:initialComposition},ctx);
+ if(builtinPreview){
+  if(values.source?.requestedPresetRef!=='@reactant-preview'||!values.source?.presetId)
+   throw Error('Could not load the built-in Reactant preview');
+ }else if(values.warning||values.source?.presetId!==presetId){
+  throw Error('Could not use the selected fire basin. '+(values.warning??'Basin identity changed'));
+ }
  const controls=values.settings.domControls;
  if(controls['volume-emitter-source-law']?.value!=='immersed-source')throw Error('Choose an immersed-source basin for a placeable scene emitter');
  if(controls['volume-pressure-solver']?.value!=='converged-open-top'||controls['volume-advection-scheme']?.value!=='maccormack'||controls['volume-time-step']?.value!=='uniform')
   throw Error('Choose a converged open-top MacCormack basin with uniform time stepping');
- composition.flame.label=values.source.label||presetId;
+ const effectivePresetId=values.source.presetId;
+ const composition=builtinPreview
+  ?normalizeComposition({schema:COMPOSITION_SCHEMA,flame:{presetId:effectivePresetId,stationary:true,label:values.source.label||'Reactant preview'},lightGainStops:0,route})
+  :{...initialComposition,flame:{...initialComposition.flame,label:values.source.label||presetId}};
  const source={id:FLAME_EMITTER_ID,type:FLAME_EMITTER_TYPE,source:FLAME_EMITTER_SOURCE,label:'Flame source',fileName:'Flame source',
   transform:flamePoseFromImmersedControls(values.controls),createdAt:new Date().toISOString()};
  const [record]=authorFireObjects([source],values.settings,{});
  // The library receipt includes a URL that cannot travel through edit history.
  // Replay owns the accepted coefficients and immutable basin ID.
- return {record,field:{composition,values:{...values,source:{presetId}}}};
+ return {record,field:{composition,values:{...values,source:{presetId:effectivePresetId}}}};
 }
 
 export function newWaterSource({kind,camera},existing,setup,scene){

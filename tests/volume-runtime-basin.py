@@ -67,3 +67,46 @@ with tempfile.TemporaryDirectory() as directory:
     result = serve.read_runtime_volume_settings_preset(layers, saved["presetId"], schema)
     assert result["runtimeFallback"]["sourceModified"] is False
     assert artifact.read_bytes() == original
+    assert ".." not in result["runtimeFallback"]["warning"]
+
+# The picker and inspector must distinguish replacement previews from basins
+# that run normally in Workbench but cannot attach to a movable scene source,
+# across both current entries and earlierVersions, including rawValue-only
+# descriptors and cached summary reads.
+with tempfile.TemporaryDirectory() as directory:
+    layers = [("local", Path(directory))]
+    for changes, mode in [
+        ({}, "saved"),
+        ({"volume-projection": 0}, "preview"),
+        ({"volume-advection-scheme": "maccormack-velocity"}, "unavailable"),
+        ({"volume-emitter-source-law": "inflow-boundary"}, "unavailable"),
+    ]:
+        saved = stored(layers, **changes)
+        listing = serve.list_volume_settings_presets_layered(layers, schema)
+        entry, = listing["entries"]
+        placement = entry.get("sceneFlame")
+        assert placement and placement["mode"] == mode, (changes, placement)
+        # Mutating the returned dict must not poison the summary cache.
+        placement["mode"] = "mutated"
+        reread, = serve.list_volume_settings_presets_layered(layers, schema)["entries"]
+        assert reread["sceneFlame"]["mode"] == mode
+        result = serve.read_runtime_volume_settings_preset(layers, entry["presetId"], schema)
+        assert ("runtimeFallback" in result) == (mode == "preview")
+        if mode == "preview":
+            assert placement["reason"] == result["runtimeFallback"]["reason"]
+            assert ".." not in result["runtimeFallback"]["warning"]
+        if mode == "unavailable":
+            assert reread["sceneFlame"]["reason"]
+    earlier = listing.get("earlierVersions") or []
+    assert earlier and all("sceneFlame" in row for row in earlier), earlier
+
+# rawValue-only select descriptors must classify identically to value descriptors (P3-1).
+raw_only_doc = copy.deepcopy(source)
+raw_only_doc["preset"], raw_only_doc["schemaProjection"] = serve.normalize_volume_settings_preset_payload(
+    source["preset"], schema, tolerate_foreign_controls=True
+)
+for key in ("volume-emitter-source-law", "volume-advection-scheme", "volume-time-step"):
+    descriptor = raw_only_doc["preset"]["domControls"][key]
+    raw_val = str(descriptor.pop("value"))
+    descriptor["rawValue"] = raw_val
+assert serve._scene_flame_choice(raw_only_doc) == {"mode": "saved"}
