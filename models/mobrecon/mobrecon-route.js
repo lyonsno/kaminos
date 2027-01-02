@@ -33,7 +33,7 @@ export async function loadMobRecon({ route, packageUrl, packageSource, signal, o
     throw new Error('MobRecon requires a registered kit session route');
   }
   const { metadata: weightPackage, source, row } = await readModelPackage({ packageUrl, packageSource, schema: MOBRECON_PACKAGE_SCHEMA, signal });
-  const resources = createHandResources(retain);
+  const resources = createHandResources(retain, route.runtime.device.queue);
   const started = performance.now();
   const lease = await route.loadModelResourcesFromSource({
     manifest: defineWebGpuModelResourceManifest(row.manifest), source, signal,

@@ -107,6 +107,30 @@ for (const failure of ['profile', 'stage upload', 'route upload']) {
 
 for (const route of [false, true]) {
   const name = route ? 'route' : 'stage';
+  test(name + ' witness keeps an unsuccessful session close retryable', async t => {
+    const { pending, recovery, retired, device } = fixture(t, route);
+    let attempts = 0;
+    const create = device.createBuffer;
+    device.createBuffer = descriptor => {
+      const buffer = create(descriptor);
+      if (descriptor.label === 'fixture@v1:weights') {
+        const destroy = buffer.destroy;
+        buffer.destroy = () => {
+          if (++attempts === 1) throw Error('weights still busy');
+          destroy();
+        };
+      }
+      return buffer;
+    };
+    recovery.resolve();
+    const live = await pending;
+    assert.match(live.error, /missing SuperMat weight/);
+    assert.match(live.cleanupError, /weights still busy/);
+    assert.ok(!retired.includes('device'));
+    await live.retryCleanup();
+    assert.equal(attempts, 2);
+    assert.deepEqual(retired.slice(-2), ['fixture@v1:weights', 'device']);
+  });
   for (const reject of [false, true]) {
     test(name + ' witness retains resources until recovery ' + (reject ? 'rejects' : 'succeeds'), async t => {
       const { pending, retired, entered, recovery, queue } = fixture(t, route);

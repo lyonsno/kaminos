@@ -4,6 +4,7 @@ import {
   compareWebGpuParityArrays, createWebGpuInferenceSession, defineWebGpuModelResourceManifest,
 } from '../../webgpu-inference-kit/src/core.js';
 import { captureQueuePrefix } from '../../webgpu-inference-kit/src/queue-prefix.js';
+import { assertRelease } from '../../webgpu-inference-kit/src/buffer-group.js';
 import { createSuperMatOps, storageKind } from './supermat-ops.js';
 import {
   createWeightAccessor, decodeLatent, decodeScaledLatent, encodeImage, runUnet, timeEmbedding,
@@ -61,7 +62,7 @@ export async function retireSuperMatWitness(result, session, route, steps) {
   if (session) steps.push(() => session.close());
   async function retire() {
     while (steps.length) {
-      await steps[0]();
+      assertRelease(await steps[0]());
       steps.shift();
     }
   }

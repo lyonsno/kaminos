@@ -17,7 +17,7 @@ export async function loadHandDetector({ route, packageUrl, packageSource, signa
     throw new Error('hand detector requires a registered kit session route');
   }
   const { metadata: weightPackage, source, row } = await readModelPackage({ packageUrl, packageSource, schema: HAND_DETECTOR_PACKAGE_SCHEMA, signal });
-  const resources = createHandResources(retain);
+  const resources = createHandResources(retain, route.runtime.device.queue);
   const started = performance.now();
   const lease = await route.loadModelResourcesFromSource({
     manifest: defineWebGpuModelResourceManifest(row.manifest), source, signal,

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import { createWebGpuAllocationScope } from '../src/core.js';
 
 import {
   WEBGPU_BUFFER_USAGE,
@@ -104,6 +105,46 @@ const modelPackage = defineWebGpuModelResourcePackage({
   ],
 });
 assert.equal(modelPackage.schema, WEBGPU_MODEL_RESOURCE_PACKAGE_SCHEMA);
+// A concurrent cleanup cannot adopt a live loader's leases. In particular,
+// a fence submitted before the decoder write cannot release the decoder.
+for (const finishEarly of [false, true]) {
+  const { device } = deviceFixture();
+  device.queue.submit = () => {};
+  const session = await createWebGpuInferenceSession({ device, adapterName: 'fixture', sessionId: 'prefix' });
+  const scope = createWebGpuAllocationScope(device);
+  const route = await session.registerRoute({ routeId: 'package' });
+  const count = () => session.snapshot().residency.activeLeaseCount;
+  const fence = deferred(), decoder = deferred(), head = deferred(), resume = deferred(), finish = deferred();
+  device.queue.onSubmittedWorkDone = () => fence.promise;
+  const pending = route.loadModelResourcePackageFromSources({
+    package: modelPackage, retainPartial: scope.retain,
+    sources: Object.fromEntries(modelPackage.resourceIds.map(id => [id, 'https://models.example/' + id])),
+    async fetch(url) {
+      const id = new URL(url).pathname.slice(1);
+      if (id === 'decoder') { decoder.resolve(); await resume.promise; }
+      if (id === 'head') { head.resolve(); await finish.promise; }
+      return responseFor(byteSets[id]);
+    },
+  });
+  await Promise.race([decoder.promise, pending]);
+  assert.equal(count(), 1);
+  const early = scope.settle();
+  if (finishEarly) { fence.resolve(); await early; assert.equal(count(), 1); }
+  resume.resolve();
+  await Promise.race([head.promise, pending]);
+  assert.equal(count(), 2);
+  fence.resolve();
+  await early;
+  assert.equal(count(), 2);
+  finish.resolve();
+  const lease = await pending;
+  assert.equal(count(), 3);
+  assert.equal(scope.pending, false);
+  assert.equal(lease.release().status, 'released');
+  assert.equal(count(), 0);
+  session.unregisterRoute(route.routeId);
+  session.close();
+}
 assert.equal(Object.isFrozen(modelPackage), true);
 assert.equal(Object.isFrozen(modelPackage.resources), true);
 assert.deepEqual(modelPackage.resourceIds, ['encoder', 'decoder', 'head']);

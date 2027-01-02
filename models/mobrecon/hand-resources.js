@@ -1,3 +1,5 @@
+import { captureQueuePrefix } from '../../webgpu-inference-kit/src/queue-prefix.js';
+
 // Unwind in reverse acquisition order. Keep a failed step for the next
 // attempt, and preserve immediate teardown for synchronous device methods.
 function resumable(stack, dispose) {
@@ -27,7 +29,7 @@ export function handBufferCleanup(buffers, retain) {
   return dispose;
 }
 
-export function createHandResources(retain) {
+export function createHandResources(retain, queue) {
   const steps = [];
   const drain = resumable(steps, step => step?.());
   let retiring = false;
@@ -46,12 +48,19 @@ export function createHandResources(retain) {
       return action => { steps[index] = action; };
     },
     async fail(error) {
-      // An enclosing owner schedules cleanup behind its own queue fence.
-      if (!retain) {
-        try { await release(); }
-        catch (failure) {
-          throw Object.assign(new AggregateError([error, failure], 'Hand setup and cleanup failed'), { retryCleanup: release });
-        }
+      // A runner already owns its fence. Standalone setup must cover its
+      // writes and copies before unwinding, including an unfinished child.
+      if (retain) throw error;
+      if (queue) steps.push(() => captureQueuePrefix(queue));
+      if (error?.retryCleanup) {
+        steps.push(() => error.retryCleanup());
+        throw Object.assign(new AggregateError([error], 'Hand setup failed: ' + error.message, { cause: error }),
+          { gpuRouteHeld: true, retryCleanup: release });
+      }
+      try { await release(); }
+      catch (failure) {
+        throw Object.assign(new AggregateError([error, failure], 'Hand setup and cleanup failed'),
+          { gpuRouteHeld: true, retryCleanup: release });
       }
       throw error;
     },

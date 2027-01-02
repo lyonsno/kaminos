@@ -6,6 +6,9 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { setImmediate as tick } from 'node:timers/promises';
 import { createHandMeshApp } from '../models/mobrecon/hand-mesh-app.js';
+import { createBrowserHandMeshRoute } from '../models/mobrecon/hand-mesh-route.js';
+import { loadMobRecon } from '../models/mobrecon/mobrecon-route.js';
+import { loadHandDetector } from '../models/wilor-hand-detector/detector-route.js';
 import { createAppGpuHost } from '../src/app-gpu-host.mjs';
 import * as kit from '../webgpu-inference-kit/src/core.js';
 
@@ -29,8 +32,8 @@ function model(id) {
 const mesh = model('mobrecon'), tinyDetector = model('wilor-hand-detector');
 
 for (const [name, source, load] of [
-  ['mesh', mesh.source, (await import('../models/mobrecon/mobrecon-route.js')).loadMobRecon],
-  ['detector', tinyDetector.source, (await import('../models/wilor-hand-detector/detector-route.js')).loadHandDetector],
+  ['mesh', mesh.source, loadMobRecon],
+  ['detector', tinyDetector.source, loadHandDetector],
 ]) test('direct registered ' + name + ' upload is held until its own fence recovers', async () => {
   const { host, weights } = await fixture();
   const session = await host.session(), route = await session.registerRoute({ routeId: name });
@@ -129,8 +132,54 @@ async function fixture({ now, detector = tinyDetector } = {}) {
     await host.retire();
     for (const b of weights) assert.equal(b.destroyed, 1, b.label);
   }
-  return { host, open, fault, buffers, weights, releases, leases, replace };
+  return { host, borrowed, open, fault, buffers, weights, releases, leases, replace };
 }
+
+test('standalone hand route can retry a held child upload through the outer error alone', async () => {
+  const { host, borrowed, fault, weights } = await fixture();
+  host.queue.writeBuffer = () => { throw Error('weight write failed'); };
+  fault.fence = Error('queue unavailable');
+  const error = await createBrowserHandMeshRoute({ session: borrowed, routeId: 'hand',
+    mobreconPackageSource: mesh.source, detectorPackageSource: tinyDetector.source }).catch(e => e);
+  assert.equal(weights[0].destroyed, 0);
+  assert.equal(error.gpuRouteHeld, true);
+  await assert.rejects(error.retryCleanup(), /queue unavailable/);
+  delete fault.fence;
+  await Promise.all([error.retryCleanup(), error.retryCleanup()]);
+  assert.equal(weights[0].destroyed, 1);
+  assert.deepEqual(borrowed.snapshot().routes, []);
+  await host.retire();
+});
+
+for (const [name, source, load] of [
+  ['mobrecon', mesh.source, loadMobRecon],
+  ['detector', tinyDetector.source, loadHandDetector],
+]) test('direct ' + name + ' setup failure fences before releasing child resources', async () => {
+  const { host, borrowed, buffers, fault, leases } = await fixture();
+  const route = await borrowed.registerRoute({ routeId: 'hand:' + name });
+  let copies = 0, writes = 0;
+  host.queue.submit = () => { copies++; };
+  host.queue.writeBuffer = () => {
+    if (++writes > 1 && name === 'detector') throw Error('post-weight write failed');
+  };
+  if (name === 'mobrecon') { fault.map = true; fault.setup = Error('map after copy failed'); }
+  fault.fence = Error('queue unavailable');
+  const error = await load({ route, packageSource: source }).catch(e => e);
+  if (name === 'mobrecon') assert.equal(copies, 1);
+  else assert.equal(writes, 2);
+  assert.ok(buffers.length > 0);
+  assert.ok(buffers.every(buffer => !buffer.destroyed));
+  assert.equal(leases(), 1);
+  assert.equal(error.gpuRouteHeld, true);
+  host.device.queue = { async onSubmittedWorkDone() {} };
+  await assert.rejects(error.retryCleanup(), /queue unavailable/);
+  delete fault.fence;
+  await error.retryCleanup();
+  assert.ok(buffers.every(buffer => buffer.destroyed === 1));
+  assert.equal(leases(), 0);
+  borrowed.unregisterRoute(route.routeId);
+  await host.retire();
+});
 
 for (const child of ['mobrecon', 'wilor-hand-detector']) {
   test(`${child} retains the failed first weight write until the original queue settles`, async () => {

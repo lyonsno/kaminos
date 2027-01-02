@@ -35,7 +35,7 @@ async function read(device, buffer, offset, bytes, Type = Float32Array) {
 
 // session: a kit inference session (for example the page's app GPU host session).
 export async function createBrowserHandMeshRoute({ session, routeId, mobreconPackageUrl, detectorPackageUrl, mobreconPackageSource, detectorPackageSource, signal, onProgress, checkRoute, retain } = {}) {
-  const resources = createHandResources(retain);
+  const resources = createHandResources(retain, session.queue ?? session.device?.queue);
   let device, mobrecon, detector, crop, frame, busy = false;
   async function register(id) {
     const route = await session.registerRoute({ routeId: id });

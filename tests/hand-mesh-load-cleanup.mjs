@@ -9,7 +9,7 @@ const counts = { created: 0, disposed: 0, staging: 0, destroyed: 0, unmapped: 0,
 let mode;
 const metadata = { schema: 'mobrecon.browser-weight-package.v0', status: 'succeeded', resources: [{ manifest: { modelId: 'fixture', bundle: { sha256: 'fixture' } } }] };
 const device = {
-  queue: { submit() {} },
+  queue: { submit() {}, async onSubmittedWorkDone() {} },
   createCommandEncoder() { return { copyBufferToBuffer() { if (mode === 'copy') throw Error('copy failed'); }, finish() { return {}; } }; },
   createBuffer() {
     counts.staging++;
