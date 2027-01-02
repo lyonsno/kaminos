@@ -1,6 +1,6 @@
 // Composition is (fuel, heat, soot, oxidizer); position and optical history stay
 // in the existing 96-byte record. The lifetime clock is representation state.
-export const PARTICLE_STATE_DEFAULTS=Object.freeze({materialStateVersion:1,exchangeStrength:1,exchangeTime:8,exchangeCellSize:1,stateLife:1,lifeFuel:24,lifeHeat:24,lifeSmoke:48,lifeQuiet:6,lifeFade:.2,followFraction:.75,followJitter:.25,followFuel:1,followHeat:1,followSmoke:1,debugView:0,emissionFalloff:1,extinctionFalloff:1,emissionEdgeSoftness:.2,extinctionEdgeSoftness:.3});
+export const PARTICLE_STATE_DEFAULTS=Object.freeze({materialStateVersion:1,exchangeStrength:1,exchangeTime:8,exchangeCellSize:1,stateLife:0,lifeFuel:24,lifeHeat:24,lifeSmoke:48,lifeQuiet:6,lifeFade:0,followFraction:.75,followJitter:.25,followFuel:1,followHeat:1,followSmoke:1,debugView:0,emissionFalloff:.55,extinctionFalloff:.45,emissionEdgeSoftness:.5,extinctionEdgeSoftness:.6});
 export const PARTICLE_STATE_WGSL=/* wgsl */`
 struct ParticleReactionResult {state:vec4<f32>,burned:f32}
 fn particleSootBurnout(state:vec4<f32>,dt:f32,rate:f32,kelvinPerHeat:f32,threshold:f32)->f32{

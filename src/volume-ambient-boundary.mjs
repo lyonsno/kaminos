@@ -1,22 +1,36 @@
 export const AMBIENT_BOUNDARY_DEFAULT_EXCHANGE_TIME=-1/Math.log(.2);
-export const AMBIENT_BOUNDARY_KEYS=['widthWorld','exchangeTime','velocityDamping'];
+export const AMBIENT_BOUNDARY_DEFAULT_WIDTH_CELLS=.5;
+export const AMBIENT_BOUNDARY_KEYS=['widthCells','widthWorld','exchangeTime','velocityDamping'];
 export function ambientBoundarySettings(input={}) {
  const value=(key,fallback)=>{const v=input[key]??fallback;if(!Number.isFinite(v)||v<0)throw Error('Invalid ambient boundary '+key);return v;};
- const widthWorld=input.widthWorld??null;if(widthWorld!==null&&(!Number.isFinite(widthWorld)||widthWorld<0))throw Error('Invalid ambient boundary widthWorld');
- return {widthWorld,exchangeTime:value('exchangeTime',AMBIENT_BOUNDARY_DEFAULT_EXCHANGE_TIME),velocityDamping:value('velocityDamping',1)};
+ const hasCells=Object.hasOwn(input,'widthCells'),hasWorld=Object.hasOwn(input,'widthWorld');
+ let widthCells=input.widthCells??null;
+ if(widthCells!==null&&(!Number.isFinite(widthCells)||widthCells<0))throw Error('Invalid ambient boundary widthCells');
+ let widthWorld=input.widthWorld??null;
+ if(widthWorld!==null&&(!Number.isFinite(widthWorld)||widthWorld<0))throw Error('Invalid ambient boundary widthWorld');
+ if(hasCells&&widthCells!==null)widthWorld=null;
+ else if(hasWorld&&widthWorld!==null&&!hasCells)widthCells=null;
+ return {widthCells,widthWorld,exchangeTime:value('exchangeTime',AMBIENT_BOUNDARY_DEFAULT_EXCHANGE_TIME),velocityDamping:value('velocityDamping',1)};
 }
 export function resolveAmbientBoundary(controls={},context={}) {
- const settings=ambientBoundarySettings({widthWorld:controls.ambientBoundaryWidth,exchangeTime:controls.ambientBoundaryExchangeTime,velocityDamping:controls.ambientBoundaryVelocityDamping});
+ const hasCells=controls.ambientBoundaryWidthCells!==undefined&&controls.ambientBoundaryWidthCells!==null;
+ const settings=ambientBoundarySettings({
+  ...(hasCells?{widthCells:controls.ambientBoundaryWidthCells}:{}),
+  widthWorld:controls.ambientBoundaryWidth,
+  exchangeTime:controls.ambientBoundaryExchangeTime,
+  velocityDamping:controls.ambientBoundaryVelocityDamping,
+ });
  const scale=Math.abs(context.scale??1);if(!Number.isFinite(scale)||scale<=0)throw Error('Ambient boundary requires a positive world scale');
- const widthLocal=settings.widthWorld===null?.14:settings.widthWorld/scale;
+ const dims=[...(context.dims??[6,6,6])],gridWidth=Math.max(1,Number(dims[0])||6),cellWidthLocal=2/gridWidth;
+ const widthLocal=settings.widthCells!==null?settings.widthCells*cellWidthLocal:settings.widthWorld===null?.14:settings.widthWorld/scale;
  if(!Number.isFinite(Math.fround(widthLocal))||!Number.isFinite(Math.fround(settings.velocityDamping)))throw Error('Ambient boundary value exceeds GPU float32 range');
  const rawPower=settings.exchangeTime===0?-1:AMBIENT_BOUNDARY_DEFAULT_EXCHANGE_TIME/settings.exchangeTime;
  const exchangePower=Number.isFinite(Math.fround(rawPower))?rawPower:-1;
  const reason=!context.reactant?'requires-reactant-law':context.joined||context.open?'exterior-owns-boundary':widthLocal===0?'zero-contact-width':null;
- return {identity:'kaminos.ambient-boundary.v1',settings,effective:{applied:reason===null,reason,widthWorld:widthLocal*scale,widthLocal,exchangePower,velocityDamping:settings.velocityDamping,faces:['sides','floor'],top:'passive-outflow',sourceExemptions:true},uniforms:[widthLocal,exchangePower,settings.velocityDamping,0],domain:{scale,translate:[...(context.translate??[0,0,0])],dims:[...(context.dims??[6,6,6])]},view:'geometric-envelope; source openings remain simulation-owned'};
+ return {identity:'kaminos.ambient-boundary.v1',settings,effective:{applied:reason===null,reason,widthCells:widthLocal/cellWidthLocal,widthWorld:widthLocal*scale,widthLocal,exchangePower,velocityDamping:settings.velocityDamping,faces:['sides','floor'],top:'passive-outflow',sourceExemptions:true},uniforms:[widthLocal,exchangePower,settings.velocityDamping,0],domain:{scale,translate:[...(context.translate??[0,0,0])],dims},view:'geometric-envelope; source openings remain simulation-owned'};
 }
 export function ambientBoundaryControlPatch(settings) {
- return {ambientBoundaryWidth:settings.widthWorld,ambientBoundaryExchangeTime:settings.exchangeTime,ambientBoundaryVelocityDamping:settings.velocityDamping};
+ return {ambientBoundaryWidthCells:settings.widthCells??null,ambientBoundaryWidth:settings.widthWorld,ambientBoundaryExchangeTime:settings.exchangeTime,ambientBoundaryVelocityDamping:settings.velocityDamping};
 }
 export function ambientBoundaryEnvelope(boundary) {
  const w=boundary.effective.widthLocal,top=2*boundary.domain.dims[1]/boundary.domain.dims[0]-1;

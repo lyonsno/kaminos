@@ -70,8 +70,8 @@ test('lighting folds above spent smoke without interrupting edits or resetting p
   assert.equal(light.children[0].textContent,'Lighting');
   assert.equal(!!light.open,false);
   const groups=parent=>parent.children.filter(el=>el.tagName==='FIELDSET').map(el=>el.children[0].textContent);
-  assert.deepEqual(groups(light),['Captured light','Moving light slice','Whole-volume light history','Packet illumination']);
-  assert.deepEqual(groups(root).slice(0,3),['Persistent spent smoke','Overdraw and support bounds','Material-dependent representation survival']);
+  assert.deepEqual(groups(light),['Captured light']);
+  assert.deepEqual(groups(root),['Burner & entrainment','Reaction & spent smoke','Particle shape','Optical quality governor']);
   for(const key of ['lightRefreshEvery','scatteredGain','scatteredLife'])assert.equal(x.field(key).parentNode.parentNode.parentNode,light,key);
   assert.equal(x.field('smokeLife').parentNode.parentNode.parentNode,root);
   light.open=true;
@@ -92,12 +92,11 @@ test('grid transfer curve edits persist and undo without losing the threshold se
   x.owner.operations.setCoverage({...x.accepted().coverage,gridTransfer});
   assert.deepEqual(x.owner.snapshotInputs().particles.coverage.gridTransfer,gridTransfer);
   const group=x.field('smokeGridWidth').parentNode.parentNode;
-  assert.ok(group.children.some(n=>n.tagName==='BUTTON'&&n.textContent==='Edit grid transfer curve'),'open the curve directly from the thresholds');
-  for(const key of ['Age','Steps','Heat','Fuel','Glow','Support'])assert.equal(x.field('smokeHandoff'+key).disabled,true);
+  assert.ok(group.children.some(n=>n.tagName==='BUTTON'&&n.textContent==='Edit grid transfer curve'),'open the curve directly from the smoke controls');
   assert.equal(x.field('smokeHandoff').disabled,false);
   assert.equal(x.field('smokeGridWidth').disabled,false);
   edits.undo();assert.equal(x.accepted().coverage.gridTransfer,undefined);
-  assert.equal(x.field('smokeHandoffAge').disabled,false);assert.equal(x.accepted().smokeHandoffAge,40);
+  assert.equal(x.accepted().smokeHandoffAge,40);
   edits.redo();assert.deepEqual(x.writes.at(-1).particles.coverage.gridTransfer,gridTransfer);
   assert.equal(x.trace.reset.length,0);
  }finally{await x.dispose();}
@@ -118,7 +117,7 @@ test('persistent smoke controls preserve the transfer thresholds and expose a st
   assert.equal(x.accepted().smokeHandoff,0);
   assert.equal(x.field('smokeHandoff').type,'checkbox');
   assert.equal(Number(x.field('smokeGridWidth').value),12);
-  assert.equal(Number(x.field('smokeHandoffAge').value),40);
+  assert.equal(x.accepted().smokeHandoffAge,40);
   await x.owner.operations.setOptions({smokeHandoff:1});
   assert.equal(x.accepted().smokeHandoff,1);
   await x.owner.operations.setOptions({smokeHandoff:0});
@@ -192,7 +191,7 @@ test('three independent particle axes, visible scale and emitter optical weight 
   const restored=await mounted({inputs:{particles:saved}});
   try{assert.deepEqual(restored.accepted(),saved);}finally{await restored.dispose();}
   x.owner.operations.setOptions({acquisitionMode:1});
-  assert.ok(x.field('emitterDepthScale').disabled&&!x.field('depthSupport').disabled);
+  assert.ok(x.field('emitterDepthScale').disabled);
   assert.equal(x.field('parcelDensity').parentNode.style.display,'none');
   for(const patch of [{thicknessRadius:0},{particleScale:0},{particleScale:1e-35},{emitterDepthScale:-1},{emitterDepthScale:Infinity}])
    assert.throws(()=>opticalParticleSettings(patch));
@@ -287,14 +286,14 @@ test('legacy proxy soot settings cannot silently rewrite the shared simulation o
  const current=await mounted({shared:true,inputs:{particles:{materialStateVersion:1,sootYield:.6,smokeLife:80}}});try{assert.equal(current.owner.read().effective.simulationReaction.sootYield,.6);assert.equal(current.owner.read().effective.simulationReaction.smokeLife,80);}finally{await current.dispose();}
 });
 
-test('typed acquisition edits debounce complete values, retain invalid drafts and preserve accepted policy',async()=>{
+test('typed fraction edits debounce complete values, retain invalid drafts and preserve accepted policy',async()=>{
  const x=await mounted();try{
-  const input=x.field('sourceBias');x.document.activeElement=input;
+  const input=x.field('flowAlignment');x.document.activeElement=input;
   input.value='0.05';input.fire('input');await Promise.resolve();
-  assert.equal(x.accepted().sourceBias,.75,'a typed prefix must not immediately redefine accepted placement');
-  await settle();assert.equal(x.accepted().sourceBias,.05,'complete valid tuning applies automatically');
+  assert.equal(x.accepted().flowAlignment,0,'a typed prefix must not immediately redefine accepted alignment');
+  await settle();assert.equal(x.accepted().flowAlignment,.05,'complete valid tuning applies automatically');
   input.value='2';input.fire('input');await settle();
-  assert.equal(x.accepted().sourceBias,.05,'invalid placement leaves accepted runtime state intact');
+  assert.equal(x.accepted().flowAlignment,.05,'invalid fraction leaves accepted runtime state intact');
   assert.equal(input.value,'2','an active invalid draft remains editable');
   x.document.activeElement=null;input.fire('blur');await Promise.resolve();
   assert.equal(Number(input.value),.05,'leaving an invalid draft restores the accepted value');
@@ -315,13 +314,13 @@ test('mixed reaction/options edits publish once and invalid mixed edits do not p
   assert.throws(()=>x.owner.operations.setOptions({cooling:17,exchangeStrength:2}),/exchangeStrength/);assert.equal(x.owner.read().effective.simulationReaction.cooling,accepted.effective.simulationReaction.cooling);assert.equal(x.owner.read().settings.exchangeStrength,.4);assert.equal(x.writes.length,n);for(const [key,length] of Object.entries(counts))assert.equal(x.trace[key].length,length,'invalid settings may not reach '+key);
  }finally{await x.dispose();}
 });
-test('material controls expose exchange, survival, follow acquisition and normalized support through live operations',async()=>{
- const x=await mounted();try{
-  const keys=['exchangeStrength','exchangeTime','exchangeCellSize','stateLife','lifeFuel','lifeHeat','lifeSmoke','lifeQuiet','lifeFade','followFraction','followJitter','followFuel','followHeat','followSmoke','debugView','emissionFalloff','extinctionFalloff','emissionEdgeSoftness','extinctionEdgeSoftness'];
+test('material controls expose exchange, diagnostic views and normalized kernel support through live operations',async()=>{
+ const x=await mounted({inputs:{particles:{acquisitionMode:2,capacity:1024}}});try{
+  const keys=['exchangeStrength','exchangeTime','exchangeCellSize','debugView','emissionFalloff','extinctionFalloff','emissionEdgeSoftness','extinctionEdgeSoftness'];
   for(const key of keys)assert.ok(x.field(key),'missing usable material control '+key);
-  for(const key of ['reactionSeedLength','reactionSupportCoupling','carriedSmokeGain','generatedSmokeGain'])assert.equal(x.field(key),undefined,'obsolete proxy/split control must not be exposed');
-  for(const key of ['exchangeStrength','stateLife','lifeFade','followFraction','emissionEdgeSoftness','extinctionEdgeSoftness'])assert.equal(x.field(key).max,'1');
-  for(const [key,value] of [['exchangeStrength',.25],['stateLife',.5],['followFraction',.8],['emissionFalloff',1.4]]){const input=x.field(key);input.classList.add('scrubbing');input.value=String(value);input.fire('input');await Promise.resolve();assert.equal(x.accepted()[key],value);input.classList.remove('scrubbing');}
+  for(const key of ['reactionSeedLength','reactionSupportCoupling','carriedSmokeGain','generatedSmokeGain','stateLife','followFraction'])assert.equal(x.field(key),undefined,'obsolete or retired control must not be exposed');
+  for(const key of ['exchangeStrength','emissionEdgeSoftness','extinctionEdgeSoftness'])assert.equal(x.field(key).max,'1');
+  for(const [key,value] of [['exchangeStrength',.25],['emissionFalloff',1.4],['extinctionEdgeSoftness',.7]]){const input=x.field(key);input.classList.add('scrubbing');input.value=String(value);input.fire('input');await Promise.resolve();assert.equal(x.accepted()[key],value);input.classList.remove('scrubbing');}
   const view=x.field('debugView');assert.ok(view.children.some(option=>option.value==='7'),'keep the grouping view available');assert.ok(view.children.some(option=>option.value==='9'&&option.textContent==='Fine-flow stretch'));view.value='9';view.fire('change');await Promise.resolve();assert.equal(x.accepted().debugView,9);assert.equal(x.field('showRaymarch').disabled,true);assert.equal(x.field('phaseFilter').disabled,false);assert.equal(x.trace.reset.length,0);
  }finally{await x.dispose();}
 });
@@ -332,12 +331,12 @@ test('effective proposal shares expose normalized weights and an unassigned rema
   assert.equal(p.conditionalOn,'no-accepted-tracking');assert.equal(p.trackingAttemptFraction,.75);assert.equal(p.acceptedTrackingFraction,null,'authored attempt share cannot impersonate a measured tracking success rate');
   assert.equal(p.source,.9);assert.ok(Math.abs(p.fine-.05)<1e-12);assert.ok(Math.abs(p.broad-.05)<1e-12);assert.equal(p.unassigned,0);
   x.owner.operations.setOptions({fineCoverage:0,coarseCoverage:0});assert.ok(Math.abs(x.owner.read().proposal.unassigned-.1)<1e-12);
-  assert.equal(x.field('sourceBias').max,'1','scrubbing uses the same fraction bound as typed validation');
+  assert.equal(x.field('flowAlignment').max,'1','scrubbing uses the same fraction bound as typed validation');
  }finally{await x.dispose();}
 });
 test('scrubbed values apply immediately and disposal cancels pending typed writes',async()=>{
- const x=await mounted();const input=x.field('sourceBias');
- input.classList.add('scrubbing');input.value='.4';input.fire('input');await Promise.resolve();assert.equal(x.accepted().sourceBias,.4);
+ const x=await mounted();const input=x.field('flowAlignment');
+ input.classList.add('scrubbing');input.value='.4';input.fire('input');await Promise.resolve();assert.equal(x.accepted().flowAlignment,.4);
  input.classList.remove('scrubbing');x.document.activeElement=input;input.value='.2';input.fire('input');const n=x.writes.length;await x.dispose();await settle();assert.equal(x.writes.length,n,'closed controls cannot publish an old delayed edit');
 });
 
@@ -345,11 +344,11 @@ test('untouched numeric controls preserve accepted precision and one edit publis
  const x=await mounted();try{
   x.owner.operations.setOptions({cooling:30.4472070312505});const input=x.field('cooling'),before=x.writes.length;x.document.activeElement=input;input.fire('blur');await Promise.resolve();assert.equal(x.accepted().cooling,30.4472070312505,'tab navigation cannot write rounded display values');assert.equal(x.writes.length,before);
   input.value='27.25';input.fire('input');await settle();input.fire('change');input.fire('blur');await Promise.resolve();assert.equal(x.accepted().cooling,27.25);assert.equal(x.writes.length,before+1,'debounce/change/blur apply one draft once');
-  const bias=x.field('sourceBias');x.document.activeElement=bias;bias.value='2';bias.fire('input');await settle();assert.ok(x.owner.read().error);bias.fire('keydown',{key:'Escape'});assert.equal(x.owner.read().error,null,'discarding an invalid draft clears its error');
+  const align=x.field('flowAlignment');x.document.activeElement=align;align.value='2';align.fire('input');await settle();assert.ok(x.owner.read().error);align.fire('keydown',{key:'Escape'});assert.equal(x.owner.read().error,null,'discarding an invalid draft clears its error');
  }finally{await x.dispose();}
 });
 
-test('connected-field and cost gates share the live authoring path and preserve the population',async()=>{const x=await mounted();try{for(const key of ['exchangeEnabled','groupingEnabled','acquisitionEnabled','birthsEnabled','updateEnabled','reactionEnabled','transportEnabled','liveTimings','hud']){const input=x.field(key);assert.ok(input,key);assert.equal(input.type,'checkbox');input.checked=false;input.fire('change');await Promise.resolve();assert.equal(x.accepted()[key],false,key);}for(const [key,v] of [['exchangeHeat',20],['exchangeRate',100],['exchangeEvery',4],['acquisitionEvery',3],['exchangeSpacing',.125],['opticalCutoff',.001]]){const input=x.field(key);assert.ok(input,key);input.classList.add('scrubbing');input.value=String(v);input.fire('input');await Promise.resolve();assert.equal(x.accepted()[key],v,key);}assert.equal(x.trace.reset.length,0,'live work controls cannot clear material');}finally{await x.dispose();}});
+test('connected-field and cost gates share the live authoring path and preserve the population',async()=>{const x=await mounted();try{for(const key of ['exchangeEnabled','groupingEnabled','birthsEnabled','updateEnabled','reactionEnabled','transportEnabled','liveTimings','hud']){const input=x.field(key);assert.ok(input,key);assert.equal(input.type,'checkbox');input.checked=false;input.fire('change');await Promise.resolve();assert.equal(x.accepted()[key],false,key);}for(const [key,v] of [['exchangeHeat',20],['exchangeRate',100],['exchangeEvery',4],['exchangeSpacing',.125],['opticalCutoff',.001]]){const input=x.field(key);assert.ok(input,key);input.classList.add('scrubbing');input.value=String(v);input.fire('input');await Promise.resolve();assert.equal(x.accepted()[key],v,key);}assert.equal(x.trace.reset.length,0,'live work controls cannot clear material');}finally{await x.dispose();}});
 
 test('HUD visibility responds immediately to explicit controls inside the frame throttle window',async t=>{let clock=1000;t.mock.method(Date,'now',()=>clock);const x=await mounted({viewport:true});try{const hud=x.document.body.children[0];assert.equal(hud.style.display,'block');clock++;x.owner.operations.setOptions({hud:false});assert.equal(hud.style.display,'none');clock++;x.owner.operations.setOptions({hud:true});assert.equal(hud.style.display,'block');}finally{await x.dispose();}});
 
@@ -396,21 +395,10 @@ test('the transport toggle is unavailable when the entire retained update is hel
  }finally{await x.dispose();}
 });
 
-test('budget controls are adjacent and distinguish legacy, focused and emitter acquisition',async()=>{
+test('emitter birth, projection and depth controls disable appropriately across acquisition and depth modes',async()=>{
  const x=await mounted();try{
-  const fresh=x.field('acquisitionSamples'),slots=x.field('capacity'),replacement=x.field('refresh');
-  const rows=slots.parentNode.parentNode.children;
-  const position=input=>rows.indexOf(input.parentNode);
-  assert.equal(position(fresh),position(slots)+1);
-  assert.equal(position(replacement),position(fresh)+1);
-  assert.equal(fresh.disabled,false);assert.equal(replacement.disabled,false);
-  assert.equal(x.field('fineAcquisition').disabled,true);
-  x.owner.operations.setOptions({acquisitionMode:0,capacity:0});
-  assert.equal(fresh.disabled,true);assert.equal(replacement.disabled,false);
-  assert.equal(x.field('fineAcquisition').disabled,false);
-  assert.equal(x.field('followFraction').disabled,true,'legacy does not dispatch tracking');
+  assert.equal(x.field('emitterBirthsPerStep').disabled,true,'ray mode disables emitter births');
   x.owner.operations.setOptions({acquisitionMode:2,capacity:1024});
-  assert.equal(replacement.disabled,true);assert.equal(x.field('depthSupport').disabled,true);
   assert.equal(x.field('emitterBirthsPerStep').disabled,false);
   x.owner.operations.setOptions({projection:0,depthMode:0});
   assert.equal(x.field('flowAlignment').disabled,true);assert.equal(x.field('depthSlices').disabled,true);

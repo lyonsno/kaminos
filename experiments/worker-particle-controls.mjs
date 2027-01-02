@@ -1,36 +1,82 @@
 import {AIR_DEFAULTS} from '../src/volume-particle-air.mjs';
-import {airControls,airKeys,airInactive,mixingSplits} from './particle-air-controls.mjs';
+import {airControls,airKeys,airInactive} from './particle-air-controls.mjs';
 import {velocityControls,velocityKeys,velocityInactive} from './particle-velocity-controls.mjs';
-import {reactingFadeControls,reactingFadeKeys,reactingFadeStatus,reactingFadeStatusHelp} from './particle-reacting-fade-controls.mjs';
-import {PARTICLE_WORK_DEFAULTS} from '../src/volume-particle-work.mjs';
+import {
+ canonicalParticleSettings,
+ opticalParticleSettings,
+ inferOpticalQualityMode,
+ resolveOpticalParticleGovernor,
+} from '../src/volume-optical-particles.mjs';
+import {AMBIENT_BOUNDARY_DEFAULT_WIDTH_CELLS} from '../src/volume-ambient-boundary.mjs';
 import {mountParticleLivePopups} from './particle-live-popups.mjs';
 import {installRelativeNumberDrag} from '../src/scene-control-history.mjs';
 import {particleCoverage} from '../src/volume-particle-coverage.mjs';
 
-const refinement=settings=>({
- ...Object.fromEntries(airKeys.map(key=>[key,settings[key]??AIR_DEFAULTS[key]])),
- exchangeWholeSheet:settings.exchangeWholeSheet??false,
- exchangeSpacing:settings.exchangeSpacing??0,
- exchangeRefineEmitter:settings.exchangeRefineEmitter??false,
- ...Object.fromEntries([...velocityKeys,...reactingFadeKeys].map(key=>[key,settings[key]??PARTICLE_WORK_DEFAULTS[key]])),
- exchangeEmitterPadding:settings.exchangeEmitterPadding??1,
- exchangeEmitterSubdivisions:settings.exchangeEmitterSubdivisions??2,
-});
+const WORKER_PARTICLE_KEYS=[
+ 'enabled','acquisitionMode','capacity','emitterBirthsPerStep',
+ 'coverage','pixelFloor','maxFootprint',
+ 'apertureBirth','carryVelocity','nozzleLength','nozzleRoughness','nozzleBlend','velocityDecay','velocityMemory','velocityExchange',
+ 'exchangeWholeSheet','exchangeCellSize','exchangeSpacing','exchangeRefineEmitter','exchangeEmitterPadding','exchangeEmitterSubdivisions',
+ 'smokeHandoff','smokeGridWidth','parcelDensity',
+ 'radius','stretch','thicknessRadius','particleScale','fitShape','emitterDepthScale','flowAlignment','projection','gain','opacity',
+ 'profileMode','emissionFalloff','emissionEdgeSoftness','extinctionFalloff','extinctionEdgeSoftness','opticalCutoff','largeSupportFade',
+ 'depthMode','depthSlices','depthScale','targetScale','precomputeVisibility','autoCull',
+ 'overdrawTargetPx','overdrawThinStrength','overdrawMinKeep','overdrawMaxTau','tightSupportCutoff',
+ ...Object.keys(AIR_DEFAULTS),
+];
+const WORKER_ALLOWED=new Set(WORKER_PARTICLE_KEYS);
+const GOVERNED_OPTICAL_KEYS=new Set([
+ 'targetScale','depthScale','depthSlices','smokeGridWidth','autoCull',
+ 'tightSupportCutoff','pixelFloor','maxFootprint',
+ 'overdrawTargetPx','overdrawThinStrength','overdrawMinKeep','overdrawMaxTau',
+]);
+
+const workerSlice=settings=>Object.fromEntries(WORKER_PARTICLE_KEYS.filter(k=>settings[k]!==undefined).map(k=>[k,settings[k]]));
 const support=({coverage,pixelFloor,maxFootprint})=>({coverage,pixelFloor,maxFootprint});
 
 export async function createWorkerParticleExperiment({host,inputs={},updateInputs}){
  const flame=host.flame;
- if(Object.keys(inputs).some(key=>!['particles','sharedLighting'].includes(key))||
-   Object.keys(inputs.particles??{}).some(key=>!['enabled','coverage','pixelFloor','maxFootprint','exchangeRefineEmitter','exchangeWholeSheet','exchangeSpacing','exchangeEmitterPadding','exchangeEmitterSubdivisions',...velocityKeys,...reactingFadeKeys,...airKeys].includes(key)))throw Error('Unsupported worker particle controls');
+ if(Object.keys(inputs).some(key=>!['particles','sharedLighting','governor','ambientBoundary'].includes(key))||
+   Object.keys(inputs.particles??{}).some(key=>!WORKER_ALLOWED.has(key)))throw Error('Unsupported worker particle controls');
  let before=await flame.readOpticalParticles(),priorLight=await flame.readLighting();
- let lighting=priorLight,settings=before.settings;
+ let lighting=priorLight,settings=before.settings,boundary=before.ambientBoundary??null;
+ let boundaryOverrides={...inputs.ambientBoundary};
+ let governor={
+  quality:inputs.governor?.quality??null,
+  autoCapacity:Boolean(inputs.governor?.autoCapacity),
+ };
  try{
-  if(!before.sceneOwnsSetup)settings=await flame.setOpticalParticles({enabled:true,...inputs.particles},before.generation);
+  if(!before.sceneOwnsSetup){
+   const hasSaved=Boolean(inputs.particles&&Object.keys(inputs.particles).length);
+   const initial=hasSaved
+    ?opticalParticleSettings({enabled:true,...inputs.particles})
+    :canonicalParticleSettings({enabled:true});
+   const governed=governor.quality&&governor.quality!=='custom'
+    ?resolveOpticalParticleGovernor(initial,{quality:governor.quality==='auto'?'balanced':governor.quality,autoCapacity:governor.autoCapacity}).settings
+    :initial;
+   settings=await flame.setOpticalParticles(workerSlice(governed),before.generation);
+   if(flame.setAmbientBoundary){
+    if(Object.keys(boundaryOverrides).length)boundary=await flame.setAmbientBoundary(boundaryOverrides,before.generation);
+    else if(boundary?.settings&&boundary.settings.widthCells===null&&boundary.settings.widthWorld===null){
+     boundary=await flame.setAmbientBoundary({widthCells:AMBIENT_BOUNDARY_DEFAULT_WIDTH_CELLS},before.generation);
+    }
+   }
+  }
   if(!before.sceneOwnsSetup&&inputs.sharedLighting)lighting=await flame.setLighting(inputs.sharedLighting,before.generation);
- }catch(error){await flame.setOpticalParticles({enabled:before.settings.enabled,...refinement(before.settings),...support(before.settings)},before.generation);throw error;}
+ }catch(error){
+  await flame.setOpticalParticles(workerSlice(before.settings),before.generation);
+  if(before.ambientBoundary?.settings&&flame.setAmbientBoundary)await flame.setAmbientBoundary(before.ambientBoundary.settings,before.generation);
+  throw error;
+ }
+ governor.quality??=inferOpticalQualityMode(settings);
  let tail=Promise.resolve(),pending=0,gesture=null,stop=()=>{},popups,status,disposed=false;
  let generation=before.generation,revision=0,queuedPreview=null;
- const persist=()=>!disposed&&updateInputs({particles:{enabled:settings.enabled,...refinement(settings),...support(settings)},...(lighting?.requested?{sharedLighting:lighting.requested}:{})});
+ const persist=()=>!disposed&&updateInputs({
+  particles:workerSlice(settings),
+  governor:{...governor},
+  ...(Object.keys(boundaryOverrides).length?{ambientBoundary:boundaryOverrides}:{}),
+  ...(lighting?.requested?{sharedLighting:lighting.requested}:{}),
+ });
  const fail=error=>{if(status&&!disposed)status.textContent=error.message;};
  function ordered(fn){
   pending++;revision++;
@@ -44,12 +90,39 @@ export async function createWorkerParticleExperiment({host,inputs={},updateInput
  const setEnabled=value=>ordered(async()=>{
   settings=await flame.setOpticalParticles({enabled:value},generation);persist();return settings.enabled;
  });
- const setRefinement=value=>ordered(async()=>{
-  settings=await flame.setOpticalParticles({exchangeRefineEmitter:value},generation);persist();return settings.exchangeRefineEmitter;
+ const setParticlePatch=(patch,{fromGovernor=false}={})=>ordered(async()=>{
+  if(!patch||!Object.keys(patch).length||Object.keys(patch).some(k=>!WORKER_ALLOWED.has(k)))throw Error('Unsupported worker particle patch');
+  if(!fromGovernor&&Object.keys(patch).some(k=>GOVERNED_OPTICAL_KEYS.has(k)))governor={...governor,quality:'custom'};
+  settings=await flame.setOpticalParticles(patch,generation);persist();return settings;
  });
- const setEmitterNeighborhood=patch=>ordered(async()=>{
-  if(!patch||!Object.keys(patch).length||Object.keys(patch).some(k=>!['exchangeWholeSheet','exchangeSpacing','exchangeEmitterPadding','exchangeEmitterSubdivisions',...velocityKeys,...reactingFadeKeys,...airKeys].includes(k)))throw Error('Expected emitter neighborhood, air, velocity or reacting fade settings');
-  settings=await flame.setOpticalParticles(patch,generation);persist();return refinement(settings);
+ const setOptions=patch=>{
+  if('verticalRadius' in patch){
+   const v=patch.verticalRadius;
+   if(!Number.isFinite(v)||v<=0)throw Error('Radius must be positive');
+   const {verticalRadius:_ignored,...rest}=patch;
+   return setParticlePatch({...rest,stretch:v/settings.radius});
+  }
+  if('exchangeEmitterSubdivisions' in patch){
+   return setParticlePatch({exchangeWholeSheet:true,exchangeSpacing:0,exchangeCellSize:1,...patch});
+  }
+  return setParticlePatch(patch);
+ };
+ const setGovernor=patch=>ordered(async()=>{
+  const next={...governor,...patch};
+  const resolved=resolveOpticalParticleGovernor(settings,{
+   quality:next.quality==='auto'?'balanced':next.quality,
+   autoCapacity:next.autoCapacity,
+  });
+  governor=next;
+  const delta=workerSlice({...resolved.opticalPatch,...resolved.capacityPatch});
+  if(Object.keys(delta).length)settings=await flame.setOpticalParticles(delta,generation);
+  persist();return {governor,settings};
+ });
+ const setAmbientBoundary=patch=>ordered(async()=>{
+  if(!flame.setAmbientBoundary)throw Error('Worker flame boundary controls are unavailable');
+  boundary=await flame.setAmbientBoundary(patch,generation);
+  boundaryOverrides={...boundaryOverrides,...patch};
+  persist();return boundary;
  });
  const send=(phase,token,extra={})=>flame.coverageGesture({phase,token,generation,...extra});
  const history={
@@ -62,6 +135,7 @@ export async function createWorkerParticleExperiment({host,inputs={},updateInput
    if(!gesture)throw Error('Start a coverage edit first');
    const token=gesture;
    if(patch.coverage)patch={...patch,coverage:particleCoverage(patch.coverage)};
+   if(Object.keys(patch).some(k=>GOVERNED_OPTICAL_KEYS.has(k)))governor={...governor,quality:'custom'};
    settings={...settings,...patch};
    if(queuedPreview?.token===token){Object.assign(queuedPreview.patch,patch);return;}
    const next={token,patch:{...patch}};queuedPreview=next;
@@ -74,47 +148,149 @@ export async function createWorkerParticleExperiment({host,inputs={},updateInput
    const token=gesture;if(!token)return;
    gesture=null;queuedPreview=null;if(!accept)settings={...settings,...original};
    void ordered(async()=>{await send(accept?'commit':'cancel',token);persist();});
-  }
+  },
  };
  const replay=method=>ordered(async()=>{
   await flame.edits[method]();
   settings=(await flame.readOpticalParticles()).settings;persist();
  });
- return {read:()=>flame.readOpticalParticles(),operations:{setEnabled,setRefinement,setEmitterNeighborhood,setLighting,setPaused:flame.setPaused},
+ return {
+  read:()=>flame.readOpticalParticles(),
+  operations:{
+   setEnabled,setOptions,setGovernor,setAmbientBoundary,setLighting,setPaused:flame.setPaused,
+   setEmitterNeighborhood:setOptions,
+  },
   mount({root,document,invoke}){
    const lightingHost=document.createElement('div');root.append(lightingHost);
-   const label=document.createElement('label'),toggle=document.createElement('input');
-   status=document.createElement('p');status.title=reactingFadeStatusHelp;toggle.type='checkbox';toggle.checked=settings.enabled;
-   label.append(toggle,' Use particle integrator');
-   const patchLabel=document.createElement('label'),patch=document.createElement('input');
-   patch.title='Use the finer pitch locally. Whole sheet overrides this region.';patch.type='checkbox';patch.checked=!!settings.exchangeRefineEmitter;
-   patchLabel.append(patch,' Refine exchange near emitter');root.append(label,patchLabel,status);
-   patch.onchange=async()=>{patch.disabled=true;try{await invoke('setRefinement',patch.checked);}
-    catch(error){patch.checked=!!settings.exchangeRefineEmitter;fail(error);}finally{patch.disabled=false;}};
-   const neighborhood=[];
-   for(const [key,title,min,step,tip,max] of [
-    ['exchangeWholeSheet','Fine exchange over whole sheet',0,null,'Emitter births only. Divide the field spacing throughout the volume and skip empty reductions. Overrides local refinement and padding. Finer spacing uses more storage everywhere. Changes on the next exchange.'],
-    ['exchangeSpacing','Base field spacing',0,.01,'Domain width is 2. Zero uses the saved cell-scaled spacing.'],
-    ['exchangeEmitterPadding','Emitter extent (padding in coarse cells)',0,.25,'Padding around the source. Ignored with whole sheet on.'],
-    ['exchangeEmitterSubdivisions',mixingSplits.label,1,1,mixingSplits.help],
-    ...airControls.map(([key,title,tip,{step=null,min=0,max}])=>[key,title,min,step,tip,max]),
-    ...velocityControls.map(([key,title,tip,step,max])=>[key,title,0,step,tip,max]),
-    ...reactingFadeControls.map(([key,title,tip,step])=>[key,title,0,step,tip])
-   ]){
+   const toggleLabel=document.createElement('label'),toggle=document.createElement('input');
+   status=document.createElement('p');
+   toggle.type='checkbox';toggle.checked=settings.enabled;toggle.dataset.particle='enabled';
+   toggle.setAttribute('aria-label','Use particle integrator');
+   toggleLabel.append(toggle,' Use particle integrator');
+   root.append(toggleLabel,status);
+
+   const bound=[];
+   const section=(title,parent=root)=>{
+    const fs=document.createElement('fieldset'),lg=document.createElement('legend');
+    lg.textContent=title;fs.style.cssText='min-width:0;border:1px solid #555;border-radius:6px;padding:8px;margin:10px 0';
+    fs.append(lg);parent.append(fs);return fs;
+   };
+   const details=(title,parent=root)=>{
+    const d=document.createElement('details'),s=document.createElement('summary');
+    s.textContent=title;s.style.cssText='cursor:pointer;font-weight:600;padding:4px 0';
+    d.append(s);parent.append(d);return d;
+   };
+   const readValue=key=>key==='ambientWidthCells'?boundary?.effective?.widthCells??AMBIENT_BOUNDARY_DEFAULT_WIDTH_CELLS:key==='verticalRadius'?settings.radius*settings.stretch:key==='opticalQuality'?governor.quality:key==='autoCapacity'?governor.autoCapacity:settings[key];
+   function addControl(hostEl,key,title,{step=.05,min=0,max,checkbox=false,numericFlag=false,tip='',op='setOptions'}={}){
     const label=document.createElement('label'),input=document.createElement('input');
-    input.type=step===null?'checkbox':'number';if(tip){label.title=tip;input.title=tip;}input.min=String(min);input.step=String(step);if(max!==undefined)input.max=String(max);if(key==='reactingFadeStrength')input.max='1';input.value=String(refinement(settings)[key]);
-    if(step===null)input.checked=!!refinement(settings)[key];
-    input.setAttribute('aria-label',title);input.dataset.particle=key;label.append(title,input);root.append(label);
-    neighborhood.push([key,input]);
+    input.type=checkbox?'checkbox':'number';
+    if(tip){label.title=tip;input.title=tip;}
+    if(!checkbox){input.min=String(min);input.step=String(step);if(max!==undefined)input.max=String(max);}
+    input.dataset.particle=key;input.setAttribute('aria-label',title);
+    const initial=readValue(key);
+    if(checkbox)input.checked=Boolean(initial);else input.value=String(initial);
+    label.style.cssText='display:grid;grid-template-columns:minmax(0,1fr) 8.5rem;gap:10px;align-items:center;margin:6px 0';
+    label.append(title,input);hostEl.append(label);
+    bound.push({key,input,checkbox});
     input.onchange=async()=>{
      input.disabled=true;
-     try{await invoke('setEmitterNeighborhood',{[key]:step===null?input.checked:input.valueAsNumber});}
-     catch(error){fail(error);}finally{if(step===null)input.checked=!!refinement(settings)[key];else input.value=String(refinement(settings)[key]);input.disabled=false;}
+     try{
+      const val=checkbox?(numericFlag?Number(input.checked):input.checked):input.valueAsNumber;
+      const fieldKey=key==='opticalQuality'?'quality':key==='ambientWidthCells'?'widthCells':key;
+      await invoke(op,{[fieldKey]:val});
+     }catch(error){fail(error);}
+     finally{
+      const cur=readValue(key);
+      if(checkbox)input.checked=Boolean(cur);else input.value=String(cur);
+      input.disabled=false;
+     }
     };
+    return input;
    }
-   popups=mountParticleLivePopups({document,root,lightingHost,particleQualityHost:host.particleQualityHost,controls:{installNumberDrag:installRelativeNumberDrag},edits:flame.edits?{undo:()=>replay('undo'),redo:()=>replay('redo')}:null,
-    readCoverage:()=>settings.coverage,coverageHistory:history,readSupport:()=>settings,
-    readSmokeAvailable:()=>settings.acquisitionMode===2&&!settings.debugView,readLighting:()=>lighting,setLighting});
+   function addSelect(hostEl,key,title,choices,{op='setOptions',numeric=true}={}){
+    const label=document.createElement('label'),select=document.createElement('select');
+    select.dataset.particle=key;select.setAttribute('aria-label',title);
+    for(const [v,text] of choices){const o=document.createElement('option');o.value=String(v);o.textContent=text;select.append(o);}
+    select.value=String(readValue(key));
+    label.style.cssText='display:grid;grid-template-columns:minmax(0,1fr) 8.5rem;gap:10px;align-items:center;margin:6px 0';
+    label.append(title,select);hostEl.append(label);
+    bound.push({key,input:select,checkbox:false});
+    select.onchange=async()=>{
+     select.disabled=true;
+     try{
+      const val=numeric?Number(select.value):select.value;
+      await invoke(op,{[key==='opticalQuality'?'quality':key]:val});
+     }catch(error){fail(error);}
+     finally{select.value=String(readValue(key));select.disabled=false;}
+    };
+    return select;
+   }
+
+   const burner=section('Burner & entrainment');
+   addControl(burner,'emitterBirthsPerStep','Emitter births / step',{step:16,min:0,tip:'New carriers emitted per simulation step.'});
+   addControl(burner,'exchangeEmitterSubdivisions','Mixing splits per Fine cell',{step:1,min:1,tip:'Subdivide each Fine fluid cell across the whole sheet for carrier mixing.'});
+   const primaryVel=new Map(velocityControls.map(c=>[c[0],c]));
+   for(const k of ['nozzleBlend','velocityMemory','velocityDecay','velocityExchange']){
+    const [,title,tip,step,max]=primaryVel.get(k);
+    addControl(burner,k,title,{step:step??.05,min:0,max,tip});
+   }
+   const primaryAir=new Map(airControls.map(c=>[c[0],c]));
+   addControl(burner,'airEnabled',primaryAir.get('airEnabled')[1],{checkbox:true,tip:primaryAir.get('airEnabled')[2]});
+   addControl(burner,'airVolume',primaryAir.get('airVolume')[1],{...primaryAir.get('airVolume')[3],tip:primaryAir.get('airVolume')[2]});
+   const burnerDetails=details('Nozzle & air sheet details',burner);
+   for(const k of ['apertureBirth','carryVelocity','nozzleLength','nozzleRoughness']){
+    const [,title,tip,step,max]=primaryVel.get(k);
+    addControl(burnerDetails,k,title,{checkbox:step===null,step:step??.05,min:0,max,tip});
+   }
+   for(const k of ['airCapacity','airBand','airOxygenMin','airFuelMin','airLifetime']){
+    const [,title,tip,bounds]=primaryAir.get(k);
+    addControl(burnerDetails,k,title,{...bounds,tip});
+   }
+
+   const smoke=section('Spent smoke');
+   addControl(smoke,'smokeHandoff','Transfer spent smoke',{checkbox:true,numericFlag:true,tip:'Transfer cooled soot and heat to the advected smoke grid via the carried-heat transfer curve.'});
+   addControl(smoke,'smokeGridWidth','Smoke grid width (cells)',{step:1,min:1});
+   addControl(smoke,'parcelDensity','Flame and smoke by volume',{checkbox:true,numericFlag:true,tip:'Weight live carriers and transferred smoke consistently by carried parcel volume.'});
+   const editGrid=document.createElement('button');editGrid.type='button';editGrid.textContent='Edit grid transfer curve';
+   editGrid.addEventListener('click',()=>popups?.showGridTransfer());smoke.append(editGrid);
+
+   const shape=section('Carrier shape & tone');
+   addControl(shape,'particleScale','Particle scale',{step:.01,min:.00001});
+   addControl(shape,'radius','Width · X',{step:.01,min:.00001});
+   addControl(shape,'verticalRadius','Length · Y',{step:.01,min:.00001});
+   addControl(shape,'thicknessRadius','Thickness · Z',{step:.01,min:.00001});
+   addControl(shape,'emitterDepthScale','Emitter optical depth ×',{step:.01,min:0});
+   addControl(shape,'gain','Emission gain',{step:.05,min:0});
+   addControl(shape,'opacity','Extinction gain',{step:.05,min:0});
+   addControl(shape,'flowAlignment','Flow alignment',{step:.05,min:0,max:1});
+   addControl(shape,'fitShape','Fit shape at ceiling',{checkbox:true});
+   const kernel=details('Kernel profile',shape);
+   addSelect(kernel,'profileMode','Footprint evaluation',[[1,'Generalized falloff + soft edge'],[0,'Fast Gaussian + soft edge']]);
+   addControl(kernel,'emissionFalloff','Emission profile falloff',{step:.05,min:.01});
+   addControl(kernel,'emissionEdgeSoftness','Emission edge softness',{step:.05,min:0,max:1});
+   addControl(kernel,'extinctionFalloff','Extinction profile falloff',{step:.05,min:.01});
+   addControl(kernel,'extinctionEdgeSoftness','Extinction edge softness',{step:.05,min:0,max:1});
+   addControl(kernel,'opticalCutoff','Optical cutoff',{step:.0001,min:0});
+   addControl(kernel,'largeSupportFade','Large support weakening',{step:.05,min:0,max:1});
+
+   const quality=section('Optical quality governor');
+   addSelect(quality,'opticalQuality','Optical quality',[['fast','Fast'],['balanced','Balanced'],['high','High'],['custom','Custom']],{op:'setGovernor',numeric:false});
+   addControl(quality,'autoCapacity','Auto-size particle & air pools',{checkbox:true,op:'setGovernor'});
+   const budget=details('Optical budget details',quality);
+   addControl(budget,'capacity','Total particle slots',{step:1024,min:1});
+   addControl(budget,'depthSlices','Depth slices',{step:1,min:1});
+   addControl(budget,'depthScale','Depth field scale',{step:.05,min:.05});
+   addControl(budget,'overdrawTargetPx','Overdraw thinning target (px)',{step:1,min:0});
+   addControl(budget,'tightSupportCutoff','Tight support cutoff',{step:.01,min:0,max:.5});
+   if(flame.setAmbientBoundary)addControl(budget,'ambientWidthCells','Contact width (Fine cells)',{step:.05,min:0,op:'setAmbientBoundary',tip:'Side and floor air contact distance in Fine fluid cells.'});
+
+   popups=mountParticleLivePopups({
+    document,root,lightingHost,particleQualityHost:host.particleQualityHost,
+    controls:{installNumberDrag:installRelativeNumberDrag},
+    edits:flame.edits?{undo:()=>replay('undo'),redo:()=>replay('redo')}:null,
+    readCoverage:()=>settings.coverage,coverageHistory:history,readHandoff:()=>settings,readSupport:()=>settings,
+    readSmokeAvailable:()=>settings.acquisitionMode===2&&!settings.debugView,readLighting:()=>lighting,setLighting,
+   });
    let timer;
    async function refresh(){
     try{
@@ -123,22 +299,22 @@ export async function createWorkerParticleExperiment({host,inputs={},updateInput
       const [state,light]=await Promise.all([flame.readOpticalParticles(),flame.readLighting()]);
       if(!disposed&&!pending&&!gesture&&started===revision){
        const replaced=state.generation!==generation;
-       if(replaced){before=state;priorLight=light;generation=state.generation;}
+       if(replaced){before=state;priorLight=light;generation=state.generation;governor.quality=inferOpticalQualityMode(state.settings);}
        const changed=JSON.stringify(support(settings))!==JSON.stringify(support(state.settings));
-       settings=state.settings;lighting=light;toggle.checked=settings.enabled;patch.checked=!!settings.exchangeRefineEmitter;if(changed||replaced)persist();
-       for(const [key,input] of neighborhood)if(document.activeElement!==input){if(input.type==='checkbox')input.checked=!!refinement(settings)[key];else input.value=String(refinement(settings)[key]);}
-       const whole=settings.acquisitionMode===2&&settings.exchangeWholeSheet;
-       patch.disabled=!!whole;
-       for(const [key,input] of neighborhood){
+       settings=state.settings;if(state.ambientBoundary)boundary=state.ambientBoundary;lighting=light;toggle.checked=settings.enabled;if(changed||replaced)persist();
+       for(const {key,input,checkbox} of bound){
+        if(document.activeElement!==input){
+         const cur=readValue(key);
+         if(checkbox)input.checked=Boolean(cur);else input.value=String(cur);
+        }
         if(airKeys.includes(key))input.disabled=airInactive(settings,key);
-        if(velocityKeys.includes(key))input.disabled=velocityInactive(settings,key);
-        if(key==='exchangeEmitterPadding')input.disabled=!!whole;
-        if(key==='exchangeWholeSheet')input.disabled=settings.acquisitionMode!==2;
+        else if(velocityKeys.includes(key))input.disabled=velocityInactive(settings,key);
+        else if(key==='emissionFalloff'||key==='extinctionFalloff')input.disabled=!settings.profileMode;
        }
        popups.sync();
        const field=state.exchange?.field;
-       const sheet=field?.wholeSheet&&field.valid?'Whole sheet · '+field.nodeDims.join('×')+' @ '+field.spacing.toPrecision(3)+' · ':'';
-       status.textContent=state.effective==='world-optical-particles'?sheet+(state.air?.enabled?'air '+state.air.reason+' · ':'')+reactingFadeStatus(state.reactingFade):state.reason??state.effective;
+       const sheet=field?.wholeSheet&&field.valid?'Whole sheet · '+field.nodeDims.join('×')+' @ '+field.spacing.toPrecision(3):'Whole sheet · '+settings.exchangeEmitterSubdivisions+'× splits/cell';
+       status.textContent=state.effective==='world-optical-particles'?sheet+(state.air?.enabled?' · air '+state.air.reason:'')+' · quality '+governor.quality:state.reason??state.effective;
       }
      }
     }catch(error){fail(error);}
@@ -154,7 +330,8 @@ export async function createWorkerParticleExperiment({host,inputs={},updateInput
    await send('release',null);
    if(before.sceneOwnsSetup)return;
    if(lighting?.requested||priorLight?.requested)await flame.setLighting(priorLight?.requested??null,generation);
-   await flame.setOpticalParticles({enabled:before.settings.enabled,...refinement(before.settings),...support(before.settings)},generation);
-  }
+   await flame.setOpticalParticles(workerSlice(before.settings),generation);
+   if(before.ambientBoundary?.settings&&flame.setAmbientBoundary)await flame.setAmbientBoundary(before.ambientBoundary.settings,generation);
+  },
  };
 }

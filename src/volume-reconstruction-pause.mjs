@@ -5,7 +5,7 @@ export const RECONSTRUCTION_FILTER_CONTROLS=Object.freeze({
  reconstructionEdge:'volume-reconstruction-edge',reconstructionImageEdge:'volume-reconstruction-image-edge',reconstructionEdges:'volume-reconstruction-edges',
 });
 export function reconstructionSourceChanges(before,after,{consumer='reconstruction',acquisitionMode=0}={}){
- const particleIgnored=consumer==='particles'?new Set(['lookFreeze','raySteps','runtimeQualityReceipt','integralReconstruction','reconstructionFresh','reactantMixingTime','reactantCoolingTime','reactantSootYield','reactantModelOverrides','ambientBoundaryWidth','ambientBoundaryExchangeTime','ambientBoundaryVelocityDamping',...(acquisitionMode?['renderScale']:[])]):null;
+ const particleIgnored=consumer==='particles'?new Set(['lookFreeze','raySteps','runtimeQualityReceipt','integralReconstruction','reconstructionFresh','reactantMixingTime','reactantCoolingTime','reactantSootYield','reactantModelOverrides','ambientBoundaryWidthCells','ambientBoundaryWidth','ambientBoundaryExchangeTime','ambientBoundaryVelocityDamping',...(acquisitionMode?['renderScale']:[])]):null;
  return [...new Set([...Object.keys(before),...Object.keys(after)])].filter(k=>!Object.hasOwn(RECONSTRUCTION_FILTER_CONTROLS,k)&&!particleIgnored?.has(k)&&JSON.stringify(before[k])!==JSON.stringify(after[k]));
 }
 export function createReconstructionControlLock(document){

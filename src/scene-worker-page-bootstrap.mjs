@@ -154,6 +154,9 @@ export function mountSceneWorkerPage({document,window,THREE,createControls,insta
   async setOpticalParticles(settings,generation){
    return (await page.request('fire.setOpticalParticles',generation===undefined?settings:{generation,patch:settings}).completion).output.value;
   },
+  async setAmbientBoundary(patch,generation){
+   return (await page.request('fire.setAmbientBoundary',generation===undefined?patch:{generation,patch}).completion).output.value;
+  },
   async setPaused(paused){
    if(page.read().phase!=='active')throw Error('Worker scene playback is unavailable');
    const {output}=await page.request('fire.pause',{paused}).completion;
