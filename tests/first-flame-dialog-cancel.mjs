@@ -7,14 +7,16 @@ import {sceneContext} from './helpers/scene-context.mjs';
 import { createSceneEdits } from '../src/scene-edit-session.mjs';
 import { createWorkingScene } from '../src/working-scene.mjs';
 import { resolveFlameLightingRoute } from '../src/scene-authoring.mjs';
+import { installFirstFlameChoices, openFirstFlameModal } from '../src/first-flame-basin-picker.mjs';
 
 const source = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
 const start = source.indexOf('async function addFirstFlameField(');
 const end = source.indexOf('function installAuthoringParameterEditing()', start);
 
-function fixture({ holdActivation = false, coldBoot = false } = {}) {
+function fixture({ holdActivation = false, coldBoot = false, mode = 'saved' } = {}) {
   let field = { composition: null, settings: {}, sourcePresent: false, route: {} };
   let mountCount = 0, pending, releaseActivation, boot, bootCalls = 0, basinLoads = 0;
+  const unitCalls = [], infoMessages = [];
   const edits = createSceneEdits({ read: () => null, write: () => {} });
   edits.register('@first-flame-field', {
     read: () => field, check: value => value,
@@ -26,7 +28,7 @@ function fixture({ holdActivation = false, coldBoot = false } = {}) {
       }
     },
   });
-  const select = { value: '', append() {} }, button = {}, status = { textContent: '' };
+  const select = { value: '', options: [], append(option) { this.options.push(option); } }, button = {}, status = { textContent: '' };
   const handlers = new Map();
   const dialog = {
     removed: false,
@@ -51,22 +53,27 @@ function fixture({ holdActivation = false, coldBoot = false } = {}) {
     volumePrototype: coldBoot ? null : {},
     initKaminosVolumeRoute: () => { bootCalls++; return new Promise((resolve, reject) => {
       boot = { resolve: () => { context.volumePrototype = {}; resolve(); }, reject }; }); },
-    structuredClone, AbortController, resolveFlameLightingRoute,
+    structuredClone, AbortController, resolveFlameLightingRoute, installFirstFlameChoices, openFirstFlameModal,
     document: { createElement: type => type === 'dialog' ? dialog : {}, body: { append() {} } },
-    fetch: async () => ({ ok: true, json: async () => ({ entries: [{ presetId: 'saved-immersed-basin' }] }) }),
+    fetch: async () => ({ ok: true, json: async () => ({ entries: [
+      { presetId: 'retired-basin', label: 'Render Net', sceneFlame: { mode: 'preview', reason: 'Retired combustion model.' } },
+      { presetId: 'saved-immersed-basin', label: 'Kiln', sceneFlame: { mode, reason: mode === 'unavailable' ? 'Needs immersed source.' : '' } },
+    ] }) }),
     validateVolumeSettingsPresetIndex() {},
+    currentFireUnitTemplate: () => null,
+    addFireUnitFromBasin: async (id, opts) => { unitCalls.push([id, opts]); if (holdActivation) await new Promise(resolve => { releaseActivation = resolve; }); return 'fire-1'; },
     activeSceneComposition: null, sceneLifecycle:{clearing:false},authoringBusy: false, sceneSaveBlockedByFailedRestore: false,
     scenePlacementTools: { edits }, firstFlameFieldState: () => field,
-    loadAuthoredFlameBasin: () => (basinLoads++, new Promise((resolve, reject) => { pending = { resolve: () => resolve(settings), reject }; })),
+    loadAuthoredFlameBasin: (_id, opts) => (basinLoads++, context.lastLoadOptions = opts, new Promise((resolve, reject) => { pending = { resolve: () => resolve(settings), reject }; })),
     COMPOSITION_SCHEMA: 'scene-composition', FLAME_EMITTER_ID: 'flame-emitter',
-    setActiveSceneObject() {}, setInfo() {},
+    setActiveSceneObject() {}, setInfo(msg) { infoMessages.push(msg); },
   };
   edits.subscribe(() => { context.activeSceneComposition = field.composition; });
   const guardStart = source.indexOf('function assertSceneConstructionAvailable()');
   const guardEnd = source.indexOf('function checkedObjectData(', guardStart);
   sceneContext(context);
   runInContext(source.slice(guardStart, guardEnd) + source.slice(start, end) + '\nglobalThis.openDialog = openFirstFlameFieldDialog;', context);
-  return { context, dialog, button, select, status, edits, settings,
+  return { context, dialog, button, select, status, edits, settings, unitCalls, infoMessages,
     read: () => field, mounts: () => mountCount, pending: () => pending,
     boot: () => boot, bootCalls: () => bootCalls, basinLoads: () => basinLoads,
     releaseActivation: () => releaseActivation() };
@@ -175,3 +182,55 @@ for (const lateBoot of ['resolve', 'reject']) {
     assert.equal(f.edits.state().undoCount, 1);
   });
 }
+
+test('Add Flame and Independent Flame collapse retired entries to @reactant-preview, avoid false lighting status on units, and suppress fallback info on rejected swap (P3-2)', async () => {
+  const f = fixture({ holdActivation: true });
+  await f.context.openDialog();
+  assert.deepEqual(f.select.options.map(o => o.value), ['', 'saved-immersed-basin', '@reactant-preview']);
+  f.select.value = '@reactant-preview'; f.select.onchange();
+  assert.equal(f.button.textContent, 'Add Reactant preview');
+  f.settings.source = { presetId: 'vsp-' + '1'.repeat(64), label: 'Reactant preview', runtimeFallback: { historicalLookPreserved: false } };
+  const adding = f.button.onclick({ target: f.button });
+  assert.match(f.status.textContent, /Reactant preview.*lighting/i);
+  f.pending().resolve(); await new Promise(setImmediate);
+  f.releaseActivation(); await adding;
+  assert.equal(f.context.lastLoadOptions?.expectPreview, true);
+  assert.match(f.infoMessages.at(-1), /Added the Reactant preview/);
+
+  // Independent Flame (unit: true) must NOT promise scene lighting preparation.
+  const u = fixture({ holdActivation: true });
+  await u.context.openDialog({ unit: true });
+  assert.deepEqual(u.select.options.map(o => o.value), ['', 'saved-immersed-basin', '@reactant-preview']);
+  u.select.value = '@reactant-preview'; u.select.onchange();
+  const unitAdding = u.button.onclick({ target: u.button });
+  assert.doesNotMatch(u.status.textContent, /lighting/i);
+  u.releaseActivation(); await unitAdding;
+  assert.equal(u.unitCalls[0][0], '@reactant-preview');
+  assert.equal(u.unitCalls[0][1].expectPreview, true);
+
+  // loadAuthoredFlameBasin with expectPreview: false rejects unexpected fallback BEFORE writing setInfo (P3-2).
+  const loadFn = source.match(/async function loadAuthoredFlameBasin\([^]*?\n\}/)?.[0];
+  assert.ok(loadFn);
+  const infos = [];
+  const loadCtx = sceneContext({
+    window: {}, console: { warn() {} }, setInfo: m => infos.push(m),
+    fetch: async url => ({
+      ok: true,
+      json: async () => String(url).includes('schema')
+        ? { schemaIdentity: 'kaminos-volume-settings-preset-schema-v2' }
+        : { preset: { domControls: { 'emitter-assay-family': { value: 'ring' } } } },
+    }),
+    validateVolumeSettingsPresetDocument: () => ({
+      presetId: 'vsp-' + '1'.repeat(64),
+      label: 'Reactant preview',
+      preset: { domControls: { 'emitter-assay-family': { value: 'ring' } } },
+      runtimeFallback: { warning: 'BASIN REPLACED: stale: Loaded cheap Reactant preview instead.' },
+    }),
+    flameSettingsState: s => s, flameSettingsStateClamps: () => [], clampedFlameSettingsState: s => s,
+  });
+  await assert.rejects(
+    runInContext(`${loadFn}\nloadAuthoredFlameBasin('saved-id', { expectPreview: false })`, loadCtx),
+    /Basin availability changed/,
+  );
+  assert.deepEqual(infos, [], 'rejected unexpected fallback must not write a Loaded warning to #info-bar');
+});

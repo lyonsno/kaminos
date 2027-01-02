@@ -86,6 +86,10 @@ export function createFlameAuthoring({ edits, read, write, check, load, canApply
       loading = true;
       try {
         const next = await load(presetId, options);
+        const preview = Boolean(next?.source?.runtimeFallback);
+        if (options.expectPreview !== undefined && (preview !== options.expectPreview || (!preview && next?.source?.presetId && next.source.presetId !== presetId))) {
+          throw Error('Basin availability changed. Refresh Basins to check the current choices.');
+        }
         if (JSON.stringify(read()) !== before || JSON.stringify(edits.state()) !== history) {
           throw Error('The scene changed while the basin loaded; apply it again');
         }
@@ -307,19 +311,46 @@ export function createFlameInspector({ document, host, gridTuning, scopeDescript
   basin.innerHTML='<summary>Basins</summary><p id="flame-basin-current" class="flame-scope"></p><label for="flame-basin-label">Basin name</label><input id="flame-basin-label" type="text" placeholder="New basin name" autocomplete="off"><button type="button" class="btn" id="flame-basin-save">Save basin</button><input id="flame-basin-search" type="search" placeholder="Find a basin" aria-label="Find a basin"><select id="flame-basin-select" aria-label="Fire basin"></select><div class="flame-basin-actions"><button type="button" class="btn" id="flame-basin-apply">Apply</button><button type="button" class="btn" id="flame-basin-refresh">Refresh</button></div><p id="flame-basin-status" role="status" class="flame-scope"></p>';
   sharedHost.insertBefore(basin,navigation);
   const byId=id=>document.getElementById(id);
-  let entries=[];
+  let entries=[],retiredCount=0,basinChoices=new Map();
+  const status=message=>byId('flame-basin-status').textContent=message;
+  function syncBasinChoice(announce=false) {
+    const select=byId('flame-basin-select'),applyButton=byId('flame-basin-apply');
+    const chosen=basinChoices.get(select.value);
+    applyButton.disabled=!chosen||chosen.blocked;
+    applyButton.textContent=chosen?.preview?'Apply Reactant preview':'Apply';
+    if(!announce||!chosen)return;
+    if(chosen.blocked)status(`${chosen.reason} Choose another basin or Reactant preview.`);
+    else if(chosen.preview)status(retiredCount>0?`Built-in cheap Reactant preview (replaces ${retiredCount} retired-combustion basin${retiredCount===1?'':'s'}).`:'Built-in cheap Reactant preview (no saved basin selected).');
+  }
   function renderOptions() {
     const select=byId('flame-basin-select'), previous=select.value, query=byId('flame-basin-search').value.toLowerCase();
-    select.replaceChildren();
-    for(const entry of entries.filter(entry=>`${entry.label} ${entry.presetId}`.toLowerCase().includes(query))) {
-      const option=document.createElement('option');option.value=entry.presetId;option.textContent=entry.reason?`${entry.label} | ${entry.reason==='held-label'?'held':'earlier'} | ${entry.presetId.slice(0,16)}`:entry.label;select.append(option);
+    select.replaceChildren();basinChoices=new Map();
+    const savedRows=[],unavailableRows=[];
+    for(const entry of entries) {
+      const mode=entry.sceneFlame?.mode??'saved';
+      if(mode==='preview')continue;
+      if(!`${entry.label} ${entry.presetId}`.toLowerCase().includes(query))continue;
+      const baseLabel=entry.reason?`${entry.label} | ${entry.reason==='held-label'?'held':'earlier'} | ${entry.presetId.slice(0,16)}`:entry.label;
+      const blocked=mode==='unavailable';
+      (blocked?unavailableRows:savedRows).push({presetId:entry.presetId,text:blocked?`${baseLabel} · Unavailable`:baseLabel,preview:false,blocked,reason:entry.sceneFlame?.reason||''});
+    }
+    const previewRow='reactant preview built-in @reactant-preview'.includes(query)?[{presetId:'@reactant-preview',text:'Reactant preview · Built-in',preview:true,blocked:false,reason:''}]:[];
+    for(const row of [...savedRows,...previewRow,...unavailableRows]) {
+      const option=document.createElement('option');option.value=row.presetId;option.textContent=row.text;select.append(option);
+      if(!basinChoices.has(row.presetId))basinChoices.set(row.presetId,row);
     }
     if([...select.options].some(option=>option.value===previous))select.value=previous;
-    byId('flame-basin-apply').disabled=!select.value;
+    syncBasinChoice(false);
   }
-  const status=message=>byId('flame-basin-status').textContent=message;
+  byId('flame-basin-select').onchange=()=>syncBasinChoice(true);
   async function refresh() {
-    try {const index=await listBasins();entries=[...index.entries,...(index.earlierVersions||[])];renderOptions();status(`${entries.length} presets${index.unavailableEntries?.length?` · ${index.unavailableEntries.length} unavailable`:''}`);}
+    try {
+      const index=await listBasins(),all=[...index.entries,...(index.earlierVersions||[])];
+      retiredCount=all.filter(entry=>entry.sceneFlame?.mode==='preview').length;
+      entries=all.filter(entry=>entry.sceneFlame?.mode!=='preview');
+      renderOptions();
+      status(`${entries.length} presets${retiredCount?` · ${retiredCount} retired hidden`:''}${index.unavailableEntries?.length?` · ${index.unavailableEntries.length} unavailable`:''}`);
+    }
     catch(error){status(error.message);onError(error);}
   }
   byId('flame-basin-search').addEventListener('input',renderOptions);
@@ -341,10 +372,16 @@ export function createFlameInspector({ document, host, gridTuning, scopeDescript
   };
   byId('flame-basin-label').addEventListener('keydown',event=>{if(event.key==='Enter'){event.preventDefault();void byId('flame-basin-save').onclick();}});
   byId('flame-basin-apply').onclick=async()=>{
-    const button=byId('flame-basin-apply');button.disabled=true;status('Loading basin…');
-    try {const applied=await applyBasin(byId('flame-basin-select').value);status(`Applied${applied?.source?.sourceSizeRecovery==='clamped-to-valid-range'?' · emitter radius clamped to valid range':''} · Undo restores the previous settings`);}
+    const select=byId('flame-basin-select'),chosen=basinChoices.get(select.value);
+    if(!chosen||chosen.blocked)return;
+    const button=byId('flame-basin-apply');button.disabled=true;status(chosen.preview?'Loading Reactant preview…':'Loading basin…');
+    try {
+      const applied=await applyBasin(select.value,{expectPreview:chosen.preview});
+      const usedPreview=chosen.preview||Boolean(applied?.source?.runtimeFallback);
+      status(`${usedPreview?'Applied Reactant preview':'Applied'}${applied?.source?.sourceSizeRecovery==='clamped-to-valid-range'?' · emitter radius clamped to valid range':''} · Undo restores the previous settings`);
+    }
     catch(error){status(error.message);onError(error);}
-    finally{button.disabled=!byId('flame-basin-select').value;sync();}
+    finally{syncBasinChoice(false);sync();}
   };
   const gridInspector=gridTuning?createGridTuningInspector({document,host:panels.get('quality'),...gridTuning}):null;
   const gridControlIds=new Set(gridTuning?GRID_TUNING_FIELDS.map(f=>f[1]):[]);
