@@ -74,7 +74,10 @@ export function createSceneWorkerRuntimeFactory({THREE,createSceneResources,imag
    return {...live,...extra,surfaces:{...live.surfaces,...extra.surfaces,
     volume:{...live.surfaces?.volume,...extra.surfaces?.volume,...surfaceState}}};
   }
-  const recoverHeldImage=()=>image?.recoverHeldImage?.();
+  async function recoverHeldImage(){
+   await image?.recoverHeldImage?.();
+   await mesh?.recoverHeld();
+  }
   async function releaseHost(){
    await recoverHeldImage();
    if(appHost?.unsettledRuns().length)throw Object.assign(Error('Scene worker still has unsettled inference runs'),{gpuRouteHeld:true});

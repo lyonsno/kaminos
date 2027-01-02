@@ -151,6 +151,43 @@ test('retirement awaiting an in-flight failed initialization completes without h
  await run;await retired;await h.host.retire();
 });
 
+for(const bad of [Error('corrupt U2Net weights'),new DOMException('separate failure','AbortError')])
+test('a private cutout Stop retains a concurrent package error: '+bad.name,async t=>{
+ const entered=Promise.withResolvers(),gate=Promise.withResolvers(),stop=new AbortController();
+ const h=photoFixture(t,{loadPackage:async()=>{entered.resolve();return gate.promise;}});
+ const run=h.photo(stop.signal).catch(error=>error);
+ await entered.promise;stop.abort();gate.reject(bad);
+ const error=await run;
+ assert.ok(error instanceof AggregateError);
+ assert.ok(error.errors.includes(stop.signal.reason));
+ assert.ok(error.errors.includes(bad));
+ assert.deepEqual(h.host.unsettledRuns(),[]);
+ await h.operation.retire();await h.host.retire();
+});
+
+for(const worker of [false,true])test('a held cutout can be retired and retried on the same host; worker '+worker,async t=>{
+ const h=photoFixture(t),bind=h.device.createBindGroup,fence=h.device.queue.onSubmittedWorkDone;
+ h.device.createBindGroup=()=>{throw Error('bind failed');};
+ h.device.queue.onSubmittedWorkDone=async()=>{throw Error('queue unavailable');};
+ const {createTrellisSceneWorkerAdapter}=await import('../src/authoring-trellis-worker-adapter.mjs');
+ const adapter=createTrellisSceneWorkerAdapter({appHost:async()=>h.host,operation:h.operation,
+  availability:async()=>({status:'available'}),lease:async(_,run)=>({result:await run(),lease:{status:'unconfigured'}}),
+  persistence:{async persist(out){return out;},async retire(){}}});
+ const photo=()=>worker?adapter.commands['mesh.generate']({source:'/photo.png',name:'photo.png'},{
+  signal:new AbortController().signal,assertCurrent(){},epoch:()=>({scene:0}),report(){},withFrames:work=>work()
+ }):h.photo();
+ await assert.rejects(photo(),{gpuRouteHeld:true});
+ const first=[...h.device.buffers];
+ assert.ok(first.length&&first.every(b=>b.destroyed===0));
+ assert.equal(h.host.unsettledRuns().length,1);
+ h.device.createBindGroup=bind;h.device.queue.onSubmittedWorkDone=fence;
+ await photo();
+ assert.ok(first.every(b=>b.destroyed===1));
+ assert.equal(h.prepared.length,1);
+ assert.deepEqual(h.host.unsettledRuns(),[]);
+ await adapter.retire();await h.host.retire();
+});
+
 test('Stop during the private cutout download settles before TRELLIS can return its lease',async t=>{
  const started=Promise.withResolvers(),gate=Promise.withResolvers(),stop=new AbortController();
  let download;

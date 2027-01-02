@@ -218,6 +218,28 @@ for (const [index, result] of (await Promise.allSettled(stopped)).entries()) {
   assert.equal(isResourceStop(creatorSettlementResults[0].reason, creatorSettlementAbort.signal), false);
 }
 
+// A caller can arrive while the already-aborted creator is cleaning up.
+{
+  const gate = deferred(), started = deferred();
+  const join = signal => factory.acquireOrCreate({
+    signal, resourceId: 'late-stop', routeId: 'stop', declaredBytes: 4,
+    cancellationMode: WEBGPU_RESOURCE_CANCELLATION_MODES.creatorSettlement,
+    async create({ signal }) { started.resolve(); await gate.promise; signal.throwIfAborted(); },
+    dispose() {},
+  });
+  const first = new AbortController(), second = new AbortController(), third = new AbortController();
+  const a = join(first.signal);
+  await started.promise;
+  first.abort();
+  const b = join(second.signal), c = join(third.signal);
+  second.abort();
+  gate.resolve();
+  const [one, two, live] = await Promise.allSettled([a, b, c]);
+  assert.ok(isResourceStop(one.reason, first.signal));
+  assert.ok(isResourceStop(two.reason, second.signal));
+  assert.equal(isResourceStop(live.reason, third.signal), false);
+}
+
 const lost = deferred();
 const session = await kit.createWebGpuInferenceSession({
   sessionId: 'session-singleflight',

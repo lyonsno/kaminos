@@ -113,8 +113,13 @@ test('a failed queue fence retains resident model resources and poisons reuse',a
   assert.ok(!f.events.includes('model.dispose'));assert.ok(!f.events.includes('asset.dispose'));
   await assert.rejects(app.generate(),/not released/);await assert.rejects(app.destroy(),/not released/);
   const session=await f.appGpu.session();assert.ok(session.snapshot().routes.some(r=>r.routeId===app.routeId));
-  // Fixture-only recovery after observing the held state, never production certification.
-  fail=false;await session.drain();session.close();await f.appGpu.foreground.dispose();
+  // A later positive fence lets the application release its own run.
+  fail=false;await app.destroy();
+  assert.equal(app.snapshot().gpuRouteHeld,false);
+  assert.ok(f.events.includes('model.dispose'));assert.ok(f.events.includes('asset.dispose'));
+  assert.deepEqual(f.appGpu.unsettledRuns(),[]);
+  assert.deepEqual(session.snapshot().routes,[]);
+  await f.appGpu.retire();
 });
 
 test('successful model settlement cannot erase a failed foreground finish and host hold',async()=>{
@@ -127,9 +132,15 @@ test('successful model settlement cannot erase a failed foreground finish and ho
   const app=await createTrellisApp(options(f));
   await assert.rejects(app.generate(),error=>error.gpuRouteHeld===true);
   assert.equal(app.snapshot().gpuRouteHeld,true);
-  assert.equal(f.appGpu.unsettledRuns().length,1,'the actual host keeps its unresolved-release ledger');
+  const [original]=f.appGpu.unsettledRuns();
+  assert.ok(original,'the actual host keeps its unresolved-release ledger');
   await assert.rejects(app.destroy(),error=>error.gpuRouteHeld===true);
-  assert.equal(f.appGpu.unsettledRuns().length,1);
+  const reservations=f.appGpu.unsettledRuns();
+  assert.ok(reservations.includes(original),'the failed handback cannot be replaced by a disposal hold');
+  assert.equal(reservations.filter(id=>id.startsWith('retirement:')).length,1);
+  await assert.rejects(app.destroy(),{gpuRouteHeld:true});
+  assert.deepEqual(f.appGpu.unsettledRuns(),reservations);
+  await assert.rejects(f.appGpu.retire(),{gpuRouteHeld:true});
 });
 
 

@@ -65,10 +65,10 @@ export async function createTrellisApp({appGpu,session:lentSession,foreground:le
   if(appGpu&&(appGpu.queue!==queue||typeof appGpu.beginRun!=='function'))throw Error('TRELLIS needs the actual app foreground owner');
   if(!appGpu&&(foreground.device!==device||foreground.queue!==queue))throw Error('TRELLIS needs the session host foreground service');
 
-  let destroyed=false,fatal=null,closing=null,settled=true,foregroundHeld=false,activeSignal,modelFailure,work=null,request=null,sleep=null,u2net=null,u2netPackage=null;
+  let destroyed=false,fatal=null,closing=null,modelFailure,work=null,request=null,sleep=null,u2net=null,u2netPackage=null;
   const assertOpen=()=>{if(destroyed)throw Error('TRELLIS app destroyed');if(fatal)throw fatal;
     if(session.snapshot().status!=='active')throw Error('TRELLIS session is not active');};
-  const held=error=>error.gpuRouteHeld?error:Object.assign(Error(`TRELLIS GPU route was not released: held (${error.message})`,{cause:error}),{gpuRouteHeld:true});
+  const held=error=>Object.assign(Error(`TRELLIS GPU route was not released: held (${error.message})`,{cause:error}),{gpuRouteHeld:true});
 
   // Weights: one index and one download, shared by load() and every generate() that waits for it.
   let source=null,download=null;
@@ -94,28 +94,6 @@ export async function createTrellisApp({appGpu,session:lentSession,foreground:le
     finally{flight.observers.delete(onProgress);if(--flight.waiting===0&&!flight.finished){flight.stop.abort(new DOMException('TRELLIS download stopped','AbortError'));if(download===flight)download=null;}}
   }
 
-  // Preserve the host's frame installation and unsettled-run accounting. Stop
-  // during a frame boundary must be observed before a following GPU submission.
-  const frames={async beginRun(runId,options){
-    const run=await(appGpu?appGpu.beginRun(runId,options):foreground.beginRun(runId,options));
-    const finish=async()=>{try{return await run.finish();}catch(error){foregroundHeld=true;throw held(error);}};
-    if(run?.routeId!==routeId||!run.foregroundOpportunities||typeof run.withForeground!=='function'||typeof run.finish!=='function'){
-      await run?.finish?.();throw Error('application foreground run must carry the actual TRELLIS model route identity');
-    }
-    const opportunities=run.foregroundOpportunities;
-    return {withForeground:run.withForeground,finish,foregroundOpportunities:{...opportunities,
-      async serviceAtBoundary(boundary){const receipt=await opportunities.serviceAtBoundary(boundary);checkSignal(activeSignal);return receipt;}}};
-  }};
-  const modelSession={device,
-    // Yield with a posted task after each GPU duty: a timer would slow to a crawl once the tab is in the background.
-    registerRoute:options=>{
-      if(options.routeId!==routeId)return session.registerRoute(options);
-      sleep=createTrellisFrameAwareSleep({queue,signal:activeSignal,perDutyFence:true});
-      return session.registerRoute({...options,runtimeOptions:{...options.runtimeOptions,sleep}});
-    },
-    // A failed queue fence must not make unregisterRoute dispose resident model
-    // buffers. That held-resource contract belongs to this model, not to the host.
-    unregisterRoute(id){if(id===routeId&&!settled)throw held(Error('GPU settlement is unproved'));return session.unregisterRoute(id);}};
 
   // The CPU and network half of the input, before the GPU is taken: a bad image also fails here.
   async function readInput(options,signal){
@@ -142,12 +120,13 @@ export async function createTrellisApp({appGpu,session:lentSession,foreground:le
       cutout:prepared.cutout,provenance:prepared.provenance};
   }
 
-  const runner=createWebGpuApplicationRunner({session:modelSession,foreground:frames,routeId,label:'TRELLIS generation',
+  const runner=createWebGpuApplicationRunner({session,foreground:appGpu??foreground,routeId,label:'TRELLIS generation',
     phase:'generating',runtimeLabel:'trellis-app',scheduling,assertOpen,getError:()=>fatal,
-    onFatal:error=>{fatal=settled&&!foregroundHeld?error:held(error);},
+    sleep:ms=>sleep(ms),onFatal:error=>{fatal=held(error);},
     // Before the GPU is taken: another model can run while the image is read and the weights arrive.
     async prepare(signal){
-      activeSignal=signal;
+      // Use posted tasks for zero-delay duties even in a background tab.
+      sleep=createTrellisFrameAwareSleep({queue,signal,perDutyFence:true});
       try{
         if(!request.options.pixelValues)request.options={...request.options,decoded:await readInput(request.options,signal)};
         const {options}=request;if(options.manifest)return;
@@ -181,7 +160,7 @@ export async function createTrellisApp({appGpu,session:lentSession,foreground:le
         })};
       try{
         // From here GPU buffers may exist, so settlement must be proved before the route is released.
-        settled=false;let input=null;
+        let input=null;
         if(!options.pixelValues){await options.onPhase?.({phase:'image-preparation'});input=await prepareInput(options,schedule);options={...options,...input,provenance:{...options.provenance,input:'image prepared in the browser'}};await options.onInput?.(input);}
         finishing=options.finishing??(options.finishMesh===false?undefined:await defaultFinishing({device,signal:schedule.signal,
           resolution:options.manifest.pipelineType==='512'?512:1024,targetFaces:options.targetFaces??200000}));
@@ -195,7 +174,7 @@ export async function createTrellisApp({appGpu,session:lentSession,foreground:le
       }catch(error){if(!work)finishing?.postprocessMesh?.dispose?.();throw modelFailure=schedule.signal.aborted&&!error?.gpuRouteHeld?abortError(schedule.signal):error;}
     },
     async settle(){
-      await queue.onSubmittedWorkDone();settled=true;const done=work;work=null;done?.dispose();
+      await queue.onSubmittedWorkDone();work?.dispose();work=null;
     },
   });
 
@@ -218,12 +197,15 @@ export async function createTrellisApp({appGpu,session:lentSession,foreground:le
   device.lost?.then?.(onLost);
   function destroy(){
     if(closing)return closing;destroyed=true;runner.stop('TRELLIS app destroyed');download?.stop.abort(new DOMException('TRELLIS app destroyed','AbortError'));
-    closing=(async()=>{
-      await Promise.allSettled([runner.pending]);
-      if(fatal?.gpuRouteHeld)throw fatal;
-      u2net?.dispose();u2net=u2netPackage=null;
-      if(owned){await foreground.dispose();session.close();device.destroy();}
-    })();
+    closing=runner.retire(null,[
+      ()=>{work?.dispose();work=null;},
+      ()=>{u2net?.dispose();u2net=u2netPackage=null;},
+      ()=>owned&&foreground.dispose(),
+      ()=>owned&&session.close(),
+      ()=>{if(owned)device.destroy();},
+    ]).then(()=>{if(fatal?.gpuRouteHeld)fatal=null;},error=>{
+      closing=null;fatal=held(error);throw fatal;
+    });
     return closing;
   }
   return Object.freeze({device,session,foreground,routeId,generate,load,

@@ -105,6 +105,13 @@ test('a transformer replacement cannot overlap inference, and only unfinished up
   assert.equal(released, 1);
 });
 
+test('a synchronous port cleanup hook still gets a real queue fence', async t => {
+  const h = await fixture(t, { settle() { h.calls.push('port'); } });
+  assert.equal(await h.runner.run(), 'result');
+  assert.deepEqual(h.calls, ['submit', 'port', 'fence']);
+  await h.runner.retire();
+});
+
 test('a completion hook cannot replace the submitting queue receipt', async t => {
   const h = await fixture(t, { settle: async () => {} });
   h.block(true);
@@ -176,6 +183,15 @@ test('the owner waits for initial preparation even without an external pending p
   assert.deepEqual(prior, []);
   // Preparation fences its own writes; retirement checks the final prefix.
   assert.deepEqual(calls, ['uploaded', 'fence', 'fence', 'released']);
+});
+
+test('device-only session facades use the actual runtime queue; conflicting queues fail', async t => {
+  const h = await fixture(t);
+  delete h.host.queue;
+  assert.equal(await h.runner.run(), 'result');
+  h.host.queue = {};
+  assert.throws(() => h.runner.run(), /device and queue/);
+  await h.runner.retire();
 });
 
 test('the owner rejects another model device before any work', async t => {

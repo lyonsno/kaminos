@@ -610,6 +610,24 @@ for(const where of ['public','editor'])test('Klein holds its host through the fi
  assert.equal(h.session.snapshot().status,'active');
 });
 
+test('failed editor destruction blocks a new request before allocating output and reports the hold',async t=>{
+ let failing=false;
+ const h=await fixture(t,{settled:async()=>{if(failing)throw Error('retirement refused');}});
+ await h.operation.run(request);
+ failing=true;
+ const held=await h.operation.destroy().catch(error=>error);
+ assert.equal(held.gpuRouteHeld,true);
+ const state=h.operation.read();
+ assert.equal(state.status,'failed');
+ assert.match(state.error,/retirement refused/);
+ await assert.rejects(h.operation.run(request),error=>error===held);
+ assert.equal(h.operation.read().outputs.length,state.outputs.length);
+ failing=false;
+ await h.operation.recoverHeld();
+ await h.operation.run(request);
+ await h.operation.destroy();
+});
+
 test('failed load and failed cleanup retain the partial producer for explicit retirement retry',async(t)=>{
  let failing=false;
  const h=await fixture(t,{afterLoad:()=>{failing=true;throw Error('partial load failed');},

@@ -154,6 +154,9 @@ export function createWebGpuResourceFactory(input = {}) {
         if (waiter.cancelled || !flight.waiters.has(waiterId)) return;
         waiter.cancelled = true;
         waiter.abortReason = request.signal?.reason;
+        // A creator may still be settling after its last waiter stopped.
+        // A second abort cannot replace the reason the creator already saw.
+        flight.controller.signal.reason?.[cancelledCallers]?.add(request.signal);
         flight.cancelledWaiterCount += 1;
         request.signal?.removeEventListener('abort', waiter.abortListener);
         if (flight.cancellationMode === WEBGPU_RESOURCE_CANCELLATION_MODES.callerImmediate) {
@@ -161,6 +164,7 @@ export function createWebGpuResourceFactory(input = {}) {
           reject(abortError(waiter.abortReason));
         }
         if (activeWaiterCount(flight) === 0 && flight.status === 'active') {
+          if (flight.controller.signal.aborted) return;
           if (flight.cancellationMode === WEBGPU_RESOURCE_CANCELLATION_MODES.creatorSettlement) {
             const stop = new DOMException('all-resource-waiters-cancelled', 'AbortError');
             Object.defineProperty(stop, cancelledCallers, {

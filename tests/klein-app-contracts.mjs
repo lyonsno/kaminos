@@ -37,6 +37,19 @@ async function frame(app, id) {
   assert.equal(receipt.status, 'completed');
 }
 
+// The borrowed device outlives its session. Destruction is not new work.
+{
+  const dev = device();
+  const host = createAppGpuHost({ sharedGpu: { device: dev }, kit: { createWebGpuInferenceSession, createWebGpuForegroundService } });
+  const app = await createKleinApp({ session: await host.session(), foreground: host, Pipeline: Producer });
+  const model = app.pipeline;
+  await host.retire();
+  await app.destroy();
+  assert.equal(model.destroyed, 1);
+  assert.equal(dev.destroyed, 0);
+  assert.deepEqual(host.unsettledRuns(), []);
+}
+
 // Even outside a run, a borrowed host must outlive the last retirement fence.
 {
   const dev = device(), gate = Promise.withResolvers();

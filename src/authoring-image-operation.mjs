@@ -135,16 +135,21 @@ export function createKleinAuthoringImageGeneration({context,deliver,weights,
     const previous=retiring??loaded;
     if(!previous)return;
     loaded=null;retiring=previous;
-    previous.pipeline?.seal?.();
-    await previous.runner.retire(null,[
-      ()=>previous.pipeline?.destroy(),
-      async()=>{
-        const handoff=context().handoff;
-        if(!previous.app&&handoff?.owner()==='klein')await handoff.release();
-      },
-      ()=>previous.foreground?.dispose?.(),
-      ()=>{if(!previous.app)return previous.session.close?.();},
-    ]);
+    try{
+      previous.pipeline?.seal?.();
+      await previous.runner.retire(null,[
+        ()=>previous.pipeline?.destroy(),
+        async()=>{
+          const handoff=context().handoff;
+          if(!previous.app&&handoff?.owner()==='klein')await handoff.release();
+        },
+        ()=>previous.foreground?.dispose?.(),
+        ()=>{if(!previous.app)return previous.session.close?.();},
+      ]);
+    }catch(error){
+      heldError=Object.assign(error,{gpuRouteHeld:true});
+      throw heldError;
+    }
     retiring=null;heldError=null;
   }
   function runWarmup(resource,work){
@@ -182,12 +187,16 @@ export function createKleinAuthoringImageGeneration({context,deliver,weights,
       retiring=resource;
       if(error?.gpuRouteHeld){heldError=error;throw error;}
       try{await releaseLoaded();}
-      catch(cleanup){throw Object.assign(new AggregateError([error,cleanup],'Klein load failed and cleanup remains held'),{gpuRouteHeld:true});}
+      catch(cleanup){
+        heldError=Object.assign(new AggregateError([error,cleanup],'Klein load failed and cleanup remains held'),{gpuRouteHeld:true});
+        throw heldError;
+      }
       throw error;
     }
   }
   return {
     read(){
+      if(heldError)return {...structuredClone(state),status:'failed',stage:null,error:heldError.message};
       if(state.status==='idle'||state.status==='unavailable'){
         const reason=unavailable();
         return reason?{...structuredClone(state),status:'unavailable',error:reason}:{...structuredClone(state),status:state.status==='unavailable'?'idle':state.status};

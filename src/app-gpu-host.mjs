@@ -18,7 +18,6 @@ export function createAppGpuHost({sharedGpu,host,kit,frameOwner,install=null,ses
   function requireOpen(){if(retiring)throw Error('app GPU host is retiring');}
   // Display IDs are reusable. A release belongs only to this acquisition.
   function reserve(id){
-    requireOpen();
     if(unsettled.has(id))throw Error('duplicate upload or run id');
     const release=()=>{if(unsettled.get(id)===release)unsettled.delete(id);};
     unsettled.set(id,release);
@@ -46,7 +45,10 @@ export function createAppGpuHost({sharedGpu,host,kit,frameOwner,install=null,ses
         adapterName:sharedGpu.adapter?.info?.description||sharedGpu.adapter?.info?.device||'kaminos-shared-device',deviceOwnership:'borrowed'});
     },
     // Uploads may retain model buffers without ever starting a foreground run.
-    retainUpload:reserve,
+    retainUpload(id){requireOpen();return reserve(id);},
+    // Closing can fail on resident leases. Their owners must still be able to
+    // fence and release resources, even after new admission has been sealed.
+    retainRetirement:()=>reserve('retirement:'+crypto.randomUUID()),
     // An adapter may return an old handle or drop onAcquired. Retain the
     // actual handback on the reservation, never on a reusable display ID.
     [Symbol.for('kaminos.webgpu.observeForegroundRun')](id){
@@ -91,7 +93,9 @@ export function createAppGpuHost({sharedGpu,host,kit,frameOwner,install=null,ses
         // Do not create a session during cleanup. Keep a failed close reachable
         // for explicit retry; borrowed sessions never destroy the shared device.
         if(session){
-          const closed=await (await session).close();
+          const current=await session;
+          if(unsettled.size)throw Object.assign(Error('app GPU host has unsettled model retirement'),{gpuRouteHeld:true});
+          const closed=await current.close();
           const disposal=closed?.residency?.invalidation?.managedDisposal;
           if(disposal?.failedCount){
             const reason=disposal.failures.map(row=>row.message).join(', ');

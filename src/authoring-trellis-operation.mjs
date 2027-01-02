@@ -23,7 +23,7 @@ export function createTrellisAuthoringOperation({appGpuHost,request=globalThis.f
  loadModule=specifier=>import(specifier),WorkerClass=globalThis.Worker,loadHostedWeights=async({signal}={})=>{
   const {createTrellisHostedCheckpoints,TRELLIS_HOSTED_WEIGHTS}=await loadModule('../models/trellis2/hosted-checkpoints.js');return createTrellisHostedCheckpoints({...TRELLIS_HOSTED_WEIGHTS,signal});}}={}){
  if(typeof appGpuHost!=='function')throw TypeError('TRELLIS requires the actual application GPU host');
- let background=null;
+ let background=null,cutoutFailure=null;
  async function backgroundApp(host){
   if(background&&(await background).foreground!==host)await retire();
   if(!background){
@@ -38,24 +38,50 @@ export function createTrellisAuthoringOperation({appGpuHost,request=globalThis.f
  async function retire(){
   const pending=background;if(!pending)return;
   const app=await pending.catch(()=>null);
-  await app?.destroy();
-  if(background===pending)background=null;
+  try{await app?.destroy();}
+  catch(error){cutoutFailure??=error;throw error;}
+  if(background===pending){background=null;cutoutFailure=null;}
+ }
+ async function recoverHeld(failure){
+  if(!cutoutFailure||failure&&failure!==cutoutFailure)return false;
+  await retire();
+  return true;
+ }
+ // Only this operation owns the download. Observe load directly: stopping
+ // a shared inference waiter alone would lose a concurrent package error.
+ async function loadCutout(app,signal){
+  signal?.throwIfAborted();
+  let closing;
+  const stop=()=>{closing=retire();closing.catch(()=>{});};
+  signal?.addEventListener('abort',stop,{once:true});
+  let failure;
+  try{await app.load();}
+  catch(error){failure=error;}
+  finally{signal?.removeEventListener('abort',stop);}
+  if(closing){
+   const causes=[signal.reason];
+   if(failure instanceof AggregateError)causes.push(...failure.errors);
+   else if(failure&&failure.name!=='AbortError')causes.push(failure);
+   try{await closing;}catch(cleanup){
+    throw Object.assign(new AggregateError([...causes,cleanup],'U2Net cancellation cleanup failed'),{gpuRouteHeld:true});
+   }
+   if(causes.length>1)throw new AggregateError(causes,'U2Net stopped with a load failure');
+   signal.throwIfAborted();
+  }
+  if(failure)throw failure;
  }
  async function segment({runner:app,...input}){
-  try{return await app.removeForeground(input);}
-  catch(error){
-   // Stop normally leaves a shared download running. This app belongs
-   // only to this operation: settle its upload before returning the lease.
-   if(input.signal?.aborted&&!app.snapshot().loaded){
-    try{await retire();}catch(cleanup){
-     throw Object.assign(new AggregateError([error,cleanup],'U2Net cancellation cleanup failed'),{gpuRouteHeld:true});
-    }
-   }
+  try{
+   if(!app.snapshot().loaded)await loadCutout(app,input.signal);
+   return await app.removeForeground(input);
+  }catch(error){
+   if(background&&(error?.gpuRouteHeld||app.snapshot().error))cutoutFailure=error;
    throw error;
   }
  }
   let hosted=null;
   async function checkpoints({signal,onPhase}={}){
+    await recoverHeld();
     const response=await request('/api/runtime-config',{cache:'no-store'});if(!response.ok)throw Error(`TRELLIS configuration HTTP ${response.status}`);
     const config=await response.json(),source=trellisPageAvailability(config);
     if(source.status!=='available')throw Error(source.message);
@@ -149,5 +175,5 @@ export function createTrellisAuthoringOperation({appGpuHost,request=globalThis.f
 
  // prepare() downloads published weights if they are needed: call it before taking the GPU, which would
  // otherwise wait on the network. run() checks again and returns at once when they are stored.
- return {run,async prepare(options){await checkpoints(options);},retire};
+ return {run,async prepare(options){await checkpoints(options);},recoverHeld,retire};
 }

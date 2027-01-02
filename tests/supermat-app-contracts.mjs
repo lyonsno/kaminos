@@ -48,6 +48,18 @@ async function weightHost(t, { fetchWeight, now } = {}) {
   return { dev, host, session, options, resources, writes, check };
 }
 
+await test('a host that refused close with resident leases still admits their cleanup', async t => {
+  const { host, options, check } = await weightHost(t);
+  const app = await createSuperMatApp(options);
+  await app.load();
+  check(2, 0);
+  await assert.rejects(host.retire(), /release every resource lease/);
+  assert.throws(() => host.retainUpload('new-work'), /retiring/);
+  await app.destroy();
+  check(0, 0);
+  await host.retire();
+});
+
 for (const chunked of [false, true]) await test(`destroy during ${chunked ? 'the second weight chunk' : 'real weight fetch'} returns the application cancellation`, async t => {
   const started = deferred(), gate = deferred();
   const { options, host, resources, check } = await weightHost(t, { fetchWeight(path) {

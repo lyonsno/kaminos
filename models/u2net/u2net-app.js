@@ -56,8 +56,8 @@ export async function createU2NetApp({ device, session, foreground, gpu = global
         assertOpen();
         progress?.({phase:'loading'});
         const pkg = await loadPackage(weightsUrl, {signal: loadAbort.signal});
-        assertOpen();
         loadAbort.signal.throwIfAborted();
+        assertOpen();
         const model = createU2NetRunner({ ...pkg, device, retain });
         progress?.({phase:'loaded',source:pkg.graph.source,weights:pkg.graph.weights});
         adapter = model;

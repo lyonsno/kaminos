@@ -27,7 +27,7 @@ function loadingCauses(signal, ...errors) {
 
 // One owner per model instance. Runs come and go; the submitting queue and any
 // obligations left by a failed run must survive until the last resource is gone.
-export function createApplicationLifetime({ session, device = session.device, foreground, onFatal, settle }) {
+export function createApplicationLifetime({ session, device = session.device, foreground, onFatal, settle, sleep }) {
   const allocations = createWebGpuAllocationScope(device);
   const { queue } = allocations;
   const host = session[Symbol.for('kaminos.webgpu.applicationHost')];
@@ -38,7 +38,9 @@ export function createApplicationLifetime({ session, device = session.device, fo
     if (releaseAll) throw Error('application is retiring');
     if (held) throw held.error;
     if (loadFailure) throw loadFailure;
-    if (!queue || session.device !== device || session.queue !== queue || device.queue !== queue
+    // Legacy session adapters only expose device. Every route still has to
+    // report the actual submitting queue before it can do any work.
+    if (!queue || session.device !== device || ('queue' in session && session.queue !== queue) || device.queue !== queue
         || (foreground?.device && foreground.device !== device)
         || (foreground?.queue && foreground.queue !== queue)) {
       throw Error('application must use the session device and queue');
@@ -60,7 +62,7 @@ export function createApplicationLifetime({ session, device = session.device, fo
       async invoke(runtimeLabel, scheduling, work) {
         const { frames } = run;
         run.modelRoute = await session.registerRoute({ routeId,
-          runtimeOptions: { runtimeLabel, foregroundOpportunities: frames.foregroundOpportunities } });
+          runtimeOptions: { runtimeLabel, sleep, invocationSignal: signal, foregroundOpportunities: frames.foregroundOpportunities } });
         checkRoute(run.modelRoute);
         signal.throwIfAborted();
         // CPU work, readbacks and pause all borrow the same foreground window.
@@ -305,13 +307,17 @@ export function createApplicationLifetime({ session, device = session.device, fo
     return loading;
   }
 
+  function reserveRetirement() {
+    return uploads?.retainRetirement?.() ?? uploads?.retainUpload?.('retirement:' + crypto.randomUUID());
+  }
+
   async function recover() {
     try {
       await allocations.settle();
       await held?.recover(() => {
         // The run reservation ends with handback; the remaining resident
         // disposal is still ours even if a model's destroy later fails.
-        releaseUpload ??= host?.retainUpload('retirement:' + crypto.randomUUID());
+        releaseUpload ??= reserveRetirement();
       });
       held = null;
     } catch (error) {
@@ -324,7 +330,7 @@ export function createApplicationLifetime({ session, device = session.device, fo
     if (retirement) return retirement;
     // The host can retire in the same turn as destroy(). An upload already
     // pins it; a quarantined run transfers its reservation in recover().
-    if (!held?.quarantined) releaseUpload ??= uploads?.retainUpload?.('retirement:' + crypto.randomUUID());
+    if (!held?.quarantined) releaseUpload ??= reserveRetirement();
     releaseAll ??= cleanup([
       () => Promise.allSettled([pending, flight, loading, preparing]),
       recover,
@@ -413,11 +419,7 @@ function createRunSettlement({ session, queue, allocations, settle, message, onF
     if (windows) await windows;
     // A caller hook can add work or fail, never certify this queue by itself.
     if (settle) {
-      try {
-        const hook = settle();
-        if (typeof hook?.then !== 'function') throw new TypeError('queue settlement must return a Promise');
-        await hook;
-      } catch (error) { errors.push(error); }
+      try { await settle(); } catch (error) { errors.push(error); }
     }
     try { await allocations.settle(() => !errors.length); } catch (error) { errors.push(error); }
     // Unregistering can destroy runtime buffers. Neither it nor the host's

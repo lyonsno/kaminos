@@ -437,6 +437,18 @@ test('actual domain constructor receives a live shared-device reader that clears
  const read=input.readSharedGpu;await runtime.retire(f.context);assert.equal(read(),null);
 });
 
+test('worker retirement retries cutout cleanup before checking the host ledger',async()=>{
+ const f=fixture();let release;
+ f.options.meshOptions={availability:async()=>({status:'available'}),operation:{async recoverHeld(){release?.();},async retire(){}},persistence:{async retire(){}}};
+ const runtime=factory(f.options)({payload:f.payload,lifecycle:{}});
+ await runtime.initialize(f.context);
+ await runtime.commands['mesh.read']({},f.context);
+ release=runtime.host.retainUpload('cutout');
+ await runtime.recoverHeldImage();
+ assert.deepEqual(runtime.host.unsettledRuns(),[]);
+ await runtime.retire(f.context);
+});
+
 test('worker composition registers TRELLIS on the same host and retains its owner after failed retirement',async()=>{
  const f=fixture();let failures=1,retirements=0;
  f.options.meshOptions={availability:async()=>({status:'available'}),operation:{run:async()=>{},async retire(){retirements++;if(failures-- >0)throw Error('model retirement held');}},persistence:{persist:async()=>{},retire:async()=>{}},lease:async()=>{throw Error('no model execution in composition check');}};

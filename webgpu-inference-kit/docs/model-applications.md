@@ -119,19 +119,15 @@ To borrow your renderer's device, pass `{ device, load: false }`. Klein requires
 
 ## Shared runner for port authors
 
-`createWebGpuApplicationRunner` from `@kaminos/webgpu-inference-kit/core` is the run lifetime used by Klein, SuperMat and the UniMate generator. The model wrapper creates its resources and provides:
+`createWebGpuApplicationRunner` from `@kaminos/webgpu-inference-kit/core` queues one invocation at a time. The host lends `session` and `foreground`; the port supplies `routeId`, `label`, `phase`, `runtimeLabel`, `assertOpen()`, `getError()` and `onFatal(error)`. Use the actual session and foreground service together. The runner checks the session's device and queue against each runtime. A session facade without a queue property uses `session.device.queue`; it must still register routes on that queue. Pass through the original foreground handle and opportunities, including when observing completion.
 
-- `session`, `foreground`, `routeId`: the shared host and this app's route identity.
-- `label`, `phase`, `runtimeLabel`: error text, active phase, and runtime identity.
-- `prepare(signal)`: model-specific loading before inference admission; it must not enqueue another inference inside that admission.
-- `execute(options, schedule)`: model work with the supplied cooperative invocation, or `schedule === null` for direct execution. Its complete return value passes through unchanged.
-- `scheduling`: default policy options.
-- `assertOpen()`, `getError()`, `onFatal(error)`: the owning application's open-state and fatal-error handling.
-- Optional `settle()`: additional model-specific settlement after control closes, still inside admission. SuperMat retains its explicit queue-settlement step here.
+- `prepare(signal)` runs before queue admission. A model may instead supply `weights` for a shared `load()` with its own cancellation signal. Stopping one run stops that waiter, not a shared download.
+- `execute(options, schedule)` runs after admission. Use the supplied runtime, invocation, control and foreground windows. With `cooperative: false`, the schedule is `null`. The runner applies `scheduling` defaults and accepts a port-specific `sleep(ms)` for task yields.
+- `run()`, `pause()`, `resume()`, `stop()`, `snapshot()` and `pending` expose the active request. By default even a late Stop rejects the result. An editor can opt into `keepCompletedOnStop` for successfully settled output and use `identify(options)` to bind the host's `{ routeId, runId }`. It must still discard stale or externally cancelled commands.
+- For a pipeline with a scheduled warmup, `prepareWeights(work, discard)` tracks the outer upload without blocking `warmup(work, { signal, routeId, runId })` behind it. Between invocations, `transferWeights({ signal, routeId, jobPrefix, upload, release })` lets such a pipeline adopt replacement weights after queue completion. The runner retains failed uploads for cleanup.
+- An optional `settle()` hook can perform additional cleanup. The runner still fences the submitting queue, drains foreground work and detaches the transient route. Stop active work before calling `retire(pending, release)`; pass model cleanup callbacks in release order. If retirement fails, keep the runner and retry retirement before closing the host. Never destroy a borrowed device.
 
-The runner returns `run`, `pause`, `resume`, `stop`, `snapshot` and a `pending` promise getter for destruction to await. It acquires foreground ownership only after its queued job is admitted, serializes CPU foreground windows with pause, closes control, unregisters the transient model route, and finishes foreground work before releasing admission. Cancellation while queued never takes another job's foreground ownership. Cleanup errors reach `onFatal` and reject the run.
-
-Device selection, loading/warmup, resident resources, model options, input/output processing and final app destruction stay in the model wrappers. Those choices remain model-specific. See [Klein's wrapper](https://github.com/lyonsno/kaminos/blob/main/models/flux2-klein/klein-app.js), [SuperMat's wrapper](https://github.com/lyonsno/kaminos/blob/main/models/supermat/supermat-app.js) and [UniMate's generator](https://github.com/lyonsno/kaminos/blob/main/models/unimate/unimate-generator.js) for the complete integrations.
+See [Klein's wrapper](https://github.com/lyonsno/kaminos/blob/main/models/flux2-klein/klein-app.js), [SuperMat's wrapper](https://github.com/lyonsno/kaminos/blob/main/models/supermat/supermat-app.js) and [UniMate's generator](https://github.com/lyonsno/kaminos/blob/main/models/unimate/unimate-generator.js) for the complete integrations.
 
 ## U2Net background removal
 
