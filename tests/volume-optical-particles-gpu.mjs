@@ -1413,6 +1413,39 @@ test('emitter births use admitted supply without a ray batch, and light refresh 
      assert.equal(cold(resumed).length,0,'expired air stays spent on resuming movement');
     }
    }
+   // Cold fuel and air that has just picked up fuel, heat and soot are
+   // still reactants. Even full cold-side transfer must let them ignite.
+   owner.reset();grid.upload(([x])=>x>0?[0,0,0,1]:[.8,.05,.3,.6]);
+   const heatIntake={...air,depthMode:1,depthSlices:4,depthScale:1,smokeGridWidth:4,smokeHandoff:1,
+    reactionEnabled:true,coverage:{heatMax:1,gridTransfer:{enabled:true,points:[[0,1],[.1,1],[.2,0],[1,0]]}}};
+   const intakeOff={...heatIntake,smokeHandoff:0};
+   await draw(0,intakeOff);await draw(1,intakeOff);
+   const fresh=await draw(2,intakeOff),mixedCold=await draw(3,{...heatIntake,birthsEnabled:false});
+   assert.equal(cold(fresh).length,4);
+   assert.equal(cold(mixedCold).length,4,'first contact cannot surrender newly mixed oxygen');
+   assert.ok(cold(mixedCold).some(p=>p[20]>0&&p[21]>0&&p[22]>0&&p[23]>.5));
+   assert.ok(cohort(mixedCold).every(p=>p[3]>0&&p[20]>0),'cold fuel is still live');
+   for(const k of [20,23])check(total(mixedCold,k),total(fresh,k));
+   check((await owner.smokeSnapshot()).soot,0);
+   // Ignite one mixed air parcel. Keep it hot for a step, then force
+   // cooling while it still has fuel. History belongs to this birth.
+   const at=Array.from({length:8},(_,i)=>i+4).find(i=>mixedCold.records[i*24+20]>0);
+   const heatAt=(step,value)=>assert.ok(owner.submitMaterialQuery(step,(_,frame)=>d.queue.writeBuffer(frame.particles,96*at+84,new Float32Array([value]))).available);
+   const apart={...heatIntake,birthsEnabled:false,exchangeEnabled:false};
+   heatAt(3,1);
+   const ignited=await draw(4,apart);
+   assert.ok(ignited.records[24*at+12]>0,'actual particle burn');
+   const quiet=await draw(5,{...apart,reactionEnabled:false});
+   assert.equal(cold(quiet).length,4);
+   heatAt(5,.05);
+   const cooled=await draw(6,apart);
+   assert.equal(cold(cooled).length,3,'only previously burning air transfers on cooling');
+   assert.ok((await owner.smokeSnapshot()).soot>0);
+   assert.ok(owner.submitMaterialQuery(6,(_,frame)=>{
+    d.queue.writeBuffer(frame.particles,96*at,mixedCold.records.slice(24*at,24*(at+1)));
+    d.queue.writeBuffer(frame.birthGenerations,4*at,new Uint32Array([2]));
+   }).available);
+   assert.equal(cold(await draw(7,apart)).length,4,'slot reuse cannot inherit an earlier burn');
    // A smoke-only transfer has nowhere to store unused oxygen. Hold
    // exchange after contact so these four remain untouched. Convert one
    // of those same air slots to spent soot to check ordinary transfer.

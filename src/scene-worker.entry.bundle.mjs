@@ -2690,7 +2690,7 @@ struct SmokeParams {dims:vec4<u32>,extent:vec4<f32>,time:vec2<f32>,airStart:u32,
 @group(0) @binding(5) var<storage,read_write> additions:array<atomic<u32>>;
 @group(0) @binding(6) var<uniform> smoke:SmokeParams;
 @group(0) @binding(7) var<storage,read> generations:array<u32>;
-struct TransferProgress {generation:u32,interval:f32,elapsed:f32,pad:f32}
+struct TransferProgress {generation:u32,interval:f32,elapsed:f32,burned:u32}
 @group(0) @binding(8) var<storage,read_write> progress:array<TransferProgress>;
 @group(0) @binding(9) var<uniform> previousSmoke:SmokeParams;
 // Average the old densities over each new cell. Integer intersections in
@@ -2749,8 +2749,15 @@ fn addSmoke(at:u32,value:f32){
  if(i>=smoke.airStart&&!airHasMixed(p)){return;}
  if(any(p.anchor.xyz<vec3<f32>(-1))||any(p.anchor.xyz>=smoke.extent.xyz-vec3<f32>(1))){return;}
  var transfer=progress[i];if(transfer.generation!=generations[i]){transfer=TransferProgress(generations[i],p.shape.w,0,0);}
+ // Exchange just ran. The fuel reference and soot can come from a neighbor,
+ // but motion.x records this parcel's own burn in the preceding update.
+ // Remember it even on the hot plateau, before any transfer takes place.
+ if(p.motion.x>0.0&&transfer.burned==0u){transfer.burned=1u;progress[i]=transfer;}
  var remaining=0.0;
  if(coverage.gridCount>0u){
+  // Cold fuel and newly mixed air must get to react before irreversible
+  // retirement. Already spent, fuel-free smoke can enter directly.
+  if(transfer.burned==0u&&(p.state.x>0.0||(i>=smoke.airStart&&p.state.w>0.0))){return;}
   // Target a fraction of the original interval. A plateau, reheating or
   // editing the curve down cannot redeposit or reclaim passive smoke.
   let n=coverage.counts;
