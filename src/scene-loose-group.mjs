@@ -1,5 +1,5 @@
 import { GROUP_TYPE, checkedGroupPose, identityGroupPose } from './scene-group.mjs';
-import { checkedSelection } from './scene-selection.mjs';
+import { checkedSelection, survivingSelection } from './scene-selection.mjs';
 
 export const LOOSE_GROUP_TARGET = '@scene-loose-group';
 
@@ -32,6 +32,11 @@ export function looseGroupPivotPose(ids, readPosition) {
     position[2] /= members.length;
   }
   return checkedGroupPose({ ...identityGroupPose(), position });
+}
+
+export function sceneGroupPivotPose(scene, ids) {
+  const present = Array.isArray(ids) ? ids.filter(id => scene?.find(id)) : [];
+  return looseGroupPivotPose(present, id => scene.find(id).object.position.toArray());
 }
 
 export function planLooseObjectGroup({
@@ -86,6 +91,12 @@ export function createLooseObjectGrouping({
   checkGroups = groups => structuredClone(groups),
   readPosition,
   writeState,
+  restoreState = prior => {
+    scene.setGroups(prior.groups);
+    const fields = ['flame-field', 'water-field'];
+    const next = survivingSelection(prior.selection, scene.selectableIds(fields));
+    scene.select(next.ids, next.activeId, fields);
+  },
   runWrite = fn => fn(),
   target = LOOSE_GROUP_TARGET,
   historyLabel = 'Group objects',
@@ -94,7 +105,59 @@ export function createLooseObjectGrouping({
     groups: readGroups(),
     selection: checkedSelection(scene.selection.ids, scene.selection.activeId),
   });
+  let cancelingError = null;
+
+  function attachRollbackFailure(targetError, restoreError) {
+    if (targetError && typeof targetError === 'object' && restoreError && !targetError.rollbackError) {
+      targetError.rollbackError = restoreError;
+    }
+  }
+
+  function restoreSync(prior, ownerError = null) {
+    try {
+      restoreState(prior);
+    } catch (canonicalError) {
+      attachRollbackFailure(ownerError, canonicalError);
+      return;
+    }
+    try {
+      writeState(prior);
+    } catch (presentationError) {
+      attachRollbackFailure(ownerError, presentationError);
+      try {
+        restoreState(prior);
+      } catch (canonicalRetryError) {
+        attachRollbackFailure(ownerError, canonicalRetryError);
+      }
+    }
+  }
+
+  async function restoreAsync(prior, ownerError = null) {
+    try {
+      await restoreState(prior);
+    } catch (canonicalError) {
+      attachRollbackFailure(ownerError, canonicalError);
+      return;
+    }
+    try {
+      await writeState(prior);
+    } catch (presentationError) {
+      attachRollbackFailure(ownerError, presentationError);
+      try {
+        await restoreState(prior);
+      } catch (canonicalRetryError) {
+        attachRollbackFailure(ownerError, canonicalRetryError);
+      }
+    }
+  }
+
   function atomicWrite(next) {
+    if (cancelingError) {
+      const ownerError = cancelingError;
+      return runWrite(() => {
+        restoreSync(next, ownerError);
+      });
+    }
     return runWrite(() => {
       const prior = snapshot();
       let result;
@@ -102,7 +165,7 @@ export function createLooseObjectGrouping({
         result = writeState(next);
       } catch (error) {
         if (error?.mutationApplied !== true) {
-          writeState(prior);
+          restoreSync(prior, error);
           if (error && typeof error === 'object' && !Object.hasOwn(error, 'mutationApplied')) {
             error.mutationApplied = false;
           }
@@ -112,7 +175,7 @@ export function createLooseObjectGrouping({
       if (result && typeof result.then === 'function') {
         return result.catch(async error => {
           if (error?.mutationApplied !== true) {
-            await writeState(prior);
+            await restoreAsync(prior, error);
             if (error && typeof error === 'object' && !Object.hasOwn(error, 'mutationApplied')) {
               error.mutationApplied = false;
             }
@@ -146,7 +209,14 @@ export function createLooseObjectGrouping({
       try {
         edits.apply(target, plan.after, historyLabel);
       } catch (error) {
-        if (!hadActive && edits.state().active?.id === target) edits.cancel();
+        if (!hadActive && edits.state().active?.id === target) {
+          cancelingError = error;
+          try {
+            edits.cancel();
+          } finally {
+            cancelingError = null;
+          }
+        }
         throw error;
       }
       return plan;

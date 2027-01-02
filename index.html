@@ -3205,7 +3205,7 @@ import {installMaterialInspector} from './src/scene-material-inspector.mjs';
 import {PROCEDURAL_MESH_TYPE,PROCEDURAL_MESH_SOURCE,checkedProceduralMesh,checkedGeometry,createProceduralMesh,GEOMETRY_DEFAULTS} from './src/scene-geometry.mjs';
 import {canCollideWithFire,checkedObjectCollision,createSceneColliderCollection} from './src/scene-collider.mjs';
 import {GROUP_TYPE,checkedGroupPose,checkedGroupEdit,moveGroupMembers,identityGroupPose} from './src/scene-group.mjs';
-import {createLooseObjectGrouping,isLooseObjectSelection,looseGroupPivotPose} from './src/scene-loose-group.mjs';
+import {createLooseObjectGrouping,isLooseObjectSelection,sceneGroupPivotPose} from './src/scene-loose-group.mjs';
 import { BURNER_DEFAULTS, normalizeBurner, burnerSource, createAnnularBurner } from './src/annular-burner.mjs';
 import { worldChamberReceiptSourceLabel, previewBenchPayloadUrlFromRoute, sourceFromRoute, worldChamberReceiptUrlFromRoute, loadWorldChamberReceiptFromUrl } from './src/page/world-chambers.mjs';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
@@ -4642,11 +4642,11 @@ function createSceneGroupForObjects(objectIds, label = null, metadata = {}) {
   if(!previous)next.push(group);
   workingScene.setGroups(next);
   const registered=workingScene.groups.find(row=>row.id===id);ensureGroupTarget(registered);
-  if(metadata.select!==false)setActiveSceneGroup(id);else renderSceneObjectList();
-  window._kaminosDirty?.();return registered;
+  if(metadata.select!==false)setActiveSceneGroup(id);else if(metadata.render!==false)renderSceneObjectList();
+  if(metadata.render!==false)window._kaminosDirty?.();return registered;
 }
 
-function setSceneGroupsFromRecords(groups = [], activeGroupId = null) {
+function setSceneGroupsFromRecords(groups = [], activeGroupId = null, {render=true}={}) {
   workingScene.setGroups([]);
   for (const group of groups) {
     createSceneGroupForObjects(group.objectIds, group.label, {
@@ -4654,13 +4654,13 @@ function setSceneGroupsFromRecords(groups = [], activeGroupId = null) {
       source: group.source,
       createdAt: group.createdAt,
       type: group.type, transform: group.transform, repetition:group.repetition, assembly:group.assembly,
-      select: false,
+      select: false, render: false,
     });
   }
   pruneSceneGroups();
   if(activeGroupId && workingScene.groups.some(group=>group.id===activeGroupId))workingScene.select(['@group:'+activeGroupId],'@group:'+activeGroupId);
   else workingScene.pruneSelection({fields:['flame-field','water-field']});
-  renderSceneObjectList();
+  if(render){renderSceneObjectList();window._kaminosDirty?.();}
 }
 
 function renameSceneObject(id, label) {
@@ -14953,7 +14953,7 @@ function disposeSceneSpotLight(id) {
   sceneLightingPreparation?.request();
 }
 
-function groupPivotPose(ids){return looseGroupPivotPose(ids.filter(id=>workingScene.find(id)),id=>sceneObjectTransformState(workingScene.find(id).object).position);}
+function groupPivotPose(ids){return sceneGroupPivotPose(workingScene,ids);}
 function checkedSceneGroups(groups) {
   if(!Array.isArray(groups))throw Error('Groups must be an array');
   const ids=new Set(workingScene.objects.map(o=>o.id)),assigned=new Set(),names=new Set();
@@ -14964,17 +14964,17 @@ function checkedSceneGroups(groups) {
     return {...structuredClone(raw),...(raw.assembly?{assembly:checkedAssembly(raw.assembly,raw.objectIds)}:{}),type:GROUP_TYPE,transform:checkedGroupPose(raw.transform||groupPivotPose(raw.objectIds))};
   });
 }
-function writeSceneGroups(groups,nextSelection=null) {
+function writeSceneGroups(groups,nextSelection=null,{present=true}={}) {
   const checked=checkedSceneGroups(groups);
   const previous=structuredClone(workingScene.selection),expanded=sceneSelectionMembers(),field=workingScene.activeFieldId,wasWriting=burnerGraphWriting;
   burnerGraphWriting=true;
   try {
-    workingScene.clearSelection();
-    setSceneGroupsFromRecords(checked);
+    workingScene.clearSelection();setSceneGroupsFromRecords(checked,null,{render:false});
     for(const [id,proxy] of groupProxies)if(!workingScene.groups.some(g=>g.id===id)){proxy.removeFromParent();groupProxies.delete(id);}
-    const valid=new Set([...workingScene.objects.map(o=>o.id),...workingScene.groups.map(g=>'@group:'+g.id),...(nextSelection?sceneSelectionFieldIds():[])]);
+    const fields=nextSelection?sceneSelectionFieldIds():field?[field]:[],valid=new Set([...workingScene.objects.map(o=>o.id),...workingScene.groups.map(g=>'@group:'+g.id),...fields]);
     const ids=nextSelection?nextSelection.ids.filter(id=>valid.has(id)):previous.ids.every(id=>valid.has(id))?previous.ids:expanded.filter(id=>valid.has(id));
-    if(!nextSelection&&field)setSceneSelection([field],field);else setSceneSelection(ids,ids.includes((nextSelection??previous).activeId)?(nextSelection??previous).activeId:ids.at(-1)??null);
+    const targetIds=!nextSelection&&field?[field]:ids,targetActive=!nextSelection&&field?field:ids.includes((nextSelection??previous).activeId)?(nextSelection??previous).activeId:ids.at(-1)??null;
+    workingScene.select(targetIds,targetActive,fields);if(present)setSceneSelection(targetIds,targetActive);
   }finally{burnerGraphWriting=wasWriting;}
 }
 function editSceneGroups(change,label) {
@@ -15494,7 +15494,7 @@ function installSceneConstruction() {
   installAuthoredAsh();
   sceneRepetitionController=createSceneRepetitionController({objects:()=>workingScene.objects,groups:()=>workingScene.groups,readPose:sceneObjectTransformState});
   edits.register('@scene-groups',{read:()=>({groups:serializeSceneGroups()}),check:value=>({groups:checkedSceneGroups(value.groups)}),write:value=>writeSceneGroups(value.groups)});
-  looseObjectGrouping=createLooseObjectGrouping({edits,scene:workingScene,readGroups:()=>serializeSceneGroups(),checkGroups:groups=>checkedSceneGroups(groups),readPosition:id=>sceneObjectTransformState(workingScene.find(id).object).position,writeState:value=>writeSceneGroups(value.groups,value.selection)});
+  looseObjectGrouping=createLooseObjectGrouping({edits,scene:workingScene,readGroups:()=>serializeSceneGroups(),checkGroups:groups=>checkedSceneGroups(groups),writeState:value=>writeSceneGroups(value.groups,value.selection),restoreState:value=>writeSceneGroups(value.groups,value.selection,{present:false})});
   const host=document.getElementById('authoring-type-anchor')||document.getElementById('selected-flame-properties');
   const panel=document.createElement('section');panel.id='selected-mesh-properties';panel.hidden=true;
   panel.innerHTML='<h3>Geometry · <span id="geometry-kind"></span></h3><div id="mesh-shape-fields"></div><button type="button" class="btn" id="mesh-open-material">Edit material</button>';

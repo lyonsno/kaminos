@@ -20,21 +20,3 @@ test('a group membership write preserves the selection without cancelling its ow
  assert.deepEqual(Array.from(context.sceneSelection.ids),['a','b']);assert.equal(edits.state().undoCount,1);
  edits.undo();assert.equal(context.sceneGroups.length,0);assert.deepEqual(Array.from(context.sceneSelection.ids),['a','b']);
 });
-test('ordinary groupPivotPose preserves live-root pivot basis for corrected splats paired with ordinary meshes',async()=>{
- const {moveGroupMembers,identityGroupPose}=await import('../src/scene-group.mjs');
- const {looseGroupPivotPose}=await import('../src/scene-loose-group.mjs');
- const {sceneObjectTransformState,splatSceneTransformState}=await import('../src/page/shared.mjs');
- const {composeSplatObjectPivotTransform}=await import('../src/page/splat-overlay.mjs');
- const liveSplat=composeSplatObjectPivotTransform({position:[0,0,0],rotation:[0,0,0],scale:[1,1,1]},{centroidOffset:[2,0,0]});
- const entries=[
-  {id:'splat',type:'splat',sceneTransform:{position:[0,0,0],rotation:[0,0,0],scale:[1,1,1]},splat:{correction:{centroidOffset:[2,0,0]}},object:{position:{toArray:()=>[...liveSplat.position]},rotation:{x:0,y:0,z:0},scale:{toArray:()=>[1,1,1]}}},
-  {id:'mesh',type:'procedural-mesh',object:{position:{toArray:()=>[4,0,0]},rotation:{x:0,y:0,z:0},scale:{toArray:()=>[1,1,1]}}},
- ];
- const context=sceneContext({looseGroupPivotPose,identityGroupPose,sceneObjectTransformState,splatSceneTransformState,sceneObjects:entries});
- vm.runInContext(source('function groupPivotPose(','function checkedSceneGroups('),context);
- const pivot=context.groupPivotPose(['splat','mesh']);
- assert.deepEqual(Array.from(pivot.position),[3,0,0]);
- const scaled=moveGroupMembers(pivot,{...pivot,scale:[2,2,2]},{splat:sceneObjectTransformState(entries[0].object),mesh:sceneObjectTransformState(entries[1].object)});
- assert.equal(scaled.mesh.position[0],5);
- assert.equal(scaled.splat.position[0],1);
-});

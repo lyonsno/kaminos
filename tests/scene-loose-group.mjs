@@ -17,6 +17,7 @@ import {
   isLooseObjectSelection,
   looseGroupPivotPose,
   planLooseObjectGroup,
+  sceneGroupPivotPose,
 } from '../src/scene-loose-group.mjs';
 
 function makeObject(id, position = [0, 0, 0], label = id) {
@@ -304,6 +305,7 @@ test('corrected-splat live root pivot agrees with moveGroupMembers transform bas
 
   const plan = h.grouping.group({ id: 'group-splat' });
   assert.deepEqual(plan.group.transform.position, [3, 0, 0]);
+  assert.deepEqual(sceneGroupPivotPose(h.scene, ['splat-1', 'mesh-1', 'missing-id']).position, [3, 0, 0]);
 
   const members = {
     'splat-1': sceneObjectTransformState(h.scene.find('splat-1').object),
@@ -311,7 +313,195 @@ test('corrected-splat live root pivot agrees with moveGroupMembers transform bas
   };
   const scaled = moveGroupMembers(plan.group.transform, { ...plan.group.transform, scale: [2, 2, 2] }, members);
   assert.equal(scaled['mesh-1'].position[0], 5);
+  // Calculated intermediate member pose from moveGroupMembers (live splat root basis):
   assert.equal(scaled['splat-1'].position[0], 1);
+});
+
+test('persistent per-group presentation failure during Group, Undo, and Redo restores both unrelated groups, exact selection, null active edit, and original error', () => {
+  const scene = createWorkingScene();
+  const edits = createSceneEdits({ read: () => null, write: () => {} });
+  const selectionHistory = createSceneSelectionHistory({
+    scene,
+    edits,
+    fields: () => ['flame-field', 'water-field'],
+    write: next => scene.select(next.ids, next.activeId, ['flame-field', 'water-field']),
+  });
+  scene.put(makeObject('u1', [10, 0, 0], 'Unrelated 1'));
+  scene.put(makeObject('u2', [20, 0, 0], 'Unrelated 2'));
+  scene.put(makeObject('a', [-2, 0, 0], 'Loose A'));
+  scene.put(makeObject('b', [4, 0, 0], 'Loose B'));
+  const existingGroups = [
+    {
+      id: 'existing',
+      type: 'group',
+      label: 'Existing',
+      objectIds: ['u1'],
+      transform: { position: [10, 0, 0], rotation: [0, 0, 0], scale: [1, 1, 1] },
+      createdAt: '2027-01-02T00:00:00.000Z',
+    },
+    {
+      id: 'second',
+      type: 'group',
+      label: 'Second',
+      objectIds: ['u2'],
+      transform: { position: [20, 0, 0], rotation: [0, 0, 0], scale: [1, 1, 1] },
+      createdAt: '2027-01-02T00:00:01.000Z',
+    },
+  ];
+  scene.setGroups(existingGroups);
+  selectionHistory.set(['a', 'b'], 'a');
+
+  let persistentOutlinerFault = false;
+  let faultCalls = 0;
+  function renderOutliner() {
+    if (persistentOutlinerFault && scene.groups.length === 1 && scene.selection.ids.length === 0) {
+      throw new Error(`persistent outliner fault #${++faultCalls}`);
+    }
+  }
+
+  // Hostile ordinary-style incremental reconstructor that clears selection/groups and calls renderOutliner after each group:
+  const grouping = createLooseObjectGrouping({
+    edits,
+    scene,
+    readGroups: () => structuredClone(scene.groups),
+    checkGroups: groups => structuredClone(groups),
+    writeState(value) {
+      scene.clearSelection();
+      scene.setGroups([]);
+      const built = [];
+      for (const g of value.groups) {
+        built.push(structuredClone(g));
+        scene.setGroups(built);
+        renderOutliner();
+      }
+      scene.select(value.selection.ids, value.selection.activeId, ['flame-field', 'water-field']);
+      renderOutliner();
+    },
+  });
+
+  // 1. Persistent fault throughout initial Group (and its rollback + cancel):
+  selectionHistory.refuse();
+  persistentOutlinerFault = true;
+  faultCalls = 0;
+  assert.throws(
+    () => grouping.group({ id: 'g' }),
+    err => err.message === 'persistent outliner fault #1' && err.mutationApplied === false && err.rollbackError?.message === 'persistent outliner fault #2',
+  );
+  assert.equal(edits.state().active, null, 'active edit must not stay stranded on @scene-loose-group');
+  assert.deepEqual([edits.state().undoCount, edits.state().redoCount], [1, 0]);
+  assert.deepEqual(scene.groups.map(g => ({ id: g.id, objectIds: [...g.objectIds] })), [
+    { id: 'existing', objectIds: ['u1'] },
+    { id: 'second', objectIds: ['u2'] },
+  ]);
+  assert.equal(scene.find('u1').groupId, 'existing');
+  assert.equal(scene.find('u2').groupId, 'second');
+  assert.equal(scene.find('a').groupId, null);
+  assert.equal(scene.find('b').groupId, null);
+  assert.deepEqual(scene.selection, { ids: ['a', 'b'], activeId: 'a' });
+  assert.equal(selectionHistory.refused, true);
+
+  // Disarm fault -> retry Group succeeds without 'Finish the current edit first':
+  persistentOutlinerFault = false;
+  grouping.group({ id: 'g' });
+  assert.deepEqual([edits.state().undoCount, edits.state().redoCount], [2, 0]);
+  assert.deepEqual(scene.groups.map(g => g.id), ['existing', 'second', 'g']);
+  assert.deepEqual(scene.selection, { ids: ['@group:g'], activeId: '@group:g' });
+
+  // 2. Persistent fault throughout Undo:
+  selectionHistory.refuse();
+  persistentOutlinerFault = true;
+  faultCalls = 0;
+  assert.throws(
+    () => edits.undo(),
+    err => err.message === 'persistent outliner fault #1' && err.mutationApplied === false && err.rollbackError?.message === 'persistent outliner fault #2',
+  );
+  assert.equal(edits.state().active, null);
+  assert.deepEqual([edits.state().undoCount, edits.state().redoCount], [2, 0]);
+  assert.deepEqual(scene.groups.map(g => ({ id: g.id, objectIds: [...g.objectIds] })), [
+    { id: 'existing', objectIds: ['u1'] },
+    { id: 'second', objectIds: ['u2'] },
+    { id: 'g', objectIds: ['a', 'b'] },
+  ]);
+  assert.equal(scene.find('u1').groupId, 'existing');
+  assert.equal(scene.find('u2').groupId, 'second');
+  assert.equal(scene.find('a').groupId, 'g');
+  assert.equal(scene.find('b').groupId, 'g');
+  assert.deepEqual(scene.selection, { ids: ['@group:g'], activeId: '@group:g' });
+  assert.equal(selectionHistory.refused, true);
+
+  // Disarm fault -> retry Undo succeeds:
+  persistentOutlinerFault = false;
+  assert.equal(edits.undo(), true);
+  assert.deepEqual([edits.state().undoCount, edits.state().redoCount], [1, 1]);
+  assert.deepEqual(scene.groups.map(g => g.id), ['existing', 'second']);
+  assert.deepEqual(scene.selection, { ids: ['a', 'b'], activeId: 'a' });
+  assert.equal(selectionHistory.refused, false);
+
+  // 3. Persistent fault throughout Redo:
+  selectionHistory.refuse();
+  persistentOutlinerFault = true;
+  faultCalls = 0;
+  assert.throws(
+    () => edits.redo(),
+    err => err.message === 'persistent outliner fault #1' && err.mutationApplied === false && err.rollbackError?.message === 'persistent outliner fault #2',
+  );
+  assert.equal(edits.state().active, null);
+  assert.deepEqual([edits.state().undoCount, edits.state().redoCount], [1, 1]);
+  assert.deepEqual(scene.groups.map(g => ({ id: g.id, objectIds: [...g.objectIds] })), [
+    { id: 'existing', objectIds: ['u1'] },
+    { id: 'second', objectIds: ['u2'] },
+  ]);
+  assert.equal(scene.find('u1').groupId, 'existing');
+  assert.equal(scene.find('u2').groupId, 'second');
+  assert.equal(scene.find('a').groupId, null);
+  assert.equal(scene.find('b').groupId, null);
+  assert.deepEqual(scene.selection, { ids: ['a', 'b'], activeId: 'a' });
+  assert.equal(selectionHistory.refused, true);
+
+  // Disarm fault -> retry Redo succeeds:
+  persistentOutlinerFault = false;
+  assert.equal(edits.redo(), true);
+  assert.deepEqual([edits.state().undoCount, edits.state().redoCount], [2, 0]);
+  assert.deepEqual(scene.groups.map(g => g.id), ['existing', 'second', 'g']);
+  assert.deepEqual(scene.selection, { ids: ['@group:g'], activeId: '@group:g' });
+  assert.equal(selectionHistory.refused, false);
+
+  // 4. Custom restoreState (mirroring ordinary-page { present: false } proxy cleanup) also retires transient group proxies under persistent presentation failure:
+  const editsCustom = createSceneEdits({ read: () => null, write: () => {} });
+  const proxies = new Map([['existing', { removed: false }], ['second', { removed: false }]]);
+  scene.setGroups(existingGroups);
+  scene.select(['a', 'b'], 'a');
+  const writePageGroups = (value, { present = true } = {}) => {
+    scene.clearSelection();
+    scene.setGroups(value.groups);
+    for (const group of scene.groups) {
+      if (!proxies.has(group.id)) proxies.set(group.id, { removed: false });
+    }
+    for (const [id, proxy] of proxies) {
+      if (!scene.groups.some(g => g.id === id)) {
+        proxy.removed = true;
+        proxies.delete(id);
+      }
+    }
+    scene.select(value.selection.ids, value.selection.activeId, ['flame-field', 'water-field']);
+    if (present) throw new Error('persistent setSceneSelection DOM fault');
+  };
+  const pageGrouping = createLooseObjectGrouping({
+    edits: editsCustom,
+    scene,
+    readGroups: () => structuredClone(scene.groups),
+    checkGroups: groups => structuredClone(groups),
+    writeState: value => writePageGroups(value, { present: true }),
+    restoreState: value => writePageGroups(value, { present: false }),
+  });
+  assert.throws(
+    () => pageGrouping.group({ id: 'g-proxy' }),
+    err => err.message === 'persistent setSceneSelection DOM fault' && err.mutationApplied === false && err.rollbackError?.message === 'persistent setSceneSelection DOM fault',
+  );
+  assert.equal(editsCustom.state().active, null);
+  assert.deepEqual([...proxies.keys()], ['existing', 'second']);
+  assert.deepEqual(scene.groups.map(g => g.id), ['existing', 'second']);
+  assert.deepEqual(scene.selection, { ids: ['a', 'b'], activeId: 'a' });
 });
 
 test('worker scene.group command and worker page inspector share exact Group -> Undo -> Redo semantics and replay failure contracts', async () => {
