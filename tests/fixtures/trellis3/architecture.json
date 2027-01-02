@@ -1,0 +1,4210 @@
+{
+ "model": {
+  "name": "VoxelFlowMMEncoderDecoderModel",
+  "args": {
+   "in_channels": 4,
+   "out_channels": 4,
+   "model_channels": 2048,
+   "mllm_cond_channels": 8192,
+   "dino_cond_channels": 4096,
+   "dino_pack_size": 1,
+   "num_blocks": 32,
+   "num_heads": 16,
+   "num_head_channels": 128,
+   "mlp_ratio": 4.5,
+   "voxel_channels": 384,
+   "num_voxel_blocks": 2,
+   "rope_freq": [
+    1.0,
+    10000.0
+   ],
+   "norm_type": "rms",
+   "internal_guidance_layer": 4,
+   "ffn_type": "swiglu",
+   "voxel_ffn_type": "swiglu",
+   "mm_encoder_ffn_type": "swiglu",
+   "mm_encoder_num_blocks": 5,
+   "mm_encoder_num_heads": 16,
+   "mm_encoder_mlp_ratio": 4.5,
+   "mm_encoder_norm_type": "rms",
+   "use_gated_attention": true,
+   "use_spatial_condition": true,
+   "use_spatial_point_condition": true,
+   "spatial_point_channels": 384,
+   "spatial_point_mlp_depth": 2,
+   "spatial_post_pool_mlp_depth": 2,
+   "spatial_point_mlp_ratio": 4.0,
+   "spatial_post_pool_mlp_ratio": 4.5,
+   "spatial_pooling_modes": [
+    1,
+    2,
+    "max"
+   ],
+   "spatial_point_fourier_bands": 8,
+   "spatial_encode_point_tokens": true,
+   "spatial_window_size": 8
+  }
+ },
+ "shapes": {
+  "t_embedder.stem.0.weight": [
+   2048,
+   256
+  ],
+  "t_embedder.stem.0.bias": [
+   2048
+  ],
+  "t_embedder.outs.0.weight": [
+   2048,
+   2048
+  ],
+  "t_embedder.outs.0.bias": [
+   2048
+  ],
+  "t_embedder.outs.1.weight": [
+   384,
+   2048
+  ],
+  "t_embedder.outs.1.bias": [
+   384
+  ],
+  "adaLN_modulation_trunk.1.weight": [
+   12288,
+   2048
+  ],
+  "adaLN_modulation_trunk.1.bias": [
+   12288
+  ],
+  "adaLN_modulation_voxel.1.weight": [
+   1152,
+   384
+  ],
+  "adaLN_modulation_voxel.1.bias": [
+   1152
+  ],
+  "mm_global_proj.net.0.weight": [
+   2048,
+   8192
+  ],
+  "mm_global_proj.net.0.bias": [
+   2048
+  ],
+  "mm_global_proj.net.2.weight": [
+   2048,
+   2048
+  ],
+  "mm_global_proj.net.2.bias": [
+   2048
+  ],
+  "mm_image_proj.net.0.weight": [
+   2048,
+   4096
+  ],
+  "mm_image_proj.net.0.bias": [
+   2048
+  ],
+  "mm_image_proj.net.2.weight": [
+   2048,
+   2048
+  ],
+  "mm_image_proj.net.2.bias": [
+   2048
+  ],
+  "mm_encoder_blocks.0.to_qkv.weight": [
+   6160,
+   2048
+  ],
+  "mm_encoder_blocks.0.to_qkv.bias": [
+   6160
+  ],
+  "mm_encoder_blocks.0.to_out.weight": [
+   2048,
+   2048
+  ],
+  "mm_encoder_blocks.0.to_out.bias": [
+   2048
+  ],
+  "mm_encoder_blocks.0.q_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "mm_encoder_blocks.0.k_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "mm_encoder_blocks.0.mlp.gate_proj.weight": [
+   6144,
+   2048
+  ],
+  "mm_encoder_blocks.0.mlp.gate_proj.bias": [
+   6144
+  ],
+  "mm_encoder_blocks.0.mlp.up_proj.weight": [
+   6144,
+   2048
+  ],
+  "mm_encoder_blocks.0.mlp.up_proj.bias": [
+   6144
+  ],
+  "mm_encoder_blocks.0.mlp._out_proj.weight": [
+   2048,
+   6144
+  ],
+  "mm_encoder_blocks.0.mlp._out_proj.bias": [
+   2048
+  ],
+  "mm_encoder_blocks.1.to_qkv.weight": [
+   6160,
+   2048
+  ],
+  "mm_encoder_blocks.1.to_qkv.bias": [
+   6160
+  ],
+  "mm_encoder_blocks.1.to_out.weight": [
+   2048,
+   2048
+  ],
+  "mm_encoder_blocks.1.to_out.bias": [
+   2048
+  ],
+  "mm_encoder_blocks.1.q_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "mm_encoder_blocks.1.k_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "mm_encoder_blocks.1.mlp.gate_proj.weight": [
+   6144,
+   2048
+  ],
+  "mm_encoder_blocks.1.mlp.gate_proj.bias": [
+   6144
+  ],
+  "mm_encoder_blocks.1.mlp.up_proj.weight": [
+   6144,
+   2048
+  ],
+  "mm_encoder_blocks.1.mlp.up_proj.bias": [
+   6144
+  ],
+  "mm_encoder_blocks.1.mlp._out_proj.weight": [
+   2048,
+   6144
+  ],
+  "mm_encoder_blocks.1.mlp._out_proj.bias": [
+   2048
+  ],
+  "mm_encoder_blocks.2.to_qkv.weight": [
+   6160,
+   2048
+  ],
+  "mm_encoder_blocks.2.to_qkv.bias": [
+   6160
+  ],
+  "mm_encoder_blocks.2.to_out.weight": [
+   2048,
+   2048
+  ],
+  "mm_encoder_blocks.2.to_out.bias": [
+   2048
+  ],
+  "mm_encoder_blocks.2.q_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "mm_encoder_blocks.2.k_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "mm_encoder_blocks.2.mlp.gate_proj.weight": [
+   6144,
+   2048
+  ],
+  "mm_encoder_blocks.2.mlp.gate_proj.bias": [
+   6144
+  ],
+  "mm_encoder_blocks.2.mlp.up_proj.weight": [
+   6144,
+   2048
+  ],
+  "mm_encoder_blocks.2.mlp.up_proj.bias": [
+   6144
+  ],
+  "mm_encoder_blocks.2.mlp._out_proj.weight": [
+   2048,
+   6144
+  ],
+  "mm_encoder_blocks.2.mlp._out_proj.bias": [
+   2048
+  ],
+  "mm_encoder_blocks.3.to_qkv.weight": [
+   6160,
+   2048
+  ],
+  "mm_encoder_blocks.3.to_qkv.bias": [
+   6160
+  ],
+  "mm_encoder_blocks.3.to_out.weight": [
+   2048,
+   2048
+  ],
+  "mm_encoder_blocks.3.to_out.bias": [
+   2048
+  ],
+  "mm_encoder_blocks.3.q_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "mm_encoder_blocks.3.k_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "mm_encoder_blocks.3.mlp.gate_proj.weight": [
+   6144,
+   2048
+  ],
+  "mm_encoder_blocks.3.mlp.gate_proj.bias": [
+   6144
+  ],
+  "mm_encoder_blocks.3.mlp.up_proj.weight": [
+   6144,
+   2048
+  ],
+  "mm_encoder_blocks.3.mlp.up_proj.bias": [
+   6144
+  ],
+  "mm_encoder_blocks.3.mlp._out_proj.weight": [
+   2048,
+   6144
+  ],
+  "mm_encoder_blocks.3.mlp._out_proj.bias": [
+   2048
+  ],
+  "mm_encoder_blocks.4.to_qkv.weight": [
+   6160,
+   2048
+  ],
+  "mm_encoder_blocks.4.to_qkv.bias": [
+   6160
+  ],
+  "mm_encoder_blocks.4.to_out.weight": [
+   2048,
+   2048
+  ],
+  "mm_encoder_blocks.4.to_out.bias": [
+   2048
+  ],
+  "mm_encoder_blocks.4.q_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "mm_encoder_blocks.4.k_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "mm_encoder_blocks.4.mlp.gate_proj.weight": [
+   6144,
+   2048
+  ],
+  "mm_encoder_blocks.4.mlp.gate_proj.bias": [
+   6144
+  ],
+  "mm_encoder_blocks.4.mlp.up_proj.weight": [
+   6144,
+   2048
+  ],
+  "mm_encoder_blocks.4.mlp.up_proj.bias": [
+   6144
+  ],
+  "mm_encoder_blocks.4.mlp._out_proj.weight": [
+   2048,
+   6144
+  ],
+  "mm_encoder_blocks.4.mlp._out_proj.bias": [
+   2048
+  ],
+  "spatial_dino_proj.net.0.weight": [
+   2048,
+   4096
+  ],
+  "spatial_dino_proj.net.0.bias": [
+   2048
+  ],
+  "spatial_dino_proj.net.2.weight": [
+   2048,
+   2048
+  ],
+  "spatial_dino_proj.net.2.bias": [
+   2048
+  ],
+  "spatial_encoder_blocks.0.to_qkv.weight": [
+   6160,
+   2048
+  ],
+  "spatial_encoder_blocks.0.to_qkv.bias": [
+   6160
+  ],
+  "spatial_encoder_blocks.0.to_out.weight": [
+   2048,
+   2048
+  ],
+  "spatial_encoder_blocks.0.to_out.bias": [
+   2048
+  ],
+  "spatial_encoder_blocks.0.q_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "spatial_encoder_blocks.0.k_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "spatial_encoder_blocks.0.mlp.gate_proj.weight": [
+   6144,
+   2048
+  ],
+  "spatial_encoder_blocks.0.mlp.gate_proj.bias": [
+   6144
+  ],
+  "spatial_encoder_blocks.0.mlp.up_proj.weight": [
+   6144,
+   2048
+  ],
+  "spatial_encoder_blocks.0.mlp.up_proj.bias": [
+   6144
+  ],
+  "spatial_encoder_blocks.0.mlp._out_proj.weight": [
+   2048,
+   6144
+  ],
+  "spatial_encoder_blocks.0.mlp._out_proj.bias": [
+   2048
+  ],
+  "spatial_encoder_blocks.1.to_qkv.weight": [
+   6160,
+   2048
+  ],
+  "spatial_encoder_blocks.1.to_qkv.bias": [
+   6160
+  ],
+  "spatial_encoder_blocks.1.to_out.weight": [
+   2048,
+   2048
+  ],
+  "spatial_encoder_blocks.1.to_out.bias": [
+   2048
+  ],
+  "spatial_encoder_blocks.1.q_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "spatial_encoder_blocks.1.k_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "spatial_encoder_blocks.1.mlp.gate_proj.weight": [
+   6144,
+   2048
+  ],
+  "spatial_encoder_blocks.1.mlp.gate_proj.bias": [
+   6144
+  ],
+  "spatial_encoder_blocks.1.mlp.up_proj.weight": [
+   6144,
+   2048
+  ],
+  "spatial_encoder_blocks.1.mlp.up_proj.bias": [
+   6144
+  ],
+  "spatial_encoder_blocks.1.mlp._out_proj.weight": [
+   2048,
+   6144
+  ],
+  "spatial_encoder_blocks.1.mlp._out_proj.bias": [
+   2048
+  ],
+  "spatial_encoder_blocks.2.to_qkv.weight": [
+   6160,
+   2048
+  ],
+  "spatial_encoder_blocks.2.to_qkv.bias": [
+   6160
+  ],
+  "spatial_encoder_blocks.2.to_out.weight": [
+   2048,
+   2048
+  ],
+  "spatial_encoder_blocks.2.to_out.bias": [
+   2048
+  ],
+  "spatial_encoder_blocks.2.q_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "spatial_encoder_blocks.2.k_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "spatial_encoder_blocks.2.mlp.gate_proj.weight": [
+   6144,
+   2048
+  ],
+  "spatial_encoder_blocks.2.mlp.gate_proj.bias": [
+   6144
+  ],
+  "spatial_encoder_blocks.2.mlp.up_proj.weight": [
+   6144,
+   2048
+  ],
+  "spatial_encoder_blocks.2.mlp.up_proj.bias": [
+   6144
+  ],
+  "spatial_encoder_blocks.2.mlp._out_proj.weight": [
+   2048,
+   6144
+  ],
+  "spatial_encoder_blocks.2.mlp._out_proj.bias": [
+   2048
+  ],
+  "spatial_encoder_blocks.3.to_qkv.weight": [
+   6160,
+   2048
+  ],
+  "spatial_encoder_blocks.3.to_qkv.bias": [
+   6160
+  ],
+  "spatial_encoder_blocks.3.to_out.weight": [
+   2048,
+   2048
+  ],
+  "spatial_encoder_blocks.3.to_out.bias": [
+   2048
+  ],
+  "spatial_encoder_blocks.3.q_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "spatial_encoder_blocks.3.k_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "spatial_encoder_blocks.3.mlp.gate_proj.weight": [
+   6144,
+   2048
+  ],
+  "spatial_encoder_blocks.3.mlp.gate_proj.bias": [
+   6144
+  ],
+  "spatial_encoder_blocks.3.mlp.up_proj.weight": [
+   6144,
+   2048
+  ],
+  "spatial_encoder_blocks.3.mlp.up_proj.bias": [
+   6144
+  ],
+  "spatial_encoder_blocks.3.mlp._out_proj.weight": [
+   2048,
+   6144
+  ],
+  "spatial_encoder_blocks.3.mlp._out_proj.bias": [
+   2048
+  ],
+  "spatial_encoder_blocks.4.to_qkv.weight": [
+   6160,
+   2048
+  ],
+  "spatial_encoder_blocks.4.to_qkv.bias": [
+   6160
+  ],
+  "spatial_encoder_blocks.4.to_out.weight": [
+   2048,
+   2048
+  ],
+  "spatial_encoder_blocks.4.to_out.bias": [
+   2048
+  ],
+  "spatial_encoder_blocks.4.q_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "spatial_encoder_blocks.4.k_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "spatial_encoder_blocks.4.mlp.gate_proj.weight": [
+   6144,
+   2048
+  ],
+  "spatial_encoder_blocks.4.mlp.gate_proj.bias": [
+   6144
+  ],
+  "spatial_encoder_blocks.4.mlp.up_proj.weight": [
+   6144,
+   2048
+  ],
+  "spatial_encoder_blocks.4.mlp.up_proj.bias": [
+   6144
+  ],
+  "spatial_encoder_blocks.4.mlp._out_proj.weight": [
+   2048,
+   6144
+  ],
+  "spatial_encoder_blocks.4.mlp._out_proj.bias": [
+   2048
+  ],
+  "spatial_pointnet.point_mlp.0.weight": [
+   384,
+   153
+  ],
+  "spatial_pointnet.point_mlp.0.bias": [
+   384
+  ],
+  "spatial_pointnet.point_mlp.1.mlp.gate_proj.weight": [
+   1024,
+   384
+  ],
+  "spatial_pointnet.point_mlp.1.mlp.gate_proj.bias": [
+   1024
+  ],
+  "spatial_pointnet.point_mlp.1.mlp.up_proj.weight": [
+   1024,
+   384
+  ],
+  "spatial_pointnet.point_mlp.1.mlp.up_proj.bias": [
+   1024
+  ],
+  "spatial_pointnet.point_mlp.1.mlp._out_proj.weight": [
+   384,
+   1024
+  ],
+  "spatial_pointnet.point_mlp.1.mlp._out_proj.bias": [
+   384
+  ],
+  "spatial_pointnet.point_mlp.2.mlp.gate_proj.weight": [
+   1024,
+   384
+  ],
+  "spatial_pointnet.point_mlp.2.mlp.gate_proj.bias": [
+   1024
+  ],
+  "spatial_pointnet.point_mlp.2.mlp.up_proj.weight": [
+   1024,
+   384
+  ],
+  "spatial_pointnet.point_mlp.2.mlp.up_proj.bias": [
+   1024
+  ],
+  "spatial_pointnet.point_mlp.2.mlp._out_proj.weight": [
+   384,
+   1024
+  ],
+  "spatial_pointnet.point_mlp.2.mlp._out_proj.bias": [
+   384
+  ],
+  "spatial_pointnet.post_pool_mlp.0.weight": [
+   2048,
+   1152
+  ],
+  "spatial_pointnet.post_pool_mlp.0.bias": [
+   2048
+  ],
+  "spatial_pointnet.post_pool_mlp.1.mlp.gate_proj.weight": [
+   6144,
+   2048
+  ],
+  "spatial_pointnet.post_pool_mlp.1.mlp.gate_proj.bias": [
+   6144
+  ],
+  "spatial_pointnet.post_pool_mlp.1.mlp.up_proj.weight": [
+   6144,
+   2048
+  ],
+  "spatial_pointnet.post_pool_mlp.1.mlp.up_proj.bias": [
+   6144
+  ],
+  "spatial_pointnet.post_pool_mlp.1.mlp._out_proj.weight": [
+   2048,
+   6144
+  ],
+  "spatial_pointnet.post_pool_mlp.1.mlp._out_proj.bias": [
+   2048
+  ],
+  "spatial_pointnet.post_pool_mlp.2.mlp.gate_proj.weight": [
+   6144,
+   2048
+  ],
+  "spatial_pointnet.post_pool_mlp.2.mlp.gate_proj.bias": [
+   6144
+  ],
+  "spatial_pointnet.post_pool_mlp.2.mlp.up_proj.weight": [
+   6144,
+   2048
+  ],
+  "spatial_pointnet.post_pool_mlp.2.mlp.up_proj.bias": [
+   6144
+  ],
+  "spatial_pointnet.post_pool_mlp.2.mlp._out_proj.weight": [
+   2048,
+   6144
+  ],
+  "spatial_pointnet.post_pool_mlp.2.mlp._out_proj.bias": [
+   2048
+  ],
+  "input_layer.proj.weight": [
+   384,
+   256
+  ],
+  "input_layer.proj.bias": [
+   384
+  ],
+  "enc_blocks.0.modulation": [
+   1152
+  ],
+  "enc_blocks.0.mlp.gate_proj.weight": [
+   1024,
+   384
+  ],
+  "enc_blocks.0.mlp.gate_proj.bias": [
+   1024
+  ],
+  "enc_blocks.0.mlp.up_proj.weight": [
+   1024,
+   384
+  ],
+  "enc_blocks.0.mlp.up_proj.bias": [
+   1024
+  ],
+  "enc_blocks.0.mlp._out_proj.weight": [
+   384,
+   1024
+  ],
+  "enc_blocks.0.mlp._out_proj.bias": [
+   384
+  ],
+  "enc_blocks.1.modulation": [
+   1152
+  ],
+  "enc_blocks.1.mlp.gate_proj.weight": [
+   1024,
+   384
+  ],
+  "enc_blocks.1.mlp.gate_proj.bias": [
+   1024
+  ],
+  "enc_blocks.1.mlp.up_proj.weight": [
+   1024,
+   384
+  ],
+  "enc_blocks.1.mlp.up_proj.bias": [
+   1024
+  ],
+  "enc_blocks.1.mlp._out_proj.weight": [
+   384,
+   1024
+  ],
+  "enc_blocks.1.mlp._out_proj.bias": [
+   384
+  ],
+  "merge_block.proj.weight": [
+   2048,
+   24576
+  ],
+  "merge_block.proj.bias": [
+   2048
+  ],
+  "blocks.0.modulation": [
+   12288
+  ],
+  "blocks.0.norm2.weight": [
+   2048
+  ],
+  "blocks.0.self_to_qkv.weight": [
+   6160,
+   2048
+  ],
+  "blocks.0.self_to_qkv.bias": [
+   6160
+  ],
+  "blocks.0.self_to_out.weight": [
+   2048,
+   2048
+  ],
+  "blocks.0.self_to_out.bias": [
+   2048
+  ],
+  "blocks.0.self_q_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.0.self_k_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.0.cross_to_q.weight": [
+   2064,
+   2048
+  ],
+  "blocks.0.cross_to_q.bias": [
+   2064
+  ],
+  "blocks.0.cross_to_kv.weight": [
+   4096,
+   2048
+  ],
+  "blocks.0.cross_to_kv.bias": [
+   4096
+  ],
+  "blocks.0.cross_to_out.weight": [
+   2048,
+   2048
+  ],
+  "blocks.0.cross_to_out.bias": [
+   2048
+  ],
+  "blocks.0.cross_q_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.0.cross_k_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.0.spatial_cross_to_q.weight": [
+   2064,
+   2048
+  ],
+  "blocks.0.spatial_cross_to_q.bias": [
+   2064
+  ],
+  "blocks.0.spatial_cross_to_kv.weight": [
+   4096,
+   2048
+  ],
+  "blocks.0.spatial_cross_to_kv.bias": [
+   4096
+  ],
+  "blocks.0.spatial_cross_to_out.weight": [
+   2048,
+   2048
+  ],
+  "blocks.0.spatial_cross_to_out.bias": [
+   2048
+  ],
+  "blocks.0.spatial_cross_q_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.0.spatial_cross_k_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.0.mlp.gate_proj.weight": [
+   6144,
+   2048
+  ],
+  "blocks.0.mlp.gate_proj.bias": [
+   6144
+  ],
+  "blocks.0.mlp.up_proj.weight": [
+   6144,
+   2048
+  ],
+  "blocks.0.mlp.up_proj.bias": [
+   6144
+  ],
+  "blocks.0.mlp._out_proj.weight": [
+   2048,
+   6144
+  ],
+  "blocks.0.mlp._out_proj.bias": [
+   2048
+  ],
+  "blocks.1.modulation": [
+   12288
+  ],
+  "blocks.1.norm2.weight": [
+   2048
+  ],
+  "blocks.1.self_to_qkv.weight": [
+   6160,
+   2048
+  ],
+  "blocks.1.self_to_qkv.bias": [
+   6160
+  ],
+  "blocks.1.self_to_out.weight": [
+   2048,
+   2048
+  ],
+  "blocks.1.self_to_out.bias": [
+   2048
+  ],
+  "blocks.1.self_q_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.1.self_k_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.1.cross_to_q.weight": [
+   2064,
+   2048
+  ],
+  "blocks.1.cross_to_q.bias": [
+   2064
+  ],
+  "blocks.1.cross_to_kv.weight": [
+   4096,
+   2048
+  ],
+  "blocks.1.cross_to_kv.bias": [
+   4096
+  ],
+  "blocks.1.cross_to_out.weight": [
+   2048,
+   2048
+  ],
+  "blocks.1.cross_to_out.bias": [
+   2048
+  ],
+  "blocks.1.cross_q_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.1.cross_k_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.1.spatial_cross_to_q.weight": [
+   2064,
+   2048
+  ],
+  "blocks.1.spatial_cross_to_q.bias": [
+   2064
+  ],
+  "blocks.1.spatial_cross_to_kv.weight": [
+   4096,
+   2048
+  ],
+  "blocks.1.spatial_cross_to_kv.bias": [
+   4096
+  ],
+  "blocks.1.spatial_cross_to_out.weight": [
+   2048,
+   2048
+  ],
+  "blocks.1.spatial_cross_to_out.bias": [
+   2048
+  ],
+  "blocks.1.spatial_cross_q_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.1.spatial_cross_k_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.1.mlp.gate_proj.weight": [
+   6144,
+   2048
+  ],
+  "blocks.1.mlp.gate_proj.bias": [
+   6144
+  ],
+  "blocks.1.mlp.up_proj.weight": [
+   6144,
+   2048
+  ],
+  "blocks.1.mlp.up_proj.bias": [
+   6144
+  ],
+  "blocks.1.mlp._out_proj.weight": [
+   2048,
+   6144
+  ],
+  "blocks.1.mlp._out_proj.bias": [
+   2048
+  ],
+  "blocks.2.modulation": [
+   12288
+  ],
+  "blocks.2.norm2.weight": [
+   2048
+  ],
+  "blocks.2.self_to_qkv.weight": [
+   6160,
+   2048
+  ],
+  "blocks.2.self_to_qkv.bias": [
+   6160
+  ],
+  "blocks.2.self_to_out.weight": [
+   2048,
+   2048
+  ],
+  "blocks.2.self_to_out.bias": [
+   2048
+  ],
+  "blocks.2.self_q_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.2.self_k_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.2.cross_to_q.weight": [
+   2064,
+   2048
+  ],
+  "blocks.2.cross_to_q.bias": [
+   2064
+  ],
+  "blocks.2.cross_to_kv.weight": [
+   4096,
+   2048
+  ],
+  "blocks.2.cross_to_kv.bias": [
+   4096
+  ],
+  "blocks.2.cross_to_out.weight": [
+   2048,
+   2048
+  ],
+  "blocks.2.cross_to_out.bias": [
+   2048
+  ],
+  "blocks.2.cross_q_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.2.cross_k_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.2.spatial_cross_to_q.weight": [
+   2064,
+   2048
+  ],
+  "blocks.2.spatial_cross_to_q.bias": [
+   2064
+  ],
+  "blocks.2.spatial_cross_to_kv.weight": [
+   4096,
+   2048
+  ],
+  "blocks.2.spatial_cross_to_kv.bias": [
+   4096
+  ],
+  "blocks.2.spatial_cross_to_out.weight": [
+   2048,
+   2048
+  ],
+  "blocks.2.spatial_cross_to_out.bias": [
+   2048
+  ],
+  "blocks.2.spatial_cross_q_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.2.spatial_cross_k_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.2.mlp.gate_proj.weight": [
+   6144,
+   2048
+  ],
+  "blocks.2.mlp.gate_proj.bias": [
+   6144
+  ],
+  "blocks.2.mlp.up_proj.weight": [
+   6144,
+   2048
+  ],
+  "blocks.2.mlp.up_proj.bias": [
+   6144
+  ],
+  "blocks.2.mlp._out_proj.weight": [
+   2048,
+   6144
+  ],
+  "blocks.2.mlp._out_proj.bias": [
+   2048
+  ],
+  "blocks.3.modulation": [
+   12288
+  ],
+  "blocks.3.norm2.weight": [
+   2048
+  ],
+  "blocks.3.self_to_qkv.weight": [
+   6160,
+   2048
+  ],
+  "blocks.3.self_to_qkv.bias": [
+   6160
+  ],
+  "blocks.3.self_to_out.weight": [
+   2048,
+   2048
+  ],
+  "blocks.3.self_to_out.bias": [
+   2048
+  ],
+  "blocks.3.self_q_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.3.self_k_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.3.cross_to_q.weight": [
+   2064,
+   2048
+  ],
+  "blocks.3.cross_to_q.bias": [
+   2064
+  ],
+  "blocks.3.cross_to_kv.weight": [
+   4096,
+   2048
+  ],
+  "blocks.3.cross_to_kv.bias": [
+   4096
+  ],
+  "blocks.3.cross_to_out.weight": [
+   2048,
+   2048
+  ],
+  "blocks.3.cross_to_out.bias": [
+   2048
+  ],
+  "blocks.3.cross_q_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.3.cross_k_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.3.spatial_cross_to_q.weight": [
+   2064,
+   2048
+  ],
+  "blocks.3.spatial_cross_to_q.bias": [
+   2064
+  ],
+  "blocks.3.spatial_cross_to_kv.weight": [
+   4096,
+   2048
+  ],
+  "blocks.3.spatial_cross_to_kv.bias": [
+   4096
+  ],
+  "blocks.3.spatial_cross_to_out.weight": [
+   2048,
+   2048
+  ],
+  "blocks.3.spatial_cross_to_out.bias": [
+   2048
+  ],
+  "blocks.3.spatial_cross_q_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.3.spatial_cross_k_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.3.mlp.gate_proj.weight": [
+   6144,
+   2048
+  ],
+  "blocks.3.mlp.gate_proj.bias": [
+   6144
+  ],
+  "blocks.3.mlp.up_proj.weight": [
+   6144,
+   2048
+  ],
+  "blocks.3.mlp.up_proj.bias": [
+   6144
+  ],
+  "blocks.3.mlp._out_proj.weight": [
+   2048,
+   6144
+  ],
+  "blocks.3.mlp._out_proj.bias": [
+   2048
+  ],
+  "blocks.4.modulation": [
+   12288
+  ],
+  "blocks.4.norm2.weight": [
+   2048
+  ],
+  "blocks.4.self_to_qkv.weight": [
+   6160,
+   2048
+  ],
+  "blocks.4.self_to_qkv.bias": [
+   6160
+  ],
+  "blocks.4.self_to_out.weight": [
+   2048,
+   2048
+  ],
+  "blocks.4.self_to_out.bias": [
+   2048
+  ],
+  "blocks.4.self_q_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.4.self_k_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.4.cross_to_q.weight": [
+   2064,
+   2048
+  ],
+  "blocks.4.cross_to_q.bias": [
+   2064
+  ],
+  "blocks.4.cross_to_kv.weight": [
+   4096,
+   2048
+  ],
+  "blocks.4.cross_to_kv.bias": [
+   4096
+  ],
+  "blocks.4.cross_to_out.weight": [
+   2048,
+   2048
+  ],
+  "blocks.4.cross_to_out.bias": [
+   2048
+  ],
+  "blocks.4.cross_q_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.4.cross_k_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.4.spatial_cross_to_q.weight": [
+   2064,
+   2048
+  ],
+  "blocks.4.spatial_cross_to_q.bias": [
+   2064
+  ],
+  "blocks.4.spatial_cross_to_kv.weight": [
+   4096,
+   2048
+  ],
+  "blocks.4.spatial_cross_to_kv.bias": [
+   4096
+  ],
+  "blocks.4.spatial_cross_to_out.weight": [
+   2048,
+   2048
+  ],
+  "blocks.4.spatial_cross_to_out.bias": [
+   2048
+  ],
+  "blocks.4.spatial_cross_q_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.4.spatial_cross_k_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.4.mlp.gate_proj.weight": [
+   6144,
+   2048
+  ],
+  "blocks.4.mlp.gate_proj.bias": [
+   6144
+  ],
+  "blocks.4.mlp.up_proj.weight": [
+   6144,
+   2048
+  ],
+  "blocks.4.mlp.up_proj.bias": [
+   6144
+  ],
+  "blocks.4.mlp._out_proj.weight": [
+   2048,
+   6144
+  ],
+  "blocks.4.mlp._out_proj.bias": [
+   2048
+  ],
+  "blocks.5.modulation": [
+   12288
+  ],
+  "blocks.5.norm2.weight": [
+   2048
+  ],
+  "blocks.5.self_to_qkv.weight": [
+   6160,
+   2048
+  ],
+  "blocks.5.self_to_qkv.bias": [
+   6160
+  ],
+  "blocks.5.self_to_out.weight": [
+   2048,
+   2048
+  ],
+  "blocks.5.self_to_out.bias": [
+   2048
+  ],
+  "blocks.5.self_q_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.5.self_k_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.5.cross_to_q.weight": [
+   2064,
+   2048
+  ],
+  "blocks.5.cross_to_q.bias": [
+   2064
+  ],
+  "blocks.5.cross_to_kv.weight": [
+   4096,
+   2048
+  ],
+  "blocks.5.cross_to_kv.bias": [
+   4096
+  ],
+  "blocks.5.cross_to_out.weight": [
+   2048,
+   2048
+  ],
+  "blocks.5.cross_to_out.bias": [
+   2048
+  ],
+  "blocks.5.cross_q_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.5.cross_k_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.5.spatial_cross_to_q.weight": [
+   2064,
+   2048
+  ],
+  "blocks.5.spatial_cross_to_q.bias": [
+   2064
+  ],
+  "blocks.5.spatial_cross_to_kv.weight": [
+   4096,
+   2048
+  ],
+  "blocks.5.spatial_cross_to_kv.bias": [
+   4096
+  ],
+  "blocks.5.spatial_cross_to_out.weight": [
+   2048,
+   2048
+  ],
+  "blocks.5.spatial_cross_to_out.bias": [
+   2048
+  ],
+  "blocks.5.spatial_cross_q_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.5.spatial_cross_k_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.5.mlp.gate_proj.weight": [
+   6144,
+   2048
+  ],
+  "blocks.5.mlp.gate_proj.bias": [
+   6144
+  ],
+  "blocks.5.mlp.up_proj.weight": [
+   6144,
+   2048
+  ],
+  "blocks.5.mlp.up_proj.bias": [
+   6144
+  ],
+  "blocks.5.mlp._out_proj.weight": [
+   2048,
+   6144
+  ],
+  "blocks.5.mlp._out_proj.bias": [
+   2048
+  ],
+  "blocks.6.modulation": [
+   12288
+  ],
+  "blocks.6.norm2.weight": [
+   2048
+  ],
+  "blocks.6.self_to_qkv.weight": [
+   6160,
+   2048
+  ],
+  "blocks.6.self_to_qkv.bias": [
+   6160
+  ],
+  "blocks.6.self_to_out.weight": [
+   2048,
+   2048
+  ],
+  "blocks.6.self_to_out.bias": [
+   2048
+  ],
+  "blocks.6.self_q_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.6.self_k_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.6.cross_to_q.weight": [
+   2064,
+   2048
+  ],
+  "blocks.6.cross_to_q.bias": [
+   2064
+  ],
+  "blocks.6.cross_to_kv.weight": [
+   4096,
+   2048
+  ],
+  "blocks.6.cross_to_kv.bias": [
+   4096
+  ],
+  "blocks.6.cross_to_out.weight": [
+   2048,
+   2048
+  ],
+  "blocks.6.cross_to_out.bias": [
+   2048
+  ],
+  "blocks.6.cross_q_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.6.cross_k_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.6.spatial_cross_to_q.weight": [
+   2064,
+   2048
+  ],
+  "blocks.6.spatial_cross_to_q.bias": [
+   2064
+  ],
+  "blocks.6.spatial_cross_to_kv.weight": [
+   4096,
+   2048
+  ],
+  "blocks.6.spatial_cross_to_kv.bias": [
+   4096
+  ],
+  "blocks.6.spatial_cross_to_out.weight": [
+   2048,
+   2048
+  ],
+  "blocks.6.spatial_cross_to_out.bias": [
+   2048
+  ],
+  "blocks.6.spatial_cross_q_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.6.spatial_cross_k_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.6.mlp.gate_proj.weight": [
+   6144,
+   2048
+  ],
+  "blocks.6.mlp.gate_proj.bias": [
+   6144
+  ],
+  "blocks.6.mlp.up_proj.weight": [
+   6144,
+   2048
+  ],
+  "blocks.6.mlp.up_proj.bias": [
+   6144
+  ],
+  "blocks.6.mlp._out_proj.weight": [
+   2048,
+   6144
+  ],
+  "blocks.6.mlp._out_proj.bias": [
+   2048
+  ],
+  "blocks.7.modulation": [
+   12288
+  ],
+  "blocks.7.norm2.weight": [
+   2048
+  ],
+  "blocks.7.self_to_qkv.weight": [
+   6160,
+   2048
+  ],
+  "blocks.7.self_to_qkv.bias": [
+   6160
+  ],
+  "blocks.7.self_to_out.weight": [
+   2048,
+   2048
+  ],
+  "blocks.7.self_to_out.bias": [
+   2048
+  ],
+  "blocks.7.self_q_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.7.self_k_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.7.cross_to_q.weight": [
+   2064,
+   2048
+  ],
+  "blocks.7.cross_to_q.bias": [
+   2064
+  ],
+  "blocks.7.cross_to_kv.weight": [
+   4096,
+   2048
+  ],
+  "blocks.7.cross_to_kv.bias": [
+   4096
+  ],
+  "blocks.7.cross_to_out.weight": [
+   2048,
+   2048
+  ],
+  "blocks.7.cross_to_out.bias": [
+   2048
+  ],
+  "blocks.7.cross_q_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.7.cross_k_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.7.spatial_cross_to_q.weight": [
+   2064,
+   2048
+  ],
+  "blocks.7.spatial_cross_to_q.bias": [
+   2064
+  ],
+  "blocks.7.spatial_cross_to_kv.weight": [
+   4096,
+   2048
+  ],
+  "blocks.7.spatial_cross_to_kv.bias": [
+   4096
+  ],
+  "blocks.7.spatial_cross_to_out.weight": [
+   2048,
+   2048
+  ],
+  "blocks.7.spatial_cross_to_out.bias": [
+   2048
+  ],
+  "blocks.7.spatial_cross_q_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.7.spatial_cross_k_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.7.mlp.gate_proj.weight": [
+   6144,
+   2048
+  ],
+  "blocks.7.mlp.gate_proj.bias": [
+   6144
+  ],
+  "blocks.7.mlp.up_proj.weight": [
+   6144,
+   2048
+  ],
+  "blocks.7.mlp.up_proj.bias": [
+   6144
+  ],
+  "blocks.7.mlp._out_proj.weight": [
+   2048,
+   6144
+  ],
+  "blocks.7.mlp._out_proj.bias": [
+   2048
+  ],
+  "blocks.8.modulation": [
+   12288
+  ],
+  "blocks.8.norm2.weight": [
+   2048
+  ],
+  "blocks.8.self_to_qkv.weight": [
+   6160,
+   2048
+  ],
+  "blocks.8.self_to_qkv.bias": [
+   6160
+  ],
+  "blocks.8.self_to_out.weight": [
+   2048,
+   2048
+  ],
+  "blocks.8.self_to_out.bias": [
+   2048
+  ],
+  "blocks.8.self_q_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.8.self_k_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.8.cross_to_q.weight": [
+   2064,
+   2048
+  ],
+  "blocks.8.cross_to_q.bias": [
+   2064
+  ],
+  "blocks.8.cross_to_kv.weight": [
+   4096,
+   2048
+  ],
+  "blocks.8.cross_to_kv.bias": [
+   4096
+  ],
+  "blocks.8.cross_to_out.weight": [
+   2048,
+   2048
+  ],
+  "blocks.8.cross_to_out.bias": [
+   2048
+  ],
+  "blocks.8.cross_q_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.8.cross_k_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.8.spatial_cross_to_q.weight": [
+   2064,
+   2048
+  ],
+  "blocks.8.spatial_cross_to_q.bias": [
+   2064
+  ],
+  "blocks.8.spatial_cross_to_kv.weight": [
+   4096,
+   2048
+  ],
+  "blocks.8.spatial_cross_to_kv.bias": [
+   4096
+  ],
+  "blocks.8.spatial_cross_to_out.weight": [
+   2048,
+   2048
+  ],
+  "blocks.8.spatial_cross_to_out.bias": [
+   2048
+  ],
+  "blocks.8.spatial_cross_q_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.8.spatial_cross_k_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.8.mlp.gate_proj.weight": [
+   6144,
+   2048
+  ],
+  "blocks.8.mlp.gate_proj.bias": [
+   6144
+  ],
+  "blocks.8.mlp.up_proj.weight": [
+   6144,
+   2048
+  ],
+  "blocks.8.mlp.up_proj.bias": [
+   6144
+  ],
+  "blocks.8.mlp._out_proj.weight": [
+   2048,
+   6144
+  ],
+  "blocks.8.mlp._out_proj.bias": [
+   2048
+  ],
+  "blocks.9.modulation": [
+   12288
+  ],
+  "blocks.9.norm2.weight": [
+   2048
+  ],
+  "blocks.9.self_to_qkv.weight": [
+   6160,
+   2048
+  ],
+  "blocks.9.self_to_qkv.bias": [
+   6160
+  ],
+  "blocks.9.self_to_out.weight": [
+   2048,
+   2048
+  ],
+  "blocks.9.self_to_out.bias": [
+   2048
+  ],
+  "blocks.9.self_q_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.9.self_k_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.9.cross_to_q.weight": [
+   2064,
+   2048
+  ],
+  "blocks.9.cross_to_q.bias": [
+   2064
+  ],
+  "blocks.9.cross_to_kv.weight": [
+   4096,
+   2048
+  ],
+  "blocks.9.cross_to_kv.bias": [
+   4096
+  ],
+  "blocks.9.cross_to_out.weight": [
+   2048,
+   2048
+  ],
+  "blocks.9.cross_to_out.bias": [
+   2048
+  ],
+  "blocks.9.cross_q_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.9.cross_k_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.9.spatial_cross_to_q.weight": [
+   2064,
+   2048
+  ],
+  "blocks.9.spatial_cross_to_q.bias": [
+   2064
+  ],
+  "blocks.9.spatial_cross_to_kv.weight": [
+   4096,
+   2048
+  ],
+  "blocks.9.spatial_cross_to_kv.bias": [
+   4096
+  ],
+  "blocks.9.spatial_cross_to_out.weight": [
+   2048,
+   2048
+  ],
+  "blocks.9.spatial_cross_to_out.bias": [
+   2048
+  ],
+  "blocks.9.spatial_cross_q_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.9.spatial_cross_k_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.9.mlp.gate_proj.weight": [
+   6144,
+   2048
+  ],
+  "blocks.9.mlp.gate_proj.bias": [
+   6144
+  ],
+  "blocks.9.mlp.up_proj.weight": [
+   6144,
+   2048
+  ],
+  "blocks.9.mlp.up_proj.bias": [
+   6144
+  ],
+  "blocks.9.mlp._out_proj.weight": [
+   2048,
+   6144
+  ],
+  "blocks.9.mlp._out_proj.bias": [
+   2048
+  ],
+  "blocks.10.modulation": [
+   12288
+  ],
+  "blocks.10.norm2.weight": [
+   2048
+  ],
+  "blocks.10.self_to_qkv.weight": [
+   6160,
+   2048
+  ],
+  "blocks.10.self_to_qkv.bias": [
+   6160
+  ],
+  "blocks.10.self_to_out.weight": [
+   2048,
+   2048
+  ],
+  "blocks.10.self_to_out.bias": [
+   2048
+  ],
+  "blocks.10.self_q_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.10.self_k_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.10.cross_to_q.weight": [
+   2064,
+   2048
+  ],
+  "blocks.10.cross_to_q.bias": [
+   2064
+  ],
+  "blocks.10.cross_to_kv.weight": [
+   4096,
+   2048
+  ],
+  "blocks.10.cross_to_kv.bias": [
+   4096
+  ],
+  "blocks.10.cross_to_out.weight": [
+   2048,
+   2048
+  ],
+  "blocks.10.cross_to_out.bias": [
+   2048
+  ],
+  "blocks.10.cross_q_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.10.cross_k_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.10.spatial_cross_to_q.weight": [
+   2064,
+   2048
+  ],
+  "blocks.10.spatial_cross_to_q.bias": [
+   2064
+  ],
+  "blocks.10.spatial_cross_to_kv.weight": [
+   4096,
+   2048
+  ],
+  "blocks.10.spatial_cross_to_kv.bias": [
+   4096
+  ],
+  "blocks.10.spatial_cross_to_out.weight": [
+   2048,
+   2048
+  ],
+  "blocks.10.spatial_cross_to_out.bias": [
+   2048
+  ],
+  "blocks.10.spatial_cross_q_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.10.spatial_cross_k_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.10.mlp.gate_proj.weight": [
+   6144,
+   2048
+  ],
+  "blocks.10.mlp.gate_proj.bias": [
+   6144
+  ],
+  "blocks.10.mlp.up_proj.weight": [
+   6144,
+   2048
+  ],
+  "blocks.10.mlp.up_proj.bias": [
+   6144
+  ],
+  "blocks.10.mlp._out_proj.weight": [
+   2048,
+   6144
+  ],
+  "blocks.10.mlp._out_proj.bias": [
+   2048
+  ],
+  "blocks.11.modulation": [
+   12288
+  ],
+  "blocks.11.norm2.weight": [
+   2048
+  ],
+  "blocks.11.self_to_qkv.weight": [
+   6160,
+   2048
+  ],
+  "blocks.11.self_to_qkv.bias": [
+   6160
+  ],
+  "blocks.11.self_to_out.weight": [
+   2048,
+   2048
+  ],
+  "blocks.11.self_to_out.bias": [
+   2048
+  ],
+  "blocks.11.self_q_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.11.self_k_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.11.cross_to_q.weight": [
+   2064,
+   2048
+  ],
+  "blocks.11.cross_to_q.bias": [
+   2064
+  ],
+  "blocks.11.cross_to_kv.weight": [
+   4096,
+   2048
+  ],
+  "blocks.11.cross_to_kv.bias": [
+   4096
+  ],
+  "blocks.11.cross_to_out.weight": [
+   2048,
+   2048
+  ],
+  "blocks.11.cross_to_out.bias": [
+   2048
+  ],
+  "blocks.11.cross_q_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.11.cross_k_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.11.spatial_cross_to_q.weight": [
+   2064,
+   2048
+  ],
+  "blocks.11.spatial_cross_to_q.bias": [
+   2064
+  ],
+  "blocks.11.spatial_cross_to_kv.weight": [
+   4096,
+   2048
+  ],
+  "blocks.11.spatial_cross_to_kv.bias": [
+   4096
+  ],
+  "blocks.11.spatial_cross_to_out.weight": [
+   2048,
+   2048
+  ],
+  "blocks.11.spatial_cross_to_out.bias": [
+   2048
+  ],
+  "blocks.11.spatial_cross_q_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.11.spatial_cross_k_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.11.mlp.gate_proj.weight": [
+   6144,
+   2048
+  ],
+  "blocks.11.mlp.gate_proj.bias": [
+   6144
+  ],
+  "blocks.11.mlp.up_proj.weight": [
+   6144,
+   2048
+  ],
+  "blocks.11.mlp.up_proj.bias": [
+   6144
+  ],
+  "blocks.11.mlp._out_proj.weight": [
+   2048,
+   6144
+  ],
+  "blocks.11.mlp._out_proj.bias": [
+   2048
+  ],
+  "blocks.12.modulation": [
+   12288
+  ],
+  "blocks.12.norm2.weight": [
+   2048
+  ],
+  "blocks.12.self_to_qkv.weight": [
+   6160,
+   2048
+  ],
+  "blocks.12.self_to_qkv.bias": [
+   6160
+  ],
+  "blocks.12.self_to_out.weight": [
+   2048,
+   2048
+  ],
+  "blocks.12.self_to_out.bias": [
+   2048
+  ],
+  "blocks.12.self_q_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.12.self_k_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.12.cross_to_q.weight": [
+   2064,
+   2048
+  ],
+  "blocks.12.cross_to_q.bias": [
+   2064
+  ],
+  "blocks.12.cross_to_kv.weight": [
+   4096,
+   2048
+  ],
+  "blocks.12.cross_to_kv.bias": [
+   4096
+  ],
+  "blocks.12.cross_to_out.weight": [
+   2048,
+   2048
+  ],
+  "blocks.12.cross_to_out.bias": [
+   2048
+  ],
+  "blocks.12.cross_q_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.12.cross_k_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.12.spatial_cross_to_q.weight": [
+   2064,
+   2048
+  ],
+  "blocks.12.spatial_cross_to_q.bias": [
+   2064
+  ],
+  "blocks.12.spatial_cross_to_kv.weight": [
+   4096,
+   2048
+  ],
+  "blocks.12.spatial_cross_to_kv.bias": [
+   4096
+  ],
+  "blocks.12.spatial_cross_to_out.weight": [
+   2048,
+   2048
+  ],
+  "blocks.12.spatial_cross_to_out.bias": [
+   2048
+  ],
+  "blocks.12.spatial_cross_q_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.12.spatial_cross_k_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.12.mlp.gate_proj.weight": [
+   6144,
+   2048
+  ],
+  "blocks.12.mlp.gate_proj.bias": [
+   6144
+  ],
+  "blocks.12.mlp.up_proj.weight": [
+   6144,
+   2048
+  ],
+  "blocks.12.mlp.up_proj.bias": [
+   6144
+  ],
+  "blocks.12.mlp._out_proj.weight": [
+   2048,
+   6144
+  ],
+  "blocks.12.mlp._out_proj.bias": [
+   2048
+  ],
+  "blocks.13.modulation": [
+   12288
+  ],
+  "blocks.13.norm2.weight": [
+   2048
+  ],
+  "blocks.13.self_to_qkv.weight": [
+   6160,
+   2048
+  ],
+  "blocks.13.self_to_qkv.bias": [
+   6160
+  ],
+  "blocks.13.self_to_out.weight": [
+   2048,
+   2048
+  ],
+  "blocks.13.self_to_out.bias": [
+   2048
+  ],
+  "blocks.13.self_q_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.13.self_k_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.13.cross_to_q.weight": [
+   2064,
+   2048
+  ],
+  "blocks.13.cross_to_q.bias": [
+   2064
+  ],
+  "blocks.13.cross_to_kv.weight": [
+   4096,
+   2048
+  ],
+  "blocks.13.cross_to_kv.bias": [
+   4096
+  ],
+  "blocks.13.cross_to_out.weight": [
+   2048,
+   2048
+  ],
+  "blocks.13.cross_to_out.bias": [
+   2048
+  ],
+  "blocks.13.cross_q_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.13.cross_k_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.13.spatial_cross_to_q.weight": [
+   2064,
+   2048
+  ],
+  "blocks.13.spatial_cross_to_q.bias": [
+   2064
+  ],
+  "blocks.13.spatial_cross_to_kv.weight": [
+   4096,
+   2048
+  ],
+  "blocks.13.spatial_cross_to_kv.bias": [
+   4096
+  ],
+  "blocks.13.spatial_cross_to_out.weight": [
+   2048,
+   2048
+  ],
+  "blocks.13.spatial_cross_to_out.bias": [
+   2048
+  ],
+  "blocks.13.spatial_cross_q_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.13.spatial_cross_k_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.13.mlp.gate_proj.weight": [
+   6144,
+   2048
+  ],
+  "blocks.13.mlp.gate_proj.bias": [
+   6144
+  ],
+  "blocks.13.mlp.up_proj.weight": [
+   6144,
+   2048
+  ],
+  "blocks.13.mlp.up_proj.bias": [
+   6144
+  ],
+  "blocks.13.mlp._out_proj.weight": [
+   2048,
+   6144
+  ],
+  "blocks.13.mlp._out_proj.bias": [
+   2048
+  ],
+  "blocks.14.modulation": [
+   12288
+  ],
+  "blocks.14.norm2.weight": [
+   2048
+  ],
+  "blocks.14.self_to_qkv.weight": [
+   6160,
+   2048
+  ],
+  "blocks.14.self_to_qkv.bias": [
+   6160
+  ],
+  "blocks.14.self_to_out.weight": [
+   2048,
+   2048
+  ],
+  "blocks.14.self_to_out.bias": [
+   2048
+  ],
+  "blocks.14.self_q_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.14.self_k_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.14.cross_to_q.weight": [
+   2064,
+   2048
+  ],
+  "blocks.14.cross_to_q.bias": [
+   2064
+  ],
+  "blocks.14.cross_to_kv.weight": [
+   4096,
+   2048
+  ],
+  "blocks.14.cross_to_kv.bias": [
+   4096
+  ],
+  "blocks.14.cross_to_out.weight": [
+   2048,
+   2048
+  ],
+  "blocks.14.cross_to_out.bias": [
+   2048
+  ],
+  "blocks.14.cross_q_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.14.cross_k_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.14.spatial_cross_to_q.weight": [
+   2064,
+   2048
+  ],
+  "blocks.14.spatial_cross_to_q.bias": [
+   2064
+  ],
+  "blocks.14.spatial_cross_to_kv.weight": [
+   4096,
+   2048
+  ],
+  "blocks.14.spatial_cross_to_kv.bias": [
+   4096
+  ],
+  "blocks.14.spatial_cross_to_out.weight": [
+   2048,
+   2048
+  ],
+  "blocks.14.spatial_cross_to_out.bias": [
+   2048
+  ],
+  "blocks.14.spatial_cross_q_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.14.spatial_cross_k_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.14.mlp.gate_proj.weight": [
+   6144,
+   2048
+  ],
+  "blocks.14.mlp.gate_proj.bias": [
+   6144
+  ],
+  "blocks.14.mlp.up_proj.weight": [
+   6144,
+   2048
+  ],
+  "blocks.14.mlp.up_proj.bias": [
+   6144
+  ],
+  "blocks.14.mlp._out_proj.weight": [
+   2048,
+   6144
+  ],
+  "blocks.14.mlp._out_proj.bias": [
+   2048
+  ],
+  "blocks.15.modulation": [
+   12288
+  ],
+  "blocks.15.norm2.weight": [
+   2048
+  ],
+  "blocks.15.self_to_qkv.weight": [
+   6160,
+   2048
+  ],
+  "blocks.15.self_to_qkv.bias": [
+   6160
+  ],
+  "blocks.15.self_to_out.weight": [
+   2048,
+   2048
+  ],
+  "blocks.15.self_to_out.bias": [
+   2048
+  ],
+  "blocks.15.self_q_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.15.self_k_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.15.cross_to_q.weight": [
+   2064,
+   2048
+  ],
+  "blocks.15.cross_to_q.bias": [
+   2064
+  ],
+  "blocks.15.cross_to_kv.weight": [
+   4096,
+   2048
+  ],
+  "blocks.15.cross_to_kv.bias": [
+   4096
+  ],
+  "blocks.15.cross_to_out.weight": [
+   2048,
+   2048
+  ],
+  "blocks.15.cross_to_out.bias": [
+   2048
+  ],
+  "blocks.15.cross_q_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.15.cross_k_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.15.spatial_cross_to_q.weight": [
+   2064,
+   2048
+  ],
+  "blocks.15.spatial_cross_to_q.bias": [
+   2064
+  ],
+  "blocks.15.spatial_cross_to_kv.weight": [
+   4096,
+   2048
+  ],
+  "blocks.15.spatial_cross_to_kv.bias": [
+   4096
+  ],
+  "blocks.15.spatial_cross_to_out.weight": [
+   2048,
+   2048
+  ],
+  "blocks.15.spatial_cross_to_out.bias": [
+   2048
+  ],
+  "blocks.15.spatial_cross_q_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.15.spatial_cross_k_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.15.mlp.gate_proj.weight": [
+   6144,
+   2048
+  ],
+  "blocks.15.mlp.gate_proj.bias": [
+   6144
+  ],
+  "blocks.15.mlp.up_proj.weight": [
+   6144,
+   2048
+  ],
+  "blocks.15.mlp.up_proj.bias": [
+   6144
+  ],
+  "blocks.15.mlp._out_proj.weight": [
+   2048,
+   6144
+  ],
+  "blocks.15.mlp._out_proj.bias": [
+   2048
+  ],
+  "blocks.16.modulation": [
+   12288
+  ],
+  "blocks.16.norm2.weight": [
+   2048
+  ],
+  "blocks.16.self_to_qkv.weight": [
+   6160,
+   2048
+  ],
+  "blocks.16.self_to_qkv.bias": [
+   6160
+  ],
+  "blocks.16.self_to_out.weight": [
+   2048,
+   2048
+  ],
+  "blocks.16.self_to_out.bias": [
+   2048
+  ],
+  "blocks.16.self_q_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.16.self_k_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.16.cross_to_q.weight": [
+   2064,
+   2048
+  ],
+  "blocks.16.cross_to_q.bias": [
+   2064
+  ],
+  "blocks.16.cross_to_kv.weight": [
+   4096,
+   2048
+  ],
+  "blocks.16.cross_to_kv.bias": [
+   4096
+  ],
+  "blocks.16.cross_to_out.weight": [
+   2048,
+   2048
+  ],
+  "blocks.16.cross_to_out.bias": [
+   2048
+  ],
+  "blocks.16.cross_q_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.16.cross_k_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.16.spatial_cross_to_q.weight": [
+   2064,
+   2048
+  ],
+  "blocks.16.spatial_cross_to_q.bias": [
+   2064
+  ],
+  "blocks.16.spatial_cross_to_kv.weight": [
+   4096,
+   2048
+  ],
+  "blocks.16.spatial_cross_to_kv.bias": [
+   4096
+  ],
+  "blocks.16.spatial_cross_to_out.weight": [
+   2048,
+   2048
+  ],
+  "blocks.16.spatial_cross_to_out.bias": [
+   2048
+  ],
+  "blocks.16.spatial_cross_q_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.16.spatial_cross_k_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.16.mlp.gate_proj.weight": [
+   6144,
+   2048
+  ],
+  "blocks.16.mlp.gate_proj.bias": [
+   6144
+  ],
+  "blocks.16.mlp.up_proj.weight": [
+   6144,
+   2048
+  ],
+  "blocks.16.mlp.up_proj.bias": [
+   6144
+  ],
+  "blocks.16.mlp._out_proj.weight": [
+   2048,
+   6144
+  ],
+  "blocks.16.mlp._out_proj.bias": [
+   2048
+  ],
+  "blocks.17.modulation": [
+   12288
+  ],
+  "blocks.17.norm2.weight": [
+   2048
+  ],
+  "blocks.17.self_to_qkv.weight": [
+   6160,
+   2048
+  ],
+  "blocks.17.self_to_qkv.bias": [
+   6160
+  ],
+  "blocks.17.self_to_out.weight": [
+   2048,
+   2048
+  ],
+  "blocks.17.self_to_out.bias": [
+   2048
+  ],
+  "blocks.17.self_q_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.17.self_k_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.17.cross_to_q.weight": [
+   2064,
+   2048
+  ],
+  "blocks.17.cross_to_q.bias": [
+   2064
+  ],
+  "blocks.17.cross_to_kv.weight": [
+   4096,
+   2048
+  ],
+  "blocks.17.cross_to_kv.bias": [
+   4096
+  ],
+  "blocks.17.cross_to_out.weight": [
+   2048,
+   2048
+  ],
+  "blocks.17.cross_to_out.bias": [
+   2048
+  ],
+  "blocks.17.cross_q_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.17.cross_k_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.17.spatial_cross_to_q.weight": [
+   2064,
+   2048
+  ],
+  "blocks.17.spatial_cross_to_q.bias": [
+   2064
+  ],
+  "blocks.17.spatial_cross_to_kv.weight": [
+   4096,
+   2048
+  ],
+  "blocks.17.spatial_cross_to_kv.bias": [
+   4096
+  ],
+  "blocks.17.spatial_cross_to_out.weight": [
+   2048,
+   2048
+  ],
+  "blocks.17.spatial_cross_to_out.bias": [
+   2048
+  ],
+  "blocks.17.spatial_cross_q_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.17.spatial_cross_k_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.17.mlp.gate_proj.weight": [
+   6144,
+   2048
+  ],
+  "blocks.17.mlp.gate_proj.bias": [
+   6144
+  ],
+  "blocks.17.mlp.up_proj.weight": [
+   6144,
+   2048
+  ],
+  "blocks.17.mlp.up_proj.bias": [
+   6144
+  ],
+  "blocks.17.mlp._out_proj.weight": [
+   2048,
+   6144
+  ],
+  "blocks.17.mlp._out_proj.bias": [
+   2048
+  ],
+  "blocks.18.modulation": [
+   12288
+  ],
+  "blocks.18.norm2.weight": [
+   2048
+  ],
+  "blocks.18.self_to_qkv.weight": [
+   6160,
+   2048
+  ],
+  "blocks.18.self_to_qkv.bias": [
+   6160
+  ],
+  "blocks.18.self_to_out.weight": [
+   2048,
+   2048
+  ],
+  "blocks.18.self_to_out.bias": [
+   2048
+  ],
+  "blocks.18.self_q_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.18.self_k_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.18.cross_to_q.weight": [
+   2064,
+   2048
+  ],
+  "blocks.18.cross_to_q.bias": [
+   2064
+  ],
+  "blocks.18.cross_to_kv.weight": [
+   4096,
+   2048
+  ],
+  "blocks.18.cross_to_kv.bias": [
+   4096
+  ],
+  "blocks.18.cross_to_out.weight": [
+   2048,
+   2048
+  ],
+  "blocks.18.cross_to_out.bias": [
+   2048
+  ],
+  "blocks.18.cross_q_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.18.cross_k_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.18.spatial_cross_to_q.weight": [
+   2064,
+   2048
+  ],
+  "blocks.18.spatial_cross_to_q.bias": [
+   2064
+  ],
+  "blocks.18.spatial_cross_to_kv.weight": [
+   4096,
+   2048
+  ],
+  "blocks.18.spatial_cross_to_kv.bias": [
+   4096
+  ],
+  "blocks.18.spatial_cross_to_out.weight": [
+   2048,
+   2048
+  ],
+  "blocks.18.spatial_cross_to_out.bias": [
+   2048
+  ],
+  "blocks.18.spatial_cross_q_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.18.spatial_cross_k_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.18.mlp.gate_proj.weight": [
+   6144,
+   2048
+  ],
+  "blocks.18.mlp.gate_proj.bias": [
+   6144
+  ],
+  "blocks.18.mlp.up_proj.weight": [
+   6144,
+   2048
+  ],
+  "blocks.18.mlp.up_proj.bias": [
+   6144
+  ],
+  "blocks.18.mlp._out_proj.weight": [
+   2048,
+   6144
+  ],
+  "blocks.18.mlp._out_proj.bias": [
+   2048
+  ],
+  "blocks.19.modulation": [
+   12288
+  ],
+  "blocks.19.norm2.weight": [
+   2048
+  ],
+  "blocks.19.self_to_qkv.weight": [
+   6160,
+   2048
+  ],
+  "blocks.19.self_to_qkv.bias": [
+   6160
+  ],
+  "blocks.19.self_to_out.weight": [
+   2048,
+   2048
+  ],
+  "blocks.19.self_to_out.bias": [
+   2048
+  ],
+  "blocks.19.self_q_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.19.self_k_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.19.cross_to_q.weight": [
+   2064,
+   2048
+  ],
+  "blocks.19.cross_to_q.bias": [
+   2064
+  ],
+  "blocks.19.cross_to_kv.weight": [
+   4096,
+   2048
+  ],
+  "blocks.19.cross_to_kv.bias": [
+   4096
+  ],
+  "blocks.19.cross_to_out.weight": [
+   2048,
+   2048
+  ],
+  "blocks.19.cross_to_out.bias": [
+   2048
+  ],
+  "blocks.19.cross_q_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.19.cross_k_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.19.spatial_cross_to_q.weight": [
+   2064,
+   2048
+  ],
+  "blocks.19.spatial_cross_to_q.bias": [
+   2064
+  ],
+  "blocks.19.spatial_cross_to_kv.weight": [
+   4096,
+   2048
+  ],
+  "blocks.19.spatial_cross_to_kv.bias": [
+   4096
+  ],
+  "blocks.19.spatial_cross_to_out.weight": [
+   2048,
+   2048
+  ],
+  "blocks.19.spatial_cross_to_out.bias": [
+   2048
+  ],
+  "blocks.19.spatial_cross_q_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.19.spatial_cross_k_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.19.mlp.gate_proj.weight": [
+   6144,
+   2048
+  ],
+  "blocks.19.mlp.gate_proj.bias": [
+   6144
+  ],
+  "blocks.19.mlp.up_proj.weight": [
+   6144,
+   2048
+  ],
+  "blocks.19.mlp.up_proj.bias": [
+   6144
+  ],
+  "blocks.19.mlp._out_proj.weight": [
+   2048,
+   6144
+  ],
+  "blocks.19.mlp._out_proj.bias": [
+   2048
+  ],
+  "blocks.20.modulation": [
+   12288
+  ],
+  "blocks.20.norm2.weight": [
+   2048
+  ],
+  "blocks.20.self_to_qkv.weight": [
+   6160,
+   2048
+  ],
+  "blocks.20.self_to_qkv.bias": [
+   6160
+  ],
+  "blocks.20.self_to_out.weight": [
+   2048,
+   2048
+  ],
+  "blocks.20.self_to_out.bias": [
+   2048
+  ],
+  "blocks.20.self_q_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.20.self_k_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.20.cross_to_q.weight": [
+   2064,
+   2048
+  ],
+  "blocks.20.cross_to_q.bias": [
+   2064
+  ],
+  "blocks.20.cross_to_kv.weight": [
+   4096,
+   2048
+  ],
+  "blocks.20.cross_to_kv.bias": [
+   4096
+  ],
+  "blocks.20.cross_to_out.weight": [
+   2048,
+   2048
+  ],
+  "blocks.20.cross_to_out.bias": [
+   2048
+  ],
+  "blocks.20.cross_q_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.20.cross_k_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.20.spatial_cross_to_q.weight": [
+   2064,
+   2048
+  ],
+  "blocks.20.spatial_cross_to_q.bias": [
+   2064
+  ],
+  "blocks.20.spatial_cross_to_kv.weight": [
+   4096,
+   2048
+  ],
+  "blocks.20.spatial_cross_to_kv.bias": [
+   4096
+  ],
+  "blocks.20.spatial_cross_to_out.weight": [
+   2048,
+   2048
+  ],
+  "blocks.20.spatial_cross_to_out.bias": [
+   2048
+  ],
+  "blocks.20.spatial_cross_q_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.20.spatial_cross_k_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.20.mlp.gate_proj.weight": [
+   6144,
+   2048
+  ],
+  "blocks.20.mlp.gate_proj.bias": [
+   6144
+  ],
+  "blocks.20.mlp.up_proj.weight": [
+   6144,
+   2048
+  ],
+  "blocks.20.mlp.up_proj.bias": [
+   6144
+  ],
+  "blocks.20.mlp._out_proj.weight": [
+   2048,
+   6144
+  ],
+  "blocks.20.mlp._out_proj.bias": [
+   2048
+  ],
+  "blocks.21.modulation": [
+   12288
+  ],
+  "blocks.21.norm2.weight": [
+   2048
+  ],
+  "blocks.21.self_to_qkv.weight": [
+   6160,
+   2048
+  ],
+  "blocks.21.self_to_qkv.bias": [
+   6160
+  ],
+  "blocks.21.self_to_out.weight": [
+   2048,
+   2048
+  ],
+  "blocks.21.self_to_out.bias": [
+   2048
+  ],
+  "blocks.21.self_q_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.21.self_k_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.21.cross_to_q.weight": [
+   2064,
+   2048
+  ],
+  "blocks.21.cross_to_q.bias": [
+   2064
+  ],
+  "blocks.21.cross_to_kv.weight": [
+   4096,
+   2048
+  ],
+  "blocks.21.cross_to_kv.bias": [
+   4096
+  ],
+  "blocks.21.cross_to_out.weight": [
+   2048,
+   2048
+  ],
+  "blocks.21.cross_to_out.bias": [
+   2048
+  ],
+  "blocks.21.cross_q_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.21.cross_k_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.21.spatial_cross_to_q.weight": [
+   2064,
+   2048
+  ],
+  "blocks.21.spatial_cross_to_q.bias": [
+   2064
+  ],
+  "blocks.21.spatial_cross_to_kv.weight": [
+   4096,
+   2048
+  ],
+  "blocks.21.spatial_cross_to_kv.bias": [
+   4096
+  ],
+  "blocks.21.spatial_cross_to_out.weight": [
+   2048,
+   2048
+  ],
+  "blocks.21.spatial_cross_to_out.bias": [
+   2048
+  ],
+  "blocks.21.spatial_cross_q_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.21.spatial_cross_k_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.21.mlp.gate_proj.weight": [
+   6144,
+   2048
+  ],
+  "blocks.21.mlp.gate_proj.bias": [
+   6144
+  ],
+  "blocks.21.mlp.up_proj.weight": [
+   6144,
+   2048
+  ],
+  "blocks.21.mlp.up_proj.bias": [
+   6144
+  ],
+  "blocks.21.mlp._out_proj.weight": [
+   2048,
+   6144
+  ],
+  "blocks.21.mlp._out_proj.bias": [
+   2048
+  ],
+  "blocks.22.modulation": [
+   12288
+  ],
+  "blocks.22.norm2.weight": [
+   2048
+  ],
+  "blocks.22.self_to_qkv.weight": [
+   6160,
+   2048
+  ],
+  "blocks.22.self_to_qkv.bias": [
+   6160
+  ],
+  "blocks.22.self_to_out.weight": [
+   2048,
+   2048
+  ],
+  "blocks.22.self_to_out.bias": [
+   2048
+  ],
+  "blocks.22.self_q_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.22.self_k_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.22.cross_to_q.weight": [
+   2064,
+   2048
+  ],
+  "blocks.22.cross_to_q.bias": [
+   2064
+  ],
+  "blocks.22.cross_to_kv.weight": [
+   4096,
+   2048
+  ],
+  "blocks.22.cross_to_kv.bias": [
+   4096
+  ],
+  "blocks.22.cross_to_out.weight": [
+   2048,
+   2048
+  ],
+  "blocks.22.cross_to_out.bias": [
+   2048
+  ],
+  "blocks.22.cross_q_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.22.cross_k_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.22.spatial_cross_to_q.weight": [
+   2064,
+   2048
+  ],
+  "blocks.22.spatial_cross_to_q.bias": [
+   2064
+  ],
+  "blocks.22.spatial_cross_to_kv.weight": [
+   4096,
+   2048
+  ],
+  "blocks.22.spatial_cross_to_kv.bias": [
+   4096
+  ],
+  "blocks.22.spatial_cross_to_out.weight": [
+   2048,
+   2048
+  ],
+  "blocks.22.spatial_cross_to_out.bias": [
+   2048
+  ],
+  "blocks.22.spatial_cross_q_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.22.spatial_cross_k_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.22.mlp.gate_proj.weight": [
+   6144,
+   2048
+  ],
+  "blocks.22.mlp.gate_proj.bias": [
+   6144
+  ],
+  "blocks.22.mlp.up_proj.weight": [
+   6144,
+   2048
+  ],
+  "blocks.22.mlp.up_proj.bias": [
+   6144
+  ],
+  "blocks.22.mlp._out_proj.weight": [
+   2048,
+   6144
+  ],
+  "blocks.22.mlp._out_proj.bias": [
+   2048
+  ],
+  "blocks.23.modulation": [
+   12288
+  ],
+  "blocks.23.norm2.weight": [
+   2048
+  ],
+  "blocks.23.self_to_qkv.weight": [
+   6160,
+   2048
+  ],
+  "blocks.23.self_to_qkv.bias": [
+   6160
+  ],
+  "blocks.23.self_to_out.weight": [
+   2048,
+   2048
+  ],
+  "blocks.23.self_to_out.bias": [
+   2048
+  ],
+  "blocks.23.self_q_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.23.self_k_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.23.cross_to_q.weight": [
+   2064,
+   2048
+  ],
+  "blocks.23.cross_to_q.bias": [
+   2064
+  ],
+  "blocks.23.cross_to_kv.weight": [
+   4096,
+   2048
+  ],
+  "blocks.23.cross_to_kv.bias": [
+   4096
+  ],
+  "blocks.23.cross_to_out.weight": [
+   2048,
+   2048
+  ],
+  "blocks.23.cross_to_out.bias": [
+   2048
+  ],
+  "blocks.23.cross_q_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.23.cross_k_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.23.spatial_cross_to_q.weight": [
+   2064,
+   2048
+  ],
+  "blocks.23.spatial_cross_to_q.bias": [
+   2064
+  ],
+  "blocks.23.spatial_cross_to_kv.weight": [
+   4096,
+   2048
+  ],
+  "blocks.23.spatial_cross_to_kv.bias": [
+   4096
+  ],
+  "blocks.23.spatial_cross_to_out.weight": [
+   2048,
+   2048
+  ],
+  "blocks.23.spatial_cross_to_out.bias": [
+   2048
+  ],
+  "blocks.23.spatial_cross_q_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.23.spatial_cross_k_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.23.mlp.gate_proj.weight": [
+   6144,
+   2048
+  ],
+  "blocks.23.mlp.gate_proj.bias": [
+   6144
+  ],
+  "blocks.23.mlp.up_proj.weight": [
+   6144,
+   2048
+  ],
+  "blocks.23.mlp.up_proj.bias": [
+   6144
+  ],
+  "blocks.23.mlp._out_proj.weight": [
+   2048,
+   6144
+  ],
+  "blocks.23.mlp._out_proj.bias": [
+   2048
+  ],
+  "blocks.24.modulation": [
+   12288
+  ],
+  "blocks.24.norm2.weight": [
+   2048
+  ],
+  "blocks.24.self_to_qkv.weight": [
+   6160,
+   2048
+  ],
+  "blocks.24.self_to_qkv.bias": [
+   6160
+  ],
+  "blocks.24.self_to_out.weight": [
+   2048,
+   2048
+  ],
+  "blocks.24.self_to_out.bias": [
+   2048
+  ],
+  "blocks.24.self_q_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.24.self_k_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.24.cross_to_q.weight": [
+   2064,
+   2048
+  ],
+  "blocks.24.cross_to_q.bias": [
+   2064
+  ],
+  "blocks.24.cross_to_kv.weight": [
+   4096,
+   2048
+  ],
+  "blocks.24.cross_to_kv.bias": [
+   4096
+  ],
+  "blocks.24.cross_to_out.weight": [
+   2048,
+   2048
+  ],
+  "blocks.24.cross_to_out.bias": [
+   2048
+  ],
+  "blocks.24.cross_q_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.24.cross_k_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.24.spatial_cross_to_q.weight": [
+   2064,
+   2048
+  ],
+  "blocks.24.spatial_cross_to_q.bias": [
+   2064
+  ],
+  "blocks.24.spatial_cross_to_kv.weight": [
+   4096,
+   2048
+  ],
+  "blocks.24.spatial_cross_to_kv.bias": [
+   4096
+  ],
+  "blocks.24.spatial_cross_to_out.weight": [
+   2048,
+   2048
+  ],
+  "blocks.24.spatial_cross_to_out.bias": [
+   2048
+  ],
+  "blocks.24.spatial_cross_q_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.24.spatial_cross_k_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.24.mlp.gate_proj.weight": [
+   6144,
+   2048
+  ],
+  "blocks.24.mlp.gate_proj.bias": [
+   6144
+  ],
+  "blocks.24.mlp.up_proj.weight": [
+   6144,
+   2048
+  ],
+  "blocks.24.mlp.up_proj.bias": [
+   6144
+  ],
+  "blocks.24.mlp._out_proj.weight": [
+   2048,
+   6144
+  ],
+  "blocks.24.mlp._out_proj.bias": [
+   2048
+  ],
+  "blocks.25.modulation": [
+   12288
+  ],
+  "blocks.25.norm2.weight": [
+   2048
+  ],
+  "blocks.25.self_to_qkv.weight": [
+   6160,
+   2048
+  ],
+  "blocks.25.self_to_qkv.bias": [
+   6160
+  ],
+  "blocks.25.self_to_out.weight": [
+   2048,
+   2048
+  ],
+  "blocks.25.self_to_out.bias": [
+   2048
+  ],
+  "blocks.25.self_q_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.25.self_k_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.25.cross_to_q.weight": [
+   2064,
+   2048
+  ],
+  "blocks.25.cross_to_q.bias": [
+   2064
+  ],
+  "blocks.25.cross_to_kv.weight": [
+   4096,
+   2048
+  ],
+  "blocks.25.cross_to_kv.bias": [
+   4096
+  ],
+  "blocks.25.cross_to_out.weight": [
+   2048,
+   2048
+  ],
+  "blocks.25.cross_to_out.bias": [
+   2048
+  ],
+  "blocks.25.cross_q_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.25.cross_k_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.25.spatial_cross_to_q.weight": [
+   2064,
+   2048
+  ],
+  "blocks.25.spatial_cross_to_q.bias": [
+   2064
+  ],
+  "blocks.25.spatial_cross_to_kv.weight": [
+   4096,
+   2048
+  ],
+  "blocks.25.spatial_cross_to_kv.bias": [
+   4096
+  ],
+  "blocks.25.spatial_cross_to_out.weight": [
+   2048,
+   2048
+  ],
+  "blocks.25.spatial_cross_to_out.bias": [
+   2048
+  ],
+  "blocks.25.spatial_cross_q_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.25.spatial_cross_k_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.25.mlp.gate_proj.weight": [
+   6144,
+   2048
+  ],
+  "blocks.25.mlp.gate_proj.bias": [
+   6144
+  ],
+  "blocks.25.mlp.up_proj.weight": [
+   6144,
+   2048
+  ],
+  "blocks.25.mlp.up_proj.bias": [
+   6144
+  ],
+  "blocks.25.mlp._out_proj.weight": [
+   2048,
+   6144
+  ],
+  "blocks.25.mlp._out_proj.bias": [
+   2048
+  ],
+  "blocks.26.modulation": [
+   12288
+  ],
+  "blocks.26.norm2.weight": [
+   2048
+  ],
+  "blocks.26.self_to_qkv.weight": [
+   6160,
+   2048
+  ],
+  "blocks.26.self_to_qkv.bias": [
+   6160
+  ],
+  "blocks.26.self_to_out.weight": [
+   2048,
+   2048
+  ],
+  "blocks.26.self_to_out.bias": [
+   2048
+  ],
+  "blocks.26.self_q_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.26.self_k_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.26.cross_to_q.weight": [
+   2064,
+   2048
+  ],
+  "blocks.26.cross_to_q.bias": [
+   2064
+  ],
+  "blocks.26.cross_to_kv.weight": [
+   4096,
+   2048
+  ],
+  "blocks.26.cross_to_kv.bias": [
+   4096
+  ],
+  "blocks.26.cross_to_out.weight": [
+   2048,
+   2048
+  ],
+  "blocks.26.cross_to_out.bias": [
+   2048
+  ],
+  "blocks.26.cross_q_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.26.cross_k_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.26.spatial_cross_to_q.weight": [
+   2064,
+   2048
+  ],
+  "blocks.26.spatial_cross_to_q.bias": [
+   2064
+  ],
+  "blocks.26.spatial_cross_to_kv.weight": [
+   4096,
+   2048
+  ],
+  "blocks.26.spatial_cross_to_kv.bias": [
+   4096
+  ],
+  "blocks.26.spatial_cross_to_out.weight": [
+   2048,
+   2048
+  ],
+  "blocks.26.spatial_cross_to_out.bias": [
+   2048
+  ],
+  "blocks.26.spatial_cross_q_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.26.spatial_cross_k_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.26.mlp.gate_proj.weight": [
+   6144,
+   2048
+  ],
+  "blocks.26.mlp.gate_proj.bias": [
+   6144
+  ],
+  "blocks.26.mlp.up_proj.weight": [
+   6144,
+   2048
+  ],
+  "blocks.26.mlp.up_proj.bias": [
+   6144
+  ],
+  "blocks.26.mlp._out_proj.weight": [
+   2048,
+   6144
+  ],
+  "blocks.26.mlp._out_proj.bias": [
+   2048
+  ],
+  "blocks.27.modulation": [
+   12288
+  ],
+  "blocks.27.norm2.weight": [
+   2048
+  ],
+  "blocks.27.self_to_qkv.weight": [
+   6160,
+   2048
+  ],
+  "blocks.27.self_to_qkv.bias": [
+   6160
+  ],
+  "blocks.27.self_to_out.weight": [
+   2048,
+   2048
+  ],
+  "blocks.27.self_to_out.bias": [
+   2048
+  ],
+  "blocks.27.self_q_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.27.self_k_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.27.cross_to_q.weight": [
+   2064,
+   2048
+  ],
+  "blocks.27.cross_to_q.bias": [
+   2064
+  ],
+  "blocks.27.cross_to_kv.weight": [
+   4096,
+   2048
+  ],
+  "blocks.27.cross_to_kv.bias": [
+   4096
+  ],
+  "blocks.27.cross_to_out.weight": [
+   2048,
+   2048
+  ],
+  "blocks.27.cross_to_out.bias": [
+   2048
+  ],
+  "blocks.27.cross_q_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.27.cross_k_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.27.spatial_cross_to_q.weight": [
+   2064,
+   2048
+  ],
+  "blocks.27.spatial_cross_to_q.bias": [
+   2064
+  ],
+  "blocks.27.spatial_cross_to_kv.weight": [
+   4096,
+   2048
+  ],
+  "blocks.27.spatial_cross_to_kv.bias": [
+   4096
+  ],
+  "blocks.27.spatial_cross_to_out.weight": [
+   2048,
+   2048
+  ],
+  "blocks.27.spatial_cross_to_out.bias": [
+   2048
+  ],
+  "blocks.27.spatial_cross_q_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.27.spatial_cross_k_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.27.mlp.gate_proj.weight": [
+   6144,
+   2048
+  ],
+  "blocks.27.mlp.gate_proj.bias": [
+   6144
+  ],
+  "blocks.27.mlp.up_proj.weight": [
+   6144,
+   2048
+  ],
+  "blocks.27.mlp.up_proj.bias": [
+   6144
+  ],
+  "blocks.27.mlp._out_proj.weight": [
+   2048,
+   6144
+  ],
+  "blocks.27.mlp._out_proj.bias": [
+   2048
+  ],
+  "blocks.28.modulation": [
+   12288
+  ],
+  "blocks.28.norm2.weight": [
+   2048
+  ],
+  "blocks.28.self_to_qkv.weight": [
+   6160,
+   2048
+  ],
+  "blocks.28.self_to_qkv.bias": [
+   6160
+  ],
+  "blocks.28.self_to_out.weight": [
+   2048,
+   2048
+  ],
+  "blocks.28.self_to_out.bias": [
+   2048
+  ],
+  "blocks.28.self_q_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.28.self_k_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.28.cross_to_q.weight": [
+   2064,
+   2048
+  ],
+  "blocks.28.cross_to_q.bias": [
+   2064
+  ],
+  "blocks.28.cross_to_kv.weight": [
+   4096,
+   2048
+  ],
+  "blocks.28.cross_to_kv.bias": [
+   4096
+  ],
+  "blocks.28.cross_to_out.weight": [
+   2048,
+   2048
+  ],
+  "blocks.28.cross_to_out.bias": [
+   2048
+  ],
+  "blocks.28.cross_q_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.28.cross_k_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.28.spatial_cross_to_q.weight": [
+   2064,
+   2048
+  ],
+  "blocks.28.spatial_cross_to_q.bias": [
+   2064
+  ],
+  "blocks.28.spatial_cross_to_kv.weight": [
+   4096,
+   2048
+  ],
+  "blocks.28.spatial_cross_to_kv.bias": [
+   4096
+  ],
+  "blocks.28.spatial_cross_to_out.weight": [
+   2048,
+   2048
+  ],
+  "blocks.28.spatial_cross_to_out.bias": [
+   2048
+  ],
+  "blocks.28.spatial_cross_q_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.28.spatial_cross_k_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.28.mlp.gate_proj.weight": [
+   6144,
+   2048
+  ],
+  "blocks.28.mlp.gate_proj.bias": [
+   6144
+  ],
+  "blocks.28.mlp.up_proj.weight": [
+   6144,
+   2048
+  ],
+  "blocks.28.mlp.up_proj.bias": [
+   6144
+  ],
+  "blocks.28.mlp._out_proj.weight": [
+   2048,
+   6144
+  ],
+  "blocks.28.mlp._out_proj.bias": [
+   2048
+  ],
+  "blocks.29.modulation": [
+   12288
+  ],
+  "blocks.29.norm2.weight": [
+   2048
+  ],
+  "blocks.29.self_to_qkv.weight": [
+   6160,
+   2048
+  ],
+  "blocks.29.self_to_qkv.bias": [
+   6160
+  ],
+  "blocks.29.self_to_out.weight": [
+   2048,
+   2048
+  ],
+  "blocks.29.self_to_out.bias": [
+   2048
+  ],
+  "blocks.29.self_q_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.29.self_k_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.29.cross_to_q.weight": [
+   2064,
+   2048
+  ],
+  "blocks.29.cross_to_q.bias": [
+   2064
+  ],
+  "blocks.29.cross_to_kv.weight": [
+   4096,
+   2048
+  ],
+  "blocks.29.cross_to_kv.bias": [
+   4096
+  ],
+  "blocks.29.cross_to_out.weight": [
+   2048,
+   2048
+  ],
+  "blocks.29.cross_to_out.bias": [
+   2048
+  ],
+  "blocks.29.cross_q_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.29.cross_k_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.29.spatial_cross_to_q.weight": [
+   2064,
+   2048
+  ],
+  "blocks.29.spatial_cross_to_q.bias": [
+   2064
+  ],
+  "blocks.29.spatial_cross_to_kv.weight": [
+   4096,
+   2048
+  ],
+  "blocks.29.spatial_cross_to_kv.bias": [
+   4096
+  ],
+  "blocks.29.spatial_cross_to_out.weight": [
+   2048,
+   2048
+  ],
+  "blocks.29.spatial_cross_to_out.bias": [
+   2048
+  ],
+  "blocks.29.spatial_cross_q_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.29.spatial_cross_k_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.29.mlp.gate_proj.weight": [
+   6144,
+   2048
+  ],
+  "blocks.29.mlp.gate_proj.bias": [
+   6144
+  ],
+  "blocks.29.mlp.up_proj.weight": [
+   6144,
+   2048
+  ],
+  "blocks.29.mlp.up_proj.bias": [
+   6144
+  ],
+  "blocks.29.mlp._out_proj.weight": [
+   2048,
+   6144
+  ],
+  "blocks.29.mlp._out_proj.bias": [
+   2048
+  ],
+  "blocks.30.modulation": [
+   12288
+  ],
+  "blocks.30.norm2.weight": [
+   2048
+  ],
+  "blocks.30.self_to_qkv.weight": [
+   6160,
+   2048
+  ],
+  "blocks.30.self_to_qkv.bias": [
+   6160
+  ],
+  "blocks.30.self_to_out.weight": [
+   2048,
+   2048
+  ],
+  "blocks.30.self_to_out.bias": [
+   2048
+  ],
+  "blocks.30.self_q_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.30.self_k_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.30.cross_to_q.weight": [
+   2064,
+   2048
+  ],
+  "blocks.30.cross_to_q.bias": [
+   2064
+  ],
+  "blocks.30.cross_to_kv.weight": [
+   4096,
+   2048
+  ],
+  "blocks.30.cross_to_kv.bias": [
+   4096
+  ],
+  "blocks.30.cross_to_out.weight": [
+   2048,
+   2048
+  ],
+  "blocks.30.cross_to_out.bias": [
+   2048
+  ],
+  "blocks.30.cross_q_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.30.cross_k_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.30.spatial_cross_to_q.weight": [
+   2064,
+   2048
+  ],
+  "blocks.30.spatial_cross_to_q.bias": [
+   2064
+  ],
+  "blocks.30.spatial_cross_to_kv.weight": [
+   4096,
+   2048
+  ],
+  "blocks.30.spatial_cross_to_kv.bias": [
+   4096
+  ],
+  "blocks.30.spatial_cross_to_out.weight": [
+   2048,
+   2048
+  ],
+  "blocks.30.spatial_cross_to_out.bias": [
+   2048
+  ],
+  "blocks.30.spatial_cross_q_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.30.spatial_cross_k_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.30.mlp.gate_proj.weight": [
+   6144,
+   2048
+  ],
+  "blocks.30.mlp.gate_proj.bias": [
+   6144
+  ],
+  "blocks.30.mlp.up_proj.weight": [
+   6144,
+   2048
+  ],
+  "blocks.30.mlp.up_proj.bias": [
+   6144
+  ],
+  "blocks.30.mlp._out_proj.weight": [
+   2048,
+   6144
+  ],
+  "blocks.30.mlp._out_proj.bias": [
+   2048
+  ],
+  "blocks.31.modulation": [
+   12288
+  ],
+  "blocks.31.norm2.weight": [
+   2048
+  ],
+  "blocks.31.self_to_qkv.weight": [
+   6160,
+   2048
+  ],
+  "blocks.31.self_to_qkv.bias": [
+   6160
+  ],
+  "blocks.31.self_to_out.weight": [
+   2048,
+   2048
+  ],
+  "blocks.31.self_to_out.bias": [
+   2048
+  ],
+  "blocks.31.self_q_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.31.self_k_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.31.cross_to_q.weight": [
+   2064,
+   2048
+  ],
+  "blocks.31.cross_to_q.bias": [
+   2064
+  ],
+  "blocks.31.cross_to_kv.weight": [
+   4096,
+   2048
+  ],
+  "blocks.31.cross_to_kv.bias": [
+   4096
+  ],
+  "blocks.31.cross_to_out.weight": [
+   2048,
+   2048
+  ],
+  "blocks.31.cross_to_out.bias": [
+   2048
+  ],
+  "blocks.31.cross_q_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.31.cross_k_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.31.spatial_cross_to_q.weight": [
+   2064,
+   2048
+  ],
+  "blocks.31.spatial_cross_to_q.bias": [
+   2064
+  ],
+  "blocks.31.spatial_cross_to_kv.weight": [
+   4096,
+   2048
+  ],
+  "blocks.31.spatial_cross_to_kv.bias": [
+   4096
+  ],
+  "blocks.31.spatial_cross_to_out.weight": [
+   2048,
+   2048
+  ],
+  "blocks.31.spatial_cross_to_out.bias": [
+   2048
+  ],
+  "blocks.31.spatial_cross_q_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.31.spatial_cross_k_rms_norm.gamma": [
+   16,
+   128
+  ],
+  "blocks.31.mlp.gate_proj.weight": [
+   6144,
+   2048
+  ],
+  "blocks.31.mlp.gate_proj.bias": [
+   6144
+  ],
+  "blocks.31.mlp.up_proj.weight": [
+   6144,
+   2048
+  ],
+  "blocks.31.mlp.up_proj.bias": [
+   6144
+  ],
+  "blocks.31.mlp._out_proj.weight": [
+   2048,
+   6144
+  ],
+  "blocks.31.mlp._out_proj.bias": [
+   2048
+  ],
+  "c2s_proj.weight": [
+   73728,
+   2048
+  ],
+  "c2s_proj.bias": [
+   73728
+  ],
+  "c2s_proj_inter.weight": [
+   73728,
+   2048
+  ],
+  "c2s_proj_inter.bias": [
+   73728
+  ],
+  "dec_blocks.0.modulation": [
+   1152
+  ],
+  "dec_blocks.0.mlp.gate_proj.weight": [
+   1024,
+   384
+  ],
+  "dec_blocks.0.mlp.gate_proj.bias": [
+   1024
+  ],
+  "dec_blocks.0.mlp.up_proj.weight": [
+   1024,
+   384
+  ],
+  "dec_blocks.0.mlp.up_proj.bias": [
+   1024
+  ],
+  "dec_blocks.0.mlp._out_proj.weight": [
+   384,
+   1024
+  ],
+  "dec_blocks.0.mlp._out_proj.bias": [
+   384
+  ],
+  "dec_blocks.1.modulation": [
+   1152
+  ],
+  "dec_blocks.1.mlp.gate_proj.weight": [
+   1024,
+   384
+  ],
+  "dec_blocks.1.mlp.gate_proj.bias": [
+   1024
+  ],
+  "dec_blocks.1.mlp.up_proj.weight": [
+   1024,
+   384
+  ],
+  "dec_blocks.1.mlp.up_proj.bias": [
+   1024
+  ],
+  "dec_blocks.1.mlp._out_proj.weight": [
+   384,
+   1024
+  ],
+  "dec_blocks.1.mlp._out_proj.bias": [
+   384
+  ],
+  "out_layer.proj.weight": [
+   256,
+   384
+  ],
+  "out_layer.proj.bias": [
+   256
+  ]
+ }
+}
