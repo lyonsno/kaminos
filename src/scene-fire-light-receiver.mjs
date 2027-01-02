@@ -130,7 +130,9 @@ export function createSceneFireLightReceiver({THREE,sharedGpu,renderer,scene,cam
   const emissionVariance = metaTextureNode.sample(vec2(0.875, 0.5));
   const emissionWorldCenter = fieldWorldMin.add(emissionCenter.xyz.mul(fieldWorldMax.sub(fieldWorldMin)));
   const emissionWorldRadius = emissionVariance.xyz.mul(fieldWorldMax.sub(fieldWorldMin).pow(2)).dot(vec3(1)).max(0).sqrt().mul(2).mul(emissionCenter.w);
-  const fireCenterWorld = fieldWorldMin.add(metaCore.xyz.mul(fieldWorldMax.sub(fieldWorldMin)));
+  const metaCenterWorld = fieldWorldMin.add(metaCore.xyz.mul(fieldWorldMax.sub(fieldWorldMin)));
+  const boxCenterWorld = fieldWorldMin.add(fieldWorldMax).mul(0.5);
+  const fireCenterWorld = mix(metaCenterWorld, boxCenterWorld, useFluxVolume);
   const firePower = metaCore.w;
   // Fire light arriving at a world point with a surface normal, before shadow
   // and any screen-only masking. Shared by the receiver pixels and by
@@ -179,12 +181,17 @@ export function createSceneFireLightReceiver({THREE,sharedGpu,renderer,scene,cam
     const fluxDirSample = sampleFluxDirAt(positionNode).xyz;
     const fluxDirLen = fluxDirSample.length();
     const p1Factor = float(0.25).sub(fluxDirSample.dot(normalNode).mul(0.5)).max(0.0);
-    const p1Signal = phiSample.mul(p1Factor).mul(exteriorFalloff);
+    const domainHalfWidth = fieldWorldMax.sub(fieldWorldMin).x.mul(0.5).max(1e-4);
+    const p1ExteriorNorm = exteriorDistance.div(domainHalfWidth);
+    const p1ExteriorFalloff = float(1.0).div(
+      p1ExteriorNorm.mul(p1ExteriorNorm).mul(3.0).add(p1ExteriorNorm.mul(1.5)).add(1.0)
+    );
+    const p1Signal = phiSample.mul(p1Factor).mul(p1ExteriorFalloff);
     const signal = mix(nearSignal.add(farSignal), p1Signal, useFluxVolume);
     const effectiveDirection = mix(lightDirection, fluxDirSample.negate().div(fluxDirLen.max(1e-6)), useFluxVolume);
     const effectiveConfidence = mix(gradientConfidence, fluxDirLen.clamp(0.0, 1.0), useFluxVolume);
     const effectiveDirectional = mix(directionalResponse, p1Factor, useFluxVolume);
-    return { signal, lightDirection: effectiveDirection, gradientConfidence: effectiveConfidence, wrappedNdotL, directionalResponse: effectiveDirectional, exteriorFalloff, farSignal };
+    return { signal, lightDirection: effectiveDirection, gradientConfidence: effectiveConfidence, wrappedNdotL, directionalResponse: effectiveDirectional, exteriorFalloff: mix(exteriorFalloff, p1ExteriorFalloff, useFluxVolume), farSignal };
   };
   // Only the native clear depth is background. A .999 cutoff rejects real
   // surfaces ~9.1 units away with this camera's .01/100 near/far planes,

@@ -8320,7 +8320,7 @@ export function createKaminosVolumePrototype({
   let integralEncodedForFrame=false;
   state.integralSourceGeneration=0;
   state.particleSourceGeneration=0;
-  let particleAcquisitionTarget=null,particleProfileWrites=null;const particleCaptureClock=createParticleCaptureClock();let particleTimings=null;
+  let particleAcquisitionTarget=null,particleProfileWrites=null,sceneEnvironmentTexture=null;const particleCaptureClock=createParticleCaptureClock();let particleTimings=null;
   function particleExchangePlanFor(settings,slots){
     const dims=[gridSize,gridHeight,gridSize];
     return particleFieldPlan(device.limits,{slots,dims,pitch:2/gridSize,...fieldSettings(settings,dims),
@@ -14113,7 +14113,7 @@ export function createKaminosVolumePrototype({
       const materialContext=opticalParticleMaterialContext();
       state.opticalParticles=opticalParticles.encode(encoder,{view,emitter,solid:sceneSolidTexture,inspectionPaused:simulationPaused,residentVolume:{settings:residentParticleVolume,create:createResidentVolume,revision:residentParticleVolumeRevision},
         incident:lightField?{texture:lightField.texture,masks:lightField.masks,planes:lightField.planes,generation:distributedFrame.generation,frame:distributedFrame.frame,appearanceEdit:distributedFrame.appearanceEdit??null}:null,
-        environmentTexture:distributedFrame?.environmentTexture??null,worldBounds:fineDomainBounds(),
+        environmentTexture:distributedFrame?.environmentTexture??sceneEnvironmentTexture??null,worldBounds:fineDomainBounds(),hasProfileWrites:Boolean(activeParticleProfileWrites),
         materialTransform:productTransform,materialSourceIsCurrent:()=>opticalParticleMaterialContext().every((value,index)=>value===materialContext[index]),afterMaterialSubmit:after=>thermalSubmissions.record(encoder,after),opticalView:particleInspectionView?particleInspectionProjection(particleInspectionView,productTransform,state.width/state.height,camera.coordinateSystem):null,allowUnavailableGridExtinction:true,gridExtinction:particleSettings.fillExtinction>0||particleSettings.extinctionView>0?{...(particleExtinctionSource??sceneVolumeSource)?.describe(),expectedFrame:state.frameCount}:null,format:targetPipeline===readbackPipeline?'rgba8unorm':format,source:{...particleSourceFrame,held:simulationPaused||normalizeLookFreeze(controlsSnapshot.lookFreeze),reactionStepScale:resolveTimeStepConfig(controlsSnapshot).effective.dtScale},fine:fluidBuffers[currentFluid],reactants:reactantTextures[currentFluid],model:state.reactantCombustion.effective.model,material:{sharedIncidentEnabled:liveLightingMode()==='strict'||!!lightField,sharedIncidentOff:liveLightingMode()==='off',captureDistributedScatter:!!distributedGroup,density:uniforms[23],extinction:uniforms[EMISSIVE_UNIFORM_OFFSET],albedo:uniforms[EMISSIVE_UNIFORM_OFFSET+1],smokeVisible:uniforms[306]>.5?0:1,kelvinPerHeat:state.physicsAppearance.kelvinPerHeat,thermalGain:uniforms[371],cleanGain:uniforms[372],sootBurnoutRate:state.physicsAppearance.effective.sootBurnout?state.physicsAppearance.sootBurnoutRate:0,sootBurnoutKelvin:state.physicsAppearance.sootBurnoutKelvin},dims:[gridSize,gridHeight,gridSize],invViewProj:invViewProj.elements,settings:{...particleSettings,...particleReactionFromSimulation(state.reactantCombustion)},profileWrites:activeParticleProfileWrites??(()=>({})),cameraValues,depthZeroToOne:camera.coordinateSystem===THREE.WebGPUCoordinateSystem,depth:ordinarySceneDepthTexture??ordinarySceneDepthFallback,identity:JSON.stringify(emitterParticles?[productTransform,state.thermalFluidAllocationId]:[worldSmokeKey,intermediateKey,productTransform,state.particleSourceGeneration])});
       if(captureFresh)particleCaptureClock.mark(state.simStepCount,captureIdentity);
       state.opticalParticles.reference=referenceReceipt;state.opticalParticles.sourceColorOutput=!particleSourceOnly;
@@ -18563,6 +18563,7 @@ export function createKaminosVolumePrototype({
     async sampleOpticalParticles(){return opticalParticles?.sample()??{available:false};},
     async sampleParticleSmoke(){return opticalParticles?.smokeSnapshot()??{active:false,soot:0,heat:0};},
     particleDistributedLightField(){return opticalParticles?.distributedLightField?.()??null;},
+    setSceneEnvironmentTexture(texture){sceneEnvironmentTexture=texture??null;},
     async sampleParticleDistributedLighting(){return opticalParticles?.sampleDistributedLighting?.()??{available:false};},
     async sampleParticleDistributedSourceMip(level=0){return opticalParticles?.sampleDistributedSourceMip?.(level)??{available:false};},
     async sampleOpticalParticleStatistics(){return opticalParticles?.statistics()??{available:false,reason:"No current particle population"};},

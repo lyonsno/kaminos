@@ -1,13 +1,16 @@
 import { airSlots, AIR_MATERIAL_WGSL } from './volume-particle-air.mjs';
 
 // Distributed lighting for the Lagrangian particle + persistent-smoke integrator:
-// 1. Deposit emitted power q (4*pi * I_particle / V_cell) and soot concentration s into mip 0 of a smoke-grid 3D pyramid.
+// 1. Deposit emitted power q (4*pi * I_particle / V_cell, stored scaled by basePitch / 4*pi for f16 HDR headroom)
+//    and soot concentration s into mip 0 of a world-space 3D pyramid.
 // 2. Build power- and centroid-conserving mips down to 1x1x1.
-// 3. Gather 12 icosahedron cones (+ analytic center tap + environment exit) into a half-res light volume (phi, d).
+// 3. Gather 12 icosahedron cones (+ analytic center tap + environment exit) into a half-res light volume (phi_raw, d)
+//    and gained 2D surface tile atlases.
 // 4. Evaluate phase-asymmetric scattering J on particles and smoke, and P1 irradiance on surfaces.
 
 export const DISTRIBUTED_PARTICLE_LIGHT_DEFAULTS = Object.freeze({
   distributedLightEnabled: false,
+  distributedPyramidWidth: 0,
   phaseAsymmetry: 0,
   distributedMultiScatter: false,
   distributedSootMask: false,
@@ -37,6 +40,9 @@ export function validateDistributedParticleLightSettings(s) {
   for (const flag of DISTRIBUTED_PARTICLE_LIGHT_FLAGS) {
     if (typeof s[flag] !== 'boolean') throw Error(`Particle ${flag} must be boolean`);
   }
+  if (!Number.isSafeInteger(s.distributedPyramidWidth) || s.distributedPyramidWidth < 0 || s.distributedPyramidWidth > 0xffffffff) {
+    throw Error('Invalid particle distributedPyramidWidth (must be a nonnegative integer)');
+  }
   if (!Number.isFinite(s.phaseAsymmetry) || !Number.isFinite(Math.fround(s.phaseAsymmetry)) || Math.abs(s.phaseAsymmetry) > 1) {
     throw Error('Invalid particle phaseAsymmetry (must be in [-1, 1])');
   }
@@ -49,6 +55,10 @@ export function validateDistributedParticleLightSettings(s) {
     throw Error('Invalid particle distributedConeScale');
   }
   return s;
+}
+
+export function resolveDistributedPyramidWidth(s) {
+  return s.distributedPyramidWidth > 0 ? s.distributedPyramidWidth : s.smokeGridWidth;
 }
 
 export const PARTICLE_DISTRIBUTED_SCATTER_WGSL = /* wgsl */`
@@ -85,7 +95,7 @@ export function particleDistributedVolumeLookupWgsl(groupIndex = 0, baseBinding 
   return /* wgsl */`
 struct DistributedLightLookupParams {
   extentPhase: vec4<f32>,
-  overrideFluence: vec4<f32>,
+  overrideFluence: vec4<f32>, // x: constantFluence override, y: consumer lightGain
 }
 @group(${groupIndex}) @binding(${baseBinding}) var distFluenceVolume: texture_3d<f32>;
 @group(${groupIndex}) @binding(${baseBinding + 1}) var distFluxDirVolume: texture_3d<f32>;
@@ -97,7 +107,7 @@ fn sampleDistributedLightVolume(p: vec3<f32>) -> DistributedLightSample {
     return DistributedLightSample(vec3<f32>(distLightLookup.overrideFluence.x), vec3<f32>(0.0));
   }
   let uvw = clamp((p + vec3<f32>(1.0)) / distLightLookup.extentPhase.xyz, vec3<f32>(0.0), vec3<f32>(1.0));
-  let phi = textureSampleLevel(distFluenceVolume, distLightSampler, uvw, 0.0).rgb;
+  let phi = textureSampleLevel(distFluenceVolume, distLightSampler, uvw, 0.0).rgb * distLightLookup.overrideFluence.y;
   let d = textureSampleLevel(distFluxDirVolume, distLightSampler, uvw, 0.0).xyz;
   return DistributedLightSample(max(vec3<f32>(0.0), phi), d);
 }
@@ -110,15 +120,16 @@ fn distributedScatteredJAt(p: vec3<f32>, omegaOut: vec3<f32>) -> vec3<f32> {
 }
 
 const SURFACE_ATLAS_TILES_X = 8;
+const DIST_INV_FOUR_PI = 1 / (4 * Math.PI);
 
-export function distributedLightPlan(dims, smokeGridWidth, limits) {
+export function distributedLightPlan(dims, pyramidWidth, limits) {
   if (!Array.isArray(dims) || dims.length !== 3 || dims.some(n => !Number.isSafeInteger(n) || n < 1)) {
     throw Error('Distributed lighting requires positive 3D Fine dimensions');
   }
-  if (!Number.isSafeInteger(smokeGridWidth) || smokeGridWidth < 1) {
-    throw Error('Distributed lighting requires a positive smoke grid width');
+  if (!Number.isSafeInteger(pyramidWidth) || pyramidWidth < 1) {
+    throw Error('Distributed lighting requires a positive pyramid grid width');
   }
-  const sourceDims = dims.map(n => Math.ceil(n * smokeGridWidth / dims[0]));
+  const sourceDims = dims.map(n => Math.ceil(n * pyramidWidth / dims[0]));
   const lightDims = sourceDims.map(n => Math.max(1, Math.ceil(n / 2)));
   const maxSourceDim = Math.max(...sourceDims);
   if (limits && maxSourceDim > limits.maxTextureDimension3D) {
@@ -134,16 +145,29 @@ export function distributedLightPlan(dims, smokeGridWidth, limits) {
   }
   const sourceCount = sourceDims[0] * sourceDims[1] * sourceDims[2];
   const lightCount = lightDims[0] * lightDims[1] * lightDims[2];
-  if (limits) {
-    const limit = Math.min(limits.maxBufferSize, limits.maxStorageBufferBindingSize);
-    if (sourceCount * 16 > limit) throw Error('Distributed lighting deposit buffer exceeds storage capacity');
-  }
-  const extent = [2, 2 * dims[1] / dims[0], 2];
-  const cellVolume = extent.reduce((v, e, i) => v * (e / sourceDims[i]), 1);
   const tilesX = Math.min(SURFACE_ATLAS_TILES_X, lightDims[2]);
   const tilesY = Math.ceil(lightDims[2] / tilesX);
   const atlasWidth = lightDims[0] * tilesX;
   const atlasHeight = lightDims[1] * tilesY;
+  if (limits) {
+    const limit = Math.min(limits.maxBufferSize, limits.maxStorageBufferBindingSize);
+    if (sourceCount * 16 > limit) throw Error('Distributed lighting deposit buffer exceeds storage capacity');
+    if (limits.maxTextureDimension2D && (atlasWidth > limits.maxTextureDimension2D || atlasHeight > limits.maxTextureDimension2D)) {
+      throw Error('Distributed lighting surface 2D atlas exceeds device maxTextureDimension2D');
+    }
+    if (limits.maxComputeWorkgroupsPerDimension) {
+      for (const d of sourceDims) {
+        if (Math.ceil(d / 4) > limits.maxComputeWorkgroupsPerDimension) {
+          throw Error('Distributed lighting 3D workgroups exceed device limit');
+        }
+      }
+    }
+  }
+  const extent = [2, 2 * dims[1] / dims[0], 2];
+  const basePitch = extent[0] / sourceDims[0];
+  const cellVolume = extent.reduce((v, e, i) => v * (e / sourceDims[i]), 1);
+  // Store q * (basePitch / 4*pi) in rgba16float so per-cell radiance*optical-depth stays O(1..1000) across all grid sizes.
+  const qStorageScale = basePitch * DIST_INV_FOUR_PI;
   const bytes = sourceCount * 16 + pyramidTexels * 8 + lightCount * 16 + atlasWidth * atlasHeight * 16;
   return {
     sourceDims,
@@ -153,7 +177,9 @@ export function distributedLightPlan(dims, smokeGridWidth, limits) {
     mipLevels,
     mips,
     extent,
+    basePitch,
     cellVolume,
+    qStorageScale,
     tilesX,
     tilesY,
     atlasWidth,
@@ -168,8 +194,8 @@ struct DistDepositParams {
   sourceDims: vec4<u32>,
   counts: vec4<u32>, // x: slots, y: airStart, z: fadeActive, w: hasSmokeGrid
   extent: vec4<f32>, // xyz: extent, w: invCellVolume
-  kappaAlbedo: vec4<f32>, // xyz: kappaRgb, w: albedo
-  flags: vec4<u32>, // x: multiScatter, y: 0, z: 0, w: 0
+  kappaAlbedo: vec4<f32>,
+  flags: vec4<u32>,
 }
 @group(0) @binding(0) var<storage, read> carriers: array<Particle>;
 @group(0) @binding(1) var<uniform> u: Options;
@@ -192,10 +218,12 @@ fn atomicAddF32(at: u32, value: f32) {
 fn depositParticles(@builtin(global_invocation_id) id: vec3<u32>) {
   let i = id.x;
   if (i >= dep.counts.x) { return; }
+  let anchor = carriers[i].anchor;
+  if (anchor.w <= 0.0) { return; }
   let p = carriers[i];
-  if (p.anchor.w <= 0.0 || p.shape.w <= 0.0) { return; }
+  if (p.shape.w <= 0.0) { return; }
   if (i >= dep.counts.y && !airHasMixed(p)) { return; }
-  if (any(p.anchor.xyz < vec3<f32>(-1.0)) || any(p.anchor.xyz >= dep.extent.xyz - vec3<f32>(1.0))) { return; }
+  if (any(anchor.xyz < vec3<f32>(-1.0)) || any(anchor.xyz >= dep.extent.xyz - vec3<f32>(1.0))) { return; }
 
   let style = coverageStyle(p, u);
   if (style.x <= 0.0) { return; }
@@ -229,7 +257,7 @@ fn depositParticles(@builtin(global_invocation_id) id: vec3<u32>) {
   if (all(power <= vec3<f32>(0.0)) && sootVol <= 0.0) { return; }
 
   let dims = dep.sourceDims.xyz;
-  let q = (p.anchor.xyz + vec3<f32>(1.0)) / dep.extent.xyz * vec3<f32>(dims) - 0.5;
+  let q = (anchor.xyz + vec3<f32>(1.0)) / dep.extent.xyz * vec3<f32>(dims) - 0.5;
   let base = vec3<i32>(floor(q));
   let f = fract(q);
   for (var z = 0; z < 2; z++) {
@@ -253,8 +281,10 @@ fn depositParticles(@builtin(global_invocation_id) id: vec3<u32>) {
 const FINALIZE_AND_MIP_WGSL = /* wgsl */`
 struct FinalizeParams {
   sourceDims: vec4<u32>, // xyz: dims, w: count
+  smokeDims: vec4<u32>, // xyz: smokeDims, w: 0
   extent: vec4<f32>, // xyz: extent, w: invCellVolume
   kappaAlbedo: vec4<f32>, // xyz: kappaRgb, w: albedo
+  scales: vec4<f32>, // x: qStorageScale, y: 0, z: 0, w: 0
   flags: vec4<u32>, // x: hasSmokeGrid, y: multiScatter, z: directBufferInput, w: 0
 }
 @group(0) @binding(0) var<storage, read> rawAdditions: array<u32>;
@@ -264,12 +294,36 @@ struct FinalizeParams {
 @group(0) @binding(4) var mip0Out: texture_storage_3d<rgba16float, write>;
 @group(0) @binding(5) var<uniform> fin: FinalizeParams;
 
-@compute @workgroup_size(64)
+fn clampRgbPreservingChromaticity(v: vec3<f32>, limit: f32) -> vec3<f32> {
+  let pos = max(vec3<f32>(0.0), v);
+  let peak = max(pos.r, max(pos.g, pos.b));
+  return select(pos, pos * (limit / peak), peak > limit);
+}
+
+fn sampleSmokeGridTrilinear(uvw: vec3<f32>, sDims: vec3<u32>) -> f32 {
+  let q = uvw * vec3<f32>(sDims) - 0.5;
+  let base = vec3<i32>(floor(q));
+  let f = fract(q);
+  var sum = 0.0;
+  for (var z = 0; z < 2; z++) {
+    for (var y = 0; y < 2; y++) {
+      for (var x = 0; x < 2; x++) {
+        let c = clamp(base + vec3<i32>(x, y, z), vec3<i32>(0), vec3<i32>(sDims) - 1);
+        let w = select(vec3<f32>(1.0) - f, f, vec3<bool>(x == 1, y == 1, z == 1));
+        let idx = u32(c.x) + sDims.x * (u32(c.y) + sDims.y * u32(c.z));
+        sum += max(0.0, smokeCells[idx].x) * (w.x * w.y * w.z);
+      }
+    }
+  }
+  return sum;
+}
+
+@compute @workgroup_size(4, 4, 4)
 fn finalizeMip0(@builtin(global_invocation_id) id: vec3<u32>) {
-  let i = id.x;
-  if (i >= fin.sourceDims.w) { return; }
   let dims = fin.sourceDims.xyz;
-  let c = vec3<u32>(i % dims.x, (i / dims.x) % dims.y, i / (dims.x * dims.y));
+  if (any(id >= dims)) { return; }
+  let c = id;
+  let i = c.x + dims.x * (c.y + dims.y * c.z);
   let at = 4u * i;
   var q = vec3<f32>(
     bitcast<f32>(rawAdditions[at]),
@@ -281,17 +335,22 @@ fn finalizeMip0(@builtin(global_invocation_id) id: vec3<u32>) {
     q *= fin.extent.w;
     s *= fin.extent.w;
   }
+  let uvw = (vec3<f32>(c) + 0.5) / vec3<f32>(dims);
   if (fin.flags.x != 0u) {
-    s += max(0.0, smokeCells[i].x);
+    if (all(fin.smokeDims.xyz == dims)) {
+      s += max(0.0, smokeCells[i].x);
+    } else {
+      s += sampleSmokeGridTrilinear(uvw, fin.smokeDims.xyz);
+    }
   }
   s = max(0.0, s);
   if (fin.flags.y != 0u && s > 0.0) {
-    let uvw = (vec3<f32>(c) + 0.5) / vec3<f32>(dims);
+    // prevFluence holds un-gained physical fluence, so feedback stays energy-conserving for any lightGain.
     let phiPrev = max(vec3<f32>(0.0), textureSampleLevel(prevFluence, linSampler, uvw, 0.0).rgb);
     q += fin.kappaAlbedo.w * fin.kappaAlbedo.xyz * s * phiPrev;
   }
-  let clamped = clamp(vec4<f32>(max(vec3<f32>(0.0), q), s), vec4<f32>(0.0), vec4<f32>(65504.0));
-  textureStore(mip0Out, vec3<i32>(c), clamped);
+  let qStored = clampRgbPreservingChromaticity(q * fin.scales.x, 65504.0);
+  textureStore(mip0Out, vec3<i32>(c), vec4<f32>(qStored, clamp(s, 0.0, 65504.0)));
 }
 
 struct MipParams {
@@ -361,7 +420,8 @@ fn downsampleMip(@builtin(global_invocation_id) id: vec3<u32>) {
       }
     }
   }
-  textureStore(childMip, vec3<i32>(id), clamp(acc, vec4<f32>(0.0), vec4<f32>(65504.0)));
+  let qClamped = clampRgbPreservingChromaticity(acc.rgb, 65504.0);
+  textureStore(childMip, vec3<i32>(id), vec4<f32>(qClamped, clamp(acc.a, 0.0, 65504.0)));
 }
 `;
 
@@ -372,7 +432,7 @@ struct GatherParams {
   lightDims: vec4<u32>, // xyz: lightDims, w: tilesX
   flags: vec4<u32>, // x: useSootMask, y: hasEnvMap, z: writeSurfaceAtlas, w: maskMipLevel
   extentPitch: vec4<f32>, // xyz: extent, w: basePitch
-  kappaGain: vec4<f32>, // xyz: kappaRgb, w: lightGain
+  kappaGain: vec4<f32>, // xyz: kappaRgb, w: surfaceLightGain
   coneEnv: vec4<f32>, // x: coneScale, y: maxLod, z: envGain, w: skyRadiance
 }
 
@@ -385,7 +445,6 @@ struct GatherParams {
 @group(0) @binding(6) var fluxDirAtlasOut: texture_storage_2d<rgba16float, write>;
 @group(0) @binding(7) var<uniform> gat: GatherParams;
 
-// 12 unit vertices of a regular icosahedron: phi = (1 + sqrt(5))/2, inv = 1/sqrt(1 + phi^2)
 const ICOSAHEDRON_DIRS = array<vec3<f32>, 12>(
   vec3<f32>(0.0, 0.52573111, 0.85065081),
   vec3<f32>(0.0, -0.52573111, 0.85065081),
@@ -400,6 +459,12 @@ const ICOSAHEDRON_DIRS = array<vec3<f32>, 12>(
   vec3<f32>(0.85065081, 0.0, -0.52573111),
   vec3<f32>(-0.85065081, 0.0, -0.52573111)
 );
+
+fn clampFluenceRgb(v: vec3<f32>, limit: f32) -> vec3<f32> {
+  let pos = max(vec3<f32>(0.0), v);
+  let peak = max(pos.r, max(pos.g, pos.b));
+  return select(pos, pos * (limit / peak), peak > limit);
+}
 
 fn sampleEnvironmentRadiance(dir: vec3<f32>) -> vec3<f32> {
   var rad = vec3<f32>(gat.coneEnv.w);
@@ -452,6 +517,7 @@ fn gatherLightVolume(@builtin(global_invocation_id) id: vec3<u32>) {
 
   let extent = gat.extentPitch.xyz;
   let basePitch = gat.extentPitch.w;
+  let invBasePitch = 1.0 / max(basePitch, 1e-8);
   let lightPitch = extent / vec3<f32>(gat.lightDims.xyz);
   let p0 = -vec3<f32>(1.0) + (vec3<f32>(id) + 0.5) * lightPitch;
   let uvw0 = clamp((p0 + vec3<f32>(1.0)) / extent, vec3<f32>(0.0), vec3<f32>(1.0));
@@ -459,10 +525,10 @@ fn gatherLightVolume(@builtin(global_invocation_id) id: vec3<u32>) {
   let coneScale = gat.coneEnv.x;
   let maxLod = gat.coneEnv.y;
 
-  // Analytic center tap covering [0, r0]
+  // Analytic center tap covering [0, r0]; sourcePyramid.rgb stores q * (basePitch / 4*pi)
   let r0 = 0.5 * basePitch;
   let centerTap = textureSampleLevel(sourcePyramid, pyrSampler, uvw0, 0.0);
-  let qCenter = max(vec3<f32>(0.0), centerTap.rgb);
+  let qCenterStored = max(vec3<f32>(0.0), centerTap.rgb);
   let sCenter = max(0.0, centerTap.a);
 
   let boxLo = vec3<f32>(-1.0);
@@ -487,7 +553,7 @@ fn gatherLightVolume(@builtin(global_invocation_id) id: vec3<u32>) {
 
     let seg0 = min(r0, tExit);
     let tau0 = kappa * sCenter * seg0;
-    var Lk = (qCenter * DIST_LIGHT_INV_FOUR_PI) * distributedAvgTransmittanceVec(tau0) * seg0;
+    var Lk = qCenterStored * distributedAvgTransmittanceVec(tau0) * (seg0 * invBasePitch);
     var T = exp(-tau0);
 
     var cur = r0;
@@ -497,12 +563,12 @@ fn gatherLightVolume(@builtin(global_invocation_id) id: vec3<u32>) {
       if (dr <= 1e-7) { break; }
       let tMid = 0.5 * (cur + next);
       let uvw = clamp((p0 + dir * tMid + vec3<f32>(1.0)) / extent, vec3<f32>(0.0), vec3<f32>(1.0));
-      let lod = clamp(log2(max(1e-6, coneScale * tMid / basePitch)), 0.0, maxLod);
+      let lod = clamp(log2(max(1e-6, coneScale * tMid * invBasePitch)), 0.0, maxLod);
       let tap = textureSampleLevel(sourcePyramid, pyrSampler, uvw, lod);
-      let qTap = max(vec3<f32>(0.0), tap.rgb);
+      let qTapStored = max(vec3<f32>(0.0), tap.rgb);
       let sTap = max(0.0, tap.a);
       let dtau = kappa * sTap * dr;
-      Lk += T * (qTap * DIST_LIGHT_INV_FOUR_PI) * distributedAvgTransmittanceVec(dtau) * dr;
+      Lk += T * qTapStored * distributedAvgTransmittanceVec(dtau) * (dr * invBasePitch);
       T *= exp(-dtau);
       cur = next;
     }
@@ -514,7 +580,7 @@ fn gatherLightVolume(@builtin(global_invocation_id) id: vec3<u32>) {
     sumNegDir -= luma * dir;
   }
 
-  let phi = clamp((DIST_LIGHT_FOUR_PI / 12.0) * sumL * gat.kappaGain.w, vec3<f32>(0.0), vec3<f32>(65504.0));
+  let phiRaw = clampFluenceRgb((DIST_LIGHT_FOUR_PI / 12.0) * sumL, 65504.0);
   var d = vec3<f32>(0.0);
   var dLen = 0.0;
   if (sumLuma > 1e-12) {
@@ -526,12 +592,14 @@ fn gatherLightVolume(@builtin(global_invocation_id) id: vec3<u32>) {
     }
   }
 
-  let outFluence = vec4<f32>(phi, 1.0);
+  // Store un-gained physical fluence in fluenceOut (for energy-conserving multi-scatter feedback),
+  // and gained fluence in fluenceAtlasOut (for scene surface receivers).
+  textureStore(fluenceOut, c, vec4<f32>(phiRaw, 1.0));
   let outDir = vec4<f32>(d, dLen);
-  textureStore(fluenceOut, c, outFluence);
   textureStore(fluxDirOut, c, outDir);
   if (gat.flags.z != 0u) {
-    textureStore(fluenceAtlasOut, atlasAt, outFluence);
+    let phiSurface = clampFluenceRgb(phiRaw * gat.kappaGain.w, 65504.0);
+    textureStore(fluenceAtlasOut, atlasAt, vec4<f32>(phiSurface, 1.0));
     textureStore(fluxDirAtlasOut, atlasAt, outDir);
   }
 }
@@ -603,7 +671,7 @@ export function createParticleDistributedLighting(device, particleDeclarations =
   const emptyPeer = device.createBuffer({ label: 'empty peer support fallback', size: 16, usage: GPUBufferUsage.STORAGE });
   const emptyKeys = device.createBuffer({ label: 'empty display keys fallback', size: 16, usage: GPUBufferUsage.STORAGE });
   const depositUniform = device.createBuffer({ size: 80, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
-  const finalizeUniform = device.createBuffer({ size: 64, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+  const finalizeUniform = device.createBuffer({ size: 96, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
   const gatherUniform = device.createBuffer({ size: 80, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
   const lookupUniform = device.createBuffer({ size: 32, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
 
@@ -638,6 +706,10 @@ export function createParticleDistributedLighting(device, particleDeclarations =
   let fluenceAtlas = null;
   let fluxDirAtlas = null;
   let hasPreviousLight = false;
+  let lastLightGain = 1;
+  let lastHeldSignature = null;
+  let heldBounceCount = 0;
+  let lastSurfaceGain = null;
   let generation = 0;
   let lastReceipt = null;
   let lastSurfaceField = null;
@@ -662,12 +734,15 @@ export function createParticleDistributedLighting(device, particleDeclarations =
     shapeKey = null;
     plan = null;
     hasPreviousLight = false;
+    lastHeldSignature = null;
+    heldBounceCount = 0;
+    lastSurfaceGain = null;
     lastReceipt = null;
     lastSurfaceField = null;
   }
 
-  function ensureResources(encoder, dims, smokeGridWidth) {
-    const nextPlan = distributedLightPlan(dims, smokeGridWidth, device.limits);
+  function ensureResources(dims, pyramidWidth) {
+    const nextPlan = distributedLightPlan(dims, pyramidWidth, device.limits);
     const nextKey = nextPlan.sourceDims.join('x');
     if (shapeKey === nextKey && sourcePyramid) return nextPlan;
     releaseDynamic();
@@ -681,7 +756,7 @@ export function createParticleDistributedLighting(device, particleDeclarations =
       usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
     });
     sourcePyramid = device.createTexture({
-      label: 'distributed lighting source pyramid (q, s)',
+      label: 'distributed lighting source pyramid (qScaled, s)',
       dimension: '3d',
       size: plan.sourceDims,
       mipLevelCount: plan.mipLevels,
@@ -702,7 +777,7 @@ export function createParticleDistributedLighting(device, particleDeclarations =
     }
     const volUsage = GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_SRC | GPUTextureUsage.COPY_DST;
     fluenceTexture = device.createTexture({
-      label: 'distributed light volume fluence phi',
+      label: 'distributed light volume un-gained physical fluence phi',
       dimension: '3d',
       size: plan.lightDims,
       format: 'rgba16float',
@@ -731,131 +806,28 @@ export function createParticleDistributedLighting(device, particleDeclarations =
     return plan;
   }
 
-  function encodeMipsAndGather(encoder, {
-    smokeBuffer = null,
-    directBufferInput = false,
-    kappaRgb = [2, 2, 2],
-    albedo = 0.35,
+  function writeLookupAndState({
     phaseAsymmetry = 0,
-    multiScatter = false,
-    useSootMask = false,
-    lightSurfaces = true,
     lightGain = 1,
-    envTexture = null,
-    envGain = 1,
-    skyRadiance = 0,
-    coneScale = 0.85,
     constantFluence = 0,
+    multiScatter = false,
+    multiScatterActive = false,
+    effectiveSootMask = false,
+    lightSurfaces = true,
     worldBounds = null,
     frameCount = 0,
-    profileWrites = () => ({}),
+    heldReused = false,
   }) {
-    // Pass 2a: Finalize mip 0 (convert atomic sums -> power/soot densities + persistent smoke + optional multi-scatter)
-    const finBuf = new ArrayBuffer(64);
-    const finU = new Uint32Array(finBuf);
-    const finF = new Float32Array(finBuf);
-    finU.set([...plan.sourceDims, plan.sourceCount], 0);
-    finF.set([...plan.extent, 1 / plan.cellVolume], 4);
-    finF.set([...kappaRgb, albedo], 8);
-    finU.set([
-      smokeBuffer ? 1 : 0,
-      multiScatter && hasPreviousLight ? 1 : 0,
-      directBufferInput ? 1 : 0,
-      0,
-    ], 12);
-    device.queue.writeBuffer(finalizeUniform, 0, finBuf);
-
-    const finPass = encoder.beginComputePass({ label: 'finalize distributed source pyramid mip 0', ...profileWrites('lightDeposit') });
-    finPass.setPipeline(finalizePipeline);
-    finPass.setBindGroup(0, device.createBindGroup({
-      layout: finalizePipeline.getBindGroupLayout(0),
-      entries: [
-        { binding: 0, resource: { buffer: additions } },
-        { binding: 1, resource: { buffer: smokeBuffer ?? emptySmoke } },
-        { binding: 2, resource: fluenceTexture.createView() },
-        { binding: 3, resource: sampler },
-        { binding: 4, resource: mipStorageViews[0] },
-        { binding: 5, resource: { buffer: finalizeUniform } },
-      ],
-    }));
-    finPass.dispatchWorkgroups(Math.ceil(plan.sourceCount / 64));
-    finPass.end();
-
-    // Pass 2b: Build mips 1 .. L-1 (one pass per level so WebGPU enforces storage->texture barriers across subresources)
-    for (let m = 1; m < plan.mipLevels; m++) {
-      const dimsM = plan.mips[m];
-      const mipPass = encoder.beginComputePass({
-        label: `build distributed source pyramid mip ${m}`,
-        ...(m === 1 ? profileWrites('lightMips') : {}),
-      });
-      mipPass.setPipeline(downsamplePipeline);
-      mipPass.setBindGroup(0, device.createBindGroup({
-        layout: downsamplePipeline.getBindGroupLayout(0),
-        entries: [
-          { binding: 0, resource: mipReadViews[m - 1] },
-          { binding: 1, resource: mipStorageViews[m] },
-          { binding: 2, resource: { buffer: mipParamBuffers[m - 1] } },
-        ],
-      }));
-      mipPass.dispatchWorkgroups(
-        Math.ceil(dimsM[0] / 4),
-        Math.ceil(dimsM[1] / 4),
-        Math.ceil(dimsM[2] / 4)
-      );
-      mipPass.end();
-    }
-
-    // Pass 3: Gather 12 icosahedron directions into half-res light volume (+ optional 2D surface atlas)
-    const effectiveSootMask = Boolean(useSootMask && !lightSurfaces && constantFluence <= 0);
-    const basePitch = plan.extent[0] / plan.sourceDims[0];
-    const gatBuf = new ArrayBuffer(80);
-    const gatU = new Uint32Array(gatBuf);
-    const gatF = new Float32Array(gatBuf);
-    gatU.set([...plan.lightDims, plan.tilesX], 0);
-    gatU.set([
-      effectiveSootMask ? 1 : 0,
-      envTexture ? 1 : 0,
-      lightSurfaces ? 1 : 0,
-      Math.min(1, plan.mipLevels - 1),
-    ], 4);
-    gatF.set([...plan.extent, basePitch], 8);
-    gatF.set([...kappaRgb, lightGain], 12);
-    gatF.set([coneScale, Math.max(0, plan.mipLevels - 1), envGain, skyRadiance], 16);
-    device.queue.writeBuffer(gatherUniform, 0, gatBuf);
-
-    const gatPass = encoder.beginComputePass({ label: 'gather 12-cone distributed light volume', ...profileWrites('lightGather') });
-    gatPass.setPipeline(gatherPipeline);
-    gatPass.setBindGroup(0, device.createBindGroup({
-      layout: gatherPipeline.getBindGroupLayout(0),
-      entries: [
-        { binding: 0, resource: sourcePyramid.createView() },
-        { binding: 1, resource: sampler },
-        { binding: 2, resource: (envTexture ?? blackEnv).createView() },
-        { binding: 3, resource: fluenceTexture.createView() },
-        { binding: 4, resource: fluxDirTexture.createView() },
-        { binding: 5, resource: fluenceAtlas.createView() },
-        { binding: 6, resource: fluxDirAtlas.createView() },
-        { binding: 7, resource: { buffer: gatherUniform } },
-      ],
-    }));
-    gatPass.dispatchWorkgroups(
-      Math.ceil(plan.lightDims[0] / 4),
-      Math.ceil(plan.lightDims[1] / 4),
-      Math.ceil(plan.lightDims[2] / 4)
-    );
-    gatPass.end();
-
+    lastLightGain = lightGain;
     const lookF = new Float32Array([
       ...plan.extent,
       phaseAsymmetry,
       constantFluence,
-      1,
+      lightGain,
       0,
       0,
     ]);
     device.queue.writeBuffer(lookupUniform, 0, lookF);
-    const multiScatterActive = Boolean(multiScatter && hasPreviousLight);
-    hasPreviousLight = true;
 
     if (lightSurfaces && worldBounds) {
       lastSurfaceField = {
@@ -891,6 +863,7 @@ export function createParticleDistributedLighting(device, particleDeclarations =
       multiScatterActive,
       sootMask: effectiveSootMask,
       lightSurfaces: Boolean(lightSurfaces),
+      heldReused,
       bytes: plan.bytes,
     };
     return {
@@ -910,6 +883,181 @@ export function createParticleDistributedLighting(device, particleDeclarations =
     };
   }
 
+  function encodeGatherOnly(encoder, {
+    kappaRgb,
+    useSootMask,
+    lightSurfaces,
+    lightGain,
+    envTexture,
+    envGain,
+    skyRadiance,
+    coneScale,
+    constantFluence,
+    profileWrites = () => ({}),
+  }) {
+    const effectiveSootMask = Boolean(useSootMask && !lightSurfaces && constantFluence <= 0);
+    const gatBuf = new ArrayBuffer(80);
+    const gatU = new Uint32Array(gatBuf);
+    const gatF = new Float32Array(gatBuf);
+    gatU.set([...plan.lightDims, plan.tilesX], 0);
+    gatU.set([
+      effectiveSootMask ? 1 : 0,
+      envTexture ? 1 : 0,
+      lightSurfaces ? 1 : 0,
+      Math.min(1, plan.mipLevels - 1),
+    ], 4);
+    gatF.set([...plan.extent, plan.basePitch], 8);
+    gatF.set([...kappaRgb, lightGain], 12);
+    gatF.set([coneScale, Math.max(0, plan.mipLevels - 1), envGain, skyRadiance], 16);
+    device.queue.writeBuffer(gatherUniform, 0, gatBuf);
+
+    const gatPass = encoder.beginComputePass({ label: 'gather 12-cone distributed light volume', ...profileWrites('lightGather') });
+    gatPass.setPipeline(gatherPipeline);
+    gatPass.setBindGroup(0, device.createBindGroup({
+      layout: gatherPipeline.getBindGroupLayout(0),
+      entries: [
+        { binding: 0, resource: sourcePyramid.createView() },
+        { binding: 1, resource: sampler },
+        { binding: 2, resource: (envTexture ?? blackEnv).createView() },
+        { binding: 3, resource: fluenceTexture.createView() },
+        { binding: 4, resource: fluxDirTexture.createView() },
+        { binding: 5, resource: fluenceAtlas.createView() },
+        { binding: 6, resource: fluxDirAtlas.createView() },
+        { binding: 7, resource: { buffer: gatherUniform } },
+      ],
+    }));
+    gatPass.dispatchWorkgroups(
+      Math.ceil(plan.lightDims[0] / 4),
+      Math.ceil(plan.lightDims[1] / 4),
+      Math.ceil(plan.lightDims[2] / 4)
+    );
+    gatPass.end();
+    lastSurfaceGain = lightSurfaces ? lightGain : null;
+    return effectiveSootMask;
+  }
+
+  function encodeMipsAndGather(encoder, {
+    smokeBuffer = null,
+    smokeDims = null,
+    directBufferInput = false,
+    kappaRgb = [2, 2, 2],
+    albedo = 0.35,
+    phaseAsymmetry = 0,
+    multiScatter = false,
+    useSootMask = false,
+    lightSurfaces = true,
+    lightGain = 1,
+    envTexture = null,
+    envGain = 1,
+    skyRadiance = 0,
+    coneScale = 0.85,
+    constantFluence = 0,
+    worldBounds = null,
+    frameCount = 0,
+    profileWrites = () => ({}),
+  }) {
+    const multiScatterActive = Boolean(multiScatter && hasPreviousLight);
+    const finBuf = new ArrayBuffer(96);
+    const finU = new Uint32Array(finBuf);
+    const finF = new Float32Array(finBuf);
+    finU.set([...plan.sourceDims, plan.sourceCount], 0);
+    finU.set([...(smokeDims ?? plan.sourceDims), 0], 4);
+    finF.set([...plan.extent, 1 / plan.cellVolume], 8);
+    finF.set([...kappaRgb, albedo], 12);
+    finF.set([plan.qStorageScale, 0, 0, 0], 16);
+    finU.set([
+      smokeBuffer ? 1 : 0,
+      multiScatterActive ? 1 : 0,
+      directBufferInput ? 1 : 0,
+      0,
+    ], 20);
+    device.queue.writeBuffer(finalizeUniform, 0, finBuf);
+
+    const finPass = encoder.beginComputePass({ label: 'finalize distributed source pyramid mip 0', ...profileWrites('lightDeposit') });
+    finPass.setPipeline(finalizePipeline);
+    finPass.setBindGroup(0, device.createBindGroup({
+      layout: finalizePipeline.getBindGroupLayout(0),
+      entries: [
+        { binding: 0, resource: { buffer: additions } },
+        { binding: 1, resource: { buffer: smokeBuffer ?? emptySmoke } },
+        { binding: 2, resource: fluenceTexture.createView() },
+        { binding: 3, resource: sampler },
+        { binding: 4, resource: mipStorageViews[0] },
+        { binding: 5, resource: { buffer: finalizeUniform } },
+      ],
+    }));
+    finPass.dispatchWorkgroups(
+      Math.ceil(plan.sourceDims[0] / 4),
+      Math.ceil(plan.sourceDims[1] / 4),
+      Math.ceil(plan.sourceDims[2] / 4)
+    );
+    finPass.end();
+
+    // Build mips 1 .. L-1; span the single 'lightMips' timestamp pair across the full mip chain [mip 1 start .. mip L-1 end].
+    const mipProfile = plan.mipLevels > 1 ? profileWrites('lightMips') : {};
+    const mipTw = mipProfile?.timestampWrites;
+    const lastMip = plan.mipLevels - 1;
+    for (let m = 1; m < plan.mipLevels; m++) {
+      const dimsM = plan.mips[m];
+      let passTw = {};
+      if (mipTw) {
+        if (m === 1 && m === lastMip) {
+          passTw = { timestampWrites: mipTw };
+        } else if (m === 1) {
+          passTw = { timestampWrites: { querySet: mipTw.querySet, beginningOfPassWriteIndex: mipTw.beginningOfPassWriteIndex } };
+        } else if (m === lastMip) {
+          passTw = { timestampWrites: { querySet: mipTw.querySet, endOfPassWriteIndex: mipTw.endOfPassWriteIndex } };
+        }
+      }
+      const mipPass = encoder.beginComputePass({
+        label: `build distributed source pyramid mip ${m}`,
+        ...passTw,
+      });
+      mipPass.setPipeline(downsamplePipeline);
+      mipPass.setBindGroup(0, device.createBindGroup({
+        layout: downsamplePipeline.getBindGroupLayout(0),
+        entries: [
+          { binding: 0, resource: mipReadViews[m - 1] },
+          { binding: 1, resource: mipStorageViews[m] },
+          { binding: 2, resource: { buffer: mipParamBuffers[m - 1] } },
+        ],
+      }));
+      mipPass.dispatchWorkgroups(
+        Math.ceil(dimsM[0] / 4),
+        Math.ceil(dimsM[1] / 4),
+        Math.ceil(dimsM[2] / 4)
+      );
+      mipPass.end();
+    }
+
+    const effectiveSootMask = encodeGatherOnly(encoder, {
+      kappaRgb,
+      useSootMask,
+      lightSurfaces,
+      lightGain,
+      envTexture,
+      envGain,
+      skyRadiance,
+      coneScale,
+      constantFluence,
+      profileWrites,
+    });
+    hasPreviousLight = true;
+
+    return writeLookupAndState({
+      phaseAsymmetry,
+      lightGain,
+      constantFluence,
+      multiScatter,
+      multiScatterActive,
+      effectiveSootMask,
+      lightSurfaces,
+      worldBounds,
+      frameCount,
+      heldReused: false,
+    });
+  }
+
   return {
     encode(encoder, {
       particles,
@@ -926,17 +1074,27 @@ export function createParticleDistributedLighting(device, particleDeclarations =
       envTexture = null,
       worldBounds = null,
       frameCount = 0,
+      step = 0,
+      held = false,
+      hasProfileWrites = false,
       reset = false,
       profileWrites = () => ({}),
     }) {
       if (disposed) throw Error('Distributed particle lighting is disposed');
-      if (reset) hasPreviousLight = false;
+      if (reset) {
+        hasPreviousLight = false;
+        lastHeldSignature = null;
+        heldBounceCount = 0;
+      }
       if (!s.distributedLightEnabled) {
         lastReceipt = { effective: 'off' };
         lastSurfaceField = null;
+        lastHeldSignature = null;
+        heldBounceCount = 0;
         return null;
       }
-      ensureResources(encoder, dims, s.smokeGridWidth);
+      const pyramidWidth = resolveDistributedPyramidWidth(s, Boolean(smokeState));
+      ensureResources(dims, pyramidWidth);
       if (!depositPipeline) {
         const module = device.createShaderModule({
           label: 'deposit particles to distributed source pyramid',
@@ -952,6 +1110,61 @@ export function createParticleDistributedLighting(device, particleDeclarations =
       const kappaScalar = (material.density ?? 1) * (material.extinction ?? 2) * (material.smokeVisible ?? 1) * s.opacity;
       const kappaRgb = [kappaScalar, kappaScalar, kappaScalar];
       const albedo = material.albedo ?? 0.35;
+      const effectiveSootMask = Boolean(s.distributedSootMask && !s.distributedLightSurfaces && s.distributedConstantFluence <= 0);
+
+      // Camera-independent world-space lighting: on paused/held frames (when not actively profiling passes),
+      // reuse the settled pyramid + light volume across camera orbits instead of re-depositing millions of slots
+      // or letting frame-recursive multi-scatter drift while paused.
+      const heldSig = held ? JSON.stringify([
+        step,
+        pyramidWidth,
+        dims,
+        kappaScalar,
+        albedo,
+        s.gain,
+        s.emitterDepthScale,
+        s.stateLife,
+        s.lifeFade,
+        s.distributedMultiScatter,
+        effectiveSootMask,
+        s.distributedLightSurfaces,
+        s.distributedEnvGain,
+        s.distributedSkyRadiance,
+        s.distributedConeScale,
+        Boolean(envTexture),
+        Boolean(smokeState),
+        smokeState?.shape ?? null,
+        fadeActive,
+      ]) : null;
+
+      const targetBounces = s.distributedMultiScatter ? 2 : 1;
+      if (held && !reset && !hasProfileWrites && hasPreviousLight && heldSig === lastHeldSignature && heldBounceCount >= targetBounces) {
+        if (s.distributedLightSurfaces && lastSurfaceGain !== s.distributedLightGain) {
+          encodeGatherOnly(encoder, {
+            kappaRgb,
+            useSootMask: s.distributedSootMask,
+            lightSurfaces: s.distributedLightSurfaces,
+            lightGain: s.distributedLightGain,
+            envTexture,
+            envGain: s.distributedEnvGain,
+            skyRadiance: s.distributedSkyRadiance,
+            coneScale: s.distributedConeScale,
+            constantFluence: s.distributedConstantFluence,
+          });
+        }
+        return writeLookupAndState({
+          phaseAsymmetry: s.phaseAsymmetry,
+          lightGain: s.distributedLightGain,
+          constantFluence: s.distributedConstantFluence,
+          multiScatter: s.distributedMultiScatter,
+          multiScatterActive: Boolean(s.distributedMultiScatter),
+          effectiveSootMask,
+          lightSurfaces: s.distributedLightSurfaces,
+          worldBounds,
+          frameCount,
+          heldReused: true,
+        });
+      }
 
       encoder.clearBuffer(additions);
       const depBuf = new ArrayBuffer(80);
@@ -981,8 +1194,9 @@ export function createParticleDistributedLighting(device, particleDeclarations =
       depPass.dispatchWorkgroups(Math.ceil(slots / 64));
       depPass.end();
 
-      return encodeMipsAndGather(encoder, {
+      const result = encodeMipsAndGather(encoder, {
         smokeBuffer: smokeState?.buffer ?? null,
+        smokeDims: smokeState?.shape ?? null,
         directBufferInput: false,
         kappaRgb,
         albedo,
@@ -1000,6 +1214,14 @@ export function createParticleDistributedLighting(device, particleDeclarations =
         frameCount,
         profileWrites,
       });
+      if (held) {
+        if (heldSig === lastHeldSignature) heldBounceCount++;
+        else { lastHeldSignature = heldSig; heldBounceCount = 1; }
+      } else {
+        lastHeldSignature = null;
+        heldBounceCount = 0;
+      }
+      return result;
     },
 
     encodeFromSourceGrid(encoder, {
@@ -1018,9 +1240,10 @@ export function createParticleDistributedLighting(device, particleDeclarations =
       skyRadiance = 0,
       coneScale = 0.85,
       constantFluence = 0,
+      profileWrites = () => ({}),
     }) {
       if (disposed) throw Error('Distributed particle lighting is disposed');
-      ensureResources(encoder, dims, smokeGridWidth);
+      ensureResources(dims, smokeGridWidth);
       if (!(sourceData instanceof Float32Array) || sourceData.length !== plan.sourceCount * 4) {
         throw Error(`Expected Float32Array of length ${plan.sourceCount * 4} for sourceData`);
       }
@@ -1040,18 +1263,26 @@ export function createParticleDistributedLighting(device, particleDeclarations =
         skyRadiance,
         coneScale,
         constantFluence,
+        profileWrites,
       });
     },
 
     async readLightVolume() {
       if (!fluenceTexture || !fluxDirTexture || !plan) {
-        return { available: false, fluence: new Float32Array(0), fluxDir: new Float32Array(0), lightDims: [0, 0, 0] };
+        return { available: false, fluence: new Float32Array(0), rawFluence: new Float32Array(0), fluxDir: new Float32Array(0), lightDims: [0, 0, 0] };
       }
-      const [fluence, fluxDir] = await Promise.all([
+      const [rawFluence, fluxDir] = await Promise.all([
         readRgba16Float3D(device, fluenceTexture, plan.lightDims, 0),
         readRgba16Float3D(device, fluxDirTexture, plan.lightDims, 0),
       ]);
-      return { available: true, lightDims: [...plan.lightDims], fluence, fluxDir };
+      const fluence = new Float32Array(rawFluence.length);
+      for (let i = 0; i < rawFluence.length; i += 4) {
+        fluence[i] = rawFluence[i] * lastLightGain;
+        fluence[i + 1] = rawFluence[i + 1] * lastLightGain;
+        fluence[i + 2] = rawFluence[i + 2] * lastLightGain;
+        fluence[i + 3] = rawFluence[i + 3];
+      }
+      return { available: true, lightDims: [...plan.lightDims], fluence, rawFluence, fluxDir };
     },
 
     async readSourceMip(level = 0) {
@@ -1060,13 +1291,19 @@ export function createParticleDistributedLighting(device, particleDeclarations =
       }
       const dims = plan.mips[level];
       const values = await readRgba16Float3D(device, sourcePyramid, dims, level);
+      const invQScale = 1 / plan.qStorageScale;
+      for (let i = 0; i < values.length; i += 4) {
+        values[i] *= invQScale;
+        values[i + 1] *= invQScale;
+        values[i + 2] *= invQScale;
+      }
       return { available: true, level, dims: [...dims], values };
     },
 
     get bytes() { return lastReceipt?.effective === 'pyramid-12-cone-gather' ? (plan?.bytes ?? 0) : 0; },
     get receipt() { return lastReceipt; },
     surfaceField() { return lastSurfaceField; },
-    reset() { hasPreviousLight = false; lastSurfaceField = null; lastReceipt = null; },
+    reset() { hasPreviousLight = false; lastHeldSignature = null; heldBounceCount = 0; lastSurfaceField = null; lastReceipt = null; },
     dispose() {
       if (disposed) return;
       disposed = true;

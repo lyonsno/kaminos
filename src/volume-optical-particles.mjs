@@ -32,6 +32,8 @@ import {
  DISTRIBUTED_PARTICLE_LIGHT_DEFAULTS,
  DISTRIBUTED_PARTICLE_LIGHT_FLAGS,
  distributedLightProfilePasses,
+ distributedLightPlan,
+ resolveDistributedPyramidWidth,
  validateDistributedParticleLightSettings,
  PARTICLE_DISTRIBUTED_SCATTER_WGSL,
  particleDistributedVolumeLookupWgsl,
@@ -738,7 +740,13 @@ export function createOpticalParticles(device,{transparent=false,indexedQuads=tr
   if(!next.enabled)return next;
   const reset=key===null||!!ctx&&key!==particlePoolIdentity(next,ctx.width,ctx.height,ctx.identity);
   validateSmokeHandoffRoute(next,{retained:!!smokeHandoff.current&&!reset,inspectionView,cohort:cohortView!=='off'});
-  if(ctx)smokeHandoff.validate({dims:ctx.dims,settings:next,reset});
+  if(ctx){
+   smokeHandoff.validate({dims:ctx.dims,settings:next,reset});
+   if(next.distributedLightEnabled){
+    const hasSmoke=Boolean((smokeHandoff.current&&!reset)||next.smokeHandoff>0);
+    distributedLightPlan(ctx.dims,resolveDistributedPyramidWidth(next,hasSmoke),device.limits);
+   }
+  }
   return next;
  }
  const shutterParams=device.createBuffer({size:48,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST});
@@ -814,7 +822,7 @@ export function createOpticalParticles(device,{transparent=false,indexedQuads=tr
   followState=follow.encode(encoder,{particles,source,fine,grouping:exchangeState,dims,settings:s,model,stepDelta,reactionDelta,staggered,profileWrites});
   stagedAcquisition={key,step:source.step};return followState;
  }
- function encode(encoder,{view,format,source,fine,reactants,model=REACTANT_MODEL,material={},dims,invViewProj,settings,cameraValues,depth,identity,depthZeroToOne=false,profileWrites=()=>({}),gridExtinction=null,allowUnavailableGridExtinction=false,emitter=null,solid=emitter?.solid,incident=null,environmentTexture=null,worldBounds=null,opticalView:inspectionView=null,inspectionPaused=false,materialTransform=null,afterMaterialSubmit=null,materialSourceIsCurrent=null,residentVolume=null}){
+ function encode(encoder,{view,format,source,fine,reactants,model=REACTANT_MODEL,material={},dims,invViewProj,settings,cameraValues,depth,identity,depthZeroToOne=false,profileWrites=()=>({}),hasProfileWrites=false,gridExtinction=null,allowUnavailableGridExtinction=false,emitter=null,solid=emitter?.solid,incident=null,environmentTexture=null,worldBounds=null,opticalView:inspectionView=null,inspectionPaused=false,materialTransform=null,afterMaterialSubmit=null,materialSourceIsCurrent=null,residentVolume=null}){
   let materialRevision=materialHandoff.invalidate();
   if(!reactants)throw Error('Actual particle composition requires the current grid oxidizer texture');
   if(source.world||source.middle)throw Error('Carried-composition candidate currently requires a single Fine grid');
@@ -1054,14 +1062,14 @@ export function createOpticalParticles(device,{transparent=false,indexedQuads=tr
   const overdrawActive=thinningActive||tightActive;
   const fadeActive=s.reactingFadeStrength>0&&!!exchangeState?.peerSupport&&!s.debugView&&!inspectNeighbors&&cohortFilter===0;
   const useBirthGenerations=detailActive||thinningActive;
-  const distLightFrame=s.distributedLightEnabled&&s.showParticles&&s.debugView===0&&!sliceViewActive
+  const distLightFrame=s.distributedLightEnabled&&s.showParticles&&s.debugView===0&&!sliceViewActive&&!packetBuffer
    ?distributedLighting.encode(encoder,{
      particles,options,coverageBuffer,smokeState,
      reactingPeerSupport:exchangeState?.peerSupport??null,displayKeys,fadeActive,
-     slots,dims,settings:s,material,envTexture:environmentTexture,worldBounds,frameCount:frame,reset:resetNeeded,profileWrites,
+     slots,dims,settings:s,material,envTexture:environmentTexture,worldBounds,frameCount:frame,step,held,hasProfileWrites,reset:resetNeeded,profileWrites,
     })
    :(distributedLighting.reset(),null);
-  const distLightReceipt=distLightFrame?.receipt??{effective:'off'};
+  const distLightReceipt=distLightFrame?.receipt??(s.distributedLightEnabled&&packetBuffer?{effective:'off',reason:'superseded-by-packet-lighting'}:{effective:'off'});
   const overdrawExposureScale=particleOverdrawExposureScale(cameraValues);
   const overdrawBypassReason=s.debugView>0?'debug-view':inspectNeighbors?'seed-neighbors':cohortFilter!==0?'live-cohort':null;
   if(overdrawActive)overdrawResources.update(s,displayScale,detailActive,overdrawExposureScale);
@@ -1104,13 +1112,13 @@ export function createOpticalParticles(device,{transparent=false,indexedQuads=tr
   if(compactActive)drawState=drawList.encode(encoder,{particles,count:slots,indexed:indexedQuads,profileWrites});
   function raster(deposit=false,trail=false){
    const sliceEntries=deposit?[]:activeLightView.entries(materialHandoff.epoch,step,materialStamp),useSlice=sliceEntries.length>0,usePacket=!!packetBuffer&&!useSlice;
-   const useDist=!deposit&&!!distLightFrame&&!useSlice&&!usePacket;
+   const useDist=(!deposit||thinningActive)&&!!distLightFrame&&!useSlice&&!usePacket;
    const useThinOwn=thinningActive&&!deposit&&s.depthMode===2;
    const useOverdraw=thinningActive||(tightActive&&!trail);
    const lookup=precomputed&&!deposit;
    const key=`lookup=${lookup}:${inspectNeighbors}:${ms}:${s.depthMode}:${deposit}:${gridActive&&!deposit}:${s.debugView===8}:${usePacket}:${useDist}:${useSlice}:${sliceViewActive}:${sliceIntrinsic}:cohort=${cohortFilter}:detail=${detailActive}:thin=${thinningActive}:tight=${tightActive}:reactingFade=${fadeActive}:compact=${compactActive&&!trail}:shutter=${shutterActive}:${trail}`;let rp=render.get(key);
    if(!rp){const scatterWeight=usePacket||useSlice||useDist?'weight':'lightWeight';const dc=depthCode(deposit,scatterWeight,useThinOwn);const smokeOnly=shutterActive&&!deposit&&!trail;
-    const thinEmitExpr=trail?'max(particleMaterialIntrinsic(p,u),shutterHistoryPeak(history[i],displayKeys[i],p.anchor.w)*u.gain.x)*shutterGain*u.kernelE.z':shutterActive&&!sliceViewActive?(useDist?'(optical.xyz+incidentScatter)*thinWeightScale*u.kernelE.z':usePacket?'(packetIntrinsic(p,u)+packetScatter(p,u,currentPacketLight[i].xyz))*thinWeightScale*u.kernelE.z':'(particleMaterialIntrinsic(p,u)+particleMaterialScatter(p,u))*thinWeightScale*u.kernelE.z'):!sliceViewActive
+    const thinEmitExpr=trail?'max(particleMaterialIntrinsic(p,u),shutterHistoryPeak(history[i],displayKeys[i],p.anchor.w)*u.gain.x)*shutterGain*u.kernelE.z':shutterActive&&!sliceViewActive?(useDist?'particleMaterialIntrinsic(p,u)*thinWeightScale*u.kernelE.z+incidentScatter*u.kernelT.z':usePacket?'(packetIntrinsic(p,u)+packetScatter(p,u,currentPacketLight[i].xyz))*thinWeightScale*u.kernelE.z':'(particleMaterialIntrinsic(p,u)+particleMaterialScatter(p,u))*thinWeightScale*u.kernelE.z'):!sliceViewActive
      ?`optical.xyz*u.kernelE.z+incidentScatter*${usePacket||useDist?'u.kernelT.z':'u.kernelE.z'}`
      :sliceIntrinsic?'particleMaterialIntrinsic(p,u)*thinWeightScale*u.kernelE.z':'vec3<f32>(0.0)';
     const overdrawVertexWork=[

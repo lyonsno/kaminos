@@ -622,3 +622,139 @@ test('Soot mask equivalence at occupied cells and coarse-mip clumpy-smoke Jensen
     }
   });
 });
+
+test('R1 regressions: high-gain multi-scatter stability & held reuse (F1), overdraw-thinning Pass-2/Pass-4 parity (F2), high-power f16 headroom & chromaticity (F3), full mip timing span (F5), and 2D atlas / 3D finalize limits (F6)', async () => {
+  // F6: 2D atlas limit validation
+  assert.throws(
+    () => distributedLightPlan([128, 256, 128], 128, {
+      maxTextureDimension3D: 512,
+      maxTextureDimension2D: 256,
+      maxBufferSize: 1e9,
+      maxStorageBufferBindingSize: 1e9,
+    }),
+    /2D|atlas|dimension/i
+  );
+
+  await withKaminosGpu(async ({ device }) => {
+    // F3 & F5: High-power warm orange emitter P = [400, 120, 20] at 64^3 (unscaled q = 400 / (8/262144) = 1.31e7 >> f16 65504!)
+    const dims = [64, 64, 64], smokeGridWidth = 64;
+    const plan = distributedLightPlan(dims, smokeGridWidth, device.limits);
+    const lighting = createParticleDistributedLighting(device);
+    try {
+      const [nx, ny, nz] = plan.sourceDims;
+      const src = new Float32Array(nx * ny * nz * 4);
+      const P = [400.0, 120.0, 20.0];
+      const at = 4 * (31 + nx * (31 + ny * 31));
+      src[at] = P[0] / plan.cellVolume;
+      src[at + 1] = P[1] / plan.cellVolume;
+      src[at + 2] = P[2] / plan.cellVolume;
+      for (let i = 0; i < nx * ny * nz; i++) src[4 * i + 3] = 0.8;
+
+      const profileCalls = [];
+      const mockQuerySet = { label: 'mock-qs' };
+      const profileWrites = label => {
+        const idx = profileCalls.length * 2;
+        const entry = { label, beginIdx: idx, endIdx: idx + 1 };
+        profileCalls.push(entry);
+        return { timestampWrites: { querySet: mockQuerySet, beginningOfPassWriteIndex: idx, endOfPassWriteIndex: idx + 1 } };
+      };
+
+      // Verify encodeMipsAndGather spans lightMips across all mip passes without duplicate profileWrites('lightMips') calls
+      const enc0 = device.createCommandEncoder();
+      const origBegin = enc0.beginComputePass.bind(enc0);
+      const recordedPassTw = [];
+      enc0.beginComputePass = desc => {
+        if (desc?.timestampWrites) recordedPassTw.push({ label: desc.label, tw: desc.timestampWrites });
+        return origBegin({ label: desc?.label });
+      };
+      lighting.encodeFromSourceGrid(enc0, {
+        dims,
+        smokeGridWidth,
+        sourceData: src,
+        kappaRgb: [2, 2, 2],
+        albedo: 0.85,
+        multiScatter: true,
+        lightGain: 4.0,
+        profileWrites,
+      });
+      device.queue.submit([enc0.finish()]);
+
+      const mipLabelCalls = profileCalls.filter(c => c.label === 'lightMips');
+      assert.equal(mipLabelCalls.length, 1, 'profileWrites("lightMips") called once for entire mip chain');
+      const mipStartPass = recordedPassTw.find(p => p.label.includes('mip 1'));
+      const mipEndPass = recordedPassTw.find(p => p.label.includes(`mip ${plan.mipLevels - 1}`));
+      assert.ok(mipStartPass?.tw?.beginningOfPassWriteIndex !== undefined, 'mip 1 records beginning timestamp');
+      assert.equal(mipStartPass?.tw?.endOfPassWriteIndex, undefined, 'mip 1 omits end timestamp when mipLevels > 2');
+      assert.ok(mipEndPass?.tw?.endOfPassWriteIndex !== undefined, 'final mip records end timestamp');
+
+      // F3: Top mip conserves high power P = 400 (no clipping at 65504 * V_cell = 2.0!) and preserves 400:120:20 chromaticity
+      const topMip = await lighting.readSourceMip(plan.mipLevels - 1);
+      const domainVol = 8.0;
+      const measuredPowerR = topMip.values[0] * domainVol;
+      const measuredPowerG = topMip.values[1] * domainVol;
+      const measuredPowerB = topMip.values[2] * domainVol;
+      assert.ok(Math.abs(measuredPowerR - 400.0) < 12.0, `high-power emitter conserved without f16 clipping: got ${measuredPowerR} vs 400`);
+      assert.ok(Math.abs(measuredPowerG / measuredPowerR - 0.30) < 0.015, `R:G chromaticity preserved (${measuredPowerG / measuredPowerR} vs 0.30)`);
+      assert.ok(Math.abs(measuredPowerB / measuredPowerR - 0.05) < 0.008, `R:B chromaticity preserved (${measuredPowerB / measuredPowerR} vs 0.05)`);
+
+      // F1: Iterate multiScatter=true with albedo=0.85 and high lightGain=4.0 (albedo * gain = 3.4 >> 1!) for 12 frames:
+      // un-gained physical fluence feedback must converge cleanly instead of diverging exponentially to 65504!
+      const lv0 = await lighting.readLightVolume();
+      const recIdx = 4 * (12 + 32 * (16 + 32 * 16));
+      const baseFluence = lv0.fluence[recIdx];
+      let prevFluence = baseFluence;
+      for (let iter = 0; iter < 12; iter++) {
+        const e = device.createCommandEncoder();
+        lighting.encodeFromSourceGrid(e, {
+          dims,
+          smokeGridWidth,
+          sourceData: src,
+          kappaRgb: [2, 2, 2],
+          albedo: 0.85,
+          multiScatter: true,
+          lightGain: 4.0,
+        });
+        device.queue.submit([e.finish()]);
+        const lv = await lighting.readLightVolume();
+        prevFluence = lv.fluence[recIdx];
+      }
+      assert.ok(prevFluence > baseFluence * 1.05 && prevFluence < baseFluence * 4.0, `multi-scatter converges physically under gain=4.0 (got ${prevFluence} vs single=${baseFluence})`);
+    } finally {
+      lighting.dispose();
+    }
+
+    // F2: Overdraw thinning Pass-2 / Pass-4 parity on brightly lit zero-intrinsic soot carriers
+    const fx = createTestFixture(device, { gridDims: [8, 8, 8], outputSize: 16 });
+    try {
+      fx.setGridState([0, 0, 2.5, 0]);
+      const rows = new Float32Array(16 * 16);
+      for (let i = 0; i < 12; i++) {
+        rows.set([0, 0, 0, 1, 0, 0, (i - 5.5) * 0.04, 1, -2, 2, 1, 2.0, 0, 0, 0, 0], i * 16);
+      }
+      fx.seed(rows);
+      const albedo = 0.5, J = 0.8; // bright scattered radiance albedo * J = 0.4 triggers overdrawMaxTau=0.05 emission cap!
+      const thinnedImg = await fx.draw(0, {
+        acquisitionMode: 1,
+        capacity: 16,
+        depthMode: 1,
+        depthSlices: 8,
+        depthScale: 1,
+        radius: 4.0,
+        stretch: 1,
+        gain: 0,
+        opacity: 6,
+        overdrawTargetPx: 2,
+        overdrawThinStrength: 1,
+        overdrawMinKeep: 0.05,
+        overdrawMaxTau: 0.05,
+        distributedLightEnabled: true,
+        distributedConstantFluence: 4 * Math.PI * J,
+      }, { density: 1, extinction: 6, albedo });
+      const centerAt = 8 * thinnedImg.stride + 8 * 4;
+      const linearR = srgbToLinear(f16ToF32(thinnedImg.u16[centerAt]));
+      assert.ok(Math.abs(linearR - albedo * J) < 0.03, `overdraw-thinned lit soot preserves Pass-2/Pass-4 parity at albedo*J=${albedo * J}: got ${linearR}`);
+    } finally {
+      fx.dispose();
+    }
+  });
+});
