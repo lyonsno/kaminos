@@ -19,7 +19,7 @@ const command = (exe, argv, cwd) => new Promise((resolve, reject) => {
   const child = spawn(exe, argv, { cwd, stdio: ['ignore', 'pipe', 'pipe'] }); let stdout = '', stderr = '';
   child.stdout.on('data', b => { stdout += b; }); child.stderr.on('data', b => { stderr += b; });
   child.on('error', reject); child.on('exit', code => { report.installCommand = { exe, argv, cwd, code, stdout, stderr };
-    if (code) reject(Error(`${exe} exited ${code}: ${stderr}`)); else resolve(); });
+    if (code) reject(Error(`${exe} exited ${code}: ${stderr}`)); else resolve(stdout); });
 });
 async function screenshot(file) {
   const shot = await browser.send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: true });
@@ -44,12 +44,21 @@ try {
   const work = path.join(out, 'outside');
   report.outsideCheckout = !work.startsWith(repo + path.sep); if (!report.outsideCheckout) throw Error('outside app cannot live in checkout');
   const app = path.join(work, 'app'); await fs.mkdir(app, { recursive: true });
-  report.phase = 'pack'; report.installed = await packSuperMatModule({ out: path.join(work, 'artifacts') });
+  const artifacts = path.join(work, 'artifacts');
+  report.phase = 'pack'; report.installed = await packSuperMatModule({ out: artifacts });
+  [report.kit] = JSON.parse(await command('npm', ['pack', './webgpu-inference-kit', '--ignore-scripts',
+    '--pack-destination', artifacts, '--json'], repo));
   await fs.writeFile(path.join(app, 'package.json'), JSON.stringify({ private: true, type: 'module' }));
-  report.phase = 'install'; await command('npm', ['install', '--offline', '--ignore-scripts', '--no-audit', '--no-fund', report.installed.tarball], app);
+  report.phase = 'install'; await command('npm', ['install', '--offline', '--ignore-scripts', '--no-audit', '--no-fund',
+    report.installed.tarball, path.join(artifacts, report.kit.filename)], app);
   const moduleDir = path.join(app, 'node_modules/@kaminos/supermat');
   report.packageManifest = JSON.parse(await fs.readFile(path.join(moduleDir, 'package.json'), 'utf8'));
-  await build({ entryPoints: [path.join(moduleDir, 'examples/external-app/app.js')], bundle: true, format: 'esm', platform: 'browser', target: 'esnext', outfile: path.join(app, 'app.js') });
+  const kitRoot = path.join(app, 'node_modules/@kaminos/webgpu-inference-kit');
+  const built = await build({ absWorkingDir: app, metafile: true, stdin: { resolveDir: app,
+    contents: "import './node_modules/@kaminos/supermat/examples/external-app/app.js'; export { createSuperMatApp } from '@kaminos/supermat';" },
+    bundle: true, format: 'esm', platform: 'browser', target: 'esnext', outfile: path.join(app, 'app.js') });
+  if (!built.metafile.inputs['node_modules/@kaminos/webgpu-inference-kit/src/core.js']) throw Error('missing installed Kit entry');
+  report.installedKit = JSON.parse(await fs.readFile(path.join(kitRoot, 'package.json'), 'utf8')).version;
   await fs.copyFile(path.join(moduleDir, 'supermat-cpu-worker.js'), path.join(app, 'supermat-cpu-worker.js'));
   await fs.copyFile(path.join(moduleDir, 'examples/external-app/index.html'), path.join(app, 'index.html'));
   weights = await startServer({ '/': path.resolve(opt('--weights-dir')) }, 0, { cors: true });
@@ -85,7 +94,7 @@ try {
   report.runs = state.runs; report.gpuErrors = state.gpuErrors;
   await captureMaps('retry'); await screenshot('installed-retry.png');
   report.invalidSize = await browser.evaluate("(async()=>{try{await window.supermatApp.infer({image:{width:1,height:1,data:new Uint8Array([1,2,3,255])},size:65});return null;}catch(e){return e.message;}})()");
-  report.afterBorrowedDestroy = await browser.evaluate(`(async()=>{const {createSuperMatApp}=await import('/node_modules/@kaminos/supermat/supermat-inference.js');const host=window.supermatApp;const borrowed=await createSuperMatApp({device:host.device,session:host.session,foreground:host.foreground,load:false});await borrowed.destroy();return host.snapshot();})()`);
+  report.afterBorrowedDestroy = await browser.evaluate(`(async()=>{const {createSuperMatApp}=await import('/app.js');const host=window.supermatApp;const borrowed=await createSuperMatApp({device:host.device,session:host.session,foreground:host.foreground,load:false});await borrowed.destroy();return host.snapshot();})()`);
   await browser.evaluate("document.getElementById('destroy').onclick()");
   report.afterDestroy = await browser.evaluate('window.supermatApp.snapshot()');
   await browser.close(); browser = null; await new Promise(r => server.server.close(r)); server = null;

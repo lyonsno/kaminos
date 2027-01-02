@@ -11,15 +11,15 @@ Choose the model package for your application:
 ```sh
 # Image generation (the kit is also installed as a dependency):
 npm install @kaminos/flux2-klein@^0.1.2
-# Material estimation (bundled runtime and CPU worker):
+# Material estimation (includes a CPU worker):
 npm install @kaminos/supermat@^0.1.1
 # Motion generation with your own shared rendering host:
 npm install @kaminos/unimate-webgpu@^0.2.1 @kaminos/webgpu-inference-kit@^0.1.60
-# Background removal (bundled runtime):
+# Background removal:
 npm install @kaminos/u2net@^0.1.0
 ```
 
-These versions include the application interfaces described here. Klein and UniMate require kit 0.1.60 or later in the 0.1 series. Use a bundler such as Vite or esbuild and serve over HTTPS or localhost. Model weights download separately; each guide describes memory requirements, model terms and custom weight locations. SuperMat's [worker build recipe](https://github.com/lyonsno/kaminos/blob/main/models/supermat/GETTING_STARTED.md#install) covers bundling its CPU worker.
+The commands above install released applications. SuperMat 0.1.1 and U2Net 0.1.0 bundle their own runtimes. To try the shared session lifecycle across all four models, build the source packages below. Use a bundler such as Vite or esbuild and serve over HTTPS or localhost. Model weights download separately; each guide describes memory requirements, model terms and custom weight locations. SuperMat's [worker build recipe](https://github.com/lyonsno/kaminos/blob/main/models/supermat/GETTING_STARTED.md#install) covers bundling its CPU worker.
 
 ## Install the source packages
 
@@ -30,6 +30,7 @@ mkdir -p /path/to/artifacts
 npm pack ./webgpu-inference-kit --pack-destination /path/to/artifacts
 node models/flux2-klein/pack-klein.mjs --out /path/to/artifacts/klein
 node scripts/pack-supermat-module.mjs --out /path/to/artifacts/supermat
+node scripts/pack-u2net-module.mjs --out /path/to/artifacts/u2net
 node models/unimate/pack-npm.mjs --out /path/to/artifacts/unimate
 npm pack /path/to/artifacts/unimate --pack-destination /path/to/artifacts
 ```
@@ -38,13 +39,14 @@ In your browser application, install the kit tarball and the model tarball you n
 
 ```sh
 npm install /path/to/artifacts/kaminos-webgpu-inference-kit-VERSION.tgz /path/to/artifacts/klein/kaminos-flux2-klein-VERSION.tgz
-# Or install the bundled SuperMat package:
-npm install /path/to/artifacts/supermat/kaminos-supermat-VERSION.tgz
+# Or install SuperMat or U2Net with the same kit:
+npm install /path/to/artifacts/kaminos-webgpu-inference-kit-VERSION.tgz /path/to/artifacts/supermat/kaminos-supermat-VERSION.tgz
+npm install /path/to/artifacts/kaminos-webgpu-inference-kit-VERSION.tgz /path/to/artifacts/u2net/kaminos-u2net-VERSION.tgz
 # Or install UniMate with the kit tarball from the same checkout:
 npm install /path/to/artifacts/kaminos-webgpu-inference-kit-VERSION.tgz /path/to/artifacts/kaminos-unimate-webgpu-VERSION.tgz
 ```
 
-Klein and UniMate import the kit's public `core` entry point; SuperMat includes its runtime in its bundle. Use a bundler such as Vite or esbuild. SuperMat's CPU worker must accompany the application bundle; its [build recipe](https://github.com/lyonsno/kaminos/blob/main/models/supermat/GETTING_STARTED.md#install) explains Vite and esbuild handling. Serve over HTTPS or localhost in a WebGPU-capable browser. The first load downloads each model's hosted weights; the model guides describe custom weight locations and memory requirements.
+All four source packages use `@kaminos/webgpu-inference-kit/core` from Kit `^0.1.62`. A compatible Kit update can reach all four without rebuilding model archives. Direct browser builds remain self-contained; rebuild them to pick up a Kit update. Use a bundler such as Vite or esbuild. SuperMat's CPU worker must accompany the application bundle; its [build recipe](https://github.com/lyonsno/kaminos/blob/main/models/supermat/GETTING_STARTED.md#install) explains Vite and esbuild handling. Serve over HTTPS or localhost in a WebGPU-capable browser. The first load downloads each model's hosted weights; the model guides describe custom weight locations and memory requirements.
 
 ## Choose the model operation
 

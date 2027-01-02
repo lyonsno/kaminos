@@ -8,7 +8,7 @@ FLUX.2 [klein] 4B text-to-image in the browser on WebGPU. The Qwen3-4B text enco
 npm install @kaminos/flux2-klein@^0.1.2
 ```
 
-The application interface uses inference kit 0.1.60 or later in the 0.1 series, installed as a dependency.
+The package manager installs the compatible WebGPU Inference Kit. For a local build, [install the Kit and Klein tarballs from the same checkout](https://github.com/lyonsno/kaminos/blob/main/webgpu-inference-kit/docs/model-applications.md#install-the-source-packages).
 
 ## Use
 

@@ -6,11 +6,10 @@ import {
   groupNormCombineShader, groupNormApplyShader, groupNormChannelAffineShader, layerNormShader, softmaxShader, gegluShader,
   affineShader, gemmSubgroupMatrixShader, SUBGROUP_MATRIX_TILE, flashAttentionShader, flashAttentionVec4Shader, FLASH_HEAD_DIM, FLASH_QUERY_TILE,
 } from './supermat-kernels.js';
-import { chooseTiledGemmTile } from '../../webgpu-inference-kit/src/tiled-gemm-kernel.js';
-import { captureQueuePrefix, observeQueuePrefix, readQueueTime, submitQueuePrefix } from '../../webgpu-inference-kit/src/queue-prefix.js';
 import {
+  chooseTiledGemmTile, captureWebGpuQueuePrefix as captureQueuePrefix, observeQueuePrefix, readQueueTime, submitQueuePrefix,
   createWebGpuTiledFlashAttentionShader, flashAttentionParams, flashAttentionDispatch, FLASH_ATTENTION_BLOCK_QUERIES,
-} from '../../webgpu-inference-kit/src/flash-attention-kernel.js';
+} from '../../webgpu-inference-kit/src/core.js';
 
 const STORAGE = 0x0080, COPY_SRC = 0x0004, COPY_DST = 0x0008, UNIFORM = 0x0040;
 const ACTIVATION_USAGE = STORAGE | COPY_SRC | COPY_DST;

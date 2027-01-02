@@ -3,6 +3,8 @@ export function checkSuperMatAppWitness(r) {
   const errors = [], need = (ok, message) => { if (!ok) errors.push(message); };
   need(r.source?.rev === r.expectedRevision && r.source?.dirtyFiles?.length === 0, 'effective source must match the clean requested revision');
   need(r.installed?.name === '@kaminos/supermat' && r.outsideCheckout === true, 'actual installed outside package required');
+  need(r.kit?.name === '@kaminos/webgpu-inference-kit' && r.kit.integrity && r.installedKit &&
+    r.installedKit === r.kit.version, 'installed Kit must match the packed revision');
   need(r.browserExit?.code === 0, 'owned browser must exit cleanly');
   need(r.gpuErrors?.length === 0, 'GPU errors must be absent');
   for (const run of r.runs ?? []) {

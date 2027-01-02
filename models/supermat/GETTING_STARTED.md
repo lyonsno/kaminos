@@ -12,6 +12,8 @@ npm install @kaminos/supermat@^0.1.1
 import { createSuperMatAdapter, createWebGpuInferenceSession } from '@kaminos/supermat';
 ```
 
+The npm package built from this checkout uses the installed WebGPU Inference Kit. For local tarballs, [install the matching Kit and model together](https://github.com/lyonsno/kaminos/blob/main/webgpu-inference-kit/docs/model-applications.md#install-the-source-packages). To serve modules directly without a package manager or import map, use the standalone build below.
+
 SuperMat uses a CPU worker for image preparation. Vite includes it automatically. With esbuild, copy the package's exported worker beside your built application module using the build recipe below.
 
 For esbuild applications, install the build tool:

@@ -7,6 +7,7 @@ import path from 'node:path';
 import { createRequire } from 'node:module';
 import { pathToFileURL } from 'node:url';
 import { build } from 'esbuild';
+import { installWithKit, checkRunnerBinding } from './helpers/installed-model-kit.mjs';
 import { buildSuperMatModule } from '../scripts/build-supermat-module.mjs';
 import { preprocessForSuperMat } from '../models/supermat/supermat-preprocess.js';
 
@@ -33,8 +34,7 @@ try {
   const app = path.join(scratch, 'app');
   await fs.mkdir(app);
   await fs.writeFile(path.join(app, 'package.json'), JSON.stringify({ private: true, type: 'module' }));
-  execFileSync('npm', ['install', '--ignore-scripts', '--no-audit', '--no-fund', '--package-lock=false', packed.tarball],
-    { cwd: app, stdio: 'pipe' });
+  installWithKit(app, packed.tarball);
   const require = createRequire(path.join(app, 'package.json'));
   const entry = require.resolve('@kaminos/supermat');
   const worker = require.resolve('@kaminos/supermat/worker');
@@ -69,7 +69,7 @@ try {
   assert.deepEqual(await fs.readFile(path.join(path.dirname(entry), 'THIRD_PARTY_NOTICES.txt')),
     await fs.readFile(new URL('../webgpu-inference-kit/THIRD_PARTY_NOTICES.txt', import.meta.url)));
   assert.equal(manifest.version, '0.2.3');
-  assert.equal(manifest.dependencies, undefined, 'the exercised standalone artifacts are self-contained');
+  await checkRunnerBinding(entry, 'createSuperMatApp');
   assert.equal(path.dirname(entry), path.dirname(worker));
   const api = await import(pathToFileURL(entry).href);
   for (const key of ['createSuperMatAdapter', 'createSuperMatApp', 'decodeImageRgba', 'createWebGpuInferenceSession', 'requestBrowserWebGpuDevice']) {
@@ -77,10 +77,9 @@ try {
   }
   const reference = path.join(scratch, 'reference');
   await buildSuperMatModule(reference);
-  for (const file of ['supermat-inference.js', 'supermat-cpu-worker.js']) {
-    assert.deepEqual(await fs.readFile(path.join(path.dirname(entry), file)), await fs.readFile(path.join(reference, file)),
-      'packaging must not alter the independently exercised runtime or worker');
-  }
+  assert.deepEqual(await fs.readFile(worker), await fs.readFile(path.join(reference, 'supermat-cpu-worker.js')));
+  const direct = await import(pathToFileURL(path.join(reference, 'supermat-inference.js')).href);
+  assert.deepEqual(Object.keys(direct), Object.keys(api));
   const replies = [];
   globalThis.self = { postMessage: reply => replies.push(reply) };
   await import(pathToFileURL(worker).href);
@@ -107,6 +106,7 @@ try {
     } finally { adapter.release(); }
   }
   assert.equal(await fs.realpath(await observeWorker(api)), await fs.realpath(worker));
+  assert.equal(await fs.realpath(await observeWorker(direct)), await fs.realpath(path.join(reference, 'supermat-cpu-worker.js')));
   const bundledApi = await import(pathToFileURL(bundledOutput).href);
   async function assertDeliveredWorker() {
     const requested = await observeWorker(bundledApi);
@@ -121,7 +121,7 @@ try {
     await assert.rejects(assertDeliveredWorker(), { code: 'ENOENT' },
       'a successful app build with a missing worker must fail delivery conformance');
   } finally { await fs.rename(heldWorker, bundledWorker); }
-  console.log('SuperMat installed package, complete worker and unchanged runtime: PASS');
+  console.log('SuperMat installed runner, standalone build and worker: PASS');
 } finally {
   for (const [key, value] of Object.entries(previous)) {
     if (value === undefined) delete globalThis[key];
