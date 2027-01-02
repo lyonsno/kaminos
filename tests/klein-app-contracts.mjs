@@ -3,6 +3,7 @@
 // The small producer stands in for expensive model kernels; native output is a browser witness.
 import assert from 'node:assert/strict';
 import { createKleinApp } from '../models/flux2-klein/klein-app.js';
+import { createAppGpuHost } from '../src/app-gpu-host.mjs';
 import { createWebGpuInferenceSession, createWebGpuForegroundService } from '../webgpu-inference-kit/src/core.js';
 const deferred = () => { let resolve; const promise = new Promise(r => { resolve = r; }); return { promise, resolve }; };
 function device() {
@@ -34,6 +35,87 @@ class Producer {
 async function frame(app, id) {
   const receipt = await app.foreground.request({ requestId: id, run: o => o.submit([id]) }).completion;
   assert.equal(receipt.status, 'completed');
+}
+
+// Loaded models retain the session without occupying the queue.
+{
+  const dev = device();
+  const host = createAppGpuHost({ sharedGpu: { device: dev }, kit: { createWebGpuInferenceSession, createWebGpuForegroundService } });
+  const app = await createKleinApp({ session: await host.session(), foreground: host, Pipeline: Producer });
+  const model = app.pipeline;
+  assert.deepEqual(host.unsettledRuns(), []);
+  await assert.rejects(host.retire(), /application/);
+  await app.destroy();
+  await host.retire();
+  assert.equal(model.destroyed, 1);
+  assert.equal(dev.destroyed, 0);
+  assert.deepEqual(host.unsettledRuns(), []);
+}
+
+// Exercise the public API without a page host or a special foreground wrapper.
+for (const deviceOwnership of ['owned','borrowed']) for (const phase of ['upload','retirement']) {
+  const dev = device();
+  const session = await createWebGpuInferenceSession({ device: dev, deviceOwnership, sessionId: 'external', adapterName: 'fixture' });
+  const foreground = createWebGpuForegroundService({ device: dev, routeId: 'page' });
+  let blocked = phase === 'upload', fences = 0;
+  dev.queue.onSubmittedWorkDone = async () => {
+    fences++;
+    if (blocked || dev.destroyed) throw Error('completion unavailable');
+  };
+  const app = await createKleinApp({ session, foreground, Pipeline: Producer, load: false,
+    pipelineOptions: { loading() { if (phase === 'upload') throw Error('bad weights'); } } });
+  const model = app.pipeline;
+  const loading = app.load();
+  assert.throws(() => session.close(), /application/);
+  if (phase === 'upload') {
+    await assert.rejects(loading, { gpuRouteHeld: true });
+  } else {
+    await loading;
+    const before = fences;
+    assert.throws(() => session.close(), /application/);
+    assert.equal(fences, before);
+    await frame(app, 'idle');
+    const other = await createKleinApp({ session, foreground, Pipeline: Producer });
+    assert.equal((await other.generate({})).width, 1);
+    await other.destroy();
+    assert.throws(() => session.close(), /application/);
+    blocked = true;
+    await assert.rejects(app.destroy(), { gpuRouteHeld: true });
+  }
+  await foreground.dispose();
+  assert.throws(() => session.close(), /application/);
+  assert.equal(session.snapshot().status, 'active');
+  assert.equal(dev.destroyed, 0);
+  assert.equal(model.destroyed, 0);
+  blocked = false;
+  await app.destroy();
+  assert.equal(model.destroyed, 1);
+  assert.equal(session.close().status, 'closed');
+  session.close();
+  assert.equal(dev.destroyed, Number(deviceOwnership === 'owned'));
+}
+
+// Even outside a run, a borrowed host must outlive the last retirement fence.
+{
+  const dev = device(), gate = Promise.withResolvers();
+  const host = createAppGpuHost({ sharedGpu: { device: dev }, kit: { createWebGpuInferenceSession, createWebGpuForegroundService } });
+  const session = await host.session();
+  const app = await createKleinApp({ session, foreground: host, Pipeline: Producer });
+  const model = app.pipeline;
+  dev.queue.onSubmittedWorkDone = () => gate.promise;
+  const retiring = app.destroy();
+  assert.equal(host.unsettledRuns().length, 1, 'reserve the borrowed host before returning from destroy');
+  await assert.rejects(host.retire(), { gpuRouteHeld: true });
+  gate.reject(Error('queue not settled'));
+  await assert.rejects(retiring, { gpuRouteHeld: true });
+  assert.equal(model.destroyed, 0);
+  await assert.rejects(host.retire(), { gpuRouteHeld: true });
+  assert.equal(session.snapshot().status, 'active');
+  dev.queue.onSubmittedWorkDone = async () => {};
+  await app.destroy();
+  assert.equal(model.destroyed, 1);
+  assert.deepEqual(host.unsettledRuns(), []);
+  await host.retire();
 }
 
 // Same app through idle frames, inference, failure, another generation and teardown.

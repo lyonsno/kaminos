@@ -183,10 +183,10 @@ test('production transformer reload forwards its caller admission to precompile'
  const original=globalThis.fetch;t.after(()=>{globalThis.fetch=original;});
  globalThis.fetch=async()=>({ok:true,json:async()=>({bundles:{}})});
  let admitted=0;
- const receiver={assertUsable(){},cacheWeights:false,residentBytes:{},urls:{},kernels:{},sched:{},
-  createTransformer:()=>({loadBundles:async()=>{},destroy(){}}),
-  async precompile(options){await options?.runWarmup?.(async()=>{admitted++;});}};
- await KleinPipeline.prototype.loadTransformer.call(receiver,'https://fixture.invalid/dit',()=>{},{runWarmup:work=>work()});
+ const receiver=new KleinPipeline({queue:{}},{cacheWeights:false});
+ receiver.createTransformer=()=>({loadBundles:async()=>{},destroy(){}});
+ receiver.precompile=async options=>options?.runWarmup?.(async()=>{admitted++;});
+ await receiver.loadTransformer('https://fixture.invalid/dit',()=>{},{runWarmup:work=>work()});
  assert.equal(admitted,1);
 });
 

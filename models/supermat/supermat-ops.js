@@ -7,12 +7,14 @@ import {
   affineShader, gemmSubgroupMatrixShader, SUBGROUP_MATRIX_TILE, flashAttentionShader, flashAttentionVec4Shader, FLASH_HEAD_DIM, FLASH_QUERY_TILE,
 } from './supermat-kernels.js';
 import { chooseTiledGemmTile } from '../../webgpu-inference-kit/src/tiled-gemm-kernel.js';
+import { captureQueuePrefix, observeQueuePrefix, readQueueTime, submitQueuePrefix } from '../../webgpu-inference-kit/src/queue-prefix.js';
 import {
   createWebGpuTiledFlashAttentionShader, flashAttentionParams, flashAttentionDispatch, FLASH_ATTENTION_BLOCK_QUERIES,
 } from '../../webgpu-inference-kit/src/flash-attention-kernel.js';
 
 const STORAGE = 0x0080, COPY_SRC = 0x0004, COPY_DST = 0x0008, UNIFORM = 0x0040;
 const ACTIVATION_USAGE = STORAGE | COPY_SRC | COPY_DST;
+const now = () => performance.now();
 
 export function elements(shape) {
   return shape.reduce((product, dim) => product * dim, 1);
@@ -56,10 +58,15 @@ export function subgroupMatrixUsable(device) {
     && info?.subgroupMinSize === 32 && info?.subgroupMaxSize === 32;
 }
 
+function elapsedMs(start, end) {
+  return start == null || end == null ? null : end - start;
+}
+
 // A duty's own execution time: from when it can start (submitted, and the work
 // queued ahead of it has completed) to its fence.
 export function dutyExecutionMs({ submittedAt, precedingDoneAt, doneAt }) {
-  return doneAt - Math.max(submittedAt, precedingDoneAt ?? submittedAt);
+  if (submittedAt == null || precedingDoneAt == null) return null;
+  return elapsedMs(Math.max(submittedAt, precedingDoneAt), doneAt);
 }
 
 // Next duty FLOP budget: geometric step toward the size that would take
@@ -104,6 +111,8 @@ export function createSuperMatOps(device, options = {}) {
   const kitAttention = attentionKernel === 'kit-tiled';
   const attentionHeadDimSupported = headDim => kitAttention
     ? Number.isInteger(headDim) && headDim >= 16 && headDim <= 256 && headDim % 16 === 0 : headDim === FLASH_HEAD_DIM;
+  // Submission and a later discard must fence the same queue.
+  const queue = device.queue;
   const pipelines = new Map();
   const pool = new Map();
   const owned = new Set();
@@ -119,7 +128,7 @@ export function createSuperMatOps(device, options = {}) {
     return adaptiveFlops ?? schedule.dutyFlops ?? 4e9;
   }
   function observeDuty(flops, ownMs) {
-    if (!schedule?.targetDutyMs) return;
+    if (!schedule?.targetDutyMs || !(ownMs > 0)) return;
     adaptiveFlops = adaptDutyFlops({ current: currentDutyFlops(), flops, ownMs, targetMs: schedule.targetDutyMs,
       bounds: schedule.dutyFlopsBounds ?? [5e8, 6.4e10] });
   }
@@ -164,13 +173,14 @@ export function createSuperMatOps(device, options = {}) {
     pool.set(tensor.byteLength, list);
   }
 
+  function track(resource) { transient.push(resource); return resource; }
+
   function params(words) {
     const size = Math.max(16, Math.ceil(words.byteLength / 16) * 16);
     const buffer = device.createBuffer({ label: `${label}.params`, size, usage: UNIFORM | COPY_DST, mappedAtCreation: true });
     new Uint8Array(buffer.getMappedRange()).set(new Uint8Array(words.buffer, words.byteOffset, words.byteLength));
     buffer.unmap();
-    transient.push(buffer);
-    return { buffer, offset: 0, size };
+    return { buffer: track(buffer), offset: 0, size };
   }
 
   // Under a schedule, every compute pass of a duty writes begin/end GPU
@@ -183,7 +193,7 @@ export function createSuperMatOps(device, options = {}) {
   function ensurePass() {
     encoder ??= device.createCommandEncoder({ label: `${label}.encoder` });
     if (!pass && schedule && timestamps) {
-      dutyQuery ??= { set: device.createQuerySet({ type: 'timestamp', count: DUTY_QUERY_CAPACITY }), used: 0, incomplete: false };
+      dutyQuery ??= { set: track(device.createQuerySet({ type: 'timestamp', count: DUTY_QUERY_CAPACITY })), used: 0, incomplete: false };
       if (dutyQuery.used + 2 <= DUTY_QUERY_CAPACITY) {
         pass = encoder.beginComputePass({ label: `${label}.pass`, timestampWrites: { querySet: dutyQuery.set,
           beginningOfPassWriteIndex: dutyQuery.used, endOfPassWriteIndex: dutyQuery.used + 1 } });
@@ -194,22 +204,30 @@ export function createSuperMatOps(device, options = {}) {
     return pass;
   }
 
-  // Encode the resolve of the current duty's timestamps; returns a reader that
-  // yields the duty's GPU milliseconds (null when incomplete or unavailable).
+  // Query buffers share the uniform lifetime, including cancellation before
+  // submission and recovery when a submitted prefix couldn't be observed.
+  function resolveTimestamps(set, count) {
+    const bytes = count * 8;
+    const resolve = track(device.createBuffer({ size: bytes, usage: 0x0200 | 0x0004 })); // QUERY_RESOLVE | COPY_SRC
+    const readback = track(device.createBuffer({ size: bytes, usage: 0x0001 | 0x0008 })); // MAP_READ | COPY_DST
+    encoder.resolveQuerySet(set, 0, count, resolve, 0);
+    encoder.copyBufferToBuffer(resolve, 0, readback, 0, bytes);
+    return async () => {
+      await readback.mapAsync(0x0001);
+      const values = new BigUint64Array(readback.getMappedRange().slice(0));
+      readback.unmap();
+      return values;
+    };
+  }
+
   function resolveDutyTimestamps() {
     const query = dutyQuery;
     dutyQuery = null;
-    if (!query?.used || !encoder) { query?.set.destroy(); return null; }
-    const bytes = query.used * 8;
-    const resolve = device.createBuffer({ size: bytes, usage: 0x0200 | 0x0004 }); // QUERY_RESOLVE | COPY_SRC
-    const readback = device.createBuffer({ size: bytes, usage: 0x0001 | 0x0008 }); // MAP_READ | COPY_DST
-    encoder.resolveQuerySet(query.set, 0, query.used, resolve, 0);
-    encoder.copyBufferToBuffer(resolve, 0, readback, 0, bytes);
+    if (!query?.used || !encoder) return null;
+    const read = resolveTimestamps(query.set, query.used);
     return async () => {
       try {
-        await readback.mapAsync(0x0001);
-        const values = new BigUint64Array(readback.getMappedRange().slice(0));
-        readback.unmap();
+        const values = await read();
         let begin = null, end = null;
         for (let index = 0; index < values.length; index += 2) {
           const b = values[index], e = values[index + 1];
@@ -218,7 +236,7 @@ export function createSuperMatOps(device, options = {}) {
           if (end === null || e > end) end = e;
         }
         return query.incomplete || begin === null ? null : Number(end - begin) / 1e6;
-      } catch { return null; } finally { readback.destroy(); resolve.destroy(); query.set.destroy(); }
+      } catch { return null; }
     };
   }
 
@@ -229,7 +247,7 @@ export function createSuperMatOps(device, options = {}) {
   function profilePass(label, flops) {
     if (pass) { pass.end(); pass = null; }
     encoder ??= device.createCommandEncoder({ label: `${label}.encoder` });
-    profileQuery ??= { set: device.createQuerySet({ type: 'timestamp', count: PROFILE_CAPACITY }), rows: [] };
+    profileQuery ??= { set: track(device.createQuerySet({ type: 'timestamp', count: PROFILE_CAPACITY })), rows: [] };
     if (profileQuery.rows.length * 2 + 2 > PROFILE_CAPACITY) { stats.profileOverflow = true; return ensurePass(); }
     const index = profileQuery.rows.length * 2;
     profileQuery.rows.push({ label, flops });
@@ -240,16 +258,10 @@ export function createSuperMatOps(device, options = {}) {
   function resolveProfile() {
     const query = profileQuery;
     profileQuery = null;
-    if (!query?.rows.length || !encoder) { query?.set.destroy(); return null; }
-    const bytes = query.rows.length * 16;
-    const resolve = device.createBuffer({ size: bytes, usage: 0x0200 | 0x0004 });
-    const readback = device.createBuffer({ size: bytes, usage: 0x0001 | 0x0008 });
-    encoder.resolveQuerySet(query.set, 0, query.rows.length * 2, resolve, 0);
-    encoder.copyBufferToBuffer(resolve, 0, readback, 0, bytes);
+    if (!query?.rows.length || !encoder) return null;
+    const read = resolveTimestamps(query.set, query.rows.length * 2);
     return async () => {
-      await readback.mapAsync(0x0001);
-      const values = new BigUint64Array(readback.getMappedRange().slice(0));
-      readback.unmap(); readback.destroy(); resolve.destroy(); query.set.destroy();
+      const values = await read();
       query.rows.forEach((row, index) => {
         const begin = values[index * 2], end = values[index * 2 + 1];
         stats.profile.push({ ...row, ms: begin && end && end >= begin ? Number(end - begin) / 1e6 : null });
@@ -281,9 +293,24 @@ export function createSuperMatOps(device, options = {}) {
   function throwIfStopped() {
     const signal = schedule?.signal;
     if (!signal?.aborted) return;
+    if (signal.reason?.name === 'AbortError') throw signal.reason;
     const error = new Error(String(signal.reason?.message ?? signal.reason ?? 'SuperMat stopped'));
     error.name = 'AbortError';
     throw error;
+  }
+
+  function retire(fenceOutcome, measure) {
+    const buffers = transient;
+    transient = [];
+    return fenceOutcome.then(async done => {
+      if (!done.ok) throw done.error;
+      try { await measure?.(done); }
+      finally { destroyBuffers(buffers); }
+    }).catch(error => {
+      // Keep only unfinished scratch alongside any work encoded since.
+      if (buffers.length) transient = buffers.concat(transient);
+      throw error;
+    });
   }
 
   // Submit the encoded block as one command duty: wait for the previous duty's
@@ -296,44 +323,50 @@ export function createSuperMatOps(device, options = {}) {
     const readGpuMs = resolveDutyTimestamps();
     const commands = encoder.finish();
     encoder = null;
-    const buffers = transient;
-    transient = [];
     const flops = pendingFlops;
     pendingFlops = 0;
     await lastFence;
     const { runtime, invocation, control } = schedule;
+    const gate = readQueueTime(now);
+    let preceding, prefix;
     const work = async () => {
       throwIfStopped();
       const descriptor = await runtime.prepareCommandDutyAtBoundary({ phase: label, kind: 'compute',
         metadata: { model: 'supermat', estimatedFlops: flops } }, invocation);
-      throwIfStopped();
       runtime.settleCommandDuty(descriptor, { status: 'encoded' });
-      // Resolves when the work queued ahead (foreground frames) completes,
-      // which is when this duty starts executing.
-      precedingDone = device.queue.onSubmittedWorkDone().then(() => performance.now());
-      device.queue.submit([commands]);
+      throwIfStopped();
+      // Bracket only the model submission. Control can queue a pause fence
+      // or more foreground work as soon as this callback returns.
+      preceding = observeQueuePrefix(queue, now);
+      prefix = submitQueuePrefix(queue, [commands], now);
+      if (!prefix.fenceOutcome) throw prefix.error;
     };
-    let precedingDone = null;
-    const gateStart = performance.now();
-    let submitted = null;
-    const timed = async () => { await work(); submitted = performance.now(); };
-    if (control) await control.runDuty(timed); else await timed();
+    if (control) await control.runDuty(work); else await work();
+    const submitted = prefix.submittedAtMs;
     stats.duties++;
-    const row = { label, estimatedFlops: flops, submittedAt: submitted, gateWaitMs: submitted - gateStart };
+    const row = { label, estimatedFlops: flops, submittedAt: submitted, gateWaitMs: elapsedMs(gate.time, submitted) };
+    function recordClockError(sample, { timingError }) {
+      if (timingError) (row.timingErrors ??= []).push({ sample, name: timingError.name, message: timingError.message });
+    }
+    recordClockError('gate', gate);
+    recordClockError('submit', prefix);
     stats.dutyHistory.push(row);
     row.dutyFlopsBudget = currentDutyFlops();
-    lastFence = device.queue.onSubmittedWorkDone().then(async () => {
-      const doneAt = performance.now();
-      const precedingDoneAt = await precedingDone;
-      row.queueMs = doneAt - submitted;
-      row.ownMs = dutyExecutionMs({ submittedAt: submitted, precedingDoneAt, doneAt });
+    lastFence = retire(prefix.fenceOutcome, async done => {
+      const prior = await preceding;
+      recordClockError('preceding', prior);
+      recordClockError('completion', done);
+      if (!prior.ok) throw prior.error;
+      const doneAt = done.completedAtMs;
+      row.queueMs = elapsedMs(submitted, doneAt);
+      row.ownMs = dutyExecutionMs({ submittedAt: submitted, precedingDoneAt: prior.completedAtMs, doneAt });
       row.gpuMs = readGpuMs ? await readGpuMs() : null;
       // GPU timestamps when available; the fence-derived estimate otherwise
       // (Chrome can deliver completion callbacks late and in batches).
       observeDuty(flops, row.gpuMs ?? row.ownMs);
       try { schedule?.onDuty?.(row); } catch { /* telemetry must not fail inference */ }
-      for (const buffer of buffers) buffer.destroy();
     });
+    lastFence.catch(() => {}); // The next submission or flush awaits the original rejection.
   }
 
   // Before encoding work of `flops`, submit what is pending if adding it would
@@ -350,21 +383,33 @@ export function createSuperMatOps(device, options = {}) {
     if (pendingFlops >= currentDutyFlops()) await submitDuty(label);
   }
 
-  // Drop unsubmitted work after a failed or stopped run so the next run starts clean.
+  function destroyBuffers(buffers) {
+    while (buffers.length) {
+      buffers.at(-1).destroy();
+      buffers.pop();
+    }
+  }
+
+  // A failed fence or partial release must survive the end of this invocation.
+  let discardPending = false;
   async function discard() {
-    if (pass) { pass.end(); pass = null; }
+    discardPending = true;
+    const unfinished = pass;
+    pass = null;
     encoder = null;
+    dutyQuery = profileQuery = null;
     pendingFlops = 0;
-    const buffers = transient;
-    transient = [];
+    unfinished?.end();
     await lastFence.catch(() => {});
-    await device.queue.onSubmittedWorkDone();
-    for (const buffer of buffers) buffer.destroy();
+    await captureQueuePrefix(queue);
+    destroyBuffers(transient);
     schedule = null;
     lastFence = Promise.resolve();
+    discardPending = false;
   }
 
   function setSchedule(next) {
+    if (discardPending) throw new Error('SuperMat discard must complete before changing the schedule');
     if (encoder || pass) throw new Error('cannot change the SuperMat schedule with unsubmitted work');
     if (next && (typeof next.runtime?.prepareCommandDutyAtBoundary !== 'function'
       || typeof next.runtime?.settleCommandDuty !== 'function' || !next.invocation)) {
@@ -388,17 +433,14 @@ export function createSuperMatOps(device, options = {}) {
       return;
     }
     if (pass) { pass.end(); pass = null; }
-    const buffers = transient;
-    transient = [];
+    if (!encoder) return captureQueuePrefix(queue);
     const readProfile = resolveProfile();
-    if (encoder) {
-      device.queue.submit([encoder.finish()]);
-      encoder = null;
-      stats.flushes++;
-    }
-    await device.queue.onSubmittedWorkDone();
-    for (const buffer of buffers) buffer.destroy();
-    await readProfile?.();
+    const commands = encoder.finish();
+    encoder = null;
+    const prefix = submitQueuePrefix(queue, [commands], now);
+    if (!prefix.fenceOutcome) throw prefix.error;
+    stats.flushes++;
+    await retire(prefix.fenceOutcome, readProfile);
   }
 
   function gemmWords(spec) {
@@ -613,7 +655,7 @@ export function createSuperMatOps(device, options = {}) {
 
   function upload(shape, data, name = 'upload') {
     const t = alloc(shape, name, { fresh: true, dtype: 'f32' });
-    device.queue.writeBuffer(t.buffer, 0, data.buffer, data.byteOffset, data.byteLength);
+    queue.writeBuffer(t.buffer, 0, data.buffer, data.byteOffset, data.byteLength);
     return t;
   }
 
@@ -621,23 +663,33 @@ export function createSuperMatOps(device, options = {}) {
     if (storageKind(tensor) !== 'f32') throw new Error('readback needs an F32 tensor');
     const view = bindingView(tensor, 'readback');
     const staging = device.createBuffer({ label: `${label}.readback`, size: view.size, usage: 0x0001 | COPY_DST });
-    copy(tensor, { buffer: staging, offset: 0, byteLength: view.size }, { size: view.size });
-    await flush();
-    await waitOutside(() => staging.mapAsync(0x0001));
-    const values = new Float32Array(staging.getMappedRange().slice(0));
-    staging.unmap();
-    staging.destroy();
-    return values;
+    try {
+      copy(tensor, { buffer: staging, offset: 0, byteLength: view.size }, { size: view.size });
+      await flush();
+      await waitOutside(() => staging.mapAsync(0x0001));
+      const values = new Float32Array(staging.getMappedRange().slice(0));
+      staging.unmap();
+      staging.destroy();
+      return values;
+    } catch (error) {
+      track(staging);
+      throw error;
+    }
   }
 
   function destroy() {
-    for (const list of pool.values()) for (const buffer of list) buffer.destroy();
-    for (const buffer of owned) buffer.destroy();
+    if (discardPending || transient.length) return discard().then(destroy);
+    for (const list of pool.values()) destroyBuffers(list);
     pool.clear();
-    owned.clear();
+    for (const buffer of owned) {
+      buffer.destroy();
+      owned.delete(buffer);
+    }
+    stats.liveBytes = 0;
   }
 
   return { alloc, release, gemm, conv2d, groupNorm, layerNorm, softmax, geglu, affine, copy, upload, read, flush, yieldPoint,
-    setSchedule, scheduleState, discard, destroy, stats, flashAttention, attentionHeadDimSupported, attentionKernel,
+    setSchedule, scheduleState, discard, get discardPending() { return discardPending; },
+    destroy, stats, flashAttention, attentionHeadDimSupported, attentionKernel,
     attentionMode: attention, gemmTile: tileShape, gemmPrecision, activations, fuseNorm, gemmKernel: subgroupMatrix ? 'subgroup-matrix' : 'tiled' };
 }

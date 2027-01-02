@@ -12,7 +12,7 @@ import { QwenTokenizer } from './qwen-tokenizer.js';
 import { kleinSchedule, transformerTime } from './klein-schedule.js';
 import { KleinDutyScheduler } from './klein-duties.js';
 import { kleinWeightUrls } from './klein-weights.js';
-import { createWebGpuLatentPreview } from '../../webgpu-inference-kit/src/core.js';
+import { createWebGpuAllocationScope, createWebGpuLatentPreview } from '../../webgpu-inference-kit/src/core.js';
 import { LATENT_PREVIEW_FIT, LATENT_PREVIEW_WEIGHTS, LATENT_PREVIEW_BIAS } from './klein-latent-preview.js';
 
 // fetch that names the URL when the request fails outright: browsers report a blocked or missing
@@ -146,6 +146,19 @@ export function gaussianNoise(n, seed) {
 }
 
 export class KleinPipeline {
+  #discardPending = false;
+
+  async #discardFailure(error) {
+    try { await this.sched.discard(); }
+    catch (cleanup) {
+      this.#discardPending = true;
+      if (cleanup !== error) {
+        throw new AggregateError([error, cleanup], 'Klein execution and discard failed', { cause: error });
+      }
+    }
+    throw error;
+  }
+
   // Product kernels default to GEMM v2 with f16 shared tiles (about 1.7x faster than the
   // parity kernel; final-velocity drift about 5e-3, small next to int4 weight drift).
   // residency 'all' keeps every model's weights on the GPU. 'lean' (for 8 GB machines and phones)
@@ -154,9 +167,10 @@ export class KleinPipeline {
   // about 2.6 GB at 512 instead of 4 GB, at the cost of those reloads. A re-roll swaps nothing.
   // Weights: the hosted copy by default; weightsBase and level choose another base or jank level
   // (see klein-weights.js), and explicit textEncoderUrl / transformerUrl / vaeUrl roots override both.
-  constructor(device, { textEncoderUrl, transformerUrl, vaeUrl, encoderUrl, weightsBase, level, gemmVersion = 2, sharedType = 'f16', vaeActType = 'f16', residency = 'all', cacheWeights = true, textAttentionMode = 'causal-tiled' } = {}) {
+  constructor(device, { allocations, textEncoderUrl, transformerUrl, vaeUrl, encoderUrl, weightsBase, level, gemmVersion = 2, sharedType = 'f16', vaeActType = 'f16', residency = 'all', cacheWeights = true, textAttentionMode = 'causal-tiled' } = {}) {
     const defaults = kleinWeightUrls({ base: weightsBase, level });
     this.device = device;
+    this.allocations = allocations ?? createWebGpuAllocationScope(device);
     this.urls = { textEncoderUrl: textEncoderUrl ?? defaults.textEncoderUrl, transformerUrl: transformerUrl ?? defaults.transformerUrl,
       vaeUrl: vaeUrl ?? defaults.vaeUrl };
     this.encoderUrl = encoderUrl ?? `${this.urls.vaeUrl.replace(/\/$/, '').replace(/[^/]+$/, '')}encoder`;
@@ -204,12 +218,13 @@ export class KleinPipeline {
     bytes = 0;
     await this.transformer.loadBundles(fetchBundle(dit, 'transformer'), (n, b) => { bytes += b; });
     this.residentBytes.transformer = bytes;
-    this.vae = new KleinVaeDecoder(this.device, this.vaeManifest);
+    this.vae = new KleinVaeDecoder(this.device, this.vaeManifest, this.allocations);
     this.vae.sharedType = this.kernels.sharedType; this.vae.actType = this.kernels.vaeActType; this.vae.sched = this.sched;
     const vb = await fetchBundle(vae, 'vae')(this.vaeManifest.bundle.file, this.vaeManifest.bundle);
     await this.vae.load(vb); this.residentBytes.vae = vb.byteLength;
     // Live previews: decoder-space latents to RGB, up to 1024 x 1024 (128 x 128 latent pixels).
     this.preview = await createWebGpuLatentPreview({ device: this.device, channels: 32, weights: LATENT_PREVIEW_WEIGHTS,
+      allocations: this.allocations,
       bias: LATENT_PREVIEW_BIAS, kernel: LATENT_PREVIEW_FIT.kernel ?? 1, maxPixels: 128 * 128 });
     await this.precompile({ runWarmup });
     // Lean: the first generation needs the text encoder, so it takes the transformer's place now
@@ -222,21 +237,24 @@ export class KleinPipeline {
   // decoder and tokenizer stay. The old weights are freed first so two transformers are never
   // resident together; if loading fails there is no transformer until a later swap succeeds.
   // onProgress(part, name, { loadedBytes, totalBytes }) as for load(); returns the load stats.
-  async loadTransformer(url, onProgress = () => {}, { runWarmup } = {}) {
+  async loadTransformer(url, onProgress = () => {}, { runWarmup, runUpload } = {}) {
     this.assertUsable();
     const manifest = await getJson(`${url}/manifest.json`, this.cacheWeights);
     const totalBytes = Object.values(manifest.bundles).reduce((sum, b) => sum + transferBytes(b), 0);
     const stats = { cacheWeights: this.cacheWeights, totalBytes, cachedBytes: 0, downloadedBytes: 0, cacheErrors: [] };
-    this.transformer?.destroy(); this.transformer = null; this.residentBytes.transformer = 0;
+    if (this.allocations.pending) await this.allocations.settle();
+    await this.transformer?.destroy(); this.transformer = null; this.residentBytes.transformer = 0;
     // Lean residency never holds the text encoder and a transformer together.
     if (this.residency === 'lean' && this.textEncoder?.weightsResident) { this.textEncoder.unloadWeights(); this.residentBytes.textEncoder = 0; }
-    const next = this.createTransformer(manifest);
-    Object.assign(next, this.kernels); next.sched = this.sched;
-    let loadedBytes = 0, bytes = 0;
-    try {
+    let next, loadedBytes = 0, bytes = 0;
+    const upload = async () => {
+      next = this.createTransformer(manifest);
+      Object.assign(next, this.kernels); next.sched = this.sched;
       await next.loadBundles((file, bundle) => getWeightBytes(`${url}/${file}`, { sha256: bundle.sha256, bytes: bundle.bytes, gzip: bundle.gzip,
         onBytes: n => { loadedBytes += n; onProgress('transformer', file, { loadedBytes, totalBytes }); } }, stats), (n, b) => { bytes += b; });
-    } catch (e) { next.destroy(); throw e; }
+    };
+    if (runUpload) await runUpload(upload, () => next?.destroy());
+    else await upload();
     this.transformer = next; this.ditManifest = manifest; this.urls.transformerUrl = url;
     this.residentBytes.transformer = bytes;
     await this.precompile({ runWarmup });
@@ -277,19 +295,17 @@ export class KleinPipeline {
       if (!response.ok) throw Error(`Reference encoder manifest: ${response.status}`);
       const manifest=await response.json();
       if (manifest.schema !== 'kaminos.flux2-klein.vae-encoder-weights.v0') throw Error('Invalid reference encoder weight manifest');
-      const encoder=new KleinVaeEncoder(this.device,manifest);
+      const encoder=new KleinVaeEncoder(this.device,manifest,this.allocations);
       encoder.actType=this.kernels.vaeActType;encoder.sharedType=this.kernels.sharedType;encoder.sched=this.sched;
-      try {
-        const stats={cacheWeights:this.cacheWeights,cachedBytes:0,downloadedBytes:0,cacheErrors:[]};
-        await encoder.load(await getWeightBytes(`${this.encoderUrl}/${manifest.bundle.file}`,manifest.bundle,stats));
-        this.referenceEncoder=encoder;
-      } catch(error) {encoder.destroy();throw error;}
+      const stats={cacheWeights:this.cacheWeights,cachedBytes:0,downloadedBytes:0,cacheErrors:[]};
+      await encoder.load(await getWeightBytes(`${this.encoderUrl}/${manifest.bundle.file}`,manifest.bundle,stats));
+      this.referenceEncoder=encoder;
     }
     return {latents:await this.referenceEncoder.encode(rgb,width,height),ids:this.referenceIds(height/16,width/16)};
   }
-  createTextEncoder(manifest) { return new KleinTextEncoder(this.device, manifest, { attentionMode: this.textAttentionMode }); }
+  createTextEncoder(manifest) { return new KleinTextEncoder(this.device, manifest, { attentionMode: this.textAttentionMode, allocations: this.allocations }); }
 
-  createTransformer(manifest) { return new KleinTransformer(this.device, manifest); }
+  createTransformer(manifest) { return new KleinTransformer(this.device, manifest, this.allocations); }
   // The text length a generation asks for before device limits: the reference's padding (512) or
   // 'fitN', the prompt's own length plus N padding tokens.
   requestedTextTokens(prompt, textLength) {
@@ -337,14 +353,16 @@ export class KleinPipeline {
   // to the caller and stays usable for its own work or another model. Waits for submitted work, and
   // Concurrent calls share cleanup; failures retain the remaining resources for retry.
   // generate() and the loaders refuse as soon as retirement starts.
+  seal() { this.destroyed = true; }
+
   destroy() {
     if (this.destroying) return this.destroying;
-    this.destroyed = true;
+    this.seal();
     this.destroying = Promise.resolve().then(async () => {
       await this.sched.discard();
-      await this.device.queue.onSubmittedWorkDone?.();
+      await this.allocations.settle();
       for (const name of ['textEncoder', 'transformer', 'vae', 'referenceEncoder', 'preview', 'previewInput']) {
-        this[name]?.destroy(); this[name] = null;
+        await this[name]?.destroy(); this[name] = null;
       }
       this.promptCache?.buffer?.destroy(); this.promptCache = null;
       this.residentBytes = {};
@@ -413,7 +431,7 @@ export class KleinPipeline {
       try {
         await this.generateScheduled({ prompt: 'x', seed: 0, width: 64, height: 64, steps: 1, textLength: 'fit0', dry: true });
         await this.sched.flush('warm');
-      } catch (error) { await this.sched.discard(); throw error; }
+      } catch (error) { return this.#discardFailure(error); }
       this.sched.stats.history.length = 0;
       this.timings.warmMs = performance.now() - t1;
     });
@@ -440,6 +458,13 @@ export class KleinPipeline {
   // the clean-image estimate at latent resolution (an eighth of the output), mapped linearly to RGB.
   async generate({ prompt, seed = 0, width = 512, height = 512, steps = 4, textLength = 512, onStep = null, onPhase = null, onPreview = null, shouldDecode = null, reference = null, schedule = null }) {
     this.assertUsable();
+    // A later host fence can recover ownership without clearing a scheduler's
+    // unfenced buffers. Retry discard before installing a new schedule.
+    if (this.#discardPending) {
+      await this.sched.discard();
+      this.#discardPending = false;
+    }
+    if (this.allocations.pending) await this.allocations.settle();
     this.sched.setSchedule(schedule);
     let previewActive = true, lastPreviewStep = 0;
     const deliverPreview = onPreview ? image => {
@@ -448,13 +473,13 @@ export class KleinPipeline {
       return onPreview(image);
     } : null;
     try {
-      return await this.generateScheduled({ prompt, seed, width, height, steps, textLength, onStep, onPhase, onPreview: deliverPreview, shouldDecode, reference });
+      const image = await this.generateScheduled({ prompt, seed, width, height, steps, textLength, onStep, onPhase, onPreview: deliverPreview, shouldDecode, reference });
+      if (this.sched.cooperative) this.sched.setSchedule(null);
+      return image;
     } catch (error) {
-      await this.sched.discard();
-      throw error;
+      return this.#discardFailure(error);
     } finally {
       previewActive = false;
-      if (this.sched.cooperative) this.sched.setSchedule(null);
     }
   }
 

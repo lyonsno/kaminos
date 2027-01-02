@@ -28,7 +28,7 @@ export class Flux3Pipeline extends KleinPipeline {
 
   referenceIds(height,width) {return flux3ImageIds(height,width,-1);}
 
-  createTransformer(manifest) { return new Flux3Transformer(this.device, manifest); }
+  createTransformer(manifest) { return new Flux3Transformer(this.device, manifest, this.allocations); }
   get maxPromptTokens() { return FLUX3_MAX_TOKENS; }
 
   // FLUX.3 pads to the next multiple of 80 and attends to the padding, so the length is the model's,

@@ -3,8 +3,9 @@
 // a registered route; each run maps one RGBA image to albedo, roughness and
 // metallic maps at 512x512, following the pinned source pipeline.
 import {
-  defineWebGpuModelResourceChunkPlan, defineWebGpuModelResourceManifest, runWebGpuWorkerPhase,
+  createWebGpuAllocationScope, defineWebGpuModelResourceChunkPlan, defineWebGpuModelResourceManifest, runWebGpuWorkerPhase,
 } from '../../webgpu-inference-kit/src/core.js';
+import { captureQueuePrefix } from '../../webgpu-inference-kit/src/queue-prefix.js';
 import { createSuperMatOps } from './supermat-ops.js';
 import { createWeightAccessor, decodeLatent, encodeImage, runUnet, timeEmbedding } from './supermat-model.js';
 import { preprocessForSuperMat, resizeRgbaBilinear } from './supermat-preprocess.js';
@@ -64,13 +65,21 @@ async function runCpuPhase(useWorker, operationId, payload, transfer, signal) {
   return output;
 }
 
-const ADAPTER_OPTIONS = Object.freeze(['route', 'weightsUrl', 'signal', 'onProgress', 'cpuWorker', 'attention', 'gemmKernel',
+const ADAPTER_OPTIONS = Object.freeze(['route', 'weightsUrl', 'signal', 'onProgress', 'retain', 'cpuWorker', 'attention', 'gemmKernel',
   'weightLoading', 'gemmPrecision', 'activations', 'fuseNorm', 'targetDutyMs', 'profile', 'attentionKernel']);
+
+// Both diagnostics and the application can lose an upload before the Kit
+// returns a lease. Publishing a resident buffer withdraws its provisional
+// cleanup. Only remove a remaining entry once its release succeeds.
+export function createSuperMatWeights() {
+  const weights = createWebGpuAllocationScope();
+  return { retainPartial: weights.retain, releaseWeights: weights.release, get pending() { return weights.pending; } };
+}
 
 export async function createSuperMatAdapter(options = {}) {
   const unknown = Object.keys(options).filter(key => !ADAPTER_OPTIONS.includes(key));
   if (unknown.length) throw new Error(`unknown SuperMat adapter option: ${unknown.join(', ')}`);
-  const { route, weightsUrl, signal, onProgress, cpuWorker = typeof Worker !== 'undefined',
+  const { route, weightsUrl, signal, onProgress, retain, cpuWorker = typeof Worker !== 'undefined',
     attention = 'streaming', gemmKernel = 'tiled', weightLoading = 'auto', gemmPrecision = 'f32', activations = 'f32', fuseNorm = false,
     // Cooperative chunk target: ms of the GPU each duty may hold before foreground
     // frames get their turn. Lower is smoother, higher finishes sooner; a run's
@@ -85,6 +94,17 @@ export async function createSuperMatAdapter(options = {}) {
   if (!route?.runtime?.device || typeof route.loadModelResourcesFromSource !== 'function') {
     throw new Error('SuperMat adapter requires a registered kit session route');
   }
+
+  const weights = createSuperMatWeights();
+  const { retainPartial, releaseWeights } = weights;
+  // Until the adapter returns, the Kit needs a way to release the weights
+  // after the submitting queue settles, including a partially loaded package.
+  retain?.(releaseWeights);
+
+  // Ops construction validates the requested features before any upload.
+  const device = route.runtime.device;
+  const queue = route.runtime.queue;
+  const ops = createSuperMatOps(device, { label: 'supermat', attention, attentionKernel, gemmKernel, gemmPrecision, activations, fuseNorm, profile });
   const base = new URL(weightsUrl, globalThis.location?.href);
   const response = await fetch(new URL('package.json', base), { cache: 'no-store', signal });
   if (!response.ok) throw new Error(`SuperMat weight package: HTTP ${response.status}`);
@@ -95,7 +115,8 @@ export async function createSuperMatAdapter(options = {}) {
   const vScale = weightPackage.constants?.vScale;
   if (!Number.isFinite(vScale)) throw new Error('SuperMat weight package lacks the source scheduler vScale');
 
-  const leases = [], tensors = {}, loadedVia = new Set();
+  const tensors = {}, loadedVia = new Set();
+  let weightLoadMs, w, identity;
   const loadStart = performance.now();
   try {
     for (const [index, row] of weightPackage.resources.entries()) {
@@ -112,27 +133,38 @@ export async function createSuperMatAdapter(options = {}) {
           plan: defineWebGpuModelResourceChunkPlan({ planId: `${row.resourceId}:chunks`, manifest,
             allocations: row.chunks.allocations }),
           sources: Object.fromEntries(Object.entries(row.chunks.files).map(([chunkId, file]) => [chunkId, new URL(file, base)])),
-          signal, onProgress: report })
-        : await route.loadModelResourcesFromSource({ manifest, source: new URL(row.file, base), signal, onProgress: report });
+          signal, onProgress: report, retainPartial })
+        : await route.loadModelResourcesFromSource({ manifest, source: new URL(row.file, base), signal, onProgress: report, retainPartial });
+      retainPartial(lease);
       loadedVia.add(chunked ? 'chunks' : 'bundle');
-      leases.push(lease);
       Object.assign(tensors, lease.tensors);
     }
+    weightLoadMs = performance.now() - loadStart;
+    w = createWeightAccessor(tensors);
+    identity = Object.freeze({
+      routeId: SUPERMAT_ROUTE_ID, backend: 'webgpu-local', modelId: 'supermat.single-image',
+      revision: weightPackage.revision, weightDtype: weightPackage.dtype ?? 'f32', defaultImageSize: SUPERMAT_IMAGE_SIZE, attention, attentionKernel,
+      gemmKernel: ops.gemmKernel, gemmPrecision, activations, fuseNorm, targetDutyMs, profile, weightLoading: [...loadedVia].join('+'),
+      provenance: weightPackage.provenance,
+    });
   } catch (error) {
-    for (const lease of leases) lease.release();
+    if (retain || !weights.pending) throw error;
+    let settled = false;
+    const retryCleanup = async () => {
+      if (!settled) {
+        await captureQueuePrefix(queue);
+        settled = true;
+      }
+      releaseWeights();
+    };
+    try { await retryCleanup(); }
+    catch (cleanup) {
+      throw Object.assign(new AggregateError([error, cleanup], 'SuperMat setup and cleanup failed', { cause: error }),
+        { retryCleanup });
+    }
     throw error;
   }
-  const weightLoadMs = performance.now() - loadStart;
-  const w = createWeightAccessor(tensors);
-  const device = route.runtime.device;
-  const ops = createSuperMatOps(device, { label: 'supermat', attention, attentionKernel, gemmKernel, gemmPrecision, activations, fuseNorm, profile });
-  const identity = Object.freeze({
-    routeId: SUPERMAT_ROUTE_ID, backend: 'webgpu-local', modelId: 'supermat.single-image',
-    revision: weightPackage.revision, weightDtype: weightPackage.dtype ?? 'f32', defaultImageSize: SUPERMAT_IMAGE_SIZE, attention, attentionKernel,
-    gemmKernel: ops.gemmKernel, gemmPrecision, activations, fuseNorm, targetDutyMs, profile, weightLoading: [...loadedVia].join('+'),
-    provenance: weightPackage.provenance,
-  });
-  let runs = 0, released = false, busy = false;
+  let runs = 0, retiring = false, busy = false, releasing = null;
   // Retired cooperative work per (size, attention), learned from completed runs.
   const totalFlopsBySize = new Map();
 
@@ -144,14 +176,17 @@ export async function createSuperMatAdapter(options = {}) {
   // onRunProgress receives { phase, phaseIndex, phaseCount, dutyLabel, duties, completedFlops,
   // totalFlops (null until one cooperative run at this size has completed), lastDutyMs }.
   async function run(options = {}) {
+    if (retiring) throw new Error('SuperMat adapter is released');
     if (busy) throw new Error('SuperMat adapter already has an active run');
     busy = true;
-    try { return await runImage(options); } finally { busy = false; }
+    try {
+      if (ops.discardPending) await ops.discard();
+      return await runImage(options);
+    } finally { busy = false; }
   }
 
   async function runImage({ image, schedule = null, size = SUPERMAT_IMAGE_SIZE, onRunProgress = null } = {}) {
     if (!Number.isSafeInteger(size) || size < 64 || size % 64) throw new Error('SuperMat size must be a positive multiple of 64');
-    if (released) throw new Error('SuperMat adapter is released');
     const timings = {};
     const phases = ['preprocess', 'encode', 'unet', 'decode-albedo', 'decode-orm', 'pack-maps'];
     const progress = { phase: 'preprocess', phaseIndex: 0, phaseCount: phases.length, dutyLabel: null, duties: 0,
@@ -183,7 +218,7 @@ export async function createSuperMatAdapter(options = {}) {
     timings.preprocessMs = performance.now() - t;
     device.pushErrorScope('validation');
     device.pushErrorScope('out-of-memory');
-    let error = null;
+    let failed = false;
     try {
       ops.setSchedule(schedule ? { dutyFlops: DEFAULT_DUTY_FLOPS, targetDutyMs, ...schedule, onDuty,
         waitWindow: schedule.withForeground ? work => schedule.withForeground('supermat-gpu-wait', work) : null } : null);
@@ -230,23 +265,31 @@ export async function createSuperMatAdapter(options = {}) {
         dutyCount: ops.stats.duties - dutiesBefore, duties, schedule: schedule ? ops.scheduleState() : null,
         profile: profile ? ops.stats.profile.slice(profileStart) : null, opStats: { ...ops.stats, dutyHistory: undefined, profile: undefined } };
     } catch (caught) {
-      error = caught;
-      await ops.discard();
+      failed = true;
+      try { await ops.discard(); }
+      catch (cleanup) {
+        if (cleanup === caught) throw caught;
+        throw new AggregateError([caught, cleanup], 'SuperMat execution and discard failed', { cause: caught });
+      }
       throw caught;
     } finally {
-      ops.setSchedule(null);
+      if (!failed) ops.setSchedule(null);
       const oom = await device.popErrorScope();
       const validation = await device.popErrorScope();
       const gpuError = oom ?? validation;
-      if (gpuError && !error) throw new Error(`SuperMat WebGPU ${oom ? 'out-of-memory' : 'validation'} error: ${gpuError.message}`);
+      if (gpuError && !failed) throw new Error(`SuperMat WebGPU ${oom ? 'out-of-memory' : 'validation'} error: ${gpuError.message}`);
     }
   }
 
   function release() {
-    if (released) return;
-    released = true;
-    ops.destroy();
-    for (const lease of leases) lease.release();
+    if (releasing) return releasing;
+    if (busy) throw new Error('cannot release a running SuperMat adapter');
+    // A partial teardown can be retried, but the model can no longer run.
+    retiring = true;
+    const pending = ops.destroy();
+    if (!pending) return releaseWeights();
+    releasing = pending.then(releaseWeights).finally(() => { releasing = null; });
+    return releasing;
   }
 
   return { identity, weightLoadMs, run, release };

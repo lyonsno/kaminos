@@ -3,6 +3,7 @@
 // owner: an application that lends Klein its device can drop the model and keep rendering, or load
 // another model, on the same device. Runs on a fake device that counts live buffers.
 import assert from 'node:assert/strict';
+import test from 'node:test';
 
 import { KleinPipeline } from '../models/flux2-klein/klein-pipeline.js';
 import { KleinTextEncoder } from '../models/flux2-klein/klein-text-encoder.js';
@@ -76,3 +77,93 @@ async function loadedPipeline(device) {
 }
 
 console.log('klein pipeline release contracts passed');
+
+for (const [name, Model] of [['textEncoder', KleinTextEncoder], ['transformer', KleinTransformer]]) {
+  test('a partial lean '+name+' is not resident and reload cannot replace an unsettled allocation', async () => {
+    const {device,live} = fakeDevice();
+    const pipeline = new KleinPipeline(device,{residency:'lean'});
+    const model = pipeline[name] = new Model(device, {config:{}, bundles:{a:{file:'a',tensors:[]},b:{file:'b',tensors:[]}}});
+    const ok = async () => new ArrayBuffer(4);
+    await assert.rejects(pipeline.useWeights(name, file => {
+      if (file === 'b') throw Error('second bundle unavailable');
+      return ok();
+    }), /second bundle/);
+    assert.equal(model.weightsResident, false);
+    assert.equal(live.size, 1);
+    device.queue.onSubmittedWorkDone = async () => { throw Error('unsettled'); };
+    await assert.rejects(pipeline.useWeights(name, ok), /unsettled/);
+    assert.equal(live.size, 1);
+    device.queue.onSubmittedWorkDone = async () => {};
+    await pipeline.useWeights(name, ok);
+    assert.equal(model.weightsResident, true);
+    assert.equal(live.size, 2);
+    await pipeline.destroy();
+    assert.equal(live.size, 0);
+  });
+}
+
+test('decoder teardown does not repeat successful releases after a later buffer fails',async()=>{
+  const {device,live}=fakeDevice();
+  const vae=new KleinVaeDecoder(device,{bundle:{tensors:[{name:'bn.running_mean',offset:0},{name:'bn.running_var',offset:512}]}});
+  await vae.load(new ArrayBuffer(1024));
+  let releases=0,fail=true;
+  for(const b of live)b.destroy=()=>{
+    if(releases===1&&fail)throw Error('destruction failed');
+    assert.equal(live.delete(b),true);
+    releases++;
+  };
+  assert.throws(()=>vae.destroy(),/destruction failed/);
+  fail=false;vae.destroy();
+  assert.equal(live.size,0);assert.equal(releases,2);
+});
+
+test('a preview that cannot finish construction leaves its allocations with the pipeline', async () => {
+  const {device,live}=fakeDevice();
+  const pipeline=new KleinPipeline(device);
+  const create=device.createBuffer;
+  device.createBuffer=spec=>{if(live.size===3)throw Error('slot allocation failed');return create(spec);};
+  await assert.rejects(createWebGpuLatentPreview({device,channels:2,weights:[1,0,0,0,1,0],bias:[0,0,0],maxPixels:4,retain:destroy=>{pipeline.preview={destroy};}}),/slot allocation failed/);
+  assert.equal(live.size,3);
+  device.queue.onSubmittedWorkDone=async()=>{throw Error('queue busy');};
+  await assert.rejects(pipeline.destroy(),/queue busy/);
+  assert.equal(live.size,3);
+  device.queue.onSubmittedWorkDone=async()=>{};
+  await pipeline.destroy();
+  assert.equal(live.size,0);
+});
+test('standalone preview failure keeps an unfenced upload reachable for retry',async()=>{
+  const {device,live}=fakeDevice();
+  device.queue.writeBuffer=()=>{throw Error('bad preview upload');};
+  device.queue.onSubmittedWorkDone=async()=>{throw Error('gpu still busy');};
+  const error=await createWebGpuLatentPreview({device,channels:2,weights:[1,0,0,0,1,0],bias:[0,0,0],maxPixels:4}).catch(e=>e);
+  assert.equal(live.size,1);
+  assert.equal(typeof error.retryCleanup,'function');
+  const original=device.queue;
+  device.queue={async onSubmittedWorkDone(){}};
+  await assert.rejects(error.retryCleanup(),/gpu still busy/);
+  assert.equal(live.size,1);
+  original.onSubmittedWorkDone=async()=>{};
+  await error.retryCleanup();assert.equal(live.size,0);
+});
+
+test('a queue change during bundle fetch cannot redirect the upload or its retry fence', async () => {
+  const {device,live}=fakeDevice();
+  const queue=device.queue, writes=[];
+  const pipeline=new KleinPipeline(device);
+  const model=pipeline.createTransformer({config:{},bundles:{a:{file:'a',tensors:[]}}});
+  queue.writeBuffer=b=>{writes.push(b);throw Error('upload failed');};
+  const bytes=async()=>{
+    device.queue={writeBuffer(){assert.fail('replacement queue');},async onSubmittedWorkDone(){}};
+    return new ArrayBuffer(4);
+  };
+  await assert.rejects(model.loadBundles(bytes),/upload failed/);
+  assert.deepEqual(writes,[...live]);
+  queue.onSubmittedWorkDone=async()=>{throw Error('unsettled');};
+  await assert.rejects(model.loadBundles(bytes),/unsettled/);
+  assert.equal(live.size,1);
+  device.queue=queue;
+  queue.onSubmittedWorkDone=async()=>{};
+  pipeline.transformer=model;
+  await pipeline.destroy();
+  assert.equal(live.size,0);
+});

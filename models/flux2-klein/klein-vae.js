@@ -5,6 +5,7 @@
 // and Decoder (conv_in, mid block with single-head attention, four up blocks,
 // GroupNorm + SiLU, conv_out). Weights come from pack-vae.py.
 import { SCORE_BYTES, gemmShader, gemmShaderV2, softmaxShader } from './klein-kernels.js';
+import { createWebGpuBufferGroup } from '../../webgpu-inference-kit/src/core.js';
 import { KleinDutyScheduler } from './klein-duties.js';
 
 const GN_EPS = 1e-6;
@@ -243,20 +244,24 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
 }`;
 
 export class KleinVaeDecoder {
-  constructor(device, manifest) {
+  constructor(device, manifest, allocations) {
     this.device = device; this.manifest = manifest; this.pipelines = {};
     this.sched = new KleinDutyScheduler(device, { label: 'klein.vae' });
     this.actType = 'f16';
+    this.weightBuffers = createWebGpuBufferGroup(device, allocations);
+    this.inputBuffers = createWebGpuBufferGroup(device, allocations);
+    this.workBuffers = createWebGpuBufferGroup(device, allocations);
     this.tensors = Object.fromEntries(manifest.bundle.tensors.map(t => [t.name, t]));
   }
 
   async load(bytes) {
-    this.wbuf = this.device.createBuffer({ size: Math.ceil(bytes.byteLength / 4) * 4, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
-    this.device.queue.writeBuffer(this.wbuf, 0, bytes);
+    this.wbuf = this.weightBuffers.createBuffer({ size: Math.ceil(bytes.byteLength / 4) * 4, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
+    this.weightBuffers.queue.writeBuffer(this.wbuf, 0, bytes);
     const bnMean = this.tensors['bn.running_mean'], bnVar = this.tensors['bn.running_var'];
-    this.bn = this.buffer(256 * 4);
-    this.device.queue.writeBuffer(this.bn, 0, bytes, bnMean.offset, 512);
-    this.device.queue.writeBuffer(this.bn, 512, bytes, bnVar.offset, 512);
+    this.bn = this.weightBuffers.createBuffer({ size: 256 * 4, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST });
+    this.weightBuffers.queue.writeBuffer(this.bn, 0, bytes, bnMean.offset, 512);
+    this.weightBuffers.queue.writeBuffer(this.bn, 512, bytes, bnVar.offset, 512);
+    this.weightBuffers.publish();
   }
 
   pipeline(key, code) {
@@ -267,7 +272,7 @@ export class KleinVaeDecoder {
     }
     return this.pipelines[key];
   }
-  buffer(bytes) { return this.device.createBuffer({ size: Math.max(16, Math.ceil(bytes / 16) * 16), usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST }); }
+  buffer(bytes, owner = this.device) { return owner.createBuffer({ size: Math.max(16, Math.ceil(bytes / 16) * 16), usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST }); }
   uniform(words) {
     const b = this.device.createBuffer({ size: Math.ceil(words.length * 4 / 16) * 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
     this.device.queue.writeBuffer(b, 0, new Uint32Array(words)); return this.sched.track(b);
@@ -369,35 +374,37 @@ export class KleinVaeDecoder {
 
   // Decoder input [2h*2w][32], sized per image shape.
   allocateInput(latH, latW) {
-    this.prepped?.destroy();
-    this.prepped = this.buffer(latH * 2 * latW * 2 * 32 * 4);
+    this.inputBuffers.destroy();
+    this.prepped = this.buffer(latH * 2 * latW * 2 * 32 * 4, this.inputBuffers);
     this.latH = latH; this.latW = latW;
   }
 
   // Working activations for decode(), allocated after the input (kept if the shape matches).
   allocate(latH, latW) {
-    if (!this.prepped || this.latH !== latH || this.latW !== latW) this.allocateInput(latH, latW);
+    if (!this.inputBuffers.size || this.latH !== latH || this.latW !== latW) this.allocateInput(latH, latW);
     this.releaseWork();
     // Largest activation: 256 channels at full resolution (up block 2 output, upsampled). t2 holds
     // only convolution outputs inside resnets, at most 128 channels at full resolution.
     const H = latH * 16, W = latW * 16;
     const big = H * W * 256 * this.actBytes;
-    this.a = this.buffer(big); this.b = this.buffer(big); this.t1 = this.buffer(big); this.t2 = this.buffer(big / 2);
+    const allocate = bytes => this.buffer(bytes, this.workBuffers);
+    this.a = allocate(big); this.b = allocate(big); this.t1 = allocate(big); this.t2 = allocate(big / 2);
     const Lm = latH * 2 * latW * 2;
-    this.q = this.buffer(Lm * 512 * 4); this.k = this.buffer(Lm * 512 * 4); this.v = this.buffer(Lm * 512 * 4); this.vt = this.buffer(Lm * 512 * 4);
-    this.rgb = this.buffer(H * W * 3 * 4);
-    this.scores = this.buffer(scoreRows(Lm) * Lm * 4);
-    this.gnPart = this.buffer(GROUPS * Math.ceil(H * W / 1024) * 4); this.gnStats = this.buffer(GROUPS * 2 * 4);
+    this.q = allocate(Lm * 512 * 4); this.k = allocate(Lm * 512 * 4); this.v = allocate(Lm * 512 * 4); this.vt = allocate(Lm * 512 * 4);
+    this.rgb = allocate(H * W * 3 * 4);
+    this.scores = allocate(scoreRows(Lm) * Lm * 4);
+    this.gnPart = allocate(GROUPS * Math.ceil(H * W / 1024) * 4); this.gnStats = allocate(GROUPS * 2 * 4);
   }
 
   // Free the working activations (including this.out), or everything with release().
   releaseWork() {
-    for (const name of ['a', 'b', 't1', 't2', 'q', 'k', 'v', 'vt', 'scores', 'rgb', 'gnPart', 'gnStats']) { this[name]?.destroy(); this[name] = null; }
+    this.workBuffers.destroy();
+    for (const name of ['a', 'b', 't1', 't2', 'q', 'k', 'v', 'vt', 'scores', 'rgb', 'gnPart', 'gnStats']) this[name] = null;
     this.out = null;
   }
-  release() { this.releaseWork(); this.prepped?.destroy(); this.prepped = null; }
+  release() { this.releaseWork(); this.inputBuffers.destroy(); this.prepped = null; }
   // Free everything, weights included; the instance is unusable afterwards.
-  destroy() { this.release(); this.wbuf?.destroy(); this.bn?.destroy(); this.wbuf = null; this.bn = null; }
+  destroy() { this.release(); this.weightBuffers.destroy(); this.wbuf = null; this.bn = null; }
 
   // Live preview: x0 = latents - sigma * velocity for packed latents of latH x latW tokens, written
   // as decoder-space channels-last [2h*2w][32] f32 into `out`.
