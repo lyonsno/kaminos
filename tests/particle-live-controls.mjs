@@ -85,14 +85,17 @@ test('lighting folds above spent smoke without interrupting edits or resetting p
   assert.equal(x.field('lampEnabled').checked,false);
   assert.equal(x.field('lampGridWidth').disabled,true);
   assert.equal(x.field('lampTransport').disabled,true);
-  x.owner.operations.setOptions({lampEnabled:true,lampTransport:0,lampGridWidth:64,lampOrders:2});
+  assert.equal(x.field('lampDomainScale').disabled,true);
+  x.owner.operations.setOptions({lampEnabled:true,lampTransport:0,lampGridWidth:64,lampOrders:2,lampDomainScale:0.6});
   assert.equal(x.field('lampEnabled').checked,true);
   assert.equal(x.field('lampGridWidth').disabled,false);
+  assert.equal(x.field('lampDomainScale').disabled,false);
   assert.equal(x.field('lampBlocksPerLevel').disabled,true,'straight-sweep control disables blocks-before-widening');
   x.owner.operations.setOptions({lampTransport:1});
   assert.equal(x.field('lampBlocksPerLevel').disabled,false);
   assert.equal(x.owner.snapshotInputs().particles.lampGridWidth,64);
   assert.equal(x.owner.snapshotInputs().particles.lampOrders,2);
+  assert.equal(x.owner.snapshotInputs().particles.lampDomainScale,0.6);
  }finally{await x.dispose();}
 });
 

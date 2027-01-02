@@ -428,30 +428,41 @@ fn lampEllipseReachUV(ell:vec4<f32>)->vec2<f32>{
  let reachT=lampEllipseReachUV(ellT);
  let reachMax=max(reachE,reachT);
 
- let u0=u32(clamp(i32(floor(pu-reachMax.x)),0,i32(N)-1));
- let u1=u32(clamp(i32(floor(pu+reachMax.x)),0,i32(N)-1));
- let v0=u32(clamp(i32(floor(pv-reachMax.y)),0,i32(N)-1));
- let v1=u32(clamp(i32(floor(pv+reachMax.y)),0,i32(N)-1));
+ let Ni=i32(N);
+ let rawU0=i32(floor(pu-reachMax.x));let rawU1=i32(floor(pu+reachMax.x));
+ let rawV0=i32(floor(pv-reachMax.y));let rawV1=i32(floor(pv+reachMax.y));
+ let rawS0=i32(floor(ps-rDepth));let rawS1=i32(floor(ps+rDepth));
+ if(rawU1<0||rawU0>=Ni||rawV1<0||rawV0>=Ni||rawS1<0||rawS0>=Ni){
+  projCache[pIdx].center=vec4<f32>(pu,pv,ps,0.0);
+  return;
+ }
 
- let tu0=u32(clamp(i32(floor(pu-reachT.x)),0,i32(N)-1));
- let tu1=u32(clamp(i32(floor(pu+reachT.x)),0,i32(N)-1));
- let tv0=u32(clamp(i32(floor(pv-reachT.y)),0,i32(N)-1));
- let tv1=u32(clamp(i32(floor(pv+reachT.y)),0,i32(N)-1));
+ let u0=u32(clamp(rawU0,0,Ni-1));
+ let u1=u32(clamp(rawU1,0,Ni-1));
+ let v0=u32(clamp(rawV0,0,Ni-1));
+ let v1=u32(clamp(rawV1,0,Ni-1));
 
- let s0=u32(clamp(i32(floor(ps-rDepth)),0,i32(N)-1));
- let s1=u32(clamp(i32(floor(ps+rDepth)),0,i32(N)-1));
+ let tu0=u32(clamp(i32(floor(pu-reachT.x)),0,Ni-1));
+ let tu1=u32(clamp(i32(floor(pu+reachT.x)),0,Ni-1));
+ let tv0=u32(clamp(i32(floor(pv-reachT.y)),0,Ni-1));
+ let tv1=u32(clamp(i32(floor(pv+reachT.y)),0,Ni-1));
+
+ let s0=u32(clamp(rawS0,0,Ni-1));
+ let s1=u32(clamp(rawS1,0,Ni-1));
 
  let profE=select(lamp.kernelE,lamp.kernelT,useOrder1);
  let hasQ=any(part.Qomega.xyz>vec3<f32>(0.0));
  let hasM=part.posM.w>0.0;
 
+ // Normalize over the unclamped discrete support so out-of-box footprints taper smoothly
+ // across the focus boundary rather than re-concentrating clipped tails onto border texels.
  var sumUVE=0.0;var sumUVT=0.0;var sumS=0.0;
- for(var is=s0;is<=s1;is++){
+ for(var is=rawS0;is<=rawS1;is++){
   sumS+=lampDepthWeight(f32(is)+0.5-ps,rDepth);
  }
- for(var iv=v0;iv<=v1;iv++){
+ for(var iv=rawV0;iv<=rawV1;iv++){
   let dv=f32(iv)+0.5-pv;
-  for(var iu=u0;iu<=u1;iu++){
+  for(var iu=rawU0;iu<=rawU1;iu++){
    let du=f32(iu)+0.5-pu;
    if(hasQ){sumUVE+=lampFootprintWeight(du,dv,ellE,profE,isSmoke);}
    if(hasM){sumUVT+=lampFootprintWeight(du,dv,ellT,lamp.kernelT,isSmoke);}

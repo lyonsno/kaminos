@@ -60,7 +60,7 @@ function inactiveControls(settings,inspectingNeighbors,cohortActive=false,render
     ...(inspectingNeighbors||cohortActive?['overdrawTargetPx','overdrawThinStrength','overdrawMinKeep','overdrawMaxTau']:[]),
     ...(settings.overdrawTargetPx<=0?['overdrawThinStrength','overdrawMinKeep','overdrawMaxTau']:[]),
     ...(settings.overdrawThinStrength<=0?['overdrawMinKeep','overdrawMaxTau']:[]),
-    ...(!settings.lampEnabled?['lampGridWidth','lampTransport','lampSubdivision','lampBlocksPerLevel','lampOrders']:settings.lampTransport===0?['lampBlocksPerLevel']:[]),
+    ...(!settings.lampEnabled?['lampGridWidth','lampTransport','lampSubdivision','lampBlocksPerLevel','lampOrders','lampDomainScale']:settings.lampTransport===0?['lampBlocksPerLevel']:[]),
    ]);
 }
 // Search opens the existing control. Its normal validation, drafts and history

@@ -834,3 +834,111 @@ test('F4, F5, F6, F7.4 & F7.5 regression: flowAlignment=0 stretched anisotropy, 
   });
  });
 });
+
+test('F8 & F9 & active-nozzle F3 regression: paused optical edits invalidate LAMP cache without afterMaterialSubmit, out-of-box footprints taper smoothly without border spikes, and active-nozzle generation guard isolates recycled slots',async()=>{
+ await withKaminosGpu(async({device})=>{
+  // F9: Out-of-box participant whose center is just outside the lighting box (x = +2.25 on Lproj = 4.0 -> pu = 34.0 on N = 32)
+  // must NOT renormalize 100% of its Q_i onto the boundary texel u = 31!
+  const lamp=createLampIntegrator(device);
+  try{
+   const interior=await lamp.evaluateSyntheticAccounting({
+    gridWidth:32,transport:1,subdivision:1,albedo:0.5,
+    participants:[
+     {pos:[1.80,0,0],Q:[10,10,10],M:0,radius:0.18}, // inside box near +X border (x = +1.80 < +2.0)
+     {pos:[1.65,0,0],Q:[0,0,0],M:0.05,radius:0.08},
+    ],
+   });
+   const grazing=await lamp.evaluateSyntheticAccounting({
+    gridWidth:32,transport:1,subdivision:1,albedo:0.5,
+    participants:[
+     {pos:[2.28,0,0],Q:[10,10,10],M:0,radius:0.18}, // center outside +2.0 border; only faint Gaussian tail touches u = 31!
+     {pos:[1.65,0,0],Q:[0,0,0],M:0.05,radius:0.08},
+    ],
+   });
+   assert.ok(grazing.participantJ[1][0]<interior.participantJ[1][0]*0.25,`grazing out-of-box emitter tapers smoothly instead of dumping 100% Q_i onto border texel (${grazing.participantJ[1][0]} vs ${interior.participantJ[1][0]})`);
+  }finally{lamp.dispose();}
+
+  // F8: Paused edits to opacity, coverage, and material.albedo WITHOUT afterMaterialSubmit must invalidate LAMP cache!
+  const owner=createOpticalParticles(device,{transparent:true,indexedQuads:true,fusedResolve:false});
+  const dims=[4,4,4],cellCount=64,capacity=32,outputSize=32;
+  const fine=device.createBuffer({size:cellCount*64,usage:GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST});
+  const reactants=device.createTexture({size:dims,dimension:'3d',format:'rg32float',usage:GPUTextureUsage.TEXTURE_BINDING|GPUTextureUsage.COPY_DST});
+  const mat=new Float32Array(cellCount*16),ox=new Float32Array(cellCount*2);
+  for(let i=0;i<cellCount;i++){mat.set([1.2,0.8,0.6,0],i*16+4);ox.set([1,0],i*2);}
+  device.queue.writeBuffer(fine,0,mat);
+  device.queue.writeTexture({texture:reactants},ox,{bytesPerRow:dims[0]*8,rowsPerImage:dims[1]},dims);
+  const births=device.createBuffer({size:capacity*64,usage:GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST});
+  const rows=new Float32Array(capacity*16);
+  rows.set([8,4,1,1, -0.4,0,0,1, 0,0.3,1,0.16, 8,4,1,0],0);
+  rows.set([0,0,0,1,  0.4,0,0,1, 0,0.3,1,0.18, 0,0,0,0],16);
+  device.queue.writeBuffer(births,0,rows);
+  const uniform=device.createBuffer({size:240,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST});
+  const sf=new Float32Array(60);sf.set([1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1]);sf.set([0,2/dims[0],2/dims[0],0],28);device.queue.writeBuffer(uniform,0,sf);
+  const target=device.createTexture({size:[outputSize,outputSize],format:'rgba16float',usage:GPUTextureUsage.RENDER_ATTACHMENT|GPUTextureUsage.COPY_SRC});
+  const depth=device.createTexture({size:[outputSize,outputSize],format:'depth32float',usage:GPUTextureUsage.RENDER_ATTACHMENT|GPUTextureUsage.TEXTURE_BINDING});
+  const camera=new Float32Array([1,0,0,0,0,1,0,0,0,0,1,0,0,0,1,0,0,0,1,0]);
+  const cam=makePerspectiveMatrix({},[0,0,2.4],[0,0,0]);
+  const source={buffer:births,uniform,width:capacity,height:1,samples:2,pixels:capacity,outputWidth:outputSize,outputHeight:outputSize,step:0,held:false,backtrace:0,reactionStepScale:1,viewProj:cam.vp};
+
+  const runDraw=async({step=0,held=false,settings={},material={density:1,extinction:2,albedo:0.5}}={})=>{
+   source.step=step;source.held=held;
+   const e=device.createCommandEncoder();
+   const dp=e.beginRenderPass({colorAttachments:[],depthStencilAttachment:{view:depth.createView(),depthLoadOp:'clear',depthClearValue:1,depthStoreOp:'store'}});dp.end();
+   // Intentionally OMIT afterMaterialSubmit to test F8!
+   const state=owner.encode(e,{
+    view:target.createView(),format:'rgba16float',source,fine,reactants,dims,
+    invViewProj:cam.inverse,depthZeroToOne:false,cameraValues:camera,depth,identity:'f8-fixture',material,
+    settings:{enabled:true,acquisitionMode:1,capacity,acquisitionSamples:2,refresh:0,depthMode:1,depthSlices:16,depthScale:1,reactionEnabled:false,transportEnabled:false,exchangeEnabled:false,groupingEnabled:false,stateLife:0,lampEnabled:true,lampGridWidth:16,lampTransport:1,lampSubdivision:1,...settings},
+   });
+   device.queue.submit([e.finish()]);
+   await device.queue.onSubmittedWorkDone();
+   return state;
+  };
+  try{
+   const s0=await runDraw({step:0,held:false,settings:{birthsEnabled:true,opacity:1.0}});
+   assert.equal(s0.lamp.reused,false);
+   // Pure camera/paused redraw with identical parameters MUST reuse cached buffers:
+   const sHeldReuse=await runDraw({step:0,held:true,settings:{birthsEnabled:false,opacity:1.0}});
+   assert.equal(sHeldReuse.lamp.reused,true,'identical paused redraw reuses cached world-space LAMP buffers');
+   const jOpacity1=(await owner.sampleLampIllumination()).particles[1*4];
+
+   // Paused edit to opacity MUST invalidate cache and change extinction-attenuated illumination!
+   const sOpacityEdit=await runDraw({step:0,held:true,settings:{birthsEnabled:false,opacity:4.0}});
+   assert.equal(sOpacityEdit.lamp.reused,false,'paused opacity edit invalidates LAMP cache');
+   const jOpacity4=(await owner.sampleLampIllumination()).particles[1*4];
+   assert.ok(jOpacity1>0&&jOpacity4<jOpacity1*0.85,`paused opacity edit updates LAMP illumination (${jOpacity1} -> ${jOpacity4})`);
+
+   // Paused edit to coverage curves MUST invalidate cache!
+   const sCoverageEdit=await runDraw({step:0,held:true,settings:{birthsEnabled:false,opacity:4.0,coverage:{smoke:{radius:1.6},opacity:[[0,1.5],[1,1.5]]}}});
+   assert.equal(sCoverageEdit.lamp.reused,false,'paused coverage edit invalidates LAMP cache');
+
+   // Paused edit to material.albedo WITHOUT afterMaterialSubmit MUST invalidate cache!
+   const sAlbedoEdit=await runDraw({step:0,held:true,settings:{birthsEnabled:false,opacity:4.0,coverage:{smoke:{radius:1.6},opacity:[[0,1.5],[1,1.5]]}},material:{density:1,extinction:2,albedo:0.1}});
+   assert.equal(sAlbedoEdit.lamp.reused,false,'paused material.albedo edit without afterMaterialSubmit invalidates LAMP cache');
+
+   // Active-nozzle F3 guard (WITHOUT calling setNozzles(null)): disabled nozzle stays configured while slots recycle!
+   owner.reset();
+   owner.setNozzles([
+    {streamId:1,enabled:true,pos:[0,0,0],dir:[0,1,0],rx:0.1,rz:0.1,slab:0.05,birthsPerStep:32,speed:0,fuel:0.8,heat:0.9,soot:0,oxygen:1,sootYieldScale:0.0001},
+   ]);
+   await runDraw({step:1,held:false,settings:{birthsEnabled:true,acquisitionSamples:1,updateEnabled:true,reactionEnabled:true,maxAge:0.5}});
+   // Disable nozzle births (keeping nozzle array non-null so clearMetaPending is NOT used!) and let step 3 expire all slots:
+   owner.setNozzles([
+    {streamId:1,enabled:false,pos:[0,0,0],dir:[0,1,0],rx:0.1,rz:0.1,slab:0.05,birthsPerStep:32,speed:0,fuel:0.8,heat:0.9,soot:0,oxygen:1,sootYieldScale:0.0001},
+   ]);
+   await runDraw({step:3,held:false,settings:{birthsEnabled:false,updateEnabled:true,reactionEnabled:true,maxAge:0.5}});
+   // Recycle slots via camera/source births while nozzle config remains active:
+   source.samples=32;
+   await runDraw({step:4,held:false,settings:{birthsEnabled:true,acquisitionSamples:32,refresh:1,updateEnabled:false,reactionEnabled:false,maxAge:0}});
+   await runDraw({step:5,held:false,settings:{birthsEnabled:false,updateEnabled:true,reactionEnabled:true,burnTime:1.0,sootYield:0.5,maxAge:0}});
+   owner.quenchStream(1);
+   await runDraw({step:6,held:false,settings:{birthsEnabled:false,updateEnabled:false,reactionEnabled:false,maxAge:0}});
+   const recs=(await owner.sample()).records;
+   let live=0,peakSoot=0;
+   for(let i=0;i<capacity;i++){if(recs[i*24+3]>0){live++;peakSoot=Math.max(peakSoot,recs[i*24+22]);}}
+   assert.ok(live>0&&peakSoot>0.05,`birthGenerations shader guard protects recycled slots even while nozzles stay configured (live=${live}, peakSoot=${peakSoot})`);
+  }finally{
+   owner.dispose();births.destroy();uniform.destroy();fine.destroy();reactants.destroy();target.destroy();depth.destroy();
+  }
+ });
+});
