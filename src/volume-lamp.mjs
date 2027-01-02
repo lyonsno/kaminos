@@ -251,6 +251,7 @@ struct ParticleThermalTable {values:array<vec4<f32>,${THERMAL_LUT_COUNT}>}
  let areaRef=6.1281*baseR.x*baseR.y;
  let Q=max(vec3<f32>(0.0),particleLightIntrinsic(p))*u.gain.x*p.shape.w*fade*emitterScale*areaRef;
  let M=particleLightExtinction(p,u)*u.material.w*u.gain.y*p.shape.w*fade*style.y*emitterScale*areaRef;
+ if(M<1e-6&&all(Q<=vec3<f32>(1e-6))&&lamp.scales.w<0.5){return;}
  if(!(M>0.0||any(Q>vec3<f32>(0.0)))){return;}
  let idx=atomicAdd(&activeCounter[0],1u);
  if(idx>=lamp.sizes.z){return;}
@@ -298,7 +299,7 @@ struct ParticleThermalTable {values:array<vec4<f32>,${THERMAL_LUT_COUNT}>}
  smokeBaseline[k]=vec4<f32>(jThermal,sigmaEff);
  let Q=jThermal*V;
  let M=sigmaEff*V;
- if(!(M>0.0||any(Q>vec3<f32>(0.0)))){return;}
+ if(M<1e-6&&all(Q<=vec3<f32>(1e-6))){return;}
  let idx=atomicAdd(&activeCounter[0],1u);
  if(idx>=lamp.sizes.z){return;}
  let dims=smoke.dims.xyz;
@@ -495,7 +496,9 @@ var<workgroup> scanShared:array<u32,256>;
 @compute @workgroup_size(256) fn scanTexelBlocks(@builtin(workgroup_id) wg:vec3<u32>,@builtin(local_invocation_index) tid:u32){
  let idx=wg.x*256u+tid;
  let valid=idx<lamp.sizes.y;
- let val=select(0u,atomicLoad(&texelCounts[idx]),valid);
+ // Self-clear texelCounts to 0 for the next projection axis so all axes run in one compute pass without blit splits.
+ var val=0u;
+ if(valid){val=atomicExchange(&texelCounts[idx],0u);}
  scanShared[tid]=val;
  workgroupBarrier();
  for(var offset=1u;offset<256u;offset<<=1u){
@@ -774,7 +777,8 @@ fn readLevelUexit(x:u32,y:u32,z:u32,nl:u32)->vec3<f32>{
  let f=lampSliceFactors(et.w);
  let Lin=pyrLinLocal[cell].xyz+pyrLinDown[cell].xyz;
  let Lbar=f.F*Lin+f.G*et.xyz;
- projLbarOut[fineIdx]+=vec4<f32>(Lbar,0.0);
+ if(lvl.prev.y==0u){projLbarOut[fineIdx]=vec4<f32>(Lbar,0.0);}
+ else{projLbarOut[fineIdx]+=vec4<f32>(Lbar,0.0);}
 }
 `;
 
@@ -1065,124 +1069,93 @@ fn particleFrame(encoded:vec2<f32>,alignment:f32,ribbon:bool)->mat3x3<f32>{
   const maxLevel=transportMode===0?0:plan.levels.length-2; // stop at 2x2x2 level (K-1)
   if(accounting)encoder.clearBuffer(escapedAccum);
   encoder.clearBuffer(participantTotalJBuf,0,dispatchParticipants*16);
+  encoder.clearBuffer(texelCounts);
 
-  // Span the single 'lampTransport' GPU timestamp pair across ALL orders x axes passes so
-  // passive HUD and measureOpticalParticleFrame report 100% of multi-axis sweep GPU time.
-  const sweepTw=profileWrites('lampTransport')?.timestampWrites??null;
+  // Fuse all orders x axes into ONE self-clearing GPUComputePassEncoder:
+  // eliminates ~84-168 Metal blit/compute encoder transitions per frame and times 100% of sweep work.
+  const p=encoder.beginComputePass({label:'LAMP multi-axis optical transport',...profileWrites('lampTransport')});
+  p.setPipeline(transportPipelines.prepareParticipantDispatch);
+  p.setBindGroup(0,bind(transportPipelines.prepareParticipantDispatch,[[0,globalUniformsByOrder[0]],[2,activeCounter],[13,participantDispatchBuf]]));
+  p.dispatchWorkgroups(1);
 
-  {
-   const prep=encoder.beginComputePass({label:'LAMP prepare active participant dispatch'});
-   prep.setPipeline(transportPipelines.prepareParticipantDispatch);
-   prep.setBindGroup(0,bind(transportPipelines.prepareParticipantDispatch,[[0,globalUniformsByOrder[0]],[2,activeCounter],[13,participantDispatchBuf]]));
-   prep.dispatchWorkgroups(1);
-   prep.end();
-  }
-
+  const numBlocks=Math.ceil(fc/256);
   for(let order=0;order<orders;order++){
    const gBuf=globalUniformsByOrder[order];
    if(order>0){
-    const p=encoder.beginComputePass({label:'LAMP promote scattering order'});
     p.setPipeline(receptionPipelines.promoteScatteringOrder);
     p.setBindGroup(0,bind(receptionPipelines.promoteScatteringOrder,[[0,gBuf],[2,activeCounter],[3,participantsBuf],[6,accumJBuf],[10,participantTotalJBuf]]));
     p.dispatchWorkgroupsIndirect(participantDispatchBuf,0);
-    p.end();
    }
    for(let ai=0;ai<sky.axes.length;ai++){
     const ax=sky.axes[ai];
     const axBuf=getAxisUniform(subdivision,ai,ax);
-    const isFirstAxis=order===0&&ai===0;
-    const isLastAxis=order===orders-1&&ai===sky.axes.length-1;
-    encoder.clearBuffer(texelCounts);
-    encoder.clearBuffer(projLbarSum);
 
-    // 1. Project & bin footprint overlaps + prefix sum + scatter + texel-owned local reduction.
-    {
-     const p=encoder.beginComputePass({
-      label:`LAMP project axis ${ai}`,
-      ...(isFirstAxis&&sweepTw?{timestampWrites:{querySet:sweepTw.querySet,beginningOfPassWriteIndex:sweepTw.beginningOfPassWriteIndex}}:{}),
-     });
-     p.setPipeline(transportPipelines.countOverlaps);
-     p.setBindGroup(0,bind(transportPipelines.countOverlaps,[[0,gBuf],[1,axBuf],[2,activeCounter],[3,participantsBuf],[4,projCacheBuf],[5,texelCounts]]));
-     p.dispatchWorkgroupsIndirect(participantDispatchBuf,0);
+    // 1. Project & bin footprint overlaps + self-clearing prefix sum + scatter + texel-owned local reduction.
+    p.setPipeline(transportPipelines.countOverlaps);
+    p.setBindGroup(0,bind(transportPipelines.countOverlaps,[[0,gBuf],[1,axBuf],[2,activeCounter],[3,participantsBuf],[4,projCacheBuf],[5,texelCounts]]));
+    p.dispatchWorkgroupsIndirect(participantDispatchBuf,0);
 
-     const numBlocks=Math.ceil(fc/256);
-     p.setPipeline(transportPipelines.scanTexelBlocks);
-     p.setBindGroup(0,bind(transportPipelines.scanTexelBlocks,[[0,gBuf],[5,texelCounts],[6,texelOffsets],[8,blockSums]]));
-     p.dispatchWorkgroups(numBlocks);
+    p.setPipeline(transportPipelines.scanTexelBlocks);
+    p.setBindGroup(0,bind(transportPipelines.scanTexelBlocks,[[0,gBuf],[5,texelCounts],[6,texelOffsets],[8,blockSums]]));
+    p.dispatchWorkgroups(numBlocks);
 
-     p.setPipeline(transportPipelines.scanBlockSums);
-     p.setBindGroup(0,bind(transportPipelines.scanBlockSums,[[0,gBuf],[6,texelOffsets],[8,blockSums],[9,blockOffsets]]));
-     p.dispatchWorkgroups(1);
+    p.setPipeline(transportPipelines.scanBlockSums);
+    p.setBindGroup(0,bind(transportPipelines.scanBlockSums,[[0,gBuf],[6,texelOffsets],[8,blockSums],[9,blockOffsets]]));
+    p.dispatchWorkgroups(1);
 
-     p.setPipeline(transportPipelines.addBlockOffsets);
-     p.setBindGroup(0,bind(transportPipelines.addBlockOffsets,[[0,gBuf],[6,texelOffsets],[7,texelCursors],[9,blockOffsets]]));
-     p.dispatchWorkgroups(numBlocks);
+    p.setPipeline(transportPipelines.addBlockOffsets);
+    p.setBindGroup(0,bind(transportPipelines.addBlockOffsets,[[0,gBuf],[6,texelOffsets],[7,texelCursors],[9,blockOffsets]]));
+    p.dispatchWorkgroups(numBlocks);
 
-     p.setPipeline(transportPipelines.scatterRefs);
-     p.setBindGroup(0,bind(transportPipelines.scatterRefs,[[0,gBuf],[2,activeCounter],[4,projCacheBuf],[7,texelCursors],[10,refsBuf]]));
-     p.dispatchWorkgroupsIndirect(participantDispatchBuf,0);
+    p.setPipeline(transportPipelines.scatterRefs);
+    p.setBindGroup(0,bind(transportPipelines.scatterRefs,[[0,gBuf],[2,activeCounter],[4,projCacheBuf],[7,texelCursors],[10,refsBuf]]));
+    p.dispatchWorkgroupsIndirect(participantDispatchBuf,0);
 
-     p.setPipeline(transportPipelines.reduceTexels);
-     p.setBindGroup(0,bind(transportPipelines.reduceTexels,[[0,gBuf],[3,participantsBuf],[4,projCacheBuf],[6,texelOffsets],[10,refsBuf],[11,projETau]]));
+    p.setPipeline(transportPipelines.reduceTexels);
+    p.setBindGroup(0,bind(transportPipelines.reduceTexels,[[0,gBuf],[3,participantsBuf],[4,projCacheBuf],[6,texelOffsets],[10,refsBuf],[11,projETau]]));
+    p.dispatchWorkgroups(Math.ceil(fc/64));
+
+    // 2. Sweep both directions (+d overwrites projLbarSum, -d accumulates) along this axis, reusing projETau!
+    for(const dirSign of [0,1]){
+     const l0Buf=getLevelUniform(plan,0,dirSign,maxLevel,h0,ax.solidAngle);
+     p.setPipeline(pyramidPipelines.initFineTransmittance);
+     p.setBindGroup(0,bind(pyramidPipelines.initFineTransmittance,[[1,l0Buf],[2,projETau],[3,pyrT]]));
      p.dispatchWorkgroups(Math.ceil(fc/64));
-     p.end();
-    }
 
-    // 2. Sweep both directions (+d and -d) along this axis, reusing projETau!
-    {
-     const p=encoder.beginComputePass({label:`LAMP transport axis ${ai}`});
-     for(const dirSign of [0,1]){
-      // Build transmittance pyramid for this direction ordering.
-      const l0Buf=getLevelUniform(plan,0,dirSign,maxLevel,h0,ax.solidAngle);
-      p.setPipeline(pyramidPipelines.initFineTransmittance);
-      p.setBindGroup(0,bind(pyramidPipelines.initFineTransmittance,[[1,l0Buf],[2,projETau],[3,pyrT]]));
-      p.dispatchWorkgroups(Math.ceil(fc/64));
-
-      for(let l=0;l<maxLevel;l++){
-       const lBuf=getLevelUniform(plan,l,dirSign,maxLevel,h0,ax.solidAngle);
-       p.setPipeline(pyramidPipelines.coarsenTransmittance);
-       p.setBindGroup(0,bind(pyramidPipelines.coarsenTransmittance,[[1,lBuf],[3,pyrT]]));
-       p.dispatchWorkgroups(Math.ceil(plan.levels[l+1].count/64));
-      }
-
-      // Upward launch & local block propagation from l = 0 up to maxLevel.
-      for(let l=0;l<=maxLevel;l++){
-       const lBuf=getLevelUniform(plan,l,dirSign,maxLevel,h0,ax.solidAngle);
-       const nl=plan.levels[l].n;
-       p.setPipeline(pyramidPipelines.upwardSweep);
-       p.setBindGroup(0,bind(pyramidPipelines.upwardSweep,[[0,gBuf],[1,lBuf],[2,projETau],[3,pyrT],[4,pyrSurv],[5,pyrLinLocal],[6,pyrLinDown],[8,escapedAccum]]));
-       p.dispatchWorkgroups(Math.ceil(nl/8),Math.ceil(nl/8));
-      }
-
-      // Downward coarse-to-fine optical attribution from l = maxLevel-1 down to 0.
-      for(let l=maxLevel-1;l>=0;l--){
-       const lBuf=getLevelUniform(plan,l,dirSign,maxLevel,h0,ax.solidAngle);
-       p.setPipeline(pyramidPipelines.downwardProlong);
-       p.setBindGroup(0,bind(pyramidPipelines.downwardProlong,[[1,lBuf],[3,pyrT],[5,pyrLinLocal],[6,pyrLinDown]]));
-       p.dispatchWorkgroups(Math.ceil(plan.levels[l+1].count/64));
-      }
-
-      // Resolve fine-slice average radiance L_bar and accumulate (+d) + (-d) into projLbarSum!
-      p.setPipeline(pyramidPipelines.resolveFineRadiance);
-      p.setBindGroup(0,bind(pyramidPipelines.resolveFineRadiance,[[1,l0Buf],[2,projETau],[5,pyrLinLocal],[6,pyrLinDown],[7,projLbarSum]]));
-      p.dispatchWorkgroups(Math.ceil(fc/64));
+     for(let l=0;l<maxLevel;l++){
+      const lBuf=getLevelUniform(plan,l,dirSign,maxLevel,h0,ax.solidAngle);
+      p.setPipeline(pyramidPipelines.coarsenTransmittance);
+      p.setBindGroup(0,bind(pyramidPipelines.coarsenTransmittance,[[1,lBuf],[3,pyrT]]));
+      p.dispatchWorkgroups(Math.ceil(plan.levels[l+1].count/64));
      }
-     p.end();
+
+     for(let l=0;l<=maxLevel;l++){
+      const lBuf=getLevelUniform(plan,l,dirSign,maxLevel,h0,ax.solidAngle);
+      const nl=plan.levels[l].n;
+      p.setPipeline(pyramidPipelines.upwardSweep);
+      p.setBindGroup(0,bind(pyramidPipelines.upwardSweep,[[0,gBuf],[1,lBuf],[2,projETau],[3,pyrT],[4,pyrSurv],[5,pyrLinLocal],[6,pyrLinDown],[8,escapedAccum]]));
+      p.dispatchWorkgroups(Math.ceil(nl/8),Math.ceil(nl/8));
+     }
+
+     for(let l=maxLevel-1;l>=0;l--){
+      const lBuf=getLevelUniform(plan,l,dirSign,maxLevel,h0,ax.solidAngle);
+      p.setPipeline(pyramidPipelines.downwardProlong);
+      p.setBindGroup(0,bind(pyramidPipelines.downwardProlong,[[1,lBuf],[3,pyrT],[5,pyrLinLocal],[6,pyrLinDown]]));
+      p.dispatchWorkgroups(Math.ceil(plan.levels[l+1].count/64));
+     }
+
+     p.setPipeline(pyramidPipelines.resolveFineRadiance);
+     p.setBindGroup(0,bind(pyramidPipelines.resolveFineRadiance,[[1,l0Buf],[2,projETau],[5,pyrLinLocal],[6,pyrLinDown],[7,projLbarSum]]));
+     p.dispatchWorkgroups(Math.ceil(fc/64));
     }
 
     // 3. Particle & persistent smoke reception over matching extinction footprints.
-    {
-     const p=encoder.beginComputePass({
-      label:`LAMP gather axis ${ai}`,
-      ...(isLastAxis&&sweepTw?{timestampWrites:{querySet:sweepTw.querySet,endOfPassWriteIndex:sweepTw.endOfPassWriteIndex}}:{}),
-     });
-     p.setPipeline(receptionPipelines.gatherAxis);
-     p.setBindGroup(0,bind(receptionPipelines.gatherAxis,[[0,gBuf],[1,axBuf],[2,activeCounter],[3,participantsBuf],[4,projCacheBuf],[5,projLbarSum],[6,accumJBuf]]));
-     p.dispatchWorkgroupsIndirect(participantDispatchBuf,0);
-     p.end();
-    }
+    p.setPipeline(receptionPipelines.gatherAxis);
+    p.setBindGroup(0,bind(receptionPipelines.gatherAxis,[[0,gBuf],[1,axBuf],[2,activeCounter],[3,participantsBuf],[4,projCacheBuf],[5,projLbarSum],[6,accumJBuf]]));
+    p.dispatchWorkgroupsIndirect(participantDispatchBuf,0);
    }
   }
+  p.end();
  }
 
  const order1Uniform=device.createBuffer({label:'LAMP order-1 parameters',size:112,usage:uniformUsage});

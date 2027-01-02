@@ -151,12 +151,12 @@ export default {
     ['volume-physical-smoke-extinction',state.smokeExtinction],
     ['volume-physical-smoke-albedo',state.smokeAlbedo],
     ['volume-physical-ambient',0.0],
-    ['volume-physical-kelvin-per-heat',1840],
+    ['volume-physical-kelvin-per-heat',1810],
     ['volume-physical-soot-burnout-rate',0],
-    ['volume-physical-thermal',3.4],
-    ['volume-physical-clean',2.4],
+    ['volume-physical-thermal',2.6],
+    ['volume-physical-clean',5.8],
     ['volume-physical-white',5400],
-    ['volume-physical-exposure',0.40],
+    ['volume-physical-exposure',0.35],
    ]);
    runtime.setControls({
     raySteps:24,
@@ -169,12 +169,12 @@ export default {
     physicalSmokeExtinction:state.smokeExtinction,
     physicalSmokeAlbedo:state.smokeAlbedo,
     physicalAmbient:0.0,
-    physicalKelvinPerHeat:1840,
+    physicalKelvinPerHeat:1810,
     physicalSootBurnoutRate:0,
-    physicalThermalStrength:3.4,
-    physicalCleanStrength:2.4,
+    physicalThermalStrength:2.6,
+    physicalCleanStrength:5.8,
     physicalWhiteBalance:5400,
-    physicalExposureEV:0.40,
+    physicalExposureEV:0.35,
    });
   }
 
@@ -336,10 +336,11 @@ export default {
    const {translate,scale}=domainFrame();
    const map=p=>p.map((v,i)=>v*scale+translate[i]);
    if(preset==='off-frustum-blue'){
-    // At 40° vertical FOV (aspect ~1.8) and z = 1.75, the left frustum plane at z = 0 sits at x ≈ -0.265,
-    // putting the entire blue nozzle and plume at x ≈ -0.56 strictly outside the viewport while keeping
-    // the blue-lit curling smoke ribbon (x ≈ -0.20..+0.15) and right orange flame (x ≈ +0.58) visible!
-    session.setView({position:map([0.88,0.38,1.75]),target:map([0.88,0.35,0])});
+    // Central 3D viewport aspect is ~1.13 between left/right sidebars (tan(20°)*1.13 ≈ 0.411):
+    // at z = 2.60 and x = 0.72, x_left(z = 0) ≈ -0.35, putting the entire blue nozzle & plume at x ≈ -0.56
+    // strictly outside the left frustum edge while keeping the blue-lit curling smoke ribbon (x ≈ -0.28..+0.15)
+    // and right orange flame (x ≈ +0.58) clearly inside the viewport!
+    session.setView({position:map([0.72,0.34,2.60]),target:map([0.72,0.32,0])});
    }else if(preset==='underside-curl'){
     session.setView({position:map([-0.15,-0.02,2.75]),target:map([-0.20,0.48,0])});
    }else{
