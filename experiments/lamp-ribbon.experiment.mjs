@@ -340,7 +340,7 @@ export default {
     // centering on x = 0.78 puts the left frustum plane at x_left ≈ -0.375, keeping the entire blue
     // burner & vertical plume (x ≈ -0.56, right edge -0.45) strictly outside the frustum while the
     // blue-lit curling smoke ribbon (x ≈ -0.28..+0.12) and right orange flame (x ≈ +0.58) sit in full view!
-    session.setView({position:map([0.78,0.38,3.60]),target:map([0.78,0.34,0])});
+    session.setView({position:map([1.06,0.38,3.60]),target:map([1.06,0.34,0])});
    }else if(preset==='underside-curl'){
     session.setView({position:map([-0.15,-0.02,2.75]),target:map([-0.20,0.48,0])});
    }else{
