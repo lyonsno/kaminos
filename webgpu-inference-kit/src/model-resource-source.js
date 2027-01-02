@@ -24,6 +24,7 @@ function normalizeError(error) {
 }
 
 function abortError(signal) {
+  if (signal?.reason?.name === 'AbortError') return signal?.reason;
   const error = new Error(String(signal?.reason || 'model resource acquisition aborted'));
   error.name = 'AbortError';
   return error;

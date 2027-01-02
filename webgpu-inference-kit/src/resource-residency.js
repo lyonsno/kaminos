@@ -274,13 +274,14 @@ export function createWebGpuResourceResidency(input = {}) {
           status: 'already-released',
         });
       }
+      const releasedAtMs = now();
       lease.released = true;
       state.leases.delete(leaseId);
       resource.leases.delete(leaseId);
       const routeLeaseCount = resource.routeLeaseCounts.get(lease.routeId) - 1;
       if (routeLeaseCount === 0) resource.routeLeaseCounts.delete(lease.routeId);
       else resource.routeLeaseCounts.set(lease.routeId, routeLeaseCount);
-      resource.lastReleasedAtMs = now();
+      resource.lastReleasedAtMs = releasedAtMs;
       return deepFreeze({
         schema: WEBGPU_RESOURCE_RESIDENCY_LEASE_SCHEMA,
         leaseId,
@@ -345,32 +346,33 @@ export function createWebGpuResourceResidency(input = {}) {
   }
 
   function invalidateAll(invalidationInput = {}) {
-    if (state.invalidation) return state.invalidation;
+    const previous = state.invalidation;
+    if (previous && !(invalidationInput.disposeManaged && previous.managedDisposal.failedCount)) return previous;
     const reason = isNonEmptyString(invalidationInput.reason) ? invalidationInput.reason : 'unknown';
-    const invalidatedAtMs = now();
-    const managedDisposal = {
-      attemptedCount: 0,
-      succeededCount: 0,
-      failedCount: 0,
-      failures: [],
-    };
-    if (invalidationInput.disposeManaged === true) {
-      for (const resource of state.resources.values()) {
-        if (resource.status === 'resident' && resource.ownership === 'managed') {
-          managedDisposal.attemptedCount += 1;
-          try {
-            disposeManagedResource(resource);
-            managedDisposal.succeededCount += 1;
-          } catch (error) {
-            managedDisposal.failedCount += 1;
-            managedDisposal.failures.push({
-              resourceId: resource.resourceId,
-              generation: resource.generation,
-              message: String(error?.message || error),
-            });
-          }
+    const invalidatedAtMs = previous?.invalidatedAtMs ?? now();
+    const managedDisposal = { attemptedCount: 0, succeededCount: 0, failedCount: 0, failures: [] };
+    // Invalidate all access on the first attempt, but retain a failed disposer
+    // and its value for a repeat close. Successful releases are never replayed.
+    for (const resource of state.resources.values()) {
+      if (resource.value != null && resource.ownership === 'managed' && invalidationInput.disposeManaged === true) {
+        managedDisposal.attemptedCount++;
+        try {
+          disposeManagedResource(resource);
+          managedDisposal.succeededCount++;
+        } catch (error) {
+          managedDisposal.failedCount++;
+          managedDisposal.failures.push({
+            resourceId: resource.resourceId, generation: resource.generation,
+            message: String(error?.message || error),
+          });
+          continue;
         }
       }
+      resource.value = null;
+    }
+    if (previous) {
+      state.invalidation = deepFreeze({ ...previous, managedDisposal });
+      return state.invalidation;
     }
     state.status = 'invalidated';
     state.invalidation = deepFreeze({
@@ -389,7 +391,6 @@ export function createWebGpuResourceResidency(input = {}) {
     state.leases.clear();
     for (const resource of state.resources.values()) {
       resource.status = 'invalidated';
-      resource.value = null;
       resource.invalidatedAtMs = invalidatedAtMs;
       resource.leases.clear();
       resource.routeLeaseCounts.clear();

@@ -261,6 +261,23 @@ assert.equal(borrowed.bufferDestroyCount(), 2, 'session close must dispose attac
 session.close();
 assert.equal(borrowed.bufferDestroyCount(), 2, 'repeated session close must not redispose route-owned buffers');
 
+const retained = createDevice();
+const failingClose = await createWebGpuInferenceSession({
+  sessionId: 'owned-disposal', device: retained.device, adapterName: 'fixture', deviceOwnership: 'owned',
+});
+const holding = await failingClose.registerRoute({ routeId: 'owner' });
+let attempts = 0;
+holding.acquireResource({
+  resourceId: 'resident', resource: {}, declaredBytes: 4, ownership: 'managed',
+  dispose() { if (++attempts === 1) throw Error('disposal failed'); },
+}).release();
+assert.equal(failingClose.close().residency.invalidation.managedDisposal.failedCount, 1);
+assert.equal(retained.destroyCount(), 0, 'a managed disposal still needs the owned device');
+assert.equal(failingClose.close().residency.invalidation.managedDisposal.failedCount, 0);
+failingClose.close();
+assert.equal(retained.destroyCount(), 1);
+assert.equal(attempts, 2);
+
 const ownedDevice = createDevice();
 const adapter = {
   info: { description: 'owned adapter' },
